@@ -15,10 +15,13 @@
 //! agent's edits to the checkouts, in a new one. Builds and services don't carry across a pause: the
 //! repo's start command runs again.
 //!
-//! When the conversation can't go on there, as when the review's snapshot is gone (Remove and
-//! whooper clean delete it), the message runs on this Mac, in a checkout folder of the conversation's
-//! (src/ask_workspace.rs), from the conversation so far, and says why, and the conversation's host,
-//! if one runs, stops.
+//! The review's own snapshot goes as the review ends (a near miss's or a miss's; a hit's review
+//! made none), and Remove, whooper clean, and eviction delete what is kept: the conversation's first
+//! message then sets up there again, from a dependency store that fits, topping the newest up, or
+//! from the image, and keeps that snapshot for the run's later asks (src/swarm_place.rs). When the
+//! conversation can't go on there, as when eevee's config no longer names the provider, the message
+//! runs on this Mac, in a checkout folder of the conversation's (src/ask_workspace.rs), from the
+//! conversation so far, and says why, and the conversation's host, if one runs, stops.
 
 use std::path::Path;
 
@@ -26,7 +29,6 @@ use serde_json::Value;
 
 use crate::config::{ReviewPlace, Whooper};
 use crate::fsx::{self, Result};
-use crate::review::env_place::SNAPSHOT_PATH;
 
 /// Where an ask runs: on provider, or, with None, on this Mac, and why on this Mac when its
 /// conversation ran on a provider.
@@ -92,13 +94,11 @@ pub fn place(
         Ok(environment) => environment,
         Err(e) => return away(e.message.trim_start_matches("whooper: ").to_string()),
     };
-    let place = &ran["place"];
-    let store = crate::stores::recorded(&whooper.state, place).is_some();
-    if place["provider"] != name
-        || !(store || place["snapshot"].is_string() && place[SNAPSHOT_PATH].is_string())
-    {
+    // The review's snapshot, or the dependency store it started from, may be gone: the ask then
+    // sets up there again (src/swarm_place.rs).
+    if ran["place"]["provider"] != name {
         return away(format!(
-            "the review's setup snapshot there is gone, as Remove and whooper clean delete it, or the dependency store it started from was evicted{}",
+            "the review's record there is gone{}",
             match thread == n {
                 true => "",
                 false => ", so the conversation's earlier edits don't carry here",

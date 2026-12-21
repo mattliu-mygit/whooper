@@ -41,10 +41,14 @@
 //! provider, the environments that may still live and the snapshot until their deletes succeed, so
 //! whooper clean finds what a killed review left, and what ran where (ran). A stop or the review's time
 //! limit ends the setup's command and deletes the environment at once; a step's is eevee's to delete,
-//! and the review's end (end) deletes any environment of the run's a provider still lists. The
-//! snapshot stays, with the image's PATH and when it was made (keep_snapshot), for the review's asks
-//! and swarms (src/ask_place.rs, src/swarm_place.rs), until Remove or whooper clean deletes it
-//! (src/clean.rs). A stop gives the review 4 seconds before a SIGKILL ends it with its provider, so the stop
+//! and the review's end (end) deletes any environment of the run's a provider still lists, and the
+//! review's own snapshot, unless an ask or a swarm agent uses it then, whose last deletes it as it
+//! ends (swarm_place::end_review). An ask or a swarm agent about the review later sets up again,
+//! and its snapshot stays, with the image's PATH, when it was made, and its size (keep_snapshot),
+//! for the run's later asks (src/ask_place.rs, src/swarm_place.rs), until Remove, whooper clean
+//! (src/clean.rs), or [review] store_budget_gb's eviction (src/stores.rs) deletes it. A snapshot the
+//! provider has no room for (`quota`) has Whooper delete its least recently used snapshots that
+//! nothing uses and try once more (stores::make_room). A stop gives the review 4 seconds before a SIGKILL ends it with its provider, so the stop
 //! also starts whooper clean --run <id> in a session of its own, which outlives the review and deletes
 //! the run's environments and snapshot within 30 seconds (spawn_reaper).
 //!
@@ -699,6 +703,9 @@ pub struct Place {
     provider: Arc<Provider>,
     environment: EnvironmentFile,
     owner: String,
+    /// Whooper's state folder, whose stores and runs' snapshots a quota error makes room among
+    /// (stores::make_room).
+    state: PathBuf,
     run_id: String,
     run: PathBuf,
     /// The folder of what goes in at /whooper, in the review's work folder.
@@ -939,8 +946,8 @@ fn spawn_clean(run_id: &str, run: &Path, args: &[String]) {
 
 /// Starts whooper clean --run run_id --snapshot, as spawn_reaper starts its clean, when the run
 /// whose run directory is run keeps a setup snapshot on a provider, as Remove has it do: the snapshot
-/// goes, and asks about the review run on this Mac from then on. An ask that runs there meanwhile
-/// keeps its environment, which it deletes as it ends.
+/// goes, and a later ask about the review sets up again. An ask that runs there meanwhile keeps its
+/// environment, which it deletes as it ends.
 pub fn delete_snapshot_later(run_id: &str, run: &Path) {
     let kept =
         fsx::read_json(&run.join("run.json")).is_some_and(|ran| ran["place"][SNAPSHOT].is_string());
@@ -1004,6 +1011,7 @@ impl Place {
             provider: Arc::new(provider),
             environment: place.environment,
             owner: owner(state),
+            state: state.to_path_buf(),
             run_id: run_id.to_string(),
             run: run.to_path_buf(),
             staging,
@@ -1061,8 +1069,8 @@ impl Place {
     /// beside the review's.
     fn setup_log(&self) -> &'static str {
         match self.job {
-            Job::Review | Job::Ask { .. } | Job::Store => "setup.log",
-            Job::Swarm { .. } => SWARM_SETUP_LOG,
+            Job::Review | Job::Store => "setup.log",
+            Job::Swarm { .. } | Job::Ask { .. } => SWARM_SETUP_LOG,
         }
     }
 
@@ -1463,9 +1471,10 @@ impl Place {
                 }
                 Job::Review | Job::Store => format!("{}-setup-{}", self.run_id, self.owner),
                 Job::Swarm { ask, .. } | Job::Ask { ask } => format!(
-                    "{}-swarm-{ask}-{}-setup-{}",
+                    "{}-swarm-{ask}-{}-setup{}-{}",
                     self.run_id,
                     std::process::id(),
+                    if self.near.is_some() { "-near" } else { "" },
                     self.owner
                 ),
             },
@@ -1496,7 +1505,13 @@ impl Place {
             noted,
         );
         if let Some(snapshot) = &self.snapshot {
-            keep_snapshot(&self.run, &self.name, snapshot, &self.path)?;
+            keep_snapshot(
+                &self.run,
+                &self.name,
+                snapshot,
+                &self.path,
+                (self.measured > 0).then_some(self.measured),
+            )?;
         }
         // However the setup ended, its environment, with the setup's secrets, goes now, after the
         // repo's teardown command but for a stop, which leaves no time for it.
@@ -1689,7 +1704,10 @@ impl Place {
         }
         note_seconds(&self.run, &self.name, "setup_archive_and_check", since);
         let since = Instant::now();
-        if matches!(self.job, Job::Store) {
+        // A store's size, and that of the snapshot an ask or a swarm agent keeps for the run's later
+        // asks, count against [review] store_budget_gb (stores::evict); a review's own goes as it
+        // ends.
+        if !matches!(self.job, Job::Review) {
             let mut out = Vec::new();
             self.exec(
                 id,
@@ -1709,10 +1727,26 @@ impl Place {
                 .unwrap_or_default()
                 * 1024;
         }
-        let snapshot = self
-            .provider
-            .snapshot(id)
-            .map_err(|e| call_failed(&self.name, "snapshot the setup environment", e))?;
+        let snapshot = match self.provider.snapshot(id) {
+            // A provider out of room for snapshots: Whooper's least recently used that nothing
+            // uses go, and the snapshot is tried once more.
+            Err(e) if e.kind == eevee_sandbox::error::ErrorKind::Quota => {
+                eprintln!(
+                    "whooper-review: provider {} has no room for the setup's snapshot ({e}), so Whooper deletes its least recently used snapshots that nothing uses and tries once more",
+                    self.name
+                );
+                let needed = match self.measured {
+                    0 => None,
+                    n => Some(n),
+                };
+                for line in crate::stores::make_room(&self.state, &self.name, needed, &self.run) {
+                    eprintln!("whooper-review: {line}");
+                }
+                self.provider.snapshot(id)
+            }
+            other => other,
+        }
+        .map_err(|e| call_failed(&self.name, "snapshot the setup environment", e))?;
         note_seconds(&self.run, &self.name, "setup_snapshot", since);
         self.snapshot = Some(snapshot);
         Ok(match shown.is_empty() {
@@ -2043,9 +2077,13 @@ impl Place {
                     "whooper-review: the setup environment passed the review's {} limit before it could {doing}",
                     fsx::limit_text(self.limit.as_secs_f64())
                 ),
-                // A swarm agent's limit runs from its ask's start, which may be well before this.
-                Job::Swarm { .. } | Job::Ask { .. } => format!(
+                // A swarm agent's or an ask's limit runs from its ask's start, which may be well
+                // before this.
+                Job::Swarm { .. } => format!(
                     "whooper-review: the setup environment passed the swarm agent's time limit before it could {doing}"
+                ),
+                Job::Ask { .. } => format!(
+                    "whooper-review: the setup environment passed the ask's time limit before it could {doing}"
                 ),
             }
         };
@@ -2205,11 +2243,11 @@ impl Place {
     }
 
     /// Ends the review's use of the provider: deletes any environment of the run's the provider still
-    /// lists, as one whose delete eevee left going when a stop ended its step, and keeps the snapshot,
-    /// which run.json records, for the review's asks and swarms, until the review is removed or
-    /// cleaned (src/clean.rs). run.json keeps each environment a delete failed for, for whooper clean.
-    /// A stop that came before this and found no thread to see it starts whooper clean --run too,
-    /// which deletes the snapshot as well.
+    /// lists, as one whose delete eevee left going when a stop ended its step, and the review's own
+    /// snapshot, unless an ask or a swarm agent uses it now, the last of which then deletes it
+    /// (swarm_place::end_review). run.json keeps each environment a delete failed for, for whooper
+    /// clean. A stop that came before this and found no thread to see it starts whooper clean --run
+    /// too, which deletes the snapshot as well.
     pub fn end(self) {
         // The review's sandbox gets the repo's teardown command first, as each environment the
         // review made for a step did, but for a stop.
@@ -2232,6 +2270,15 @@ impl Place {
                 "whooper-review: provider {} couldn't list the review's environments: {e}",
                 self.name
             ),
+        }
+        // The review's own snapshot, a near miss's or a miss's, goes with it, or once the asks and
+        // swarm agents that use it now end; a later ask sets up again (src/swarm_place.rs). A
+        // stop's clean deletes it instead.
+        if matches!(self.job, Job::Review)
+            && !proc::stopping()
+            && let Some(line) = crate::swarm_place::end_review(&self.run, &self.provider)
+        {
+            eprintln!("whooper-review: {line}");
         }
         let _ = fs::remove_dir_all(&self.staging);
     }
@@ -2364,8 +2411,21 @@ pub const SNAPSHOT_AT: &str = "snapshot_at";
 /// environment from it unpacks first (a near miss's, prepare_near).
 pub const SNAPSHOT_ARCHIVES: &str = "snapshot_archives";
 
-/// Records snapshot, made now by a setup that saw path as the image's PATH, in run's place.
-pub fn keep_snapshot(run: &Path, name: &str, snapshot: &SnapshotId, path: &str) -> Result<()> {
+/// The keys of run.json's place that say how many bytes /workspace took when the snapshot was
+/// made, when measured (an ask's or a swarm agent's), and when an ask or a swarm agent last started
+/// from it, in Unix seconds, which [review] store_budget_gb's eviction reads (stores::evict).
+pub const SNAPSHOT_BYTES: &str = "snapshot_bytes";
+pub const SNAPSHOT_USED_AT: &str = "snapshot_used_at";
+
+/// Records snapshot, made now by a setup that saw path as the image's PATH, with /workspace's size
+/// when measured, in run's place.
+pub fn keep_snapshot(
+    run: &Path,
+    name: &str,
+    snapshot: &SnapshotId,
+    path: &str,
+    bytes: Option<u64>,
+) -> Result<()> {
     update_place(run, name, |place| {
         place.insert(SNAPSHOT.into(), json!(snapshot.0));
         place.insert(SNAPSHOT_PATH.into(), json!(path));
@@ -2373,13 +2433,25 @@ pub fn keep_snapshot(run: &Path, name: &str, snapshot: &SnapshotId, path: &str) 
             SNAPSHOT_AT.into(),
             json!(jiff::Timestamp::now().as_second()),
         );
+        match bytes {
+            Some(bytes) => place.insert(SNAPSHOT_BYTES.into(), json!(bytes)),
+            None => place.remove(SNAPSHOT_BYTES),
+        };
     })
 }
 
 /// Drops the snapshot from run's place, once it is deleted.
 pub fn drop_snapshot(run: &Path, name: &str) -> Result<()> {
     update_place(run, name, |place| {
-        for key in [SNAPSHOT, SNAPSHOT_PATH, SNAPSHOT_AT, SNAPSHOT_ARCHIVES] {
+        for key in [
+            SNAPSHOT,
+            SNAPSHOT_PATH,
+            SNAPSHOT_AT,
+            SNAPSHOT_ARCHIVES,
+            SNAPSHOT_BYTES,
+            SNAPSHOT_USED_AT,
+            crate::swarm_place::ENDED_REVIEWS,
+        ] {
             place.remove(key);
         }
     })

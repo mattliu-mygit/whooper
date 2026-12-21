@@ -1236,9 +1236,10 @@ the manifest's `done` action, Mark done in a row's ⋯ menu.
 it saves `{"state": "removed", "head": <commit>, "at": <Unix seconds>}` as the PR's `intent.json`, so
 whooper-status still lists the review, with `hold` `"removed"`, `removed_by_user` true, and
 `needs_you` false, and whooper-show gives `removed_by_user` true. The run's files and the records
-stay, but for the setup snapshot a review on a provider keeps for its asks: Remove starts `whooper
-clean --run <run-id> --snapshot`, which deletes it on the provider, leaving an ask that runs from it
-to end on its own, so asks about the review run on this Mac from then on, even after an undo. `bin/whooper remove <run-id> --undo` deletes the file.
+stay, but for the setup snapshot an ask about a review on a provider keeps for the run's later asks:
+Remove starts `whooper clean --run <run-id> --snapshot`, which deletes it on the provider, leaving an
+ask that runs from it to end on its own; an ask after an undo sets the review's environment up
+again. `bin/whooper remove <run-id> --undo` deletes the file.
 
 A review that stopped before it wrote `run.json`, which names its head, is removed at the PR's
 newest head Whooper knows, its `pr_head_sha`, and whooper-status reads that review's hold at the same
@@ -3696,11 +3697,26 @@ says `held: the provider has no room`. The next round tries them again. Whooper 
 nothing before a review to check for room, since another client could take it in between. A step
 environment (connections, test-gaps, examples, mutation) the provider has no room for only leaves that step out,
 as any failed step does. The review's end deletes what the provider still lists of the run's
-environments and keeps the setup snapshot, which `run.json`'s `place` records with the image's
-`PATH` the setup saw (`snapshot_path`) and when it was made (`snapshot_at`, Unix seconds), for the
-review's asks and swarms ([Asks on a provider](#asks-on-a-provider)). Remove deletes it, and so do
-`whooper clean --run <run-id>` and, once it is older than `[ask] provider_snapshot_days` (14 days by
-default), `whooper clean --yes`. A stop, a round's or Prompting Time's, gives the review 4 seconds before a SIGKILL ends
+environments, and its own setup snapshot, a near miss's or a miss's (a review that started from a
+dependency store made none): a snapshot of 4 GB kept 14 days for each review filled CoreWeave's
+room for snapshots (`CWSANDBOX_FSS_QUOTA_EXCEEDED`). When an ask or a swarm agent uses it as the
+review ends, as `review-local --swarm` has its agents do, it stays until the last of
+them ends, which deletes it. An ask or a swarm agent about the review later sets the review's
+environment up again at its first message ([Asks on a provider](#asks-on-a-provider)), and keeps
+that snapshot for the run's later asks, which `run.json`'s `place` records with the image's `PATH`
+the setup saw (`snapshot_path`), when it was made (`snapshot_at`, Unix seconds), its size
+(`snapshot_bytes`), and when an ask last started from it (`snapshot_used_at`). Remove deletes it,
+and so do `whooper clean --run <run-id>`, `[review] store_budget_gb`'s eviction
+([Dependency stores](#dependency-stores)), and, once it is older than `[ask]
+provider_snapshot_days` (14 days by default), `whooper clean --yes`.
+
+A provider that answers a snapshot with no room for it (a `quota` error), a review's, an ask's, or
+a store's build's, has Whooper delete its least recently used snapshots on that provider that
+nothing uses, first stores past their repo's newest, then the setup snapshots runs keep for their
+asks, until they free the new one's size (when unknown, the largest snapshot it knows), and try the
+snapshot once more; the log says what it deleted. It never deletes a store or a snapshot a running
+review, swarm agent, or ask uses, a store used in the last 10 minutes, or a repo's newest store. A
+second `quota` error ends the review as no room does, for a later round. A stop, a round's or Prompting Time's, gives the review 4 seconds before a SIGKILL ends
 it with its provider, so the stop also starts `whooper clean --run <run-id>` in a session of its
 own, which the SIGKILL doesn't reach: it deletes the run's environments, as the provider lists them,
 and its snapshot, within 30 seconds, waiting up to 10 seconds for the review to end so what it made
@@ -3778,8 +3794,11 @@ snapshot of its own, which saves the minutes a full install takes.
   recently used first, and those of an old recipe, of a repo the config no longer names or names
   no environment file for, whose reviews no longer run on a provider, or whose environment file
   reads without a `store`; then, while
-  the stores take more than `[review] store_budget_gb` (50 when left out), the least recently used
-  across repos. A repo whose environment file doesn't read, as while you edit it or after it moved,
+  the stores and the setup snapshots runs keep for their asks take more than `[review]
+  store_budget_gb` (50 when left out), the least recently used stores across repos, then the least
+  recently used of those snapshots that nothing uses. The budget covers both, rather than a second
+  setting for the asks' snapshots, since a provider's room for snapshots is one: set it below that
+  room. A snapshot whose size wasn't measured counts as the largest one known. A repo whose environment file doesn't read, as while you edit it or after it moved,
   keeps its stores, which still count against the budget, until the file reads again or the
   config no longer names it. It never deletes a store a running review, swarm agent, or ask started from, one
   used in the last 10 minutes, or a repo's newest. `whooper clean` and Remove never delete a store.
@@ -3814,11 +3833,13 @@ Devin, with the same warning a review on a provider gives). Its answer comes bac
 eevee's redaction, and nothing else of the environment does. Its environments carry the labels
 `owner`, `product=whooper`, `run`, `job=swarm`, `angle`, `ask`, and `phase` (`setup` or `swarm`).
 
-A swarm's agents start from one setup snapshot: the one the review keeps when it ran on the same
-provider, as `review-local --swarm` with reviews on that provider has it; any other swarm, as one
-of a review that ran on this Mac, makes its own, as a review does, in a setup environment of the
-first agent's, while its other agents wait for it, and `run.json` keeps it as it keeps a review's; what that setup prints goes to `swarm-setup.log`, beside the review's `setup.log`, which the
-prompt names. When that setup fails, the agents that waited for it fail with its error rather than
+A swarm's agents start from one setup snapshot: the review's, when `review-local --swarm` with
+reviews on the same provider has it left for them, a dependency store that fits the PR, or one an
+earlier ask or agent of the run kept; any other swarm makes its own, as a review would now, in a
+setup environment of the first agent's, topping up the repo's newest dependency store (falling back
+to the image when that fails) or from the image, while its other agents wait for it, and `run.json`
+keeps it for the run's later asks; what that setup prints goes to `swarm-setup.log`, beside the
+review's `setup.log`, which the prompt names. When that setup fails, the agents that waited for it fail with its error rather than
 run it again; a later swarm tries again. A snapshot `run.json` still records from a review that
 was killed before Whooper recorded its image's `PATH` is deleted, and the swarm makes its own.
 `run.json`'s `place` records the snapshot and the processes that use it, and `ran` records
@@ -3846,7 +3867,12 @@ frames are read from this Mac's checkout. `[whooper] ask` in eevee's config move
 names a provider, `whooper ask --fixes` is refused, saying the fix conversation runs on this Mac only.
 
 A conversation runs as one agent session in an environment from the review's setup snapshot, as a
-swarm agent does, after the repo's `start` command, reaching only `review_network`'s hosts and
+swarm agent does. A review deletes its own snapshot as it ends, so the first message about it
+starts from a dependency store that fits the PR, as a hit's review did, or sets the review's
+environment up again, from one kept for the run's asks, topping up the repo's newest store as a
+near miss's review does, or from the image as a miss's does, and keeps that snapshot for the
+run's later asks; the message's steps say so ("Setting up the review's environment again, about 4
+minutes: ..."), with the time the review's own setup took. Each runs after the repo's `start` command, reaching only `review_network`'s hosts and
 holding only the agent's login secret, with the review's record at `/whooper/run` and the checkouts
 at `/workspace/head`, where it starts, and `/workspace/base`. It runs at level `full` on every AI, the
 environment being what bounds it, as a review at `full` there (Devin's ACP server in bypass mode; a
@@ -3895,12 +3921,9 @@ save. The environment carries the labels `owner`, `product=whooper`, `run`, `job
 conversation's number), and `phase=ask`. `whooper clean` leaves the run alone while a host uses its
 snapshot.
 
-A message whose conversation can't go on there runs on this Mac, in a checkout folder of its
-conversation's, from the conversation so far, and its record's `place_note` says why, such as "This
-answer ran on this Mac, not on provider coreweave, where the review ran: the review's setup snapshot
-there is gone, as Remove and whooper clean delete it, so the conversation's earlier edits don't carry
-here."; so does one whose provider eevee's config no longer names, or whose repo has no environment
-file. The conversation's host, if one still runs, stops, deleting its environment.
+A message whose conversation can't go on there, as one whose provider eevee's config no longer
+names, or whose repo has no environment file, runs on this Mac, in a checkout folder of its
+conversation's, from the conversation so far, and its record's `place_note` says why. The conversation's host, if one still runs, stops, deleting its environment.
 
 ## Approvals
 

@@ -16,9 +16,11 @@
 //! branch's head on origin for each repo with a store recipe and starts a build, in a process of its
 //! own (one per repo at a time, by a flock), when the lockfiles there, or the files `invalidate`
 //! matches, match no store of the recipe's,
-//! then evicts: past `keep` per repo, least recently used first, and past [review] store_budget_gb
-//! across repos, but never a store a running review, swarm agent, or ask uses, one used in the last
-//! RECENT_USE, or a repo's newest. `whooper store rebuild <repo>` builds now; `whooper store status`
+//! then evicts: past `keep` per repo, least recently used first, and past [review] store_budget_gb,
+//! which also counts the setup snapshots runs keep for their asks (run_snapshots), stores across
+//! repos and then those snapshots, but never a store a running review, swarm agent, or ask uses,
+//! one used in the last RECENT_USE, a repo's newest, or a snapshot an ask uses. A snapshot the
+//! provider has no room for evicts the same way, as much as it needs (make_room). `whooper store rebuild <repo>` builds now; `whooper store status`
 //! lists the stores, the builds, and how many recent reviews started from one.
 //!
 //! A review (lookup) starts from the newest store of its recipe on its provider when, for each file
@@ -1060,12 +1062,16 @@ fn budget(whooper: &Whooper) -> u64 {
     (gb * 1024.0 * 1024.0 * 1024.0) as u64
 }
 
-/// Deletes the stores choose picks, each from its provider and then from the index. Returns a
-/// line for each it deleted or couldn't.
+/// Deletes the stores choose picks, each from its provider and then from the index; then, while
+/// the stores kept and the setup snapshots runs keep for their asks (run_snapshots) take more than
+/// [review] store_budget_gb, the least recently used of those snapshots that nothing uses. The
+/// budget counts them all, as a provider's room for snapshots is one; choose evicts stores past a
+/// repo's newest first. Returns a line for each it deleted or couldn't.
 pub fn evict(whooper: &Whooper) -> Result<Vec<String>> {
     let state = &whooper.state;
     let stores = read(state);
-    if stores.is_empty() {
+    let runs = run_snapshots(state);
+    if stores.is_empty() && runs.is_empty() {
         return Ok(vec![]);
     }
     let mut policies = BTreeMap::new();
@@ -1097,50 +1103,225 @@ pub fn evict(whooper: &Whooper) -> Result<Vec<String>> {
         }
     }
     let now = jiff::Timestamp::now().as_second();
+    let estimate = largest(&stores, &runs);
+    // A running review's own snapshot goes as it ends, so it counts for nothing.
+    let in_runs: u64 = runs
+        .iter()
+        .filter(|r| !r.reviewing)
+        .map(|r| r.bytes.unwrap_or(estimate))
+        .sum();
+    let budget = budget(whooper);
     let doomed = choose(
         &stores,
         &policies,
         &unknown,
-        budget(whooper),
+        budget.saturating_sub(in_runs),
         &used_now(state),
         now,
     );
+    let mut providers = Providers::default();
     let mut lines = vec![];
-    let mut providers: BTreeMap<String, eevee_sandbox::client::Provider> = BTreeMap::new();
-    for i in doomed {
-        let s = &stores[i];
-        if !providers.contains_key(&s.provider) {
-            let spec = match crate::config::provider_named(&s.provider)? {
-                Some(spec) => spec,
-                None => {
-                    lines.push(format!(
-                        "{}: couldn't delete the store of {}: eevee's config no longer names provider {}",
-                        s.repo, s.commit, s.provider
-                    ));
-                    continue;
-                }
-            };
-            providers.insert(s.provider.clone(), crate::review::env_place::spawn(&spec)?);
+    for &i in &doomed {
+        lines.push(providers.delete_store(state, &stores[i], now));
+    }
+    let mut total = in_runs
+        + (0..stores.len())
+            .filter(|i| !doomed.contains(i))
+            .map(|i| stores[i].size_bytes)
+            .sum::<u64>();
+    for r in runs.iter().filter(|r| !r.in_use) {
+        if total <= budget {
+            break;
         }
-        let provider = &providers[&s.provider];
+        if let Some(line) = providers.delete_run_snapshot(r) {
+            total = total.saturating_sub(r.bytes.unwrap_or(estimate));
+            lines.push(line);
+        }
+    }
+    Ok(lines)
+}
+
+/// A setup snapshot a run keeps on a provider for its asks: one an ask or a swarm agent made, or a
+/// review's that an ask still used when it ended, or one an older Whooper kept.
+pub struct RunSnapshot {
+    pub run: PathBuf,
+    pub provider: String,
+    pub snapshot: String,
+    /// /workspace's size when it was made, when measured.
+    pub bytes: Option<u64>,
+    /// When an ask last started from it, or it was made, in Unix seconds.
+    pub used: i64,
+    /// Whether its run still runs, or an ask or a swarm agent uses it.
+    pub in_use: bool,
+    /// Whether its run's review runs now: its own snapshot then, which goes as it ends.
+    pub reviewing: bool,
+}
+
+/// The setup snapshots runs keep, least recently used first.
+pub fn run_snapshots(state: &Path) -> Vec<RunSnapshot> {
+    let live = crate::clean::live_runs(state);
+    let mut found: Vec<RunSnapshot> = fsx::entries(&state.join("runs"))
+        .into_iter()
+        .filter_map(|run| {
+            let ran = fsx::read_json(&run.join("run.json"))?;
+            let place = &ran["place"];
+            let snapshot = place[crate::review::env_place::SNAPSHOT]
+                .as_str()?
+                .to_string();
+            let provider = place["provider"].as_str()?.to_string();
+            let at = |k: &str| place[k].as_i64().unwrap_or_default();
+            let reviewing = live.runs.contains(&fsx::name_of(&run));
+            Some(RunSnapshot {
+                in_use: !live.complete || reviewing || crate::swarm_place::in_use(place),
+                reviewing,
+                bytes: place[crate::review::env_place::SNAPSHOT_BYTES].as_u64(),
+                used: at(crate::review::env_place::SNAPSHOT_USED_AT)
+                    .max(at(crate::review::env_place::SNAPSHOT_AT)),
+                run,
+                provider,
+                snapshot,
+            })
+        })
+        .collect();
+    found.sort_by_key(|r| r.used);
+    found
+}
+
+/// The size counted for a snapshot whose size wasn't measured: the largest one known, a store's or a
+/// run's, or 0 with none.
+fn largest(stores: &[Store], runs: &[RunSnapshot]) -> u64 {
+    (stores.iter().map(|s| s.size_bytes))
+        .chain(runs.iter().filter_map(|r| r.bytes))
+        .max()
+        .unwrap_or_default()
+}
+
+/// Makes room for a snapshot of about needed bytes on provider, which answered that it has no room
+/// for one (a `quota` error), for the run whose run directory is run: deletes Whooper's least
+/// recently used snapshots there that nothing uses, first stores past their repo's newest, then
+/// setup snapshots runs keep (but run's own), until they free needed bytes (without needed, the
+/// largest snapshot known), or one with nothing known. Never a store a running review, swarm agent,
+/// or ask uses, one used in the last RECENT_USE, or a repo's newest. Returns a line for each it
+/// deleted or couldn't, which the caller's log keeps.
+pub fn make_room(state: &Path, provider: &str, needed: Option<u64>, run: &Path) -> Vec<String> {
+    let stores = read(state);
+    let runs = run_snapshots(state);
+    let needed = needed.unwrap_or_else(|| largest(&stores, &runs)).max(1);
+    let now = jiff::Timestamp::now().as_second();
+    let in_use = used_now(state);
+    let recent = recent_use();
+    let mut newest: BTreeMap<&str, &Store> = BTreeMap::new();
+    for s in stores.iter().filter(|s| s.provider == provider) {
+        if newest
+            .get(s.repo.as_str())
+            .is_none_or(|n| n.built_at < s.built_at)
+        {
+            newest.insert(&s.repo, s);
+        }
+    }
+    let mut old: Vec<&Store> = stores
+        .iter()
+        .filter(|s| {
+            s.provider == provider
+                && !in_use.contains(&s.snapshot)
+                && now - s.used() >= recent
+                && newest.get(s.repo.as_str()).map(|n| &n.snapshot) != Some(&s.snapshot)
+        })
+        .collect();
+    old.sort_by_key(|s| s.used());
+    let mut providers = Providers::default();
+    let (mut freed, mut lines) = (0u64, vec![]);
+    for s in old {
+        if freed >= needed {
+            break;
+        }
+        let line = providers.delete_store(state, s, now);
+        if !exists(state, &s.snapshot) {
+            freed += s.size_bytes.max(1);
+        }
+        lines.push(line);
+    }
+    for r in runs
+        .iter()
+        .filter(|r| r.provider == provider && !r.in_use && r.run != run)
+    {
+        if freed >= needed {
+            break;
+        }
+        if let Some(line) = providers.delete_run_snapshot(r) {
+            freed += r.bytes.unwrap_or(needed).max(1);
+            lines.push(line);
+        }
+    }
+    if lines.is_empty() {
+        lines.push(format!(
+            "found no snapshot of Whooper's on provider {provider} that nothing uses to delete"
+        ));
+    }
+    lines
+}
+
+/// The providers eviction deletes from, each started once.
+#[derive(Default)]
+struct Providers(BTreeMap<String, std::result::Result<eevee_sandbox::client::Provider, String>>);
+
+impl Providers {
+    fn get(&mut self, name: &str) -> std::result::Result<&eevee_sandbox::client::Provider, String> {
+        let started = self.0.entry(name.to_string()).or_insert_with(|| {
+            match crate::config::provider_named(name) {
+                Ok(Some(spec)) => crate::review::env_place::spawn(&spec).map_err(|e| e.message),
+                Ok(None) => Err(format!("eevee's config no longer names provider {name}")),
+                Err(e) => Err(e.message),
+            }
+        });
+        started.as_ref().map_err(|e| e.clone())
+    }
+
+    /// Deletes store s from its provider and then from the index; says what it did.
+    fn delete_store(&mut self, state: &Path, s: &Store, now: i64) -> String {
+        let provider = match self.get(&s.provider) {
+            Ok(provider) => provider,
+            Err(why) => {
+                return format!(
+                    "{}: couldn't delete the store of {}: {why}",
+                    s.repo, s.commit
+                );
+            }
+        };
         match provider.delete_snapshot(&eevee_sandbox::types::SnapshotId(s.snapshot.clone())) {
-            Ok(()) => {
-                change(state, |stores| stores.retain(|x| x.snapshot != s.snapshot))?;
-                lines.push(format!(
+            Ok(()) => match change(state, |stores| stores.retain(|x| x.snapshot != s.snapshot)) {
+                Ok(()) => format!(
                     "{}: deleted the store of {} ({}), last used {}",
                     s.repo,
                     &s.commit[..s.commit.len().min(12)],
                     crate::clean::size(s.size_bytes),
                     ago(now - s.used())
-                ));
-            }
-            Err(e) => lines.push(format!(
-                "{}: couldn't delete the store of {}: {e}",
-                s.repo, s.commit
-            )),
+                ),
+                Err(e) => format!(
+                    "{}: deleted the store of {} but couldn't drop it from the index: {}",
+                    s.repo, s.commit, e.message
+                ),
+            },
+            Err(e) => format!("{}: couldn't delete the store of {}: {e}", s.repo, s.commit),
         }
     }
-    Ok(lines)
+
+    /// Deletes run snapshot r, unless an ask or a swarm agent took it up meanwhile; says what it
+    /// deleted.
+    fn delete_run_snapshot(&mut self, r: &RunSnapshot) -> Option<String> {
+        let provider = self.get(&r.provider).ok()?;
+        crate::swarm_place::delete_unused(&r.run, &r.provider, provider).map(|_| {
+            format!(
+                "run {}: deleted its setup snapshot {}{}, last used {}",
+                fsx::name_of(&r.run),
+                r.snapshot,
+                r.bytes
+                    .map(|b| format!(" ({})", crate::clean::size(b)))
+                    .unwrap_or_default(),
+                ago(jiff::Timestamp::now().as_second() - r.used)
+            )
+        })
+    }
 }
 
 /// seconds as "3 minutes ago" and so on.

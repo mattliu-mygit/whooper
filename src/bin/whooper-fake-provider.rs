@@ -12,7 +12,9 @@
 //! snapshot alone, such as an agent step's, as a provider whose quota is used up. With
 //! `$FAKE_PROVIDER_NO_START` set to a file's path too, it answers each `create` with a `no_response`
 //! error, as CoreWeave's when a sandbox didn't reach running in time, while the file holds a number
-//! above 0, which each such answer counts down.
+//! above 0, which each such answer counts down. With `$FAKE_PROVIDER_SNAPSHOT_QUOTA` set to a file's
+//! path too, it answers each `snapshot` with a `quota` error while the file holds a number above 0,
+//! which each such answer counts down, as a provider out of room for snapshots.
 
 use std::io::{BufRead, BufReader, Write};
 use std::path::Path;
@@ -70,6 +72,8 @@ fn recorded(log: &Path) -> std::io::Result<ExitCode> {
         .map(std::time::Duration::from_secs);
     let quota = std::env::var_os("FAKE_PROVIDER_QUOTA").map(std::path::PathBuf::from);
     let no_start = std::env::var_os("FAKE_PROVIDER_NO_START").map(std::path::PathBuf::from);
+    let snapshot_quota =
+        std::env::var_os("FAKE_PROVIDER_SNAPSHOT_QUOTA").map(std::path::PathBuf::from);
     let mut held = Vec::new();
     let from_child = child.stdout.take().expect("stdout is piped");
     let out = std::thread::spawn({
@@ -103,6 +107,11 @@ fn recorded(log: &Path) -> std::io::Result<ExitCode> {
                 no_start
                     .as_deref()
                     .and_then(|file| not_started(file, &message))
+            })
+            .or_else(|| {
+                snapshot_quota
+                    .as_deref()
+                    .and_then(|file| no_snapshot_room(file, &message))
             })
         {
             record(&file, '<', &answer);
@@ -157,6 +166,25 @@ fn no_room(quota: &Path, message: &serde_json::Value) -> Option<String> {
             "data": {"kind": "quota", "retry_after_seconds": null}}})
         .to_string()
     })
+}
+
+/// The `quota` error the provider answers a `snapshot` with while the file quota holds a number
+/// above 0, which it counts down.
+fn no_snapshot_room(quota: &Path, message: &serde_json::Value) -> Option<String> {
+    if message["method"] != "snapshot" {
+        return None;
+    }
+    let left: u32 = std::fs::read_to_string(quota).ok()?.trim().parse().ok()?;
+    if left == 0 {
+        return None;
+    }
+    std::fs::write(quota, (left - 1).to_string()).ok()?;
+    Some(
+        serde_json::json!({"jsonrpc": "2.0", "id": message["id"], "error": {"code": -32000,
+            "message": "CWSANDBOX_FSS_QUOTA_EXCEEDED",
+            "data": {"kind": "quota", "retry_after_seconds": null}}})
+        .to_string(),
+    )
 }
 
 /// The `no_response` error the provider answers a `create` with while the file no_start holds a

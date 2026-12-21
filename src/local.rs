@@ -403,12 +403,31 @@ pub fn review_local(args: &[String]) -> Result<()> {
         }
         return Ok(());
     }
+    // The swarm's agents start from the review's snapshot on a provider (a capture runs on this
+    // Mac): this process uses it, so the review, which otherwise deletes it as it ends, leaves it
+    // to them.
+    let follows = agents > 0;
+    let review_ended = std::sync::Arc::new(std::sync::atomic::AtomicBool::new(false));
+    let holding = follows.then(|| {
+        let (run, review_ended) = (run.clone(), review_ended.clone());
+        std::thread::spawn(move || {
+            crate::swarm_place::hold(&run, &|| {
+                review_ended.load(std::sync::atomic::Ordering::SeqCst)
+            })
+        })
+    });
     let group = child.id() as i32;
     let ended = proc::wait_ticking(&mut child, None, false, &mut || {
         if proc::stopping() {
             proc::stop_tree(group);
         }
     });
+    review_ended.store(true, std::sync::atomic::Ordering::SeqCst);
+    if let Some(holding) = holding {
+        let _ = holding.join();
+    }
+    // Once the swarm ends, or the review didn't, the snapshot is theirs to let go.
+    let _release = Release(follows.then(|| run.clone()));
     if ended == Ended::Stopped {
         return Err(proc::stopped());
     }
@@ -614,6 +633,18 @@ fn words(result: &Value) -> String {
         out += &format!("\nThe swarm didn't start: {e}\n");
     }
     out
+}
+
+/// Takes this process out of the users of the snapshot of the review whose run directory it holds,
+/// as it ends (swarm_place::hold, swarm_place::release).
+struct Release(Option<PathBuf>);
+
+impl Drop for Release {
+    fn drop(&mut self) {
+        if let Some(run) = &self.0 {
+            crate::swarm_place::release(run, std::process::id() as i64);
+        }
+    }
 }
 
 #[cfg(test)]

@@ -267,6 +267,7 @@ impl OnProvider {
             .env("EEVEE_CONFIG", root.join("eevee.toml"))
             .env("FAKE_PROVIDER_STATE", root.join("provider"))
             .env("FAKE_PROVIDER_LOG", root.join("provider.log"))
+            .env("FAKE_PROVIDER_SNAPSHOT_QUOTA", root.join("snapshot-quota"))
             .env(
                 "FAKE_PROVIDER_SECRET_CLAUDE_CODE_OAUTH_TOKEN",
                 CLAUDE_SECRET,
@@ -362,7 +363,8 @@ fn a_review_on_a_provider_runs_setup_once_and_each_agent_step_from_its_snapshot(
             "cat \"$FAKE_PROVIDER_ROOT/workspace/deps.txt\" \"$FAKE_PROVIDER_ROOT$WHOOPER_HEAD/a.txt\" \"$FAKE_PROVIDER_ROOT$WHOOPER_BASE/a.txt\" > '{fakes}/seen'; git -C \"$FAKE_PROVIDER_ROOT$WHOOPER_HEAD\" diff --stat HEAD \"$(git -C \"$FAKE_PROVIDER_ROOT$WHOOPER_BASE\" rev-parse HEAD)\" > '{fakes}/seen-diff'; cp \"$FAKE_PROVIDER_ROOT$WHOOPER_RUN/diff.patch\" '{fakes}/seen-patch';"
         ),
     );
-    let run = reviewed(&p.review());
+    let out = p.review();
+    let run = reviewed(&out);
 
     // The setup's file, both checkouts, and the run's inputs were there.
     assert_eq!(
@@ -475,8 +477,11 @@ fn a_review_on_a_provider_runs_setup_once_and_each_agent_step_from_its_snapshot(
     }
     assert_eq!(setup["labels"]["owner"], step["labels"]["owner"]);
 
-    // Only the snapshot is left, for the review's asks, and run.json says so.
-    kept_only_the_snapshot(&p, &run);
+    // Nothing is left: the review deleted its snapshot as it ended, and its log says so; an ask
+    // about it sets up again.
+    left_nothing(&p, &run);
+    let log = String::from_utf8_lossy(&out.stderr);
+    assert!(log.contains("deleted the review's setup snapshot"), "{log}");
     let ran = read_json(&run.join("run.json"));
     assert_eq!(ran["place"]["provider"], "fake");
     // What ran where: a.txt has no language server, so connections made no environment, and its name
@@ -969,7 +974,7 @@ echo '{"type":"turn.completed","usage":{"input_tokens":1,"output_tokens":1}}'"#,
             "approve_once_ci_passes",
             "{cli}"
         );
-        kept_only_the_snapshot(&p, &run);
+        left_nothing(&p, &run);
         if cli == "devin" {
             // The environment is the boundary: none of the deny rules that keep a review off this
             // Mac, which would end the run with no answer, and a prompt that names none.
@@ -1128,7 +1133,7 @@ fn a_setup_environment_the_provider_didnt_start_is_created_again_with_the_same_k
     assert_eq!(created[0], created[1]);
     assert_eq!(created[0], created[2]);
     assert_eq!(created[3]["labels"]["phase"], "sandbox");
-    kept_only_the_snapshot(&p, &run);
+    left_nothing(&p, &run);
 }
 
 #[test]
@@ -1762,7 +1767,7 @@ echo '{{"Action":"pass","Test":"TestWhooperExamples","Package":"example.com/shop
         assert!(pair[0].ends_with("/root/workspace"), "{torn:?}");
         assert_eq!(pair[1], "deps");
     }
-    kept_only_the_snapshot(&p, &run);
+    left_nothing(&p, &run);
     assert_eq!(
         read_json(&run.join("run.json"))["place"]["ran"]["examples"],
         "provider"
@@ -1822,7 +1827,7 @@ fn connected_on_provider(p: &OnProvider, run: &Path) -> Value {
         .map(|c| c["labels"]["phase"].as_str().unwrap())
         .collect();
     assert_eq!(phases, ["setup", "sandbox"], "{created:?}");
-    kept_only_the_snapshot(p, run);
+    left_nothing(p, run);
     assert_eq!(
         read_json(&run.join("run.json"))["place"]["ran"]["connections"],
         "provider"
@@ -2477,7 +2482,7 @@ fn a_swarm_starts_from_the_snapshot_a_local_review_on_its_provider_keeps() {
         p.w.state
             .join("runs")
             .join(result["run_id"].as_str().unwrap());
-    kept_only_the_snapshot(&p, &run);
+    left_nothing(&p, &run);
     let place = read_json(&run.join("run.json"))["place"].clone();
     assert_eq!(place["ran"]["swarm"], "provider", "{place}");
     assert_eq!(place["ran"]["agent"], "provider", "{place}");
@@ -2716,19 +2721,14 @@ fn a_snapshot_a_review_left_without_its_path_is_deleted_and_the_swarm_makes_its_
     let p = OnProvider::new(Some(environment("echo built > deps.txt", "true")));
     p.place("review = \"fake\"\nswarm = \"fake\"\n");
     swarm_agent(&p.w, "");
-    // The review keeps its snapshot for a holder that is gone, as one whose delete failed is kept,
-    // and run.json lost the image's PATH, as a killed review's has none.
-    let run = reviewed(
-        &p.command()
-            .env("WHOOPER_SWARM_HOLDER", "1")
-            .output()
-            .unwrap(),
-    );
+    // An older Whooper's review kept a snapshot, which run.json records without the image's PATH,
+    // as a killed review's has none.
+    let run = reviewed(&p.review());
+    let left = "snap-0123456789abcdef".to_string();
+    fs::create_dir_all(p.w.root().join("provider/snapshots").join(&left)).unwrap();
     let mut ran = read_json(&run.join("run.json"));
     let place = ran["place"].as_object_mut().unwrap();
-    let left = place["snapshot"].as_str().unwrap().to_string();
-    place.remove("snapshot_path");
-    place.remove("snapshot_users");
+    place.insert("snapshot".into(), json!(left));
     fs::write(run.join("run.json"), ran.to_string()).unwrap();
     let run_id = run.file_name().unwrap().to_str().unwrap();
     let asks = swarm_asks(
@@ -2746,6 +2746,19 @@ fn a_snapshot_a_review_left_without_its_path_is_deleted_and_the_swarm_makes_its_
     assert!(deleted.contains(&json!(left)), "{deleted:?}");
     assert_eq!(p.sent("snapshot").len(), 2);
     kept_only_the_snapshot(&p, &run);
+}
+
+/// Fails unless the provider holds no environment and no snapshot once the hosts of run's
+/// conversations stopped: a review deletes its own snapshot as it ends, and the last of the swarm
+/// agents and asks that used it then deletes it as it ends.
+pub(crate) fn left_nothing(p: &OnProvider, run: &Path) {
+    stop_hosts(run);
+    let (environments, snapshots) = p.left();
+    assert_eq!(environments, Vec::<String>::new());
+    assert_eq!(snapshots, Vec::<String>::new());
+    let place = read_json(&run.join("run.json"))["place"].clone();
+    assert_eq!(place["environments"], json!([]), "{place}");
+    assert_eq!(place.get("snapshot"), None, "{place}");
 }
 
 /// Fails unless the provider holds no environment and one snapshot, the one run's run.json records

@@ -666,6 +666,18 @@ impl Served<'_> {
                 saved,
             };
             let staging = self.work.join("place");
+            // What the place does before the agent starts, such as setting the review's environment
+            // up again, shows among the message's steps, and in its log.
+            let steps = self.asks.join(format!("{n}.steps.txt"));
+            let progress = |line: &str| {
+                eprintln!("whooper-ask: {line}");
+                let mut text = fsx::read_text(&steps).unwrap_or_default();
+                if !text.is_empty() && !text.ends_with('\n') {
+                    text.push('\n');
+                }
+                text.push_str(line);
+                let _ = fsx::write_file(&steps, &text, false);
+            };
             let placed = match crate::swarm_place::is_agent(&record) {
                 true => crate::swarm_place::start(
                     whooper,
@@ -676,6 +688,7 @@ impl Served<'_> {
                     &staging,
                     deadline,
                     carry.clone(),
+                    &progress,
                 )?,
                 false => crate::swarm_place::start_ask(
                     whooper,
@@ -685,6 +698,7 @@ impl Served<'_> {
                     &staging,
                     deadline,
                     carry.clone(),
+                    &progress,
                 )?,
             };
             // A stop saves the session before its environment goes.

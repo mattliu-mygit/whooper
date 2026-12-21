@@ -655,7 +655,7 @@ pub fn check(values: &Object) -> Result<Limits> {
         .is_some_and(|v| !v.as_f64().is_some_and(|n| n > 0.0))
     {
         fail!(
-            "whooper: [review] store_budget_gb takes a number of GB above 0, how much the dependency stores on providers may take together; see {}",
+            "whooper: [review] store_budget_gb takes a number of GB above 0, how much the dependency stores and the setup snapshots asks keep on providers may take together; see {}",
             config_path().display()
         )
     }

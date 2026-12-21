@@ -72,7 +72,7 @@ fn seeing(p: &OnProvider) {
     agent(
         &p.w,
         &format!(
-            "cat \"$FAKE_PROVIDER_ROOT/workspace/head/app/deps/one.txt\" > '{fakes}/seen-packed' 2>/dev/null; git -C \"$FAKE_PROVIDER_ROOT$WHOOPER_HEAD\" status --porcelain --untracked-files=all > '{fakes}/seen-status'; cat \"$FAKE_PROVIDER_ROOT/workspace/head/installed.txt\" \"$FAKE_PROVIDER_ROOT/workspace/deps.txt\" \"$FAKE_PROVIDER_ROOT$WHOOPER_HEAD/a.txt\" \"$FAKE_PROVIDER_ROOT$WHOOPER_BASE/a.txt\" > '{fakes}/seen' 2>/dev/null; git -C \"$FAKE_PROVIDER_ROOT$WHOOPER_HEAD\" diff --stat HEAD \"$(git -C \"$FAKE_PROVIDER_ROOT$WHOOPER_BASE\" rev-parse HEAD)\" > '{fakes}/seen-diff';"
+            "cat \"$FAKE_PROVIDER_ROOT/workspace/head/app/deps/one.txt\" > '{fakes}/seen-packed' 2>/dev/null; git -C \"$FAKE_PROVIDER_ROOT$WHOOPER_HEAD\" status --porcelain --untracked-files=all > '{fakes}/seen-status'; cat \"$FAKE_PROVIDER_ROOT/workspace/head/installed.txt\" \"$FAKE_PROVIDER_ROOT/workspace/deps.txt\" \"$FAKE_PROVIDER_ROOT$WHOOPER_HEAD/a.txt\" \"$FAKE_PROVIDER_ROOT$WHOOPER_BASE/a.txt\" > '{fakes}/seen' 2>/dev/null; git -C \"$FAKE_PROVIDER_ROOT$WHOOPER_HEAD\" diff --stat HEAD \"$(git -C \"$FAKE_PROVIDER_ROOT$WHOOPER_BASE\" rev-parse HEAD)\" > '{fakes}/seen-diff'; w=\"$FAKE_PROVIDER_ROOT/workspace\"; {{ [ -f \"$w/.whooper-store/1.tar\" ] && echo tar; [ -e \"$w/head/app/deps\" ] && echo deps-folder; [ -f \"$w/deps.txt\" ] && echo deps.txt; cat \"$w/store-commit.txt\" 2>/dev/null; }} > '{fakes}/seen-workspace';"
         ),
     );
 }
@@ -246,17 +246,19 @@ fn a_pr_that_changes_a_lockfile_or_an_invalidated_file_tops_up_the_newest_store_
                 .starts_with(&format!("{why} (topped up in ")),
             "{place}"
         );
-        assert_eq!(place["snapshot_archives"], true, "{place}");
-        let own = place["snapshot"].as_str().unwrap();
-        assert_eq!(created[2]["from_snapshot"], own);
-        let kept = p.w.root().join("provider/snapshots").join(own);
-        assert!(kept.join(".whooper-store/1.tar").is_file());
-        assert!(!kept.join("head/app/deps").exists());
-        assert!(kept.join("deps.txt").is_file());
+        // The sandbox started from the review's own snapshot, which kept the store's folders as
+        // archives and what the setup added, and which the review deleted as it ended.
+        let own = created[2]["from_snapshot"].as_str().unwrap();
+        assert_ne!(own, snapshot);
+        assert_eq!(place.get("snapshot"), None, "{place}");
+        assert_eq!(p.left(), (vec![], vec![snapshot.clone()]));
         // The setup got the store's commit.
         assert_eq!(
-            fs::read_to_string(kept.join("store-commit.txt")).unwrap(),
-            format!("{}\n", store["commit"].as_str().unwrap())
+            fs::read_to_string(p.w.fakes.join("seen-workspace")).unwrap(),
+            format!(
+                "tar\ndeps-folder\ndeps.txt\n{}\n",
+                store["commit"].as_str().unwrap()
+            )
         );
         // The store itself is never written.
         let shared = p.w.root().join("provider/snapshots").join(&snapshot);
@@ -593,4 +595,52 @@ fn a_sync_deletes_the_stores_of_a_repo_whose_environment_file_names_none_but_not
     );
     assert_eq!(stores(&p).len(), 0);
     assert_eq!(p.left().1, Vec::<String>::new());
+}
+
+#[test]
+fn a_snapshot_the_provider_has_no_room_for_deletes_an_older_store_and_is_taken_again() {
+    let p = store_pr(&[("a.txt", "2\n"), ("app/deps.lock", "v3\n")], &[]);
+    let origin = p.w.root().join("origin");
+    let older = build(&p);
+    // The default branch's lockfile moves on, and a newer store is built from it.
+    commit_on_main(&origin, &p, "app/deps.lock", "v2\n");
+    let out = p.whooper(&["store", "build", REPO]).output().unwrap();
+    assert!(
+        out.status.success(),
+        "{}",
+        String::from_utf8_lossy(&out.stderr)
+    );
+    assert_eq!(stores(&p).len(), 2);
+    seeing(&p);
+    // The provider has no room for the review's snapshot once.
+    fs::write(p.w.root().join("snapshot-quota"), "1").unwrap();
+    let out = p
+        .command()
+        .env("WHOOPER_STORE_RECENT_SECONDS", "0")
+        .output()
+        .unwrap();
+    let run = reviewed(&out);
+    let err = String::from_utf8_lossy(&out.stderr);
+    assert!(
+        err.contains("has no room for the setup's snapshot")
+            && err.contains("CWSANDBOX_FSS_QUOTA_EXCEEDED"),
+        "{err}"
+    );
+    // The older store went, which no review used, and the near miss's newest stayed.
+    let older_commit = older["commit"].as_str().unwrap();
+    assert!(
+        err.contains(&format!(
+            "{REPO}: deleted the store of {}",
+            &older_commit[..12]
+        )),
+        "{err}"
+    );
+    let left = stores(&p);
+    assert_eq!(left.len(), 1, "{left:?}");
+    assert_ne!(left[0]["snapshot"], older["snapshot"]);
+    assert_eq!(p.sent("snapshot").len(), 2 + 2);
+    assert_eq!(
+        read_json(&run.join("run.json"))["place"]["store"]["near"],
+        true
+    );
 }

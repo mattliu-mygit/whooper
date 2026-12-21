@@ -1,6 +1,7 @@
 //! Asks on a provider (src/ask_place.rs, src/ask_host.rs): an ask about a review that ran on a provider
-//! runs there too, its conversation one eevee Session from the review's setup snapshot, which the
-//! review keeps for its asks until it is removed or cleaned. The conversation's host holds the
+//! runs there too, its conversation one eevee Session from a setup snapshot: the review deletes its
+//! own as it ends, so the first ask sets the review's environment up again and keeps that snapshot
+//! for the run's later asks until it is removed, cleaned, or evicted. The conversation's host holds the
 //! session between messages, so a follow-up goes to the live environment; once the conversation sits
 //! idle, eevee pauses it, saving the session as asks/<n>.state.tar.gz and the checkouts' patches in
 //! asks/<n>.workspace/, and the next message resumes it in a new environment.
@@ -41,6 +42,16 @@ fn provider_review() -> (OnProvider, PathBuf) {
     let p = OnProvider::new(Some(environment("true", "true")));
     asker(&p.w);
     let run = reviewed(&p.review());
+    (p, run)
+}
+
+/// provider_review, then a conversation, whose first message sets the review's environment up
+/// again, as the review deleted its snapshot as it ended, and keeps that snapshot for the run's
+/// later asks; its host is stopped.
+fn asked_review() -> (OnProvider, PathBuf) {
+    let (p, run) = provider_review();
+    answered(&ask(&p, &run, "Hello.", None));
+    stop_host(&p, &run, 1);
     (p, run)
 }
 
@@ -91,7 +102,7 @@ fn answered(out: &Output) -> Value {
 fn ask_creates(p: &OnProvider) -> Vec<Value> {
     p.sent("create")
         .into_iter()
-        .filter(|c| c["labels"]["job"] == "ask")
+        .filter(|c| c["labels"]["job"] == "ask" && c["labels"]["phase"] != "setup")
         .collect()
 }
 
@@ -240,13 +251,31 @@ fn an_ask_about_a_near_miss_runs_from_the_reviews_snapshot_unpacking_its_archive
     let run = reviewed(&p.review());
     let place = read_json(&run.join("run.json"))["place"].clone();
     assert_eq!(place["store"]["near"], true, "{place}");
-    let own = place["snapshot"].as_str().unwrap().to_string();
+    // The review deleted its own snapshot as it ended, so the ask tops the store up again, as the
+    // review did.
+    assert_eq!(place.get("snapshot"), None, "{place}");
     let before = p.sent("exec").len();
     let first = answered(&ask(&p, &run, "What does a.txt hold?", None));
     assert_eq!(
         first["answer"],
         "turns 0, agent 1, loaded none, a.txt 2, new.txt no"
     );
+    let steps = fs::read_to_string(run.join("asks/1.host.log")).unwrap_or_default();
+    assert!(
+        steps.contains("the setup tops up the repo's dependency store"),
+        "{steps}"
+    );
+    let setup: Vec<Value> = p
+        .sent("create")
+        .into_iter()
+        .filter(|c| c["labels"]["job"] == "ask" && c["labels"]["phase"] == "setup")
+        .collect();
+    assert_eq!(setup.len(), 1, "{setup:?}");
+    assert_eq!(setup[0]["from_snapshot"], place["store"]["snapshot"]);
+    let own = read_json(&run.join("run.json"))["place"]["snapshot"]
+        .as_str()
+        .unwrap()
+        .to_string();
     let created = ask_creates(&p);
     assert_eq!(created.len(), 1, "{created:?}");
     assert_eq!(created[0]["from_snapshot"], own.as_str());
@@ -622,15 +651,45 @@ fn asks_on_a_provider_run_devin_in_bypass_mode() {
 // The review's snapshot stays for its asks until the review is removed or cleaned.
 
 #[test]
-fn a_provider_review_keeps_its_snapshot_after_it_ends() {
+fn a_provider_review_deletes_its_snapshot_and_the_first_ask_sets_up_again_keeping_its_own() {
     let (p, run) = provider_review();
-    let (environments, snapshots) = p.left();
-    assert_eq!(environments, Vec::<String>::new());
-    assert_eq!(snapshots.len(), 1);
+    // The review's snapshot went as it ended.
+    assert_eq!(p.left(), (vec![], vec![]));
+    let place = read_json(&run.join("run.json"))["place"].clone();
+    assert_eq!(place.get("snapshot"), None, "{place}");
+    // The first ask sets the review's environment up again, saying so among its steps, and keeps
+    // the snapshot, with its size, for the run's later asks.
+    let first = answered(&ask(&p, &run, "Hello.", None));
+    assert_eq!(first["place"], "fake", "{first}");
+    let steps = fs::read_to_string(run.join("asks/1.host.log")).unwrap_or_default();
+    assert!(
+        steps.contains("Setting up the review's environment again")
+            && steps.contains("the setup runs from the image"),
+        "{steps}"
+    );
+    stop_host(&p, &run, 1);
+    let setups = |p: &OnProvider| {
+        p.sent("create")
+            .into_iter()
+            .filter(|c| c["labels"]["job"] == "ask" && c["labels"]["phase"] == "setup")
+            .count()
+    };
+    assert_eq!(setups(&p), 1);
+    assert_eq!(p.left().1.len(), 1);
     let place = read_json(&run.join("run.json"))["place"].clone();
     assert!(place["snapshot"].is_string(), "{place}");
     assert!(place["snapshot_path"].is_string(), "{place}");
     assert!(place["snapshot_at"].is_i64(), "{place}");
+    assert!(place["snapshot_bytes"].is_u64(), "{place}");
+    // A second conversation starts from it, with no setup.
+    answered(&ask(&p, &run, "Hello again.", None));
+    stop_host(&p, &run, 2);
+    assert_eq!(setups(&p), 1);
+    let created = ask_creates(&p);
+    assert_eq!(
+        created[1]["from_snapshot"], place["snapshot"],
+        "{created:?}"
+    );
     // whooper clean --yes leaves a young one alone.
     let out = whooper(&p, &["clean", "--yes"]).output().unwrap();
     assert!(
@@ -643,7 +702,8 @@ fn a_provider_review_keeps_its_snapshot_after_it_ends() {
 
 #[test]
 fn remove_deletes_the_snapshot() {
-    let (p, run) = provider_review();
+    let (p, run) = asked_review();
+    assert_eq!(p.left().1.len(), 1);
     let out = whooper(&p, &["remove", &run_id(&run)]).output().unwrap();
     assert!(
         out.status.success(),
@@ -671,7 +731,8 @@ fn remove_during_an_ask_leaves_the_ask_to_answer() {
         .stderr(Stdio::piped())
         .spawn()
         .unwrap();
-    wait_for("the ask's environment", || !p.left().0.is_empty());
+    // Once the ask set the review's environment up again, and its agent's environment started.
+    wait_for("the ask's environment", || !ask_creates(&p).is_empty());
     let out = whooper(&p, &["remove", &id]).output().unwrap();
     assert!(
         out.status.success(),
@@ -686,7 +747,7 @@ fn remove_during_an_ask_leaves_the_ask_to_answer() {
 
 #[test]
 fn clean_deletes_snapshots_older_than_the_setting() {
-    let (p, run) = provider_review();
+    let (p, run) = asked_review();
     let file = run.join("run.json");
     let mut ran = read_json(&file);
     let days_ago = |days: i64| jiff::Timestamp::now().as_second() - days * 24 * 3600;
@@ -732,7 +793,7 @@ fn clean_deletes_snapshots_older_than_the_setting() {
 
 #[test]
 fn clean_deletes_an_old_snapshot_on_a_provider_reviews_no_longer_run_on() {
-    let (p, run) = provider_review();
+    let (p, run) = asked_review();
     p.place("");
     let file = run.join("run.json");
     let mut ran = read_json(&file);
@@ -753,11 +814,11 @@ fn clean_deletes_an_old_snapshot_on_a_provider_reviews_no_longer_run_on() {
 }
 
 #[test]
-fn a_follow_up_whose_snapshot_is_gone_runs_on_the_mac_saying_why() {
+fn a_follow_up_whose_snapshot_is_gone_sets_the_environment_up_again() {
     let (p, run) = provider_review();
     answered(&ask(&p, &run, "First.", None));
-    let host_pid = host(&run, 1).unwrap();
-    let out = whooper(&p, &["clean", "--run", &run_id(&run)])
+    stop_host(&p, &run, 1);
+    let out = whooper(&p, &["clean", "--run", &run_id(&run), "--snapshot"])
         .output()
         .unwrap();
     assert!(
@@ -766,23 +827,18 @@ fn a_follow_up_whose_snapshot_is_gone_runs_on_the_mac_saying_why() {
         String::from_utf8_lossy(&out.stderr)
     );
     wait_for("the snapshot to go", || p.left().1.is_empty());
-    let creates = p.sent("create").len();
+    let setups = |p: &OnProvider| {
+        p.sent("create")
+            .into_iter()
+            .filter(|c| c["labels"]["job"] == "ask" && c["labels"]["phase"] == "setup")
+            .count()
+    };
+    assert_eq!(setups(&p), 1);
+    // The follow-up runs on the provider still, after setting the review's environment up again.
     let second = answered(&ask(&p, &run, "And now?", Some(1)));
-    assert_eq!(
-        p.sent("create").len(),
-        creates,
-        "nothing new on the provider"
-    );
-    assert_eq!(second["place"], Value::Null, "{second}");
-    let note = second["place_note"].as_str().unwrap();
-    assert!(
-        note.contains("ran on this Mac") && note.contains("snapshot"),
-        "{note}"
-    );
-    // The conversation's host stopped, and its environment went.
-    assert!(ends_within(host_pid, 30), "the host ended");
-    wait_for("the environment to go", || p.left() == (vec![], vec![]));
-    // It ran in the conversation's checkout folder on this Mac, from the PR's head.
+    assert_eq!(second["place"], "fake", "{second}");
+    assert_eq!(second.get("place_note"), None, "{second}");
+    assert_eq!(setups(&p), 2);
     assert!(
         second["answer"]
             .as_str()
@@ -790,6 +846,7 @@ fn a_follow_up_whose_snapshot_is_gone_runs_on_the_mac_saying_why() {
             .ends_with("a.txt 2, new.txt no"),
         "{second}"
     );
+    stop_host(&p, &run, 1);
 }
 
 #[test]
@@ -837,17 +894,21 @@ fn a_follow_up_after_a_pause_with_no_room_ends_as_no_room() {
 #[test]
 fn a_follow_up_runs_within_its_own_time_limit_after_the_setting_rises() {
     let (p, run) = provider_review();
+    // A first conversation sets the review's environment up again, which the setup's time takes,
+    // and keeps the snapshot the next starts from.
+    answered(&ask(&p, &run, "Hello.", None));
+    stop_host(&p, &run, 1);
     // 24 s, which a loaded Mac's start of the conversation's environment fits in.
     p.w.set_config("[review]\n", "[ask]\ntimeout_minutes = 0.4\n\n[review]\n");
-    answered(&ask(&p, &run, "Hello.", None));
+    answered(&ask(&p, &run, "Hello again.", None));
     // The live host's session opened with 24 s a turn; PAUSE28 takes 28 s.
     p.w.set_config("timeout_minutes = 0.4\n", "timeout_minutes = 1\n");
-    let next = answered(&ask(&p, &run, "PAUSE28 then answer.", Some(1)));
+    let next = answered(&ask(&p, &run, "PAUSE28 then answer.", Some(2)));
     assert!(
         next["answer"].as_str().unwrap().starts_with("turns 1"),
         "{next}"
     );
-    stop_host(&p, &run, 1);
+    stop_host(&p, &run, 2);
 }
 
 #[test]
@@ -1017,4 +1078,41 @@ fn an_ask_whose_limit_passes_during_the_online_check_still_times_out_and_stops_i
         "the host ended; the ask printed: {err}"
     );
     wait_for("the environment to go", || p.left().0.is_empty());
+}
+
+#[test]
+fn the_store_budget_counts_the_snapshots_asks_keep_and_deletes_one_nothing_uses() {
+    let (p, run) = provider_review();
+    answered(&ask(&p, &run, "Hello.", None));
+    assert_eq!(p.left().1.len(), 1);
+    p.w.set_config("[review]\n", "[review]\nstore_budget_gb = 0.000000001\n");
+    let sync = || {
+        let out = whooper(&p, &["store", "sync"]).output().unwrap();
+        assert!(
+            out.status.success(),
+            "{}",
+            String::from_utf8_lossy(&out.stderr)
+        );
+        String::from_utf8_lossy(&out.stdout).into_owned()
+    };
+    // The conversation's host uses it while it runs, so it stays.
+    assert!(host(&run, 1).is_some());
+    let said = sync();
+    assert!(!said.contains("deleted"), "{said}");
+    assert_eq!(p.left().1.len(), 1);
+    // Once it ends, the snapshot goes, past the budget, and the next ask sets up again.
+    stop_host(&p, &run, 1);
+    let said = sync();
+    assert!(
+        said.contains(&format!("run {}: deleted its setup snapshot", run_id(&run))),
+        "{said}"
+    );
+    assert_eq!(p.left(), (vec![], vec![]));
+    assert!(
+        read_json(&run.join("run.json"))["place"]
+            .get("snapshot")
+            .is_none()
+    );
+    answered(&ask(&p, &run, "Hello again.", None));
+    stop_host(&p, &run, 2);
 }

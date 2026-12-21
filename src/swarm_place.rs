@@ -5,15 +5,19 @@
 //! there, which the conversation's host holds (src/ask_host.rs), so a follow-up goes to the same
 //! environment, or resumes in a new one from the same snapshot after a pause (src/ask_place.rs).
 //!
-//! A swarm's agents share one setup snapshot: the review's, when the review ran on the same
-//! provider, which keeps its snapshot once it ends, else one the first agent makes as a review does,
-//! with the checkouts and the repo's setup command in a setup environment of its own, while the
-//! swarm's other agents wait for it. run.json's place records the snapshot, the image's PATH the
-//! setup saw, and the processes that use it (snapshot_users), the asks on a provider among them
-//! (start_ask): each adds itself before it reads or makes the snapshot and takes itself out as it
-//! ends (release). The snapshot stays for the run's asks until the review is removed or cleaned
-//! (src/clean.rs), which leaves it alone while a process uses it; a process that is gone, as one a
-//! SIGKILL ended, no longer counts.
+//! A swarm's agents share one setup snapshot: the review's, while a process that uses it, such as
+//! review-local waiting to start the swarm (hold), kept the review from deleting it as it ended
+//! (end_review); one an earlier ask or agent of the run kept; a dependency store that fits the PR;
+//! else one the first agent makes as the review would now (set_up_again), topping up the repo's
+//! newest store or from the image, with the checkouts and the repo's setup command in a setup
+//! environment of its own, while the swarm's other agents wait for it. run.json's place records the
+//! snapshot, the image's PATH the setup saw, and the processes that use it (snapshot_users), the
+//! asks on a provider among them (start_ask): each adds itself before it reads or makes the
+//! snapshot and takes itself out as it ends (release), the last deleting the review's own snapshot
+//! when the review ended meanwhile (ENDED_REVIEWS). A snapshot an ask or an agent made stays for the
+//! run's later asks until the review is removed or cleaned (src/clean.rs), or [review]
+//! store_budget_gb's eviction deletes it (src/stores.rs), each of which leaves it alone while a
+//! process uses it; a process that is gone, as one a SIGKILL ended, no longer counts.
 //!
 //! Each agent runs as a review's agent step does: from the snapshot, holding only its CLI's login
 //! secret, reaching only the environment file's review_network hosts, after the repo's start
@@ -50,6 +54,9 @@ const SETUP_FAILED: &str = "swarm_setup_failed";
 /// How long a release waits for the flock, a stop notwithstanding; a release that can't get it
 /// leaves its process ID, which counts as gone once the process is.
 const RELEASE_WAIT: Duration = Duration::from_secs(30);
+/// The key of run.json's place that says the review whose snapshot it is ended while an ask or a
+/// swarm agent used it, so the last of them to end deletes it (release).
+pub const ENDED_REVIEWS: &str = "snapshot_review_ended";
 
 /// Whether the ask record is a swarm agent's own run, which runs where `[whooper] swarm` says: its
 /// first ask, or a retry of it, rather than a follow-up, a capture's, or a fix agent's.
@@ -165,6 +172,7 @@ pub fn start(
     work: &Path,
     deadline: Instant,
     carry: Carry,
+    progress: &dyn Fn(&str),
 ) -> Result<Agent> {
     let name = chosen.provider.name.clone();
     let start = chosen.environment.start.is_some();
@@ -228,6 +236,7 @@ pub fn start(
                 path.to_string(),
                 recorded[SNAPSHOT_ARCHIVES] == true,
             );
+            used_now(run, &name);
             Ok(())
         }
         // A snapshot recorded without the image's PATH is one a review, or a swarm's setup, left
@@ -235,7 +244,7 @@ pub fn start(
         (Some(id), None, true) => match delete_snapshot(place.provider(), &SnapshotId(id.into())) {
             true => {
                 env_place::drop_snapshot(run, &name)?;
-                make_snapshot(whooper, &mut place, run)
+                set_up_again(whooper, &mut place, run, &recorded, progress)
             }
             false => Err(Exit::new(
                 1,
@@ -244,7 +253,7 @@ pub fn start(
                 ),
             )),
         },
-        _ => make_snapshot(whooper, &mut place, run),
+        _ => set_up_again(whooper, &mut place, run, &recorded, progress),
     };
     // A stop or a provider with no room is no failure of the setup's, which the next agent tries.
     let _ = env_place::update_place(run, &name, |p| match &made {
@@ -305,9 +314,21 @@ fn from_store(whooper: &Whooper, place: &mut Place, run: &Path, recorded: &Value
     place.use_store(&snapshot, &path, &pack, head, base)
 }
 
-/// Makes the swarm's snapshot in place, as a review's setup does, of the head and merge base run.json
-/// names from the repo's clone; prepare records it with the image's PATH.
-fn make_snapshot(whooper: &Whooper, place: &mut Place, run: &Path) -> Result<()> {
+/// Readies place for a swarm agent or an ask of the review whose run directory is run, whose
+/// run.json place is recorded, when the review left no snapshot for it, as a near miss's or a
+/// miss's review deletes its own as it ends, or the store it started from is gone: as the review
+/// would start now (stores::lookup), from a store that fits, with no setup; topping the repo's
+/// newest store up, as a near miss's review does, and from the image when that fails; or setting up
+/// from the image. A setup is snapshotted, and run.json records the snapshot, with its size, for
+/// the run's later asks, which [review] store_budget_gb's eviction counts. progress gets a line
+/// saying what it does and about how long it takes.
+fn set_up_again(
+    whooper: &Whooper,
+    place: &mut Place,
+    run: &Path,
+    recorded: &Value,
+    progress: &dyn Fn(&str),
+) -> Result<()> {
     let ran = fsx::read_json(&run.join("run.json")).unwrap_or_default();
     let text = |key: &str| ran[key].as_str().filter(|t| !t.is_empty());
     let (Some(repo), Some(head), Some(base)) = (text("repo"), text("head_sha"), text("merge_base"))
@@ -316,16 +337,84 @@ fn make_snapshot(whooper: &Whooper, place: &mut Place, run: &Path) -> Result<()>
     };
     // As a review's setup, which reads the commits from the clone with git fetch, without its lock.
     let clone = whooper.repo(repo)?.clone;
-    // The setup's lines go to no progress file: a swarm's has no setup step of its own.
-    place.prepare(&clone, head, base, true, &|_| {})?;
-    Ok(())
+    let found = crate::stores::lookup(
+        &whooper.state,
+        &place.name,
+        repo,
+        place.environment(),
+        &clone,
+        head,
+        base,
+    );
+    let about = setup_minutes(recorded)
+        .map(|n| format!(", about {}", fsx::plural(n as usize, "minute", "minutes")))
+        .unwrap_or_default();
+    // The setup's lines go to no progress file: a swarm's or an ask's has no setup step of its own.
+    match found {
+        Some(crate::stores::Lookup::Hit(store, pack)) => {
+            progress(&format!(
+                "Starting from the repo's dependency store of {}, which fits the review's head",
+                &store.commit[..store.commit.len().min(12)]
+            ));
+            place.use_store(&store.snapshot, &store.path, &pack, head, base)
+        }
+        Some(crate::stores::Lookup::Near(store, pack, why)) => {
+            progress(&format!(
+                "Setting up the review's environment again{about}: its snapshot is gone, so the setup tops up the repo's dependency store of {} ({why})",
+                &store.commit[..store.commit.len().min(12)]
+            ));
+            match place.prepare_near(&clone, head, base, &store, &pack, &|_| {}) {
+                Ok(_) => Ok(()),
+                Err(e) if !proc::stopping() && place.setup_time_left() => {
+                    let reason = e.message.trim_start_matches("whooper-review: ").to_string();
+                    progress(&format!(
+                        "The top-up failed, so the setup runs from the image: {reason}"
+                    ));
+                    place.prepare(&clone, head, base, true, &|_| {}).map(|_| ())
+                }
+                Err(e) => Err(e),
+            }
+        }
+        _ => {
+            progress(&format!(
+                "Setting up the review's environment again{about}: its snapshot is gone, so the setup runs from the image"
+            ));
+            place.prepare(&clone, head, base, true, &|_| {}).map(|_| ())
+        }
+    }
 }
 
-/// Starts ask n, of the run whose run directory is run, on chosen, from the snapshot its run.json
-/// records with the image's PATH (src/ask_place.rs), within deadline: adds this process to the
-/// snapshot's users, so whooper clean leaves it alone, and returns the ask's step, carrying carry,
-/// with the staging in work. Fails when run.json no longer records the snapshot, as when a clean
-/// deleted it meanwhile.
+/// About how many minutes the review's own setup took, from the parts run.json's place notes.
+fn setup_minutes(recorded: &Value) -> Option<u64> {
+    let seconds: f64 = [
+        "setup_create",
+        "setup_checkouts",
+        "setup_command",
+        "setup_archive_and_check",
+        "setup_snapshot",
+    ]
+    .iter()
+    .filter_map(|k| recorded["seconds"][k].as_f64())
+    .sum();
+    (seconds > 0.0).then(|| ((seconds / 60.0).ceil() as u64).max(1))
+}
+
+/// Notes in run's place, of provider name, that an ask or a swarm agent starts from the run's
+/// snapshot now, which eviction reads as its last use.
+fn used_now(run: &Path, name: &str) {
+    let _ = env_place::update_place(run, name, |p| {
+        p.insert(
+            env_place::SNAPSHOT_USED_AT.into(),
+            json!(jiff::Timestamp::now().as_second()),
+        );
+    });
+}
+
+/// Starts ask n, of the run whose run directory is run, on chosen (src/ask_place.rs), within
+/// deadline: adds this process to the snapshot's users, so whooper clean and eviction leave it
+/// alone, and returns the ask's step, carrying carry, with the staging in work. It starts from the
+/// snapshot run.json records with the image's PATH, else the dependency store the review started
+/// from, else sets the review's environment up again (set_up_again), saying so to progress.
 #[allow(clippy::too_many_arguments)]
 pub fn start_ask(
     whooper: &Whooper,
@@ -335,6 +424,7 @@ pub fn start_ask(
     work: &Path,
     deadline: Instant,
     carry: Carry,
+    progress: &dyn Fn(&str),
 ) -> Result<Agent> {
     let name = chosen.provider.name.clone();
     let start = chosen.environment.start.is_some();
@@ -342,16 +432,17 @@ pub fn start_ask(
     let recorded = place_of(run);
     let store = crate::stores::recorded(&whooper.state, &recorded).is_some();
     let archived = recorded[SNAPSHOT_ARCHIVES] == true;
+    if let Some(other) = recorded["provider"].as_str().filter(|p| *p != name) {
+        crate::fail!(
+            "whooper-ask: the review ran on provider {other}, not {name}, so the ask can't run there"
+        )
+    }
     let own = match (
         recorded["snapshot"].as_str(),
         recorded[SNAPSHOT_PATH].as_str(),
-        recorded["provider"] == name.as_str(),
     ) {
-        (Some(id), Some(path), true) => Some((id.to_string(), path.to_string())),
-        (None, _, true) if store => None,
-        _ => crate::fail!(
-            "whooper-ask: the review's setup snapshot on provider {name} is gone, so the ask can't run there"
-        ),
+        (Some(id), Some(path)) => Some((id.to_string(), path.to_string())),
+        _ => None,
     };
     let limit = deadline.saturating_duration_since(Instant::now());
     let mut place = Place::start(
@@ -374,9 +465,14 @@ pub fn start_ask(
     let used = match own {
         Some((id, path)) => {
             place.use_snapshot(SnapshotId(id), path, archived);
+            used_now(run, &name);
             Ok(())
         }
-        None => from_store(whooper, &mut place, run, &recorded),
+        None if store => from_store(whooper, &mut place, run, &recorded),
+        // The review's snapshot is gone, as a near miss's or a miss's review deletes it as it
+        // ends, or the store it started from is: the ask sets up again, which the run's next asks
+        // then start from.
+        None => set_up_again(whooper, &mut place, run, &recorded, progress),
     };
     drop(held);
     if let Err(e) = used {
@@ -386,8 +482,12 @@ pub fn start_ask(
     }
     let skills = crate::skills::of_run(&whooper.values, run);
     let step = place.ask_step(&skills, carry);
+    let setup_log = match run.join(env_place::SWARM_SETUP_LOG).is_file() {
+        true => env_place::SWARM_SETUP_LOG,
+        false => "setup.log",
+    };
     Ok(Agent {
-        setup_log: "setup.log",
+        setup_log,
         place: Some(place),
         run: run.to_path_buf(),
         step,
@@ -409,7 +509,7 @@ fn delete_snapshot(provider: &eevee_sandbox::client::Provider, id: &SnapshotId) 
     match provider.delete_snapshot(id) {
         Err(e) if e.kind != eevee_sandbox::error::ErrorKind::NotFound => {
             eprintln!(
-                "whooper-swarm: couldn't delete the swarm's snapshot {}, which run.json keeps for whooper clean: {e}",
+                "whooper: couldn't delete the run's setup snapshot {}, which run.json keeps for whooper clean and eviction: {e}",
                 id.0
             );
             false
@@ -465,7 +565,9 @@ pub fn in_use(place: &Value) -> bool {
 }
 
 /// Takes process me out of the users of run's snapshot, with those that are gone, under the flock.
-/// The snapshot stays for the run's asks until the review is removed or cleaned (src/clean.rs).
+/// The last user of the snapshot of a review that ended while it was in use deletes it
+/// (ENDED_REVIEWS); any other stays for the run's asks until the review is removed or cleaned
+/// (src/clean.rs) or [review] store_budget_gb's eviction deletes it (src/stores.rs).
 pub fn release(run: &Path, me: i64) {
     let file = run.join(LOCK);
     let deadline = Instant::now() + RELEASE_WAIT;
@@ -501,4 +603,111 @@ pub fn release(run: &Path, me: i64) {
             p.insert(USERS.into(), json!(left));
         }
     });
+    // The last user of the snapshot of a review that ended while it was in use deletes it.
+    if left.is_empty() && place[ENDED_REVIEWS] == true && place["snapshot"].is_string() {
+        let spec = crate::config::provider_named(name).ok().flatten();
+        match spec.map(|spec| env_place::spawn(&spec)) {
+            Some(Ok(provider)) => {
+                if let Some(line) = delete_held(run, name, &provider) {
+                    eprintln!("whooper-ask: {line}");
+                }
+            }
+            _ => eprintln!(
+                "whooper-ask: couldn't reach provider {name} to delete the review's snapshot, which whooper clean deletes"
+            ),
+        }
+    }
+}
+
+/// Ends the review whose run directory is run's hold on its own snapshot, on provider: deletes it,
+/// when run.json's place records one, unless an ask or a swarm agent uses it now, which then
+/// deletes it as the last of them ends (ENDED_REVIEWS, release). Says what it did.
+pub fn end_review(run: &Path, provider: &eevee_sandbox::client::Provider) -> Option<String> {
+    let place = place_of(run);
+    let id = place["snapshot"].as_str()?.to_string();
+    let name = place["provider"].as_str()?.to_string();
+    let file = run.join(LOCK);
+    let _ = fs::OpenOptions::new().create(true).append(true).open(&file);
+    let Some(_held) = lock::wait_exclusive_for(&file, RELEASE_WAIT) else {
+        return Some(format!(
+            "kept the review's snapshot {id}, as an ask or a swarm agent was starting from it; whooper clean deletes it once it is older than [ask] provider_snapshot_days"
+        ));
+    };
+    if in_use(&place_of(run)) {
+        let _ = env_place::update_place(run, &name, |p| {
+            p.insert(ENDED_REVIEWS.into(), json!(true));
+        });
+        return Some(format!(
+            "kept the review's snapshot {id} while an ask or a swarm agent uses it; the last of them deletes it"
+        ));
+    }
+    delete_held(run, &name, provider)
+}
+
+/// Deletes run's snapshot on provider, named name, holding the run's flock, and drops it from
+/// run.json; says what it did.
+fn delete_held(
+    run: &Path,
+    name: &str,
+    provider: &eevee_sandbox::client::Provider,
+) -> Option<String> {
+    let id = place_of(run)["snapshot"].as_str()?.to_string();
+    match delete_snapshot(provider, &SnapshotId(id.clone())) {
+        true => {
+            let _ = env_place::drop_snapshot(run, name);
+            Some(format!(
+                "deleted the review's setup snapshot {id}; an ask about the review sets up again"
+            ))
+        }
+        false => None,
+    }
+}
+
+/// Deletes the snapshot run.json's place, on provider name, records, when no process uses it and
+/// no other process holds the run's flock, which an ask or a swarm agent starting from it does;
+/// says what it deleted, or None when it left it. For eviction (stores::make_room, stores::evict).
+pub fn delete_unused(
+    run: &Path,
+    name: &str,
+    provider: &eevee_sandbox::client::Provider,
+) -> Option<String> {
+    let file = run.join(LOCK);
+    let _ = fs::OpenOptions::new().create(true).append(true).open(&file);
+    let _held = lock::try_exclusive(&file).ok()??;
+    let place = place_of(run);
+    if place["provider"] != name || in_use(&place) {
+        return None;
+    }
+    delete_held(run, name, provider)
+}
+
+/// Adds this process, review-local, to the users of the snapshot of the review whose run directory
+/// is run, once the review names its provider, so the review leaves it for the swarm's agents and
+/// the capture review-local starts once it ends; release takes it out. Gives up once the review
+/// ends without naming one, as one on this Mac.
+pub fn hold(run: &Path, ended: &dyn Fn() -> bool) {
+    let me = std::process::id() as i64;
+    loop {
+        let name = place_of(run)["provider"].as_str().map(str::to_string);
+        if let Some(name) = name {
+            let file = run.join(LOCK);
+            let _ = fs::OpenOptions::new().create(true).append(true).open(&file);
+            let Some(_held) = lock::wait_exclusive_for(&file, RELEASE_WAIT) else {
+                return;
+            };
+            let _ = env_place::update_place(run, &name, |p| {
+                let users = p.entry(USERS).or_insert_with(|| json!([]));
+                if let Some(list) = users.as_array_mut()
+                    && !list.contains(&json!(me))
+                {
+                    list.push(json!(me));
+                }
+            });
+            return;
+        }
+        if ended() {
+            return;
+        }
+        std::thread::sleep(Duration::from_millis(250));
+    }
 }
