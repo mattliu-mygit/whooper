@@ -41,7 +41,8 @@ pub struct Importers {
 /// The test files of the package at folder ("" for the repository's top) in commit, as tree's git
 /// reads it, that import files, by path in the repository: those that import one directly, then
 /// those one file further, and so on, while they number at most NEAR_TESTS, but always those
-/// that import one directly.
+/// that import one directly, and, when none does, at least the first NEAR_TESTS of the nearest
+/// that import one through other files.
 /// A test file's name has `.test.` or `.spec.` before its extension, as Vitest's default `include`
 /// has it.
 pub fn importers(
@@ -86,7 +87,10 @@ fn nearest(by: &HashMap<String, BTreeSet<String>>, files: &[String]) -> Importer
         found.sort();
         if stopped || (!direct && tests.len() + found.len() > NEAR_TESTS) {
             stopped = true;
-            farther += found.len();
+            // With no test nearer, the first of this level by path, so some test runs the lines.
+            let take = if tests.is_empty() { NEAR_TESTS } else { 0 };
+            farther += found.len().saturating_sub(take);
+            tests.extend(found.into_iter().take(take));
         } else {
             tests.extend(found);
         }
@@ -376,24 +380,31 @@ mod tests {
         let mut add = |file: &str, importer: String| {
             by.entry(file.into()).or_default().insert(importer);
         };
-        // a.ts is imported by its test and by hub.ts, which NEAR_TESTS tests import; b.ts by
-        // NEAR_TESTS + 1 tests directly.
+        // a.ts is imported by its test and by hub.ts, which NEAR_TESTS + 1 tests import; b.ts by
+        // NEAR_TESTS + 1 tests directly; c.ts only by hub.ts.
         add("a.ts", "a.test.ts".into());
         add("a.ts", "hub.ts".into());
-        for n in 0..NEAR_TESTS {
-            add("hub.ts", format!("t{n:02}.test.ts"));
-        }
+        add("c.ts", "hub.ts".into());
         for n in 0..=NEAR_TESTS {
+            add("hub.ts", format!("t{n:02}.test.ts"));
             add("b.ts", format!("b{n:02}.spec.tsx"));
         }
-        let a = nearest(&by, &["a.ts".into()]);
+        let run = |file: &str| {
+            let found = nearest(&by, &[file.into()]);
+            (found.tests, found.farther)
+        };
+        let (tests, farther) = run("a.ts");
         assert_eq!(
-            (a.tests, a.farther),
-            (vec!["a.test.ts".to_string()], NEAR_TESTS)
+            (tests, farther),
+            (vec!["a.test.ts".to_string()], NEAR_TESTS + 1)
         );
-        let b = nearest(&by, &["b.ts".into()]);
-        assert_eq!((b.tests.len(), b.farther), (NEAR_TESTS + 1, 0));
-        let small = nearest(&by, &["hub.ts".into()]);
-        assert_eq!((small.tests.len(), small.farther), (NEAR_TESTS, 0));
+        let (tests, farther) = run("b.ts");
+        assert_eq!((tests.len(), farther), (NEAR_TESTS + 1, 0));
+        // No test imports c.ts directly, so the first NEAR_TESTS of those one file further run.
+        let (tests, farther) = run("c.ts");
+        assert_eq!(
+            (tests.len(), tests[0].as_str(), farther),
+            (NEAR_TESTS, "t00.test.ts", 1)
+        );
     }
 }

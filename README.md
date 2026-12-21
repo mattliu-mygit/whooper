@@ -3163,8 +3163,9 @@ Whooper finds them (`src/importers.rs`): it reads the import lines of the packag
 head's commit with one `git grep`, resolves each path relative to its file or through the `paths` and
 `baseUrl` of the package's `tsconfig.json` or `jsconfig.json`, but not a bundler's own aliases, and
 takes all the test files (`.test.` or `.spec.` names) that import a changed file directly, then those
-one file further, and so on while there are at most 20 in all, as one change in a large app can reach
-most of its tests through other files; `limits` says how many it left out. When none imports them,
+one file further, and so on while there are at most 20 in all, or, when none imports one directly,
+the first 20 by path of the nearest that do through other files, as one change in a large app can
+reach most of its tests that way; `limits` says how many it left out. When none imports them,
 Vitest gets the changed files themselves, which name no test, so it runs none and reports their lines
 as not run. Each report also lists a changed file no test loads, with every line not run. Both run with `CI=true`, which keeps them from asking questions or
 writing new snapshots, and `npm_config_offline=true`, so nothing installs. A changed line counts when the
