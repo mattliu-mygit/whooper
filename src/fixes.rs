@@ -501,8 +501,8 @@ pub fn read_all(run: &Path) -> Value {
 
 /// Whether the newest fix of comment id, among fixes by comment ID, is included: the user's choice in
 /// drafts (fix_included), else whether it is fixed, current, and either applies alone or depends only
-/// on fixes included by this same rule. The page's Fixes.tsx (fixIncluded) applies the same rule to
-/// the drafts it holds.
+/// on fixes included by this same rule whose comments the drafts include too, as included pushes them.
+/// The page's protocol.ts (fixIncluded) applies the same rule to the drafts it holds.
 fn fix_included(id: &str, fixes: &Object, drafts: &Value) -> bool {
     // through: the fixes whose dependencies are being decided, so a cycle includes none of them.
     fn by_default(id: &str, fixes: &Object, drafts: &Value, through: &mut Vec<String>) -> bool {
@@ -525,7 +525,10 @@ fn fix_included(id: &str, fixes: &Object, drafts: &Value) -> bool {
             .filter_map(|d| d.as_str().map(String::from))
             .collect();
         through.push(id.to_string());
-        let all = !needs.is_empty() && needs.iter().all(|d| by_default(d, fixes, drafts, through));
+        let all = !needs.is_empty()
+            && needs.iter().all(|d| {
+                drafts["findings"][d]["included"] == true && by_default(d, fixes, drafts, through)
+            });
         through.pop();
         all
     }
@@ -708,12 +711,30 @@ mod tests {
             ids.sort();
             ids
         };
+        // Every comment included, with choice's fix_included or included over its own.
+        let choose = |id: &str, choice: Value| {
+            let mut drafts = json!({"findings": {}});
+            for c in ["1", "2", "3", "4", "5", "6", "7", "8"] {
+                drafts["findings"][c] = json!({"included": true});
+            }
+            for (key, value) in choice.as_object().unwrap() {
+                drafts["findings"][id][key] = value.clone();
+            }
+            drafts
+        };
+        let fix_of = |id: &str, include: bool| choose(id, json!({"fix_included": include}));
         // 7 applies nowhere, 8 needs a comment with no fix, 4 a stale fix.
-        assert_eq!(shown(json!({})), ["1", "3", "6"]);
-        let choose = |id: &str, include: bool| json!({"findings": {id: {"included": true, "fix_included": include}}});
-        assert_eq!(shown(choose("1", false)), Vec::<&String>::new());
-        assert_eq!(shown(choose("3", false)), ["1"]);
-        assert_eq!(shown(choose("2", true)), ["1", "2", "3", "4", "6"]);
-        assert_eq!(shown(choose("5", true)), ["1", "3", "5", "6"]);
+        assert_eq!(shown(choose("1", json!({}))), ["1", "3", "6"]);
+        assert_eq!(shown(fix_of("1", false)), Vec::<&String>::new());
+        assert_eq!(shown(fix_of("3", false)), ["1"]);
+        assert_eq!(shown(fix_of("2", true)), ["1", "2", "3", "4", "6"]);
+        // A dependency counts only while its comment is included too, as submit pushes it.
+        assert_eq!(shown(choose("1", json!({"included": false}))), ["1"]);
+        assert_eq!(shown(choose("3", json!({"included": false}))), ["1", "3"]);
+        // The dependent's own choice still wins.
+        let mut chosen = choose("1", json!({"included": false}));
+        chosen["findings"]["3"]["fix_included"] = json!(true);
+        assert_eq!(shown(chosen), ["1", "3", "6"]);
+        assert_eq!(shown(fix_of("5", true)), ["1", "3", "5", "6"]);
     }
 }

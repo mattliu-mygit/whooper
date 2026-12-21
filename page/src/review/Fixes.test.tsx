@@ -280,6 +280,15 @@ describe("fixes", () => {
     expect(await card(7)).not.toHaveTextContent(/stays out/);
   }, 30_000);
 
+  it("a fix that needs another is out by default once that one's comment is left out", async () => {
+    const host = openReview(RUN, twoFixes());
+    await walkthrough();
+    expect(await includeBox(9)).toBeChecked();
+    fireEvent.click(await enabled(() => within(screen.getAllByRole("region", { name: "Draft comment on retry.rs:7" })[0]).getByRole("button", { name: "Leave out" })));
+    await waitFor(() => expect(host.calls("draft")).toContainEqual([RUN, "leave-out", "1"]), SLOW);
+    await waitFor(async () => expect(await includeBox(9)).not.toBeChecked(), SLOW);
+  }, 30_000);
+
   it("says why Include fix failed and keeps the box as the drafts have it", async () => {
     const fixes: Fixes = { jobs: [{ id: 1, ask: 3, status: "done", problem: null }], comments: { "1": fixed } };
     openReview(RUN, { findings: findings(), fixes }, { refuse: (action) => (action === "draft" ? "whooper-draft: the review was submitted" : null) });

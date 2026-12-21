@@ -1038,7 +1038,8 @@ export interface Fix {
 
 /** Whether the fix of comment id, among fixes by comment ID, is included, as fix_included in
  * src/fixes.rs decides it: the drafts' choice (fix_included), else whether it is fixed, current, and
- * either applies alone or depends only on fixes included by this same rule. The page applies it to the
+ * either applies alone or depends only on fixes included by this same rule whose comments the drafts
+ * include too, as fixes::included pushes them. The page applies it to the
  * drafts it holds, so a draft write's reply shows at once; through holds the fixes whose dependencies
  * are being decided, so a cycle includes none of them. */
 export function fixIncluded(fixes: Record<string, Fix>, choices: Drafts["findings"], id: string, through: string[] = []): boolean {
@@ -1048,7 +1049,7 @@ export function fixIncluded(fixes: Record<string, Fix>, choices: Drafts["finding
   if (fix?.status !== "fixed" || fix.stale !== false || through.includes(id)) return false;
   if (fix.applies_alone === true) return true;
   const needs = fix.depends_on ?? [];
-  return needs.length > 0 && needs.every((need) => fixIncluded(fixes, choices, need, [...through, id]));
+  return needs.length > 0 && needs.every((need) => choices[need]?.included && fixIncluded(fixes, choices, need, [...through, id]));
 }
 
 /** A review's fixes: each run of the fix agent, oldest first, and the newest fix of each comment by ID. */

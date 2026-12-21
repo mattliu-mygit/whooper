@@ -1209,7 +1209,8 @@ export function createFakeHost(send: (message: HostMessage) => void, options: Fa
     const given = fixes.get(runId) ?? options.shown?.[runId]?.fixes;
     if (!given) return {};
     const shown = structuredClone(given);
-    const choices = (drafts.get(runId) ?? options.shown?.[runId]?.drafts)?.findings ?? {};
+    // The drafts, or the first ones of a run with findings, whose comments' inclusion the rule reads.
+    const choices = (drafts.get(runId) ?? (options.shown?.[runId]?.findings ? draftsOf(runId) : null))?.findings ?? {};
     for (const [id, fix] of Object.entries(shown.comments)) fix.included = fixIncluded(given.comments, choices, id);
     return { fixes: shown };
   }
