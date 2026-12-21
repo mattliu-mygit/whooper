@@ -106,8 +106,30 @@ fn settings_get_fills_in_whoopers_defaults() {
             "sync": {"interval_minutes": 15, "settle_minutes": 5},
             "swarm": {"agents": 4, "angles": ["inputs", "failures", "concurrency", "callers", "trust", "tests"]},
             "local": {"uncommitted": true, "skip": [], "swarm": 0},
+            "fixes": {"auto": true, "timeout_minutes": 30.0},
             "runs_on": {"review": "claude", "ask": "claude", "poll": "claude", "rewrite_places": "claude", "swarm": "claude"},
         })
+    );
+}
+
+#[test]
+fn fixes_auto_defaults_on_and_reads_false() {
+    let w = Whooper::new();
+    use_config(&w, &plain_config());
+    assert_eq!(settings(&w)["fixes"]["auto"], true);
+    use_config(&w, &format!("{}\n[fixes]\nauto = false\n", plain_config()));
+    w.ok(&["status"]);
+    assert_eq!(
+        settings(&w)["fixes"],
+        json!({"auto": false, "timeout_minutes": 30.0})
+    );
+    use_config(
+        &w,
+        &format!("{}\n[fixes]\nauto = \"yes\"\n", plain_config()),
+    );
+    assert_eq!(
+        refused(&w, &["status"]),
+        format!("whooper: [fixes] auto takes true or false{}", see(&w))
     );
 }
 

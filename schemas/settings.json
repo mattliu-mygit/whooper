@@ -275,6 +275,26 @@
         }
       }
     },
+    "fixes": {
+      "title": "Fixes",
+      "description": "A fix agent makes a fix for each draft comment of a review that has one clear answer.",
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "auto": {
+          "title": "Generate fixes after each review",
+          "description": "Starts a fix agent on its own once a review ends. Off, fixes start only when you press Generate fixes.",
+          "type": "boolean"
+        },
+        "timeout_minutes": {
+          "title": "Stop a fix agent after (minutes)",
+          "description": "At most 60.",
+          "type": "number",
+          "exclusiveMinimum": 0,
+          "maximum": 60
+        }
+      }
+    },
     "sync": {
       "title": "Sync with GitHub",
       "description": "A sync reads whether each listed review's pull request is open, merged, or closed, and whether it has new commits since its review. It only reads GitHub and starts no review. Each round starts with one.",

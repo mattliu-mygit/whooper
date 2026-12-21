@@ -1590,6 +1590,8 @@ the fix's checkout. At `"ask"` each command its mode wouldn't run on its own wai
 the top of the review's page, and the Fixes line says so. A follow-up in the fix conversation runs at
 `fixes_level` too; every other ask keeps the ask's mode (Claude's auto mode, Devin's smart mode, or
 Codex's workspace-write sandbox).
+`[fixes] auto` is on by default; off (`auto = false`) means fixes start only when you press Generate
+fixes.
 Its time limit is `[fixes] timeout_minutes`, 30 when left out, at most 60. For each comment, its brief
 asks it to:
 

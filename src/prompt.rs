@@ -1708,6 +1708,7 @@ notes = "notes.md"
             state: dir.join("state"),
             login: "sam-example".into(),
             orgs: vec!["example-org".into()],
+            fixes_auto: true,
         }
     }
 

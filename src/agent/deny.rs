@@ -292,6 +292,7 @@ mod tests {
             state: state.to_path_buf(),
             login: String::new(),
             orgs: vec![],
+            fixes_auto: true,
         }
     }
 

@@ -144,6 +144,11 @@ uncommitted = true                 # review uncommitted changes too, without cha
 skip = []
 swarm = 0                          # swarm agents to start once each local review ends
 
+# Fix agents (Generate fixes) make a fix for each draft comment with one clear answer.
+[fixes]
+auto = true                        # start them after each review; false waits for Generate fixes
+timeout_minutes = 30               # each fix agent's limit, at most 60
+
 # When bin/whooper run polls: a round starts interval_minutes after the last one ended, at or after
 # start and before end (24-hour local times) on these days. These four are the defaults.
 [schedule]

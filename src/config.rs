@@ -787,6 +787,7 @@ pub fn check(values: &Object) -> Result<Limits> {
     let fixes_timeout = minutes("fixes")?.unwrap_or(FIXES_TIMEOUT_MINUTES);
     let local = local_settings(values)?;
     review_levels(values)?;
+    fixes_auto(values)?;
     let mut warnings = Vec::new();
     if review_table.contains_key("parallel") {
         warnings.push(format!(
@@ -858,6 +859,19 @@ fn steps(name: &str, value: Option<&Value>, default: &[&str]) -> Result<Vec<Stri
         Some(_) => fail!(
             "whooper: [{name}] skip takes a list of steps from {}; see {}",
             STEPS.join(", "),
+            config_path().display()
+        ),
+    }
+}
+
+/// The config's [fixes] auto: whether fix agents start on their own after each review; true unless
+/// set, and false starts them only from Generate fixes.
+fn fixes_auto(values: &Object) -> Result<bool> {
+    match table(values, "fixes").get("auto") {
+        None => Ok(true),
+        Some(Value::Bool(b)) => Ok(*b),
+        Some(_) => fail!(
+            "whooper: [fixes] auto takes true or false; see {}",
             config_path().display()
         ),
     }
@@ -1278,6 +1292,13 @@ pub fn read_settings(values: &Object) -> Result<Value> {
             .unwrap(),
     );
     with(
+        "fixes",
+        json!({"auto": true, "timeout_minutes": FIXES_TIMEOUT_MINUTES})
+            .as_object()
+            .cloned()
+            .unwrap(),
+    );
+    with(
         "sync",
         json!({"interval_minutes": SYNC_INTERVAL_MINUTES, "settle_minutes": SETTLE_MINUTES})
             .as_object()
@@ -1436,6 +1457,9 @@ pub struct Whooper {
     pub state: PathBuf,
     pub login: String,
     pub orgs: Vec<String>,
+    /// [fixes] auto: whether fix agents start on their own after each review (fixes_auto).
+    #[expect(dead_code, reason = "read once fix agents start after each review")]
+    pub fixes_auto: bool,
 }
 
 /// A repo's table in the config: its clone in the cache and its setup and teardown scripts, which are
@@ -1524,6 +1548,7 @@ impl Whooper {
                     .collect()
             })
             .unwrap_or_default();
+        let fixes_auto = fixes_auto(&config.values)?;
         Ok(Whooper {
             values: config.values,
             dir: config.dir,
@@ -1531,6 +1556,7 @@ impl Whooper {
             state: state_dir(),
             login,
             orgs,
+            fixes_auto,
         })
     }
 
@@ -2094,6 +2120,7 @@ mod tests {
             state: PathBuf::new(),
             login: String::new(),
             orgs: vec![],
+            fixes_auto: true,
         };
         assert_eq!(w.agent_list("devin", "review_allow"), ["Exec(make lint)"]);
         assert!(w.agent_flag("devin", "review_allow_replace"));
@@ -2129,6 +2156,7 @@ mod tests {
             state: PathBuf::new(),
             login: String::new(),
             orgs: vec![],
+            fixes_auto: true,
         }
     }
 
@@ -2590,6 +2618,7 @@ mod tests {
             state: PathBuf::new(),
             login: String::new(),
             orgs: Vec::new(),
+            fixes_auto: true,
         };
         assert_eq!(whooper.effort("claude"), "medium");
         assert_eq!(whooper.effort("codex"), "high");
@@ -2631,6 +2660,7 @@ mod tests {
             state: PathBuf::new(),
             login: String::new(),
             orgs: Vec::new(),
+            fixes_auto: true,
         };
         assert_eq!(whooper.ask_model("claude").unwrap(), "claude-ask");
         assert_eq!(whooper.ask_model("devin").unwrap(), "devin-review");
