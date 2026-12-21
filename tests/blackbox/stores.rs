@@ -153,6 +153,8 @@ fn a_review_whose_lockfiles_match_a_store_starts_from_it_without_a_setup() {
     );
     let log = fs::read_to_string(run.join("log.md")).unwrap();
     assert!(log.contains("started from a dependency store"), "{log}");
+    assert!(place["agent_started_at"].is_i64(), "{place}");
+    assert!(log.contains(" s after the review did."), "{log}");
     assert!(stores(&p)[0]["last_used_at"].as_i64() >= store["built_at"].as_i64());
 
     // whooper clean and the review's end leave the store, which the index keeps.
@@ -333,7 +335,7 @@ fn commit_on_main(origin: &Path, p: &OnProvider, file: &str, text: &str) {
 
 #[test]
 fn a_sync_builds_a_store_when_the_default_branchs_lockfiles_match_none() {
-    let p = store_pr(&[("a.txt", "2\n")], &[]);
+    let p = store_pr(&[("a.txt", "2\n")], &["db/**"]);
     let origin = p.w.root().join("origin");
     let sync = || {
         let out = p.whooper(&["store", "sync"]).output().unwrap();
@@ -369,8 +371,16 @@ fn a_sync_builds_a_store_when_the_default_branchs_lockfiles_match_none() {
     wait_for_stores(&p, 2);
     let main = p.w.git(&origin, &["rev-parse", "main"]);
     assert!(stores(&p).iter().any(|s| s["commit"] == main.as_str()));
-    // Both stay: each was used within the last minutes, which eviction leaves.
-    assert_eq!(p.left().1.len(), 2);
+    // So does a change to a file invalidate matches, such as a migration the setup applies.
+    commit_on_main(&origin, &p, "db/1.sql", "y\n");
+    let said = sync();
+    assert!(
+        said.contains("as files the store's invalidate matches changed on the default branch"),
+        "{said}"
+    );
+    wait_for_stores(&p, 3);
+    // All stay, past keep: each was used within the last minutes, which eviction leaves.
+    assert_eq!(p.left().1.len(), 3);
 }
 
 #[test]

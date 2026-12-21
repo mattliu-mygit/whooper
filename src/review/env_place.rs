@@ -943,7 +943,16 @@ impl Place {
     /// with the head's checkout alone, whose setup command is the store's, and the size of
     /// /workspace measured before the snapshot.
     pub fn build_store(&mut self, core: &Path, commit: &str) -> Result<crate::stores::Built> {
-        let printed = self.prepare_in(core, commit, None, true, &|_| {})?;
+        // The setup's newest line, each time it changes, goes to the build's log.
+        let last = Mutex::new(String::new());
+        let noted = |line: &str| {
+            let mut last = last.lock().unwrap_or_else(|e| e.into_inner());
+            if *last != line {
+                eprintln!("setup: {line}");
+                *last = line.to_string();
+            }
+        };
+        let printed = self.prepare_in(core, commit, None, true, &noted)?;
         let Some(snapshot) = &self.snapshot else {
             crate::fail!("whooper-review: the store's setup made no snapshot")
         };
@@ -1596,6 +1605,7 @@ impl Place {
             seen: Mutex::new(Vec::new()),
             carry: None,
             checkout: self.checkout.clone(),
+            agent_started: AtomicBool::new(false),
         }
     }
 
@@ -1901,6 +1911,8 @@ pub struct Step {
     pub carry: Option<Carry>,
     /// What the environment checks out first when it starts from a dependency store.
     checkout: Option<StoreCheckout>,
+    /// Whether note_agent_started noted the agent's start.
+    agent_started: AtomicBool,
 }
 
 impl Step {
@@ -2112,6 +2124,19 @@ impl Step {
             .collect()
     }
 
+    /// Records in run.json's place, once, when a review's agent sent its first event, which is
+    /// when its CLI ran in the environment, after the create, the restore, the checkouts, and the
+    /// start command, as agent_started_at, in Unix milliseconds.
+    pub fn note_agent_started(&self) {
+        if self.kind != StepKind::Review || self.agent_started.swap(true, Ordering::SeqCst) {
+            return;
+        }
+        let now = jiff::Timestamp::now().as_millisecond();
+        let _ = update_place(&self.record, &self.name, |place| {
+            place.insert("agent_started_at".into(), json!(now));
+        });
+    }
+
     /// Records in run.json each environment of the step's that the provider lists now, and drops
     /// those it recorded that the provider no longer lists.
     pub fn record_listed(&self) {
@@ -2246,6 +2271,15 @@ pub fn ran_where(run: &Path) -> Option<String> {
         ),
         None => String::new(),
     };
+    let started = ran
+        .get("run_id")
+        .and_then(Value::as_str)
+        .and_then(crate::status::parse_run_id)
+        .zip(place["agent_started_at"].as_i64())
+        .map(|((at, _), agent)| (agent - at.as_millisecond()) / 1000)
+        .filter(|&s| s >= 0)
+        .map(|s| format!(" The agent started {s} s after the review did."))
+        .unwrap_or_default();
     let joined = |list: Vec<String>| {
         let list: Vec<&str> = list.iter().map(String::as_str).collect();
         match list.is_empty() {
@@ -2254,7 +2288,7 @@ pub fn ran_where(run: &Path) -> Option<String> {
         }
     };
     Some(format!(
-        "\n## Where this review ran\n\nWhooper wrote this section. On provider {provider}, in environments made from the repo's environment file: {}. On this Mac: {}.{store}\n",
+        "\n## Where this review ran\n\nWhooper wrote this section. On provider {provider}, in environments made from the repo's environment file: {}. On this Mac: {}.{store}{started}\n",
         joined(there),
         joined(here)
     ))

@@ -14,15 +14,16 @@
 //!
 //! `whooper store sync`, which whooper run starts every SYNC_EVERY (src/round.rs), reads the default
 //! branch's head on origin for each repo with a store recipe and starts a build, in a process of its
-//! own (one per repo at a time, by a flock), when the lockfiles there match no store of the recipe's,
+//! own (one per repo at a time, by a flock), when the lockfiles there, or the files `invalidate`
+//! matches, match no store of the recipe's,
 //! then evicts: past `keep` per repo, least recently used first, and past [review] store_budget_gb
 //! across repos, but never a store a running review, swarm agent, or ask uses, one used in the last
 //! RECENT_USE, or a repo's newest. `whooper store rebuild <repo>` builds now; `whooper store status`
 //! lists the stores, the builds, and how many recent reviews started from one.
 //!
-//! A review (lookup) starts from the newest store of its recipe on its provider when the PR changes
-//! no file the recipe's `invalidate` matches, and, for each file the PR changes and each lockfile
-//! name, the lockfile of that name nearest above the file is the same at the PR's head as at X: a
+//! A review (lookup) starts from the newest store of its recipe on its provider when, for each file
+//! the PR changes and each lockfile name, the lockfile of that name nearest above the file is the
+//! same at the PR's head as at X, and no file the recipe's `invalidate` matches differs (decide): a
 //! HIT. Each environment the review makes then starts from the store and checks out the head and
 //! the merge base from a pack of the objects they hold that X lacks, made here from the clone
 //! (checkout_pack; env_place::STORE_CHECKOUT). Otherwise, a MISS, the review sets up as before, and
@@ -75,6 +76,9 @@ pub struct Store {
     pub commit: String,
     /// Each lockfile at X, by path, and its git blob ID.
     pub lockfiles: BTreeMap<String, String>,
+    /// A digest of the files invalidate matches at X (digest), so the default branch's change to
+    /// one, such as a new migration, builds a new store.
+    pub invalidated: String,
     pub snapshot: String,
     /// The image's PATH, as the build's environment had it.
     pub path: String,
@@ -91,7 +95,8 @@ impl Store {
     fn to_json(&self) -> Value {
         json!({
             "repo": self.repo, "provider": self.provider, "recipe": self.recipe,
-            "commit": self.commit, "lockfiles": self.lockfiles, "snapshot": self.snapshot,
+            "commit": self.commit, "lockfiles": self.lockfiles, "invalidated": self.invalidated,
+            "snapshot": self.snapshot,
             "path": self.path, "image": self.image, "size_bytes": self.size_bytes,
             "built_at": self.built_at, "last_used_at": self.last_used_at,
             "setup_output": self.setup_output,
@@ -110,6 +115,7 @@ impl Store {
                 .iter()
                 .filter_map(|(k, v)| Some((k.clone(), v.as_str()?.to_string())))
                 .collect(),
+            invalidated: text("invalidated").unwrap_or_default(),
             snapshot: text("snapshot")?,
             path: text("path").unwrap_or_default(),
             image: text("image").unwrap_or_default(),
@@ -298,19 +304,22 @@ pub fn nearest<'a>(changed: &[String], known: &BTreeSet<&'a str>) -> BTreeSet<&'
     found
 }
 
-/// Whether a review whose PR changes changed, with at_head its head's lockfiles, may start from
-/// store: Ok, or why not.
+/// Whether a review whose PR changes changed, with at_head its head's lockfiles and drift the files
+/// that differ between the store's commit and its head, may start from store: Ok, or why not. A
+/// file invalidate matches rules the store out when the PR changes it, or when it differs from the
+/// store's under the folder of a lockfile nearest the PR's changes, such as a migration the default
+/// branch added after the PR branched, which the store's setup applied, in the service the PR
+/// changes; a lockfile at the top of the repository puts every file under its folder.
 pub fn decide(
     store: &Store,
     invalidate: &[String],
     changed: &[String],
+    drift: &[String],
     at_head: &BTreeMap<String, String>,
 ) -> std::result::Result<(), String> {
     let invalidate: Vec<regex::Regex> = invalidate.iter().map(|g| crate::skills::glob(g)).collect();
-    if let Some(file) = changed
-        .iter()
-        .find(|f| invalidate.iter().any(|g| g.is_match(f)))
-    {
+    let invalid = |f: &&String| invalidate.iter().any(|g| g.is_match(f));
+    if let Some(file) = changed.iter().find(invalid) {
         return Err(format!(
             "{file} changed, which the store's invalidate rules out"
         ));
@@ -321,13 +330,25 @@ pub fn decide(
         .chain(at_head.keys())
         .map(String::as_str)
         .collect();
-    for lockfile in nearest(changed, &known) {
-        match (store.lockfiles.get(lockfile), at_head.get(lockfile)) {
+    let touched = nearest(changed, &known);
+    for lockfile in &touched {
+        match (store.lockfiles.get(*lockfile), at_head.get(*lockfile)) {
             (Some(a), Some(b)) if a == b => {}
             (Some(_), Some(_)) => return Err(format!("{lockfile} changed")),
             (None, _) => return Err(format!("{lockfile} is new since the store")),
             (_, None) => return Err(format!("{lockfile} is gone at the head")),
         }
+    }
+    let under = |file: &str| {
+        touched.iter().any(|l| match l.rsplit_once('/') {
+            Some((folder, _)) => file.starts_with(&format!("{folder}/")),
+            None => true,
+        })
+    };
+    if let Some(file) = drift.iter().filter(invalid).find(|f| under(f)) {
+        return Err(format!(
+            "{file} differs between the store's commit and the head, which the store's invalidate rules out"
+        ));
     }
     Ok(())
 }
@@ -410,7 +431,8 @@ pub fn lookup(
         let at_head = lockfiles_at(clone, head, &recipe.lockfiles)?;
         let mut why = None;
         for store in stores {
-            if let Err(w) = decide(&store, &recipe.invalidate, &changed, &at_head) {
+            let drift = changed_between(clone, &store.commit, head)?;
+            if let Err(w) = decide(&store, &recipe.invalidate, &changed, &drift, &at_head) {
                 why.get_or_insert(w);
                 continue;
             }
@@ -659,8 +681,10 @@ fn build_in(
     let failed = |why: String| fsx::Exit::new(1, format!("whooper-store: {repo}: {why}"));
     let commit = default_head(clone).map_err(failed)?;
     let lockfiles = lockfiles_at(clone, &commit, &recipe.lockfiles).map_err(failed)?;
+    let invalidated = digest(&lockfiles_at(clone, &commit, &recipe.invalidate).map_err(failed)?);
     record["commit"] = json!(commit);
     record["lockfiles"] = json!(digest(&lockfiles));
+    record["invalidated"] = json!(invalidated);
     write_build_record(&whooper.state, repo, record.clone())?;
     fetch_contents(clone, &commit).map_err(failed)?;
     let key = recipe_key(&place.environment, recipe);
@@ -702,6 +726,7 @@ fn build_in(
         recipe: key,
         commit,
         lockfiles,
+        invalidated,
         snapshot: built.snapshot,
         path: built.path,
         image,
@@ -781,9 +806,11 @@ fn sync_one(
     }
     let key = recipe_key(&place.environment, recipe);
     let found = default_head(&clone).and_then(|head| {
-        lockfiles_at(&clone, &head, &recipe.lockfiles).map(|lockfiles| (head, lockfiles))
+        let lockfiles = lockfiles_at(&clone, &head, &recipe.lockfiles)?;
+        let invalidated = digest(&lockfiles_at(&clone, &head, &recipe.invalidate)?);
+        Ok((head, lockfiles, invalidated))
     });
-    let (head, lockfiles) = match found {
+    let (head, lockfiles, invalidated) = match found {
         Ok(found) => found,
         Err(why) => return (format!("couldn't read its default branch: {why}"), true),
     };
@@ -791,7 +818,10 @@ fn sync_one(
         .into_iter()
         .filter(|s| s.repo == repo && s.provider == place.provider.name && s.recipe == key)
         .collect();
-    if let Some(store) = stores.iter().find(|s| s.lockfiles == lockfiles) {
+    if let Some(store) = stores
+        .iter()
+        .find(|s| s.lockfiles == lockfiles && s.invalidated == invalidated)
+    {
         return (
             format!(
                 "its store of {} matches the default branch's lockfiles",
@@ -804,6 +834,7 @@ fn sync_one(
     if last["ok"] == false
         && last["recipe"] == key.as_str()
         && last["lockfiles"] == digest(&lockfiles).as_str()
+        && last["invalidated"] == invalidated.as_str()
         && last["ended_at"]
             .as_i64()
             .is_some_and(|t| now - t < RETRY_AFTER)
@@ -817,9 +848,12 @@ fn sync_one(
             false,
         );
     }
-    let why = match stores.is_empty() {
-        true => "it has none of its recipe".to_string(),
-        false => "the default branch's lockfiles changed".to_string(),
+    let why = if stores.is_empty() {
+        "it has none of its recipe"
+    } else if stores.iter().any(|s| s.lockfiles == lockfiles) {
+        "files the store's invalidate matches changed on the default branch"
+    } else {
+        "the default branch's lockfiles changed"
     };
     match spawn_build(state, repo) {
         Ok(()) => (
@@ -1206,6 +1240,7 @@ mod tests {
                 .iter()
                 .map(|(a, b)| (a.to_string(), b.to_string()))
                 .collect(),
+            invalidated: String::new(),
             snapshot: "s".into(),
             path: String::new(),
             image: "i".into(),
@@ -1253,9 +1288,9 @@ mod tests {
         let s = store(&[("app/bun.lock", "1"), ("svc/go.sum", "2")]);
         let head = map(&[("app/bun.lock", "1"), ("svc/go.sum", "3")]);
         // The PR changes the app only: svc's go.sum differs, but nothing it changes is under it.
-        assert_eq!(decide(&s, &[], &files(&["app/a.ts"]), &head), Ok(()));
+        assert_eq!(decide(&s, &[], &files(&["app/a.ts"]), &[], &head), Ok(()));
         assert_eq!(
-            decide(&s, &[], &files(&["svc/main.go"]), &head),
+            decide(&s, &[], &files(&["svc/main.go"]), &[], &head),
             Err("svc/go.sum changed".into())
         );
         assert_eq!(
@@ -1263,6 +1298,7 @@ mod tests {
                 &s,
                 &[],
                 &files(&["app/bun.lock"]),
+                &[],
                 &map(&[("app/bun.lock", "9")])
             ),
             Err("app/bun.lock changed".into())
@@ -1273,7 +1309,7 @@ mod tests {
             ("new/go.sum", "4"),
         ]);
         assert_eq!(
-            decide(&s, &[], &files(&["new/x.go"]), &new),
+            decide(&s, &[], &files(&["new/x.go"]), &[], &new),
             Err("new/go.sum is new since the store".into())
         );
         assert_eq!(
@@ -1281,9 +1317,23 @@ mod tests {
                 &s,
                 &["svc/migrations/**".into()],
                 &files(&["svc/migrations/1.sql"]),
+                &[],
                 &head
             ),
             Err("svc/migrations/1.sql changed, which the store's invalidate rules out".into())
+        );
+        // A migration the default branch added since the PR branched, which the store applied,
+        // rules the store out for a PR in its service, but not for one elsewhere.
+        let same = map(&[("app/bun.lock", "1"), ("svc/go.sum", "2")]);
+        let invalidate = ["svc/migrations/**".to_string()];
+        let drift = files(&["svc/migrations/2.sql", "svc/x.go"]);
+        assert_eq!(
+            decide(&s, &invalidate, &files(&["svc/x.go"]), &drift, &same),
+            Err("svc/migrations/2.sql differs between the store's commit and the head, which the store's invalidate rules out".into())
+        );
+        assert_eq!(
+            decide(&s, &invalidate, &files(&["app/a.ts"]), &drift, &same),
+            Ok(())
         );
     }
 

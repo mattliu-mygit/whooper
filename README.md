@@ -3534,7 +3534,8 @@ environment = "widgets-environment.json"
   within a name, `**` across folders) of the files whose change on the default branch builds a new
   store; `setup`, the command that installs the dependencies, the file's `setup` when left out;
   `keep`, how many stores of the repo stay, 2 when left out; and `invalidate`, path globs of files
-  that rule a store out when a PR changes one, such as migrations the store's setup applied.
+  that rule a store out when they differ from the store's, such as migrations the store's setup
+  applied.
 
 A review of a repo on a provider without an environment file fails at once, naming the repo and the
 setting. Each agent step runs in an environment of its own, from the setup's snapshot, holding only
@@ -3644,8 +3645,8 @@ snapshot of its own, which saves the minutes a full install takes.
 
 - **Building.** `whooper run` runs `whooper store sync` as it starts and every 15 minutes. For each
   repo with a `store` whose reviews run on a provider, it reads the default branch's newest commit
-  on origin and the git blob IDs of the files `lockfiles` matches there, and, when no store of the
-  same recipe (the image, the setup, and the lockfile globs) has those lockfiles, starts `whooper
+  on origin and the git blob IDs of the files `lockfiles` and `invalidate` match there, and, when no
+  store of the same recipe (the image, the setup, and the lockfile globs) has those files, starts `whooper
   store build <repo>` in a session of its own, which outlives `whooper run`'s restarts, one per repo
   at a time. A build makes a setup environment as a review's setup does, with `setup_secrets` and
   `setup_network`, checks out only the default branch's commit, at `/workspace/head`, with its
@@ -3656,10 +3657,15 @@ snapshot of its own, which saves the minutes a full install takes.
   another review starts from. A failed build of the same lockfiles is tried again after 6 hours.
   `whooper store rebuild <owner/name>` builds now; `<state>/stores/<owner>-<name>/build.log` keeps
   the last build's output.
-- **Using.** A review takes the newest store of its recipe on its provider when the PR changes no
-  file `invalidate` matches and, for each file the PR changes and each lockfile name, the lockfile
-  of that name nearest above the file (in its folder, else the folder above, up to the top) is the
-  same at the PR's head as in the store; else it sets up as before. Each environment of the
+- **Using.** A review takes the newest store of its recipe on its provider when, for each file the
+  PR changes and each lockfile name, the lockfile of that name nearest above the file (in its
+  folder, else the folder above, up to the top) is the same at the PR's head as in the store, and
+  no file `invalidate` matches is one the PR changes or, under the folder of such a lockfile, one
+  that differs between the store's commit and the head, such as a migration the default branch
+  added after the PR branched, which the store's setup applied; else it sets up as before. Since
+  the PR changes none of those lockfiles, the merge base has the same ones, so the dependencies the
+  store holds serve its checkout too; what a setup installs inside a checkout, such as
+  `node_modules`, is in the head's alone, as with a review's own setup. Each environment of the
   review's, the agent's and each step's, and its asks' and swarm agents', is made from the store and
   first checks out the head over the store's checkout, keeping the files the setup added that git
   doesn't track, such as `node_modules`, and the merge base as a worktree at `/workspace/base`,

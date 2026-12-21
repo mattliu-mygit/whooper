@@ -30,8 +30,8 @@
 //! `store` makes the repo's reviews start from a dependency store when they can (src/stores.rs): a
 //! snapshot of the default branch's checkout after `store.setup` (the file's `setup` when left out)
 //! ran there, rebuilt when a file `lockfiles` matches changes on the default branch, at most `keep` of
-//! them (2 when left out) kept; a PR that changes a file `invalidate` matches, such as a migration
-//! the store's setup applied, never starts from one.
+//! them (2 when left out) kept; a file `invalidate` matches, such as a migration the store's setup
+//! applied, that differs from the store's rules a store out (src/stores.rs's decide).
 //! A review environment's network is
 //! always an allowlist (eevee keeps an agent to its service's hosts plus a list), so
 //! `review_network` can't be `open`.
@@ -116,7 +116,8 @@ pub struct StoreRecipe {
     pub lockfiles: Vec<String>,
     /// How many stores of the repo stay.
     pub keep: usize,
-    /// Path globs of files a PR changes that rule a store out, such as migrations the setup applied.
+    /// Path globs of files that rule a store out when they differ from its own, such as migrations
+    /// the setup applied.
     pub invalidate: Vec<String>,
 }
 
