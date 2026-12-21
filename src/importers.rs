@@ -22,8 +22,8 @@ use serde_json::Value;
 use crate::connections::committed;
 use crate::gaps::normalize;
 
-/// The tests that import a changed file through other files run only while the tests to run number at
-/// most this many, nearest first, as one change in a large app can reach most of its tests that way:
+/// The tests that import a changed file through other files run only while that file's tests number
+/// at most this many, nearest first, as one change in a large app can reach most of its tests that way:
 /// about 1,300 of 2,100 for each of 40 of example-org/example-monorepo's frontend PRs, against a median of 15 that
 /// import a changed file directly, which always run. 32 of that app's test files took 160 s at 8 CPUs.
 pub const NEAR_TESTS: usize = 20;
@@ -39,12 +39,11 @@ pub struct Importers {
 }
 
 /// The test files of the package at folder ("" for the repository's top) in commit, as tree's git
-/// reads it, that import files, by path in the repository: those that import one directly, then
-/// those one file further, and so on, while they number at most NEAR_TESTS, but always those
-/// that import one directly, and, when none does, at least the first NEAR_TESTS of the nearest
-/// that import one through other files.
-/// A test file's name has `.test.` or `.spec.` before its extension, as Vitest's default `include`
-/// has it.
+/// reads it, that import files, by path in the repository: for each file, those that import it
+/// directly, then those one file further, and so on, while they number at most NEAR_TESTS, but
+/// always those that import it directly, and, when none does, at least the first NEAR_TESTS of the
+/// nearest that import it through other files. A test file's name has `.test.` or `.spec.` before
+/// its extension, as Vitest's default `include` has it.
 pub fn importers(
     tree: &Path,
     commit: &str,
@@ -61,16 +60,27 @@ pub fn importers(
             by.entry(target).or_default().insert(file);
         }
     }
-    Ok(nearest(&by, files))
+    let (mut tests, mut farther) = (vec![], BTreeSet::new());
+    for file in files {
+        let (near, far) = nearest(&by, file);
+        for test in near {
+            if !tests.contains(&test) {
+                tests.push(test);
+            }
+        }
+        farther.extend(far);
+    }
+    let farther = farther.iter().filter(|t| !tests.contains(t)).count();
+    Ok(Importers { tests, farther })
 }
 
-/// The test files that import files, with by the files that import each file, nearest first, as
-/// importers counts them.
-fn nearest(by: &HashMap<String, BTreeSet<String>>, files: &[String]) -> Importers {
+/// The test files that import file, with by the files that import each file, as importers counts
+/// them, nearest first, and those it leaves out.
+fn nearest(by: &HashMap<String, BTreeSet<String>>, file: &str) -> (Vec<String>, Vec<String>) {
     let test = Regex::new(r"\.(?:test|spec)\.[cm]?[jt]sx?$").unwrap();
-    let mut seen: HashSet<&str> = files.iter().map(String::as_str).collect();
-    let mut level: Vec<&str> = files.iter().map(String::as_str).collect();
-    let (mut tests, mut farther, mut stopped, mut direct) = (vec![], 0, false, true);
+    let mut seen: HashSet<&str> = HashSet::from([file]);
+    let mut level = vec![file];
+    let (mut tests, mut farther, mut direct) = (vec![], vec![], true);
     while !level.is_empty() {
         let (mut found, mut next) = (vec![], vec![]);
         for file in level {
@@ -85,19 +95,18 @@ fn nearest(by: &HashMap<String, BTreeSet<String>>, files: &[String]) -> Importer
             }
         }
         found.sort();
-        if stopped || (!direct && tests.len() + found.len() > NEAR_TESTS) {
-            stopped = true;
+        if !farther.is_empty() || (!direct && tests.len() + found.len() > NEAR_TESTS) {
             // With no test nearer, the first of this level by path, so some test runs the lines.
             let take = if tests.is_empty() { NEAR_TESTS } else { 0 };
-            farther += found.len().saturating_sub(take);
-            tests.extend(found.into_iter().take(take));
+            farther.extend(found.split_off(take.min(found.len())));
+            tests.extend(found);
         } else {
             tests.extend(found);
         }
         direct = false;
         level = next;
     }
-    Importers { tests, farther }
+    (tests, farther)
 }
 
 /// The JavaScript and TypeScript files of folder in commit.
@@ -390,8 +399,8 @@ mod tests {
             add("b.ts", format!("b{n:02}.spec.tsx"));
         }
         let run = |file: &str| {
-            let found = nearest(&by, &[file.into()]);
-            (found.tests, found.farther)
+            let (tests, farther) = nearest(&by, file);
+            (tests, farther.len())
         };
         let (tests, farther) = run("a.ts");
         assert_eq!(

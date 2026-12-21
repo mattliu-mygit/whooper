@@ -1147,7 +1147,7 @@ fn vitest_runs_only_the_tests_that_import_the_changed_files_and_a_slow_run_is_no
     assert_eq!(
         pick(&gaps, &["measured", "tool", "lines", "summary"]),
         json!({"measured": true,
-               "tool": "(cd web && CI=true npm_config_offline=true node_modules/.bin/vitest run src/alias.test.ts src/calc.test.ts src/sum.test.ts --passWithNoTests --coverage --coverage.reporter=lcov --coverage.include=src/calc.ts '--coverage.include=src/routes/\\[id\\]/page.ts')",
+               "tool": "(cd web && CI=true npm_config_offline=true node_modules/.bin/vitest run src/calc.test.ts src/sum.test.ts src/alias.test.ts --passWithNoTests --coverage --coverage.reporter=lcov --coverage.include=src/calc.ts '--coverage.include=src/routes/\\[id\\]/page.ts')",
                "lines": [{"path": "web/src/calc.ts", "line": 3, "status": "not_run"}],
                "summary": {"changed_lines": 3, "run": 2, "not_run": 1}})
     );
@@ -1155,16 +1155,17 @@ fn vitest_runs_only_the_tests_that_import_the_changed_files_and_a_slow_run_is_no
         gaps["limits"],
         json!([NODE_LINES, CHECKED, IMPORTING_TESTS])
     );
-    // vitest run takes the tests as paths and coverage.include as globs.
+    // vitest run takes the tests as paths, each changed file's nearest first, and coverage.include as
+    // globs.
     let recorded = fs::read_to_string(&args).unwrap();
     let lines: Vec<&str> = recorded.lines().collect();
     assert_eq!(
         [&lines[..9], &lines[10..]].concat(),
         [
             "run",
-            "src/alias.test.ts",
             "src/calc.test.ts",
             "src/sum.test.ts",
+            "src/alias.test.ts",
             "--passWithNoTests",
             "--coverage",
             "--coverage.reporter=lcov",
