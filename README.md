@@ -3534,9 +3534,11 @@ environment = "widgets-environment.json"
   when Go's module cache (`go env GOMODCACHE`) or npm's (`npm config get cache`) is elsewhere, as
   they are by default, in the home folder.
 - `start`: a command run in `/workspace` before each agent step and in each step environment, such
-  as one starting the database the repo's tests need. In an environment from a dependency store,
-  it runs while the head and the merge base are checked out, so it can't count on them. It must return once its services are up,
-  leaving them running in the background, such as
+  as one starting the database the repo's tests need. It runs while the head and the merge base
+  are checked out from a dependency store, and while the review's sandbox lists what git doesn't
+  track in them, so it can't count on them, and should keep what it writes out of them, as in
+  `/workspace/.db`: a step's copy of a checkout may lack it. It must return once its services are
+  up, leaving them running in the background, such as
   `(postgres -D "$PGDATA" >/tmp/postgres.log 2>&1 &) && until pg_isready -q; do sleep 0.2; done`:
   what it leaves running keeps running while the agent or the step does. Before an agent step it
   runs as one of eevee's services (eevee's README, Services), within eevee's `setup_timeout`; a
@@ -3577,8 +3579,10 @@ setting. As soon as the snapshot its environments start from is known, the depen
 on a hit, else its own once the setup has taken it, the review opens its sandbox: one
 environment from that snapshot, made on a thread of its own while this Mac writes the prompt and
 starts the steps, with the checkout from the store and the `start` command run there once, side by
-side, so the `start` command can't count on the checkouts or the store's unpacked folders (a
-database whose files the setup left in `/workspace` needs neither). Creating it takes about half a
+side with the checkout and with the list of what git doesn't track in the checkouts, which the
+steps' copies take: so the `start` command can't count on the checkouts or the store's unpacked
+folders, and what it writes in a checkout may be missing from a step's copy (a database whose
+files the setup left in `/workspace/.db` meets neither). Creating it takes about half a
 minute, so a repo with a `store` asks for it from its newest store as the review starts, before
 the fetch and GitHub's reads, as most reviews start from that store; a review that starts from
 another, or tops one up, or sets up from the image, deletes it and asks for its own. The

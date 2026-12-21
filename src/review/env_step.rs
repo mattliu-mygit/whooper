@@ -1126,7 +1126,8 @@ impl Remote {
 /// repo's start command runs, which may leave a database running (run_start). The start command
 /// gets /workspace as the snapshot left it, so it can't count on the checkouts or the store's
 /// unpacked folders; a database's own files, which the setup left there, are all a start command
-/// like `make db` needs. what names the environment in a failure, such as "the step's
+/// like `make db` needs. In the review's sandbox it runs beside NOTE_UNTRACKED too, so what it
+/// writes in a checkout may be missing from a step's copy (README's `start`). what names the environment in a failure, such as "the step's
 /// environment".
 pub fn ready(
     provider: &Provider,
