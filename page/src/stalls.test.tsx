@@ -62,6 +62,22 @@ describe("a running review's progress", () => {
     await waitFor(() => expect(detail()).toBe("widgets#133 · @ana · Agent · 13 min · last activity 1 min ago"), { timeout: 8_000 });
   }, 30_000);
 
+  it("says a setup's last line of output on its row while it runs", async () => {
+    vi.useFakeTimers({ toFake: ["Date"], now: NOW });
+    const setup = { phase: "setup", label: "Setup", phase_started_at: ago(3 * 60_000), command: "cli.js serve", last_output: "Go: downloaded head's modules." };
+    renderWithFakeHost({ openOnReady: "/", status: runningStatus(progress(setup), "Setup since 12:07 PM") });
+    await waitFor(() => expect(row()).toBeTruthy(), SLOW);
+    expect(detail()).toBe("widgets#133 · @ana · Setup · 3 min · last activity 20 s ago · Go: downloaded head's modules.");
+  }, 30_000);
+
+  it("names a stalled setup's last line of output rather than the command this Mac runs for it", async () => {
+    vi.useFakeTimers({ toFake: ["Date"], now: NOW });
+    const stalled = progress({ phase: "setup", label: "Setup", command: "cli.js serve", last_output: "Frontend: bun install", stalled_since: ago(12 * 60_000), last_activity_at: ago(12 * 60_000) });
+    renderWithFakeHost({ openOnReady: "/", status: runningStatus(stalled, "No progress since 11:58 AM · setup: Frontend: bun install") });
+    await waitFor(() => expect(row()).toBeTruthy(), SLOW);
+    expect(detail()).toBe("widgets#133 · @ana · No progress for 12 min · setup: Frontend: bun install");
+  }, 30_000);
+
   it("warns on the row of a review that stalled, with the command it waits on, and its menu stops it", async () => {
     vi.useFakeTimers({ toFake: ["Date"], now: NOW });
     const stalled = progress({ phase: "setup", label: "Setup", command: "git fetch --quiet origin", stalled_since: ago(12 * 60_000), last_activity_at: ago(12 * 60_000) });

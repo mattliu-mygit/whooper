@@ -664,6 +664,104 @@ fn stopping_during_setup_deletes_everything_within_30_seconds() {
     assert_eq!(ran["place"].get("snapshot"), None);
 }
 
+/// The review's progress, as whooper status gives it, once it lists the review.
+fn progress(p: &OnProvider) -> Value {
+    p.w.status()["reviews"][0]["progress"].clone()
+}
+
+/// The words of the review's row in whooper status's items, while it runs.
+fn progress_words(p: &OnProvider) -> String {
+    let status = p.w.status();
+    status["items"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|i| i["group"] == "reviewing")
+        .and_then(|i| i["progress_words"].as_str())
+        .unwrap_or_default()
+        .to_string()
+}
+
+#[test]
+fn the_setups_output_shows_in_the_reviews_progress_as_it_runs_with_its_secrets_replaced() {
+    // The setup prints a line with its secret, then one on stderr, each time waiting for the test.
+    let p = OnProvider::new(Some(environment(
+        "echo \"token $GITHUB_READ_TOKEN\"; until [ -e \"$WHOOPER_TEST_ROOT/go1\" ]; do sleep 0.1; done; \
+         echo 'Frontend: bun install' >&2; until [ -e \"$WHOOPER_TEST_ROOT/go2\" ]; do sleep 0.1; done; echo done",
+        "true",
+    )));
+    rooted(&p);
+    p.w.set_config("[review]\n", "[review]\nstall_minutes = 0.2\n");
+    agent(&p.w, "");
+    let root = p.w.root();
+    let log = fs::File::create(root.join("log")).unwrap();
+    let mut review = Started::spawn(p.command().stdout(log.try_clone().unwrap()).stderr(log));
+    wait_for("the setup's first line", || {
+        progress(&p)["last_output"] == "token [setup secret GITHUB_READ_TOKEN]"
+    });
+    assert_eq!(progress(&p)["phase"], "setup");
+    fs::write(root.join("go1"), "").unwrap();
+    wait_for("the setup's line on stderr", || {
+        progress(&p)["last_output"] == "Frontend: bun install"
+    });
+    fs::write(root.join("go2"), "").unwrap();
+    assert_eq!(ends(&mut review, 60), Some(0));
+    // setup.log keeps what the setup printed, and only that.
+    let run = only_run(&p);
+    assert_eq!(
+        fs::read_to_string(run.join("setup.log")).unwrap(),
+        "--- stdout ---\ntoken [setup secret GITHUB_READ_TOKEN]\ndone\n--- stderr ---\nFrontend: bun install\n"
+    );
+    for (path, text) in texts(&p.w.state.join("runs")) {
+        assert!(!text.contains(SETUP_SECRET), "{}: {text}", path.display());
+    }
+    let printed = fs::read_to_string(root.join("log")).unwrap();
+    assert!(!printed.contains(SETUP_SECRET), "{printed}");
+    let messages = fs::read_to_string(root.join("provider.log")).unwrap();
+    assert!(!messages.contains(SETUP_SECRET));
+}
+
+#[test]
+fn a_setup_that_goes_quiet_shows_no_progress_with_its_last_line_if_it_printed_one() {
+    for (setup, last) in [
+        (
+            "echo 'Go: downloaded the modules.'; exec sleep 600",
+            Some("Go: downloaded the modules."),
+        ),
+        ("exec sleep 600", None),
+    ] {
+        let p = OnProvider::new(Some(environment(setup, "true")));
+        p.w.set_config("[review]\n", "[review]\nstall_minutes = 0.04\n");
+        agent(&p.w, "");
+        let root = p.w.root();
+        let log = fs::File::create(root.join("log")).unwrap();
+        // Online, whatever this Mac's connection, so the stall says no progress, not Offline.
+        let mut review = Started::spawn(
+            p.command()
+                .env("WHOOPER_NET_CHECK", "/usr/bin/true")
+                .stdout(log.try_clone().unwrap())
+                .stderr(log),
+        );
+        wait_for("the setup to stall", || {
+            progress(&p)["stalled_since"].is_string()
+        });
+        let shown = progress(&p);
+        assert_eq!(
+            (&shown["phase"], &shown["last_output"]),
+            (&json!("setup"), &json!(last)),
+            "{shown}"
+        );
+        let words = progress_words(&p);
+        assert!(words.starts_with("No progress since "), "{words}");
+        match last {
+            Some(line) => assert!(words.ends_with(&format!(" · setup: {line}")), "{words}"),
+            None => assert!(!words.contains("setup:"), "{words}"),
+        }
+        unsafe { libc::kill(-(review.id() as i32), libc::SIGTERM) };
+        assert_eq!(ends(&mut review, 30), Some(130));
+    }
+}
+
 #[test]
 fn a_cache_outside_the_workspace_is_named_in_the_setup_log() {
     let p = OnProvider::new(Some(environment(

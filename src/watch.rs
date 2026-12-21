@@ -60,6 +60,9 @@ const INTERPRETERS: [&str; 6] = ["node", "python", "python3", "ruby", "perl", "b
 /// The most characters the command a step waits on shows.
 const COMMAND_CHARS: usize = 80;
 
+/// The most characters a step's last line of output shows.
+const OUTPUT_CHARS: usize = 160;
+
 /// The words the page and the status show for each step of a review, by its name in the progress
 /// file. An ask has only `agent`.
 const LABELS: [(&str, &str); 11] = [
@@ -121,6 +124,9 @@ struct State {
     /// Whether the watchdog may stop and restart the step: only an agent's.
     recoverable: bool,
     command: Option<String>,
+    /// The newest line the step printed, for a step whose output Whooper reads as it runs, as a
+    /// setup's on a provider (Watch::output).
+    last_output: Option<String>,
     last_activity: Timestamp,
     stalled_since: Option<Timestamp>,
     offline: bool,
@@ -140,6 +146,18 @@ struct State {
     /// What the progress file last said, so it is written only when something changed.
     written: Option<Value>,
     written_activity: Option<Timestamp>,
+}
+
+impl State {
+    /// Says the step showed activity at now, which ends a stall and its warnings.
+    fn active(&mut self, now: Timestamp) {
+        self.last_activity = now;
+        self.stalled_since = None;
+        self.offline = false;
+        self.dropped = false;
+        self.notified = false;
+        self.net_checked = None;
+    }
 }
 
 struct Inner {
@@ -188,6 +206,7 @@ impl Watch {
                 agent: None,
                 recoverable: false,
                 command: None,
+                last_output: None,
                 last_activity: now,
                 stalled_since: None,
                 offline: false,
@@ -230,6 +249,7 @@ impl Watch {
         s.agent = None;
         s.recoverable = recoverable;
         s.command = None;
+        s.last_output = None;
         s.last_activity = now;
         s.stalled_since = None;
         s.offline = false;
@@ -237,6 +257,20 @@ impl Watch {
         s.notified = false;
         drop(s);
         self.inner.write(true);
+    }
+
+    /// Says the step printed line, its newest, which counts as activity; an empty line, as one the
+    /// step could not show, keeps the last one it said.
+    pub fn output(&self, line: &str) {
+        let mut s = self.inner.lock();
+        let line = line.trim();
+        if !line.is_empty() {
+            s.last_output = Some(match line.char_indices().nth(OUTPUT_CHARS) {
+                Some((at, _)) => format!("{}…", &line[..at]),
+                None => line.to_string(),
+            });
+        }
+        s.active(Timestamp::now());
     }
 
     /// Says the step's process started, as pid, the head of its process group.
@@ -616,12 +650,7 @@ impl Inner {
             let now = Timestamp::now();
             let progress_at = Timestamp::from_millisecond(progressed).ok();
             if busy || changed || progress_at.is_some_and(|p| p > s.last_activity) {
-                s.last_activity = now;
-                s.stalled_since = None;
-                s.offline = false;
-                s.dropped = false;
-                s.notified = false;
-                s.net_checked = None;
+                s.active(now);
             }
             let quiet = now.duration_since(s.last_activity).unsigned_abs();
             // The connection checks, once quiet for a fifth of the stall time, then as often.
@@ -646,10 +675,7 @@ impl Inner {
                     "{} · no progress for {} min{}",
                     self.notice.name,
                     minutes(self.settings.stall),
-                    s.command
-                        .as_ref()
-                        .map(|c| format!(" · waiting on {c}"))
-                        .unwrap_or_default()
+                    waiting(&s.phase, s.last_output.as_deref(), s.command.as_deref())
                 );
                 if let Some(script) = &self.notify
                     && !crate::round::run_notify(script, &self.notice.title, &message)
@@ -720,6 +746,7 @@ impl Inner {
             "label": label,
             "phase_started_at": stamp(s.phase_started),
             "command": s.command,
+            "last_output": s.last_output,
             "stall_minutes": self.settings.stall.as_secs_f64() / 60.0,
             "stalled_since": s.stalled_since.map(stamp),
             "offline": s.offline && s.stalled_since.is_some(),
@@ -741,6 +768,18 @@ impl Inner {
     }
 }
 
+/// What a stalled step last did, after "no progress": the step's last line of output when Whooper
+/// read one, " · setup: Go: downloaded the modules.", else the command it waits on, " · waiting on
+/// git fetch", else nothing. The line goes first: for a setup on a provider, the command this Mac
+/// runs is the provider's own process, which says nothing of the setup.
+fn waiting(phase: &str, last_output: Option<&str>, command: Option<&str>) -> String {
+    match (last_output, command) {
+        (Some(line), _) => format!(" · {phase}: {line}"),
+        (None, Some(command)) => format!(" · waiting on {command}"),
+        (None, None) => String::new(),
+    }
+}
+
 /// The progress a review or an ask saved, for the status and the page, or null when it saved none.
 pub fn read(file: &Path) -> Value {
     fsx::read_json(file)
@@ -750,7 +789,7 @@ pub fn read(file: &Path) -> Value {
 
 /// What a step's progress says in words that do not change by the minute, for Prompting Time's
 /// sidebar, which reads the status only now and then: "Agent since 3:42", "No progress since 3:42 ·
-/// waiting on git fetch", "Offline · will retry when back", or, while the agent waits on an approval
+/// waiting on git fetch" or "· setup: <its last line>" (waiting), "Offline · will retry when back", or, while the agent waits on an approval
 /// the status added (src/approvals.rs), "Waiting on your approval since 3:42 · Run make test".
 pub fn words(progress: &Value, now: &jiff::Zoned) -> Option<String> {
     if let Some(approval) = progress["approvals"].as_array().and_then(|a| a.first()) {
@@ -764,10 +803,11 @@ pub fn words(progress: &Value, now: &jiff::Zoned) -> Option<String> {
         ));
     }
     let label = progress["label"].as_str()?;
-    let waiting = progress["command"]
-        .as_str()
-        .map(|c| format!(" · waiting on {c}"))
-        .unwrap_or_default();
+    let waiting = waiting(
+        progress["phase"].as_str().unwrap_or_default(),
+        progress["last_output"].as_str(),
+        progress["command"].as_str(),
+    );
     let at = |key: &str| {
         progress[key]
             .as_str()

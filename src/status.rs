@@ -608,6 +608,20 @@ fn pr_head(polled: &Heads, recorded: &Value, repo: &str, pr: i64) -> Value {
         .unwrap_or(Value::Null)
 }
 
+/// The newest head Whooper knows of repo's PR pr, as whooper status gives it in pr_head_sha.
+pub fn known_head(state: &Path, repo: &str, pr: i64) -> Option<String> {
+    let mut heads = polled_heads(state, &requested_heads(state));
+    note_synced(&mut heads, crate::sync::last(state).as_ref());
+    pr_head(
+        &heads,
+        &recorded_heads(&records_folder(state, repo, pr)),
+        repo,
+        pr,
+    )
+    .as_str()
+    .map(String::from)
+}
+
 /// The folder of repo's PR pr's records under prs/, which holds its intent too (crate::intent).
 pub fn records_folder(state: &Path, repo: &str, pr: i64) -> PathBuf {
     state
@@ -1560,9 +1574,20 @@ impl<'a> Reader<'a> {
             .unwrap_or(Value::Null);
         // Local work has no PR, so no intent: its removal is a mark in its run folder.
         let local = item.is_some_and(|i| i.get("local").is_some_and(|l| !l.is_null()));
+        // A run that stopped before it wrote run.json names no head, so its hold is the one at the
+        // PR's newest known head, where whooper remove and done mark it (crate::work::ended_head),
+        // or at "" when Whooper knows none.
         let hold = match &run.repo {
             Some(repo) if !local => {
-                crate::decide::hold_at(self.state, repo, run.pr, head.as_str().unwrap_or(""))
+                let at = match head.as_str() {
+                    Some(head) => head.to_string(),
+                    None => self
+                        .pr_head(repo, run.pr)
+                        .as_str()
+                        .unwrap_or("")
+                        .to_string(),
+                };
+                crate::decide::hold_at(self.state, repo, run.pr, &at)
             }
             _ => crate::decide::Hold::None,
         };
@@ -3065,18 +3090,7 @@ pub fn show_review(state: &Path, run_id: &str) -> Result<Value> {
         .and_then(|i| str_of(i, "head_sha"))
         .map(String::from);
     // The PR's newest head as whooper-status gives it, the last sync's among the heads Whooper knows.
-    let mut heads = polled_heads(state, &requested_heads(state));
-    note_synced(&mut heads, crate::sync::last(state).as_ref());
-    let newest = repo.as_ref().and_then(|r| {
-        pr_head(
-            &heads,
-            &recorded_heads(&records_folder(state, r, pr)),
-            r,
-            pr,
-        )
-        .as_str()
-        .map(String::from)
-    });
+    let newest = repo.as_ref().and_then(|r| known_head(state, r, pr));
     let since = match (&head, &newest, &repo) {
         (Some(h), Some(n), _) if h == n => json!([]),
         (Some(h), Some(n), Some(r)) => {
