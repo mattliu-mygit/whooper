@@ -81,7 +81,7 @@ for c in head base; do
   [ -d "$c" ] || continue
   git -C "$c" worktree add -q -f --detach "$PWD/$to/$c" HEAD
   list="$PWD/.whooper-steps/untracked-$c"
-  { if [ -f "$list" ]; then cat "$list"; else git -C "$c" ls-files -o -i --exclude-standard --directory; fi; } | while IFS= read -r p; do
+  { if [ -f "$list" ]; then cat "$list"; else git -C "$c" -c core.quotePath=false ls-files -o -i --exclude-standard --directory; fi; } | while IFS= read -r p; do
     p=${p%/}
     case "$p" in ''|.git|.git/*) continue ;; esac
     [ -e "$to/$c/$p" ] || [ -L "$to/$c/$p" ] && continue
@@ -92,14 +92,16 @@ for c in head base; do
     esac
     if [ -n "$link" ]; then
       up=$(printf '%s' "$to/$c/$p" | sed 's|[^/]*/|../|g; s|[^/]*$||')
-      ln -s "$up$c/$p" "$to/$c/$p"
+      ln -s "$up$c/$p" "$to/$c/$p" || echo "couldn't link $c/$p into the step's copy" >&2
     else
-      cp -a --reflink=auto "$c/$p" "$to/$c/$p" 2>/dev/null || { rm -rf "$to/$c/$p"; cp -a "$c/$p" "$to/$c/$p"; }
+      cp -a --reflink=auto "$c/$p" "$to/$c/$p" 2>/dev/null ||
+        { rm -rf "$to/$c/$p"; cp -a "$c/$p" "$to/$c/$p"; } ||
+        echo "couldn't copy $c/$p into the step's copy" >&2
     fi
   done
   changed="$PWD/.whooper-steps/changed-$c"
   if [ -s "$changed" ]; then git -C "$to/$c" apply --binary "$changed"; fi
-  git -C "$c" ls-files -s | awk '$1 == "160000" {print $4}' | while IFS= read -r p; do
+  git -C "$c" -c core.quotePath=false ls-files -s | awk '$1 == "160000" {print $4}' | while IFS= read -r p; do
     [ -n "$(ls -A "$c/$p" 2>/dev/null)" ] || continue
     rm -rf "$to/$c/$p"
     up=$(printf '%s' "$to/$c/$p" | sed 's|[^/]*/|../|g; s|[^/]*$||')
@@ -112,7 +114,7 @@ done"#;
 pub const NOTE_UNTRACKED: &str = r#"mkdir -p .whooper-steps || exit 1
 for c in head base; do
   [ -d "$c" ] || continue
-  git -C "$c" ls-files -o --directory > ".whooper-steps/untracked-$c" || exit 1
+  git -C "$c" -c core.quotePath=false ls-files -o --directory > ".whooper-steps/untracked-$c" || exit 1
   git -C "$c" diff --binary HEAD > ".whooper-steps/changed-$c" || exit 1
 done"#;
 

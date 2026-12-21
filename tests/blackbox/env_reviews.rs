@@ -1600,7 +1600,7 @@ fn the_steps_and_teardown_run_in_the_reviews_sandbox_from_the_snapshot_at_its_re
     .unwrap();
     // The setup also edits a tracked file, which the steps' copies carry.
     let mut environment = environment(
-        "echo built > deps.txt && echo built > head/built.txt && echo '// setup-edit' >> head/go.mod",
+        "echo built > deps.txt && echo built > head/built.txt && echo x > head/café.txt && echo '// setup-edit' >> head/go.mod",
         "true",
     );
     environment["teardown"] = json!(
@@ -1643,7 +1643,7 @@ fn the_steps_and_teardown_run_in_the_reviews_sandbox_from_the_snapshot_at_its_re
             r#"printf '%s|%s\n' "$(pwd -P)" "$*" >> '{root}/go-calls'
 [ -f probe_test.go ] && echo "$(pwd -P)" >> '{root}/probe-seen'
 grep -qs setup-edit ../go.mod && echo "$(pwd -P)" >> '{root}/setup-edit-seen'
-[ -f ../built.txt ] && [ ! -L ../built.txt ] && echo "$(pwd -P)" >> '{root}/built-seen'
+[ -f ../built.txt ] && [ ! -L ../built.txt ] && [ -f ../café.txt ] && echo "$(pwd -P)" >> '{root}/built-seen'
 case "$*" in
   'env GOWORK GOVERSION') echo; echo go1.21.0; exit ;;
   'env GOVERSION') echo go1.21.0; exit ;;
