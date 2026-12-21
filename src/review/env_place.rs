@@ -520,7 +520,7 @@ pub struct StoreCheckout {
 
 /// Keeps each folder it is given, under /workspace, where it runs, as one tar in .whooper-store,
 /// beside a file naming the folder, and removes the folder, after a store's setup: a provider restores
-/// a snapshot file by file, so wandb-sized node_modules folders of 300,000 files took CoreWeave
+/// a snapshot file by file, so a node_modules folder of 300,000 files took CoreWeave
 /// minutes, where one archive of the same bytes took seconds (STORE_CHECKOUT unpacks them).
 const STORE_ARCHIVE: &str = r#"set -e
 rm -rf .whooper-store
