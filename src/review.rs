@@ -1755,14 +1755,8 @@ impl Review {
                 }
                 Some(crate::stores::Lookup::Near(store, pack, why)) => {
                     eprintln!("whooper-review: {}", crate::stores::near_line(store, why));
-                    let prepared = place.prepare_near(
-                        &core,
-                        &head_sha,
-                        &merge_base,
-                        (&store.snapshot, &store.path, &store.commit),
-                        pack,
-                        &noted,
-                    );
+                    let prepared =
+                        place.prepare_near(&core, &head_sha, &merge_base, store, pack, &noted);
                     match prepared {
                         Ok((printed, took)) => {
                             let line = crate::stores::topped_line(why, took);

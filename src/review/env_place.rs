@@ -1114,17 +1114,17 @@ impl Place {
         core: &Path,
         head_sha: &str,
         merge_base: &str,
-        store: (&str, &str, &str),
+        store: &crate::stores::Store,
         pack: &[u8],
         noted: &dyn Fn(&str),
     ) -> Result<(String, Duration)> {
         self.near = Some(NearStart {
-            snapshot: store.0.to_string(),
-            commit: store.2.to_string(),
+            snapshot: store.snapshot.clone(),
+            commit: store.commit.clone(),
             pack: pack.to_vec(),
             took: Duration::ZERO,
         });
-        self.path = store.1.to_string();
+        self.path = store.path.clone();
         let printed = self.prepare_in(core, head_sha, Some(merge_base), true, noted);
         let took = self.near.take().map(|n| n.took).unwrap_or_default();
         let printed = printed?;
@@ -1178,6 +1178,11 @@ impl Place {
             },
             labels: self.labels("setup"),
             idempotency_key: match self.job {
+                // A near miss's top-up has a key of its own, so a setup from the image after a
+                // failed one never gets its environment back.
+                Job::Review if self.near.is_some() => {
+                    format!("{}-setup-near-{}", self.run_id, self.owner)
+                }
                 Job::Review | Job::Store => format!("{}-setup-{}", self.run_id, self.owner),
                 Job::Swarm { ask, .. } | Job::Ask { ask } => format!(
                     "{}-swarm-{ask}-{}-setup-{}",

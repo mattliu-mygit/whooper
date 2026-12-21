@@ -301,6 +301,14 @@ fn a_setup_that_fails_on_top_of_the_store_runs_again_from_the_image() {
     let created = p.sent("create");
     assert_eq!(created.len(), 4, "{created:?}");
     assert_eq!(created[2]["from_snapshot"], Value::Null);
+    // The top-up's environment has a key of its own, which the setup from the image doesn't reuse.
+    let key = |c: &Value| c["idempotency_key"].as_str().unwrap().to_string();
+    assert!(
+        key(&created[1]).contains("-setup-near-"),
+        "{}",
+        key(&created[1])
+    );
+    assert_ne!(key(&created[1]), key(&created[2]));
     let place = read_json(&run.join("run.json"))["place"].clone();
     assert!(place["store"]["top_up_failed"].is_string(), "{place}");
     assert!(place["snapshot_archives"].is_null(), "{place}");
