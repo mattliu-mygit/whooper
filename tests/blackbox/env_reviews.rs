@@ -621,7 +621,7 @@ fn start_runs_before_each_agent_step() {
 fn what_start_leaves_running_in_the_background_is_still_running_when_the_agent_step_runs() {
     let p = OnProvider::new(Some(environment(
         "true",
-        "sleep 300 >/dev/null 2>&1 & echo $! > db.pid",
+        "sleep 300 >/dev/null 2>&1 & echo $! > db.pid; echo \"login:${CLAUDE_CODE_OAUTH_TOKEN:+set}\" > \"$FAKE_PROVIDER_ROOT/../../../../login.txt\"",
     )));
     let fakes = p.w.fakes.display().to_string();
     agent(
@@ -630,10 +630,22 @@ fn what_start_leaves_running_in_the_background_is_still_running_when_the_agent_s
             "kill -0 \"$(cat \"$FAKE_PROVIDER_ROOT/workspace/db.pid\")\" && echo running > '{fakes}/db';"
         ),
     );
-    reviewed(&p.review());
+    let run = reviewed(&p.review());
     assert_eq!(
         fs::read_to_string(p.w.fakes.join("db")).unwrap_or_default(),
         "running\n"
+    );
+    // The start command ran in the review's sandbox, which holds the agent's login, without it.
+    let created = p.sent("create");
+    assert_eq!(created[1]["labels"]["phase"], "sandbox");
+    assert_eq!(
+        created[1]["definition"]["secrets"],
+        json!(["CLAUDE_CODE_OAUTH_TOKEN"])
+    );
+    let _ = run;
+    assert_eq!(
+        fs::read_to_string(p.w.root().join("login.txt")).unwrap(),
+        "login:\n"
     );
 }
 
@@ -1615,9 +1627,10 @@ fn the_steps_and_teardown_run_in_the_reviews_sandbox_from_the_snapshot_at_its_re
         "package prices\n",
     )
     .unwrap();
+    // It also leaves a probe in the merge base's checkout, which the steps' copies don't get.
     agent(
         &p.w,
-        "cp \"${0%/*}/examples.json\" \"${0%/*}/whooper_examples_test.go\" \"$run/\";",
+        "cp \"${0%/*}/examples.json\" \"${0%/*}/whooper_examples_test.go\" \"$run/\"; echo package prices > \"$FAKE_PROVIDER_ROOT/workspace/base/prices/probe_test.go\";",
     );
     // go in the environment: it runs from the environment's checkouts, where the overlay it gets names
     // the environment's paths, and prints what Clamp returns there.
@@ -1625,6 +1638,7 @@ fn the_steps_and_teardown_run_in_the_reviews_sandbox_from_the_snapshot_at_its_re
         "go",
         &format!(
             r#"printf '%s|%s\n' "$(pwd -P)" "$*" >> '{root}/go-calls'
+[ -f probe_test.go ] && echo "$(pwd -P)" >> '{root}/probe-seen'
 case "$*" in
   'env GOWORK GOVERSION') echo; echo go1.21.0; exit ;;
   'env GOVERSION') echo go1.21.0; exit ;;
@@ -1644,6 +1658,7 @@ echo '{{"Action":"pass","Test":"TestWhooperExamples","Package":"example.com/shop
     // in the review's sandbox.
     let examples = read_json(&run.join("examples.json"));
     assert_eq!(examples["rows"][0]["before"], "150", "{examples}");
+    assert!(!p.w.root().join("probe-seen").exists());
     assert_eq!(examples["rows"][0]["after"], "100", "{examples}");
     let calls = fs::read_to_string(p.w.root().join("go-calls")).unwrap();
     for line in calls

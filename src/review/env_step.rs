@@ -60,9 +60,10 @@ const STEPS_IN: &str = ".whooper-steps";
 /// Makes a step's own copies of the checkouts in the review's sandbox, at the folder `$1`, relative
 /// to /workspace, where it runs: for the head and the merge base, a git worktree of the commit each
 /// has checked out, so what another step or the agent changed in a checkout isn't in the copy, with
-/// what git doesn't track there, such as node_modules or a virtualenv the setup installed, linked
-/// from the checkout, by a relative link, rather than copied, so the copies share the installed
-/// dependencies. A copy left by an earlier try goes.
+/// what git didn't track there when the sandbox opened (NOTE_UNTRACKED), such as node_modules or a
+/// virtualenv the setup installed, linked from the checkout, by a relative link, rather than
+/// copied, so the copies share the installed dependencies, but not what the agent left since;
+/// without that list, what git ignores there. A copy left by an earlier try goes.
 const STEP_COPY: &str = r#"set -e
 to=$1
 for c in head base; do
@@ -74,7 +75,8 @@ mkdir -p "$to"
 for c in head base; do
   [ -d "$c" ] || continue
   git -C "$c" worktree add -q -f --detach "$PWD/$to/$c" HEAD
-  git -C "$c" ls-files -o --directory | while IFS= read -r p; do
+  list="$PWD/.whooper-steps/untracked-$c"
+  { if [ -f "$list" ]; then cat "$list"; else git -C "$c" ls-files -o -i --exclude-standard --directory; fi; } | while IFS= read -r p; do
     p=${p%/}
     case "$p" in ''|.git|.git/*) continue ;; esac
     [ -e "$to/$c/$p" ] || [ -L "$to/$c/$p" ] && continue
@@ -83,6 +85,14 @@ for c in head base; do
     ln -s "$up$c/$p" "$to/$c/$p"
   done
 done"#;
+/// Notes, in /workspace, where it runs, what git doesn't track in each checkout as the review's
+/// sandbox opens, before the agent or a step changed anything, which STEP_COPY links.
+pub const NOTE_UNTRACKED: &str = r#"mkdir -p .whooper-steps || exit 1
+for c in head base; do
+  [ -d "$c" ] || continue
+  git -C "$c" ls-files -o --directory > ".whooper-steps/untracked-$c" || exit 1
+done"#;
+
 /// Removes a step's copies, at `$1`, relative to /workspace, where it runs, once it ends.
 const STEP_UNCOPY: &str = r#"for c in head base; do
   [ -d "$1/$c" ] && { git -C "$c" worktree remove --force "$PWD/$1/$c" 2>/dev/null || rm -rf "$1/$c"; }
@@ -416,6 +426,7 @@ impl Remote {
             &id,
             place.checkout.as_ref(),
             place.start.as_deref(),
+            &[],
             "the step's environment",
         ) {
             self.delete(&provider, &id);
@@ -452,16 +463,7 @@ impl Remote {
     /// argv run without the variables the place unsets, the agent's login secret in the review's
     /// sandbox, through env -u.
     fn without_unset(&self, argv: Vec<String>) -> Vec<String> {
-        if self.place.unset.is_empty() {
-            return argv;
-        }
-        let mut wrapped = vec!["env".to_string()];
-        for name in &self.place.unset {
-            wrapped.extend(["-u".to_string(), name.clone()]);
-        }
-        // No `--`, which BSD env takes for the program: a program's path holds no `=`.
-        wrapped.extend(argv);
-        wrapped
+        unsetting(&self.place.unset, argv)
     }
 
     /// Runs program with args in folder with env added, in the step's environment, until deadline,
@@ -819,6 +821,7 @@ pub fn ready(
     id: &EnvironmentId,
     checkout: Option<&env_place::StoreCheckout>,
     start: Option<&str>,
+    unset: &[String],
     what: &str,
 ) -> std::result::Result<(), String> {
     let deadline = Instant::now() + eevee::spec::DEFAULT_SETUP_TIMEOUT;
@@ -877,13 +880,16 @@ pub fn ready(
         let ran = exec_at(
             provider,
             id,
-            vec![
-                "sh".into(),
-                "-c".into(),
-                START.into(),
-                "sh".into(),
-                start.to_string(),
-            ],
+            unsetting(
+                unset,
+                vec![
+                    "sh".into(),
+                    "-c".into(),
+                    START.into(),
+                    "sh".into(),
+                    start.to_string(),
+                ],
+            ),
             eevee::spec::SNAPSHOT_FOLDER,
             deadline,
             &mut |_, data| printed.extend_from_slice(data),
@@ -905,6 +911,116 @@ pub fn ready(
     }
     Ok(())
 }
+
+/// argv run without the variables in unset, through env -u. No `--`, which BSD env takes for
+/// the program: a program's path holds no `=`.
+fn unsetting(unset: &[String], argv: Vec<String>) -> Vec<String> {
+    if unset.is_empty() {
+        return argv;
+    }
+    let mut wrapped = vec!["env".to_string()];
+    for name in unset {
+        wrapped.extend(["-u".to_string(), name.clone()]);
+    }
+    wrapped.extend(argv);
+    wrapped
+}
+
+/// Runs NOTE_UNTRACKED in environment id.
+pub fn note_untracked(
+    provider: &Provider,
+    id: &EnvironmentId,
+    what: &str,
+) -> std::result::Result<(), String> {
+    let mut printed = Vec::new();
+    match exec_at(
+        provider,
+        id,
+        vec!["sh".into(), "-c".into(), NOTE_UNTRACKED.into()],
+        eevee::spec::SNAPSHOT_FOLDER,
+        Instant::now() + ASK_LIMIT,
+        &mut |_, data| printed.extend_from_slice(data),
+    ) {
+        Ok(0) => Ok(()),
+        Ok(code) => Err(format!(
+            "listing what git doesn't track exited {code} in {what}: {}",
+            String::from_utf8_lossy(&printed).trim()
+        )),
+        Err(e) => Err(format!(
+            "listing what git doesn't track didn't end in {what}: {e}"
+        )),
+    }
+}
+
+/// Starts the repo's start command in environment id of provider (named provider_name), without
+/// the variables in unset, and returns it still running once the command has: it then waits on
+/// its stdin, so what the command left running stays in its process group until the returned
+/// command is cancelled, which ends it all, as an environment's delete would, or lifetime ends.
+/// The start command itself has the setup's limit. what names the environment in a failure.
+pub fn start_held(
+    provider: &Provider,
+    provider_name: &str,
+    id: &EnvironmentId,
+    start: &str,
+    unset: &[String],
+    lifetime: Duration,
+    what: &str,
+) -> std::result::Result<eevee_sandbox::client::Running, String> {
+    let deadline = Instant::now() + eevee::spec::DEFAULT_SETUP_TIMEOUT;
+    let request = ExecRequest {
+        argv: unsetting(
+            unset,
+            vec![
+                "sh".into(),
+                "-c".into(),
+                // The start command alone within the setup's limit; START holds no `'`.
+                format!(
+                    "timeout {} sh -c '{START}' sh \"$1\" || exit $?\necho {STARTED}\nexec cat >/dev/null",
+                    eevee::spec::DEFAULT_SETUP_TIMEOUT.as_secs()
+                ),
+                "sh".into(),
+                start.to_string(),
+            ],
+        ),
+        cwd: Some(eevee::spec::SNAPSHOT_FOLDER.to_string()),
+        env: BTreeMap::new(),
+        timeout_seconds: lifetime.as_secs(),
+        stdin: true,
+    };
+    let running = provider
+        .start_within(id, &request, ASK_LIMIT, &|| {
+            proc::stopping() || Instant::now() >= deadline
+        })
+        .map_err(|e| {
+            format!("provider {provider_name} couldn't start the repo's start command: {e}")
+        })?;
+    let mut printed = Vec::new();
+    loop {
+        if proc::stopping() {
+            let _ = running.cancel();
+            return Err(format!("the repo's start command didn't end in {what}"));
+        }
+        match running.next() {
+            Some((Stream::Stdout, data)) => {
+                printed.extend_from_slice(&data);
+                if String::from_utf8_lossy(&printed).contains(STARTED) {
+                    return Ok(running);
+                }
+            }
+            Some((_, data)) => printed.extend_from_slice(&data),
+            None => {
+                let code = running.ended().unwrap_or(-1);
+                return Err(format!(
+                    "the repo's start command exited {code} in {what}: {}",
+                    String::from_utf8_lossy(&printed).trim()
+                ));
+            }
+        }
+    }
+}
+
+/// What start_held's command prints once the start command has run.
+const STARTED: &str = "whooper-start-command-ran";
 
 /// Runs argv in folder of environment id until deadline or a stop.
 fn exec_at(

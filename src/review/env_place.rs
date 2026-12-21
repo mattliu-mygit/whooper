@@ -722,6 +722,8 @@ pub struct Place {
     /// which the steps' commands there go without.
     sandbox: Mutex<Option<Sandbox>>,
     secret: Option<String>,
+    /// The sandbox's start command, held running until the review ends (Opened).
+    held: Mutex<Option<eevee_sandbox::client::Running>>,
     /// When the place was made, near the review's start, which `seconds` counts from too.
     started: Instant,
 }
@@ -729,9 +731,14 @@ pub struct Place {
 /// The review's sandbox: opening, on a thread of its own, which gives its environment's id or why
 /// it didn't open, then open or not.
 enum Sandbox {
-    Opening(std::thread::JoinHandle<std::result::Result<String, String>>),
+    Opening(std::thread::JoinHandle<std::result::Result<Opened, String>>),
     Open(Option<String>),
 }
+
+/// The review's sandbox once it opened: its id, and the repo's start command, still running
+/// (env_step::start_held) so that what it leaves running ends with it, or None when it ran to its
+/// end or there is none.
+type Opened = (String, Option<eevee_sandbox::client::Running>);
 
 /// The file in the staging folder that says, once the sandbox opened or didn't, its id, or
 /// `none` and why, which a step started meanwhile waits for (src/review/env_step.rs).
@@ -998,6 +1005,7 @@ impl Place {
             reaped: Arc::new(AtomicBool::new(false)),
             sandbox: Mutex::new(None),
             secret: None,
+            held: Mutex::new(None),
             started: Instant::now(),
         };
         update_place(run, &place.name, |_| {})?;
@@ -1226,6 +1234,8 @@ impl Place {
         );
         let (checkout, start) = (self.checkout.clone(), self.environment.start.clone());
         let file = self.staging.join(SANDBOX_FILE);
+        let unset = vec![cli.secret().to_string()];
+        let lifetime = Duration::from_secs(request.definition.lifetime_seconds);
         let _ = fs::remove_file(&file);
         let (deadline, place_started) = (self.deadline, self.started);
         let handle = std::thread::spawn(move || {
@@ -1237,26 +1247,52 @@ impl Place {
                     .map_err(|e| format!("provider {name} couldn't create it: {e}"))?;
                 let _ = add_environment(&run, &name, &id.0);
                 note_seconds(&run, &name, "sandbox_create", since);
-                if let Err(why) = crate::review::env_step::ready(
+                // The start command stays running while the review does, where the provider can
+                // keep a command's stdin open, so what it leaves running, such as a database, ends
+                // with it as with the sandbox; else it runs to its end.
+                let hold = start.is_some() && provider.capabilities().stdin;
+                let readied = crate::review::env_step::ready(
                     &provider,
                     &name,
                     &id,
                     checkout.as_ref(),
-                    start.as_deref(),
+                    start.as_deref().filter(|_| !hold),
+                    &unset,
                     "the review's sandbox",
-                ) {
-                    if provider.delete(&id).is_ok() {
-                        let _ = remove_environment(&run, &name, &id.0);
+                )
+                .and_then(|()| match start.as_deref().filter(|_| hold) {
+                    Some(start) => crate::review::env_step::start_held(
+                        &provider,
+                        &name,
+                        &id,
+                        start,
+                        &unset,
+                        lifetime,
+                        "the review's sandbox",
+                    )
+                    .map(Some),
+                    None => Ok(None),
+                })
+                .and_then(|held| {
+                    crate::review::env_step::note_untracked(&provider, &id, "the review's sandbox")
+                        .map(|()| held)
+                });
+                let held = match readied {
+                    Ok(held) => held,
+                    Err(why) => {
+                        if provider.delete(&id).is_ok() {
+                            let _ = remove_environment(&run, &name, &id.0);
+                        }
+                        return Err(why);
                     }
-                    return Err(why);
-                }
+                };
                 note_seconds(&run, &name, "sandbox_ready", since);
-                Ok(id.0)
+                Ok((id.0, held))
             })();
             let _ = fsx::write_file(
                 &file,
                 &match &opened {
-                    Ok(id) => id.clone(),
+                    Ok((id, _)) => id.clone(),
                     Err(why) => format!("none {why}"),
                 },
                 false,
@@ -1269,6 +1305,14 @@ impl Place {
     /// Notes in run.json's `seconds` how long since the place was made key came.
     pub fn note_since_start(&self, key: &str) {
         note_seconds(&self.run, &self.name, key, self.started);
+    }
+
+    /// Whether id is the review's sandbox's, once it opened.
+    fn is_sandbox(&self, id: &EnvironmentId) -> bool {
+        matches!(
+            &*self.sandbox.lock().unwrap_or_else(|e| e.into_inner()),
+            Some(Sandbox::Open(Some(open))) if *open == id.0
+        )
     }
 
     /// Whether open_sandbox started opening the review's sandbox.
@@ -1284,7 +1328,10 @@ impl Place {
         let mut slot = self.sandbox.lock().unwrap_or_else(|e| e.into_inner());
         let id = match slot.take() {
             Some(Sandbox::Opening(handle)) => match handle.join() {
-                Ok(Ok(id)) => Some(id),
+                Ok(Ok((id, held))) => {
+                    *self.held.lock().unwrap_or_else(|e| e.into_inner()) = held;
+                    Some(id)
+                }
                 Ok(Err(why)) => {
                     eprintln!(
                         "whooper-review: the review's sandbox didn't open, so each step makes an environment of its own: {why}"
@@ -1447,9 +1494,14 @@ impl Place {
             return;
         };
         let deadline = Instant::now() + TEARDOWN_LIMIT;
+        // The sandbox's teardown goes without the agent's login, as the steps' commands there do.
+        let mut argv = vec!["sh".into(), "-c".into(), command.clone()];
+        if let Some(secret) = self.secret.as_ref().filter(|_| self.is_sandbox(id)) {
+            argv.splice(0..0, ["env".to_string(), "-u".into(), secret.clone()]);
+        }
         match self.exec(
             id,
-            vec!["sh".into(), "-c".into(), command.clone()],
+            argv,
             deadline,
             "end the repo's teardown command",
             &mut |_, _| {},
@@ -2145,6 +2197,9 @@ impl Place {
             && !proc::stopping()
         {
             self.teardown(&EnvironmentId(id));
+        }
+        if let Some(held) = self.held.lock().unwrap_or_else(|e| e.into_inner()).take() {
+            let _ = held.cancel();
         }
         self.ended.store(true, Ordering::SeqCst);
         match self.provider.list(&run_labels(&self.owner, &self.run_id)) {

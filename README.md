@@ -3575,8 +3575,10 @@ starts the steps, with the checkout from the store and the `start` command run t
 agent and every step that runs the PR's code then use it (eevee's `ProviderPlacement::environment`),
 so a review restores its snapshot once rather than once per step. It reaches the agent's service
 and `review_network`, has `review_resources`' CPUs and memory, and holds only the agent's login
-secret, which the provider holds (eevee's README, Logins) and the steps' commands run without
-(`env -u`); the head's and merge base's checkouts are at `/workspace/head` and `/workspace/base`,
+secret, which the provider holds (eevee's README, Logins) and the steps' commands, the `start`
+command, and the teardown run without (`env -u`); the `start` command, where the provider can keep
+a command's stdin open, stays running until the review ends, so what it leaves running ends with
+it; the head's and merge base's checkouts are at `/workspace/head` and `/workspace/base`,
 and the run directory, with its inputs and the skills the review loads, at `/whooper/run`, which
 the prompt names. A sandbox that doesn't open, which the review's log says, leaves the agent and
 each step to make an environment of its own from the snapshot, as before. The steps share the
@@ -3609,8 +3611,9 @@ The test-gaps, examples, and mutation steps, which run the PR's code, and the co
 whose language servers load it, run in the review's sandbox (`src/review/env_step.rs`), each in
 copies of the checkouts of its own, `/workspace/.whooper-steps/<step>/head` and `base`: git
 worktrees of the commits the checkouts have, so what the agent or another step changes isn't in
-them, with what git doesn't track there, such as `node_modules` or a virtualenv the setup installed,
-linked from the checkouts rather than copied; the copies go when the step ends. Each reads the run
+them, with what git didn't track there when the sandbox opened, such as `node_modules` or a
+virtualenv the setup installed, linked from the checkouts rather than copied, but not what the
+agent left there since; the copies go when the step ends. Each reads the run
 directory and the checkouts' committed files on this
 Mac, which hold what the environment's checkouts hold, and runs each command, such as `go test`,
 `gremlins`, or `node lib/ts-callers.mjs`, in its environment, with the paths of this Mac's
