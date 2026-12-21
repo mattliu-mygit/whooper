@@ -3618,7 +3618,7 @@ worktrees of the commits the checkouts have, so what the agent or another step c
 them, with what git didn't track there when the sandbox opened, but not what the agent left there
 since: `node_modules`, a virtualenv, and what is already a link, such as a dependency store's
 unpacked folder, linked from the checkouts; the rest, such as assets the setup built, which Go's
-`//go:embed` won't take through a link, hard-linked or copied. The copies go when the step ends.
+`//go:embed` won't take through a link, copied. The copies go when the step ends.
 The linked folders are the checkouts' own, so what the agent changes in them, and in a workspace
 package that a link in `node_modules` leads back to in the head's checkout, a step sees. Each reads the run
 directory and the checkouts' committed files on this

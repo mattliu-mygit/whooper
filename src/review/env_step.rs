@@ -64,11 +64,11 @@ const STEPS_IN: &str = ".whooper-steps";
 /// left since (without that list, what git ignores there): node_modules, a virtualenv, and what is
 /// already a link, such as a store's unpacked folder, linked from the checkout by a relative link,
 /// so the copies share the installed dependencies; the rest, such as assets the setup built,
-/// which Go's //go:embed won't take through a link, hard-linked or copied. The linked folders are
-/// the checkout's own, so what the agent changes in them, and in a workspace package a link in
-/// node_modules leads back to, a step sees. What the setup changed in tracked files then
-/// applies, and each submodule the checkout has filled is linked from it. A copy left by an
-/// earlier try goes.
+/// which Go's //go:embed won't take through a link, copied (sharing blocks where the filesystem
+/// can). The linked folders are the checkout's own, so what the agent changes in them, and in a
+/// workspace package a link in node_modules leads back to, a step sees. What the setup changed in
+/// tracked files then applies, and each submodule the checkout has filled is linked from it. A
+/// copy left by an earlier try goes.
 const STEP_COPY: &str = r#"set -e
 to=$1
 for c in head base; do
@@ -94,7 +94,7 @@ for c in head base; do
       up=$(printf '%s' "$to/$c/$p" | sed 's|[^/]*/|../|g; s|[^/]*$||')
       ln -s "$up$c/$p" "$to/$c/$p"
     else
-      cp -al "$c/$p" "$to/$c/$p" 2>/dev/null || { rm -rf "$to/$c/$p"; cp -a "$c/$p" "$to/$c/$p"; }
+      cp -a --reflink=auto "$c/$p" "$to/$c/$p" 2>/dev/null || { rm -rf "$to/$c/$p"; cp -a "$c/$p" "$to/$c/$p"; }
     fi
   done
   changed="$PWD/.whooper-steps/changed-$c"
