@@ -63,11 +63,55 @@ const KEYS: [&str; 10] = [
 ];
 
 /// The review's sandbox's resources when the file names none (src/review/env_place.rs's
-/// open_sandbox): 16 CPUs and 32 GiB, as the agent and every step that runs the PR's code share it.
+/// open_sandbox): 16 CPUs and 32 GiB, as the agent and every step that runs the PR's code share it,
+/// or `resources`' where that is more.
 pub fn default_review_resources() -> Resources {
     Resources {
         cpu: "16".into(),
         memory: "32Gi".into(),
+    }
+}
+
+/// Each of resources' CPUs and memory, or floor's where it is more: a file that sized `resources`
+/// above the sandbox's default keeps its size for the agent, which ran in an environment of
+/// `resources` before the sandbox.
+fn at_least(resources: &Resources, floor: &Resources) -> Resources {
+    let cpus = |q: &str| match q.strip_suffix('m') {
+        Some(milli) => milli.parse::<f64>().unwrap_or(0.0) / 1000.0,
+        None => q.parse::<f64>().unwrap_or(0.0),
+    };
+    let bytes = |q: &str| {
+        let suffixes: [(&str, f64); 11] = [
+            ("Ki", 1024f64),
+            ("Mi", 1024f64.powi(2)),
+            ("Gi", 1024f64.powi(3)),
+            ("Ti", 1024f64.powi(4)),
+            ("Pi", 1024f64.powi(5)),
+            ("k", 1e3),
+            ("M", 1e6),
+            ("G", 1e9),
+            ("T", 1e12),
+            ("P", 1e15),
+            ("", 1.0),
+        ];
+        suffixes
+            .iter()
+            .find_map(|(suffix, times)| {
+                q.strip_suffix(suffix)
+                    .and_then(|n| n.parse::<f64>().ok())
+                    .map(|n| n * times)
+            })
+            .unwrap_or(0.0)
+    };
+    Resources {
+        cpu: match cpus(&resources.cpu) > cpus(&floor.cpu) {
+            true => resources.cpu.clone(),
+            false => floor.cpu.clone(),
+        },
+        memory: match bytes(&resources.memory) > bytes(&floor.memory) {
+            true => resources.memory.clone(),
+            false => floor.memory.clone(),
+        },
     }
 }
 
@@ -206,7 +250,7 @@ pub fn read(path: &Path) -> Result<EnvironmentFile> {
         })?,
     };
     let review_resources = match object.get("review_resources") {
-        None | Some(Value::Null) => default_review_resources(),
+        None | Some(Value::Null) => at_least(&resources, &default_review_resources()),
         Some(v) => self::resources(v).ok_or_else(|| {
             bad(r#"review_resources must be {"cpu": ..., "memory": ...}, Kubernetes quantities such as "16" and "32Gi""#.into())
         })?,
@@ -512,6 +556,41 @@ mod tests {
                 e.message
             );
         }
+    }
+
+    #[test]
+    fn review_resources_default_to_16_cpus_and_32_gib_or_the_larger_resources() {
+        let env = read_text(r#"{"image": "i"}"#).unwrap();
+        assert_eq!(env.review_resources, default_review_resources());
+        let env =
+            read_text(r#"{"image": "i", "resources": {"cpu": "32", "memory": "64Gi"}}"#).unwrap();
+        assert_eq!(
+            (
+                env.review_resources.cpu.as_str(),
+                env.review_resources.memory.as_str()
+            ),
+            ("32", "64Gi")
+        );
+        let env = read_text(r#"{"image": "i", "resources": {"cpu": "24000m", "memory": "8Gi"}}"#)
+            .unwrap();
+        assert_eq!(
+            (
+                env.review_resources.cpu.as_str(),
+                env.review_resources.memory.as_str()
+            ),
+            ("24000m", "32Gi")
+        );
+        let env = read_text(
+            r#"{"image": "i", "resources": {"cpu": "32", "memory": "64Gi"}, "review_resources": {"cpu": "4", "memory": "8Gi"}}"#,
+        )
+        .unwrap();
+        assert_eq!(
+            (
+                env.review_resources.cpu.as_str(),
+                env.review_resources.memory.as_str()
+            ),
+            ("4", "8Gi")
+        );
     }
 
     #[test]

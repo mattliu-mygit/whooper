@@ -3547,7 +3547,7 @@ environment = "widgets-environment.json"
   setup's, a step's of its own, and its asks' and swarm agents', as Kubernetes quantities (`"8"` or
   `"500m"` CPUs, `"16Gi"` of memory); 8 CPUs and 16 GiB when left out.
 - `review_resources`: the CPUs and memory of the review's sandbox, which the agent and every step
-  share (below); 16 CPUs and 32 GiB when left out. The prompt tells the agent the size, the network
+  share (below); when left out, 16 CPUs and 32 GiB, or `resources`' CPUs or memory where more. The prompt tells the agent the size, the network
   it reaches, and that what the setup built is in place. It runs tests as a review on this Mac does,
   those of what the change touches, and a whole suite only when the change reaches across it or the
   suite takes under about 3 minutes: the tests share the review's time limit, and at 4 CPUs
