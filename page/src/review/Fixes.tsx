@@ -2,7 +2,7 @@ import { createMemo, createSignal, For, Show } from "solid-js";
 import { Button, Diff, parsePatchFiles } from "solid-ditto";
 import { createFeedback, FeedbackLine } from "../feedback";
 import type { Fix, FixJob } from "../protocol";
-import type { PageStore } from "../store";
+import { wantedFixes, type PageStore } from "../store";
 
 /** How the line under a comment names a fix's status. */
 const STATUS: Record<Fix["status"], string> = { fixed: "Fix", declined: "No fix", doesnt_hold: "Doesn't hold" };
@@ -24,7 +24,8 @@ function jobText(job: FixJob, fixes: Fix[]): string {
  * Generate fixes, in the decision bars: starts whooper fixes, an agent that fixes the included
  * comments with no fix yet, one commit per comment; while it runs, that it does; then what it made, or
  * why it failed, with Generate fixes again. Its conversation is in the Ask panel as "Swarm · Fixes",
- * where a follow-up changes a fix. A review that takes no more changes offers no start.
+ * where a follow-up changes a fix. A review that takes no more changes, or has no included comment
+ * that isn't a question and has no current fix (wantedFixes), offers no start.
  */
 export function FixesLine(props: { store: PageStore }) {
   const feedback = createFeedback();
@@ -36,11 +37,12 @@ export function FixesLine(props: { store: PageStore }) {
       await props.store.startFixes();
       return { text: "" };
     });
+  const offered = () => !props.store.locked() && last()?.status !== "fixing" && !!props.store.state.review && wantedFixes(props.store.state.review).length > 0;
   return (
-    <Show when={!props.store.locked() || last()}>
+    <Show when={offered() || last()}>
       <div class="w-fixes-line" role="group" aria-label="Fixes">
         <Show when={last()}>{(job) => <span class="w-hint">{jobText(job(), Object.values(fixes().comments))}</span>}</Show>
-        <Show when={!props.store.locked() && last()?.status !== "fixing"}>
+        <Show when={offered()}>
           <Show
             when={last()}
             fallback={

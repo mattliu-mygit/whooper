@@ -860,7 +860,8 @@ describe("a review's walkthrough", () => {
     // It is not repeated as an error, and no flag lets it through.
     expect(within(bar).queryByRole("alert")).not.toBeInTheDocument();
     await enabled(() => within(bar).getByRole("button", { name: "Submit review" }));
-    expect(within(bar).getAllByRole("button").map((button) => button.textContent)).toEqual(["Edit drafts in Diff", "Generate fixes", "Submit review", "Hide D"]);
+    // Its text is a question, which takes no fix, so there is no Generate fixes either.
+    expect(within(bar).getAllByRole("button").map((button) => button.textContent)).toEqual(["Edit drafts in Diff", "Submit review", "Hide D"]);
     expect(host.refusals).toEqual([14]);
     expect(confirmSubmit).not.toHaveBeenCalled();
   }, 30_000);

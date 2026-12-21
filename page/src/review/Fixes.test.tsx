@@ -65,6 +65,41 @@ describe("fixes", () => {
     expect(within(await fixesLine()).queryByRole("button", { name: /Generate/ })).toBeNull();
   }, 30_000);
 
+  it("offers Generate fixes only when an included comment isn't a question", async () => {
+    const asks = findings();
+    asks.findings[0] = { ...asks.findings[0], draft: "**question:** Why no cap?", kind: "question" };
+    openReview(RUN, { findings: asks });
+    await walkthrough();
+    fireEvent.click(screen.getByRole("button", { name: /^Decide / }));
+    expect(await screen.findByRole("group", { name: "Your decision" }, SLOW)).toBeInTheDocument();
+    expect(screen.queryByRole("button", { name: /Generate fixes/ })).toBeNull();
+  }, 30_000);
+
+  it("offers Generate fixes when a question and a comment that isn't one are included", async () => {
+    const mixed = findings();
+    mixed.findings.push({ id: "2", path: "src/retry.rs", line: 9, side: "RIGHT", in_diff: true, title: "Why retry forever?", draft: "**question:** Why no cap?", kind: "question" });
+    openReview(RUN, { findings: mixed });
+    await walkthrough();
+    fireEvent.click(screen.getByRole("button", { name: /^Decide / }));
+    expect(within(await fixesLine()).getByRole("button", { name: "Generate fixes" })).toBeInTheDocument();
+  }, 30_000);
+
+  it("offers no Generate fixes again when every included comment has a current fix", async () => {
+    openReview(RUN, { findings: findings(), fixes: { jobs: [{ id: 1, ask: 3, status: "done", problem: null }], comments: { "1": fixed } } });
+    await walkthrough();
+    fireEvent.click(screen.getByRole("button", { name: /^Decide / }));
+    const line = await fixesLine();
+    expect(line).toHaveTextContent("Fixes: 1 fixed");
+    expect(within(line).queryByRole("button", { name: /Generate fixes/ })).toBeNull();
+  }, 30_000);
+
+  it("offers Generate fixes again for an included comment whose fix is stale", async () => {
+    openReview(RUN, { findings: findings(), fixes: { jobs: [{ id: 1, ask: 3, status: "done", problem: null }], comments: { "1": { ...fixed, stale: true } } } });
+    await walkthrough();
+    fireEvent.click(screen.getByRole("button", { name: /^Decide / }));
+    expect(within(await fixesLine()).getByRole("button", { name: "Generate fixes again" })).toBeInTheDocument();
+  }, 30_000);
+
   it("shows what the fix agent waits on at the top of the review, and Approve answers it once Prompting Time confirms it", async () => {
     const approval = {
       id: "1",

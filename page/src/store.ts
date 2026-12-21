@@ -329,6 +329,24 @@ export function includedFixes(review: Review): string[] {
     .map(([id]) => id);
 }
 
+/** The IDs of the comments whooper fixes would fix, as fixes::wanted in src/fixes.rs picks them from
+ * draft_comments in src/submit.rs: included, not a question by its text's label, else its kind's, and
+ * with no fix, or one that isn't fixed or is stale. */
+export function wantedFixes(review: Review): string[] {
+  const choice = (id: string) => review.drafts.findings[id];
+  const drafts = [
+    ...review.findings.findings.map((f) => ({ id: f.id, text: f.draft, kind: f.kind })),
+    ...droppedComments(review).map((d) => ({ id: d.id, text: d.body, kind: undefined })),
+    ...(review.drafts.comments ?? []).map((c) => ({ id: c.id, text: c.text, kind: c.kind })),
+  ];
+  return drafts
+    .filter(({ id, text, kind }) => {
+      const fix = review.fixes.comments[id];
+      return choice(id)?.included && (commentLabel(choice(id)?.text ?? text) ?? kind) !== "question" && !(fix?.status === "fixed" && fix.stale === false);
+    })
+    .map(({ id }) => id);
+}
+
 /** A candidate the review left out as a draft comment of kind dropped; line 0 for one on no line. */
 function asFinding(d: DroppedComment): Finding {
   return { id: d.id, path: d.path, line: d.line ?? 0, side: d.side, in_diff: d.in_diff, title: d.title, draft: d.body, kind: "dropped" };
