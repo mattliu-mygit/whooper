@@ -128,8 +128,8 @@ fn a_review_whose_lockfiles_match_a_store_starts_from_it_without_a_setup() {
     assert!(!kept.join(".whooper-store/2.tar").exists());
     assert_eq!(p.left().0, Vec::<String>::new());
 
-    // The review: one environment, the agent's, from the store, with the head and the merge base
-    // checked out over it; no setup and no snapshot of its own.
+    // The review: one environment, its sandbox, which the agent uses, from the store, with the
+    // head and the merge base checked out over it; no setup and no snapshot of its own.
     seeing(&p);
     let out = p.review();
     let run = reviewed(&out);
@@ -151,7 +151,7 @@ fn a_review_whose_lockfiles_match_a_store_starts_from_it_without_a_setup() {
     let created = p.sent("create");
     assert_eq!(created.len(), 2, "{created:?}");
     assert_eq!(created[1]["from_snapshot"], snapshot.as_str());
-    assert_eq!(created[1]["labels"]["phase"], "review");
+    assert_eq!(created[1]["labels"]["phase"], "sandbox");
     assert_eq!(p.sent("snapshot").len(), 1);
     let place = read_json(&run.join("run.json"))["place"].clone();
     assert_eq!(place["store"]["hit"], true, "{place}");
@@ -345,6 +345,35 @@ fn a_store_of_another_recipe_leaves_the_review_to_set_up_from_the_image() {
     assert_eq!(created[1]["from_snapshot"], Value::Null);
     let log = fs::read_to_string(run.join("log.md")).unwrap();
     assert!(log.contains("No dependency store fit this review"), "{log}");
+}
+
+#[test]
+fn a_store_that_prunes_drops_what_no_review_runs_before_archiving() {
+    let p = store_pr(&[("a.txt", "2\n")], &[]);
+    let mut env = with_store(&[]);
+    env["store"]["setup"] = json!(
+        "mkdir -p head/app/deps/pkg/__tests__ && echo kept > head/app/deps/pkg/index.js && echo map > head/app/deps/pkg/index.js.map && echo t > head/app/deps/pkg/__tests__/a.js"
+    );
+    env["store"]["prune"] = json!(true);
+    fs::write(
+        p.w.config.parent().unwrap().join("env.json"),
+        env.to_string(),
+    )
+    .unwrap();
+    let store = build(&p);
+    let kept =
+        p.w.root()
+            .join("provider/snapshots")
+            .join(store["snapshot"].as_str().unwrap());
+    let listed = std::process::Command::new("tar")
+        .arg("-tf")
+        .arg(kept.join(".whooper-store/1.tar"))
+        .output()
+        .unwrap();
+    let listed = String::from_utf8_lossy(&listed.stdout);
+    assert!(listed.contains("deps/pkg/index.js\n"), "{listed}");
+    assert!(!listed.contains("index.js.map"), "{listed}");
+    assert!(!listed.contains("__tests__"), "{listed}");
 }
 
 #[test]

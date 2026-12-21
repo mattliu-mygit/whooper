@@ -1813,6 +1813,11 @@ impl Review {
                     )
                 }
             };
+            // The review's sandbox starts opening now, from the store or the review's snapshot,
+            // while this Mac writes the prompt and the steps start.
+            if prepared.is_ok() {
+                place.open_sandbox(&agent_name);
+            }
             self.place = Some(place);
             match prepared {
                 Ok(_) if self.left_out("setup") => setup = self.setup_skipped(),
@@ -2038,7 +2043,10 @@ impl Review {
         let approvals = self.approvals();
         let step = self.place.as_ref().map(|p| {
             p.note_ran("agent", "provider");
-            p.step(&seats[0].folder, &skills.all())
+            p.note_since_start("agent_asked");
+            let step = p.step(&seats[0].folder, &skills.all());
+            p.note_since_start("agent_placed");
+            step
         });
         let ends: Vec<Ended> = if seats.len() == 1 {
             if let Some(watch) = &self.watch {

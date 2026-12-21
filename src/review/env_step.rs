@@ -1,6 +1,8 @@
 //! The steps of a review on a provider that run the PR's code (test-gaps, mutation, examples), and the
-//! connections step, whose language servers load it, each in an environment of its own from the
-//! setup's snapshot (src/review/env_place.rs), as on this Mac they run in the review's checkouts.
+//! connections step, whose language servers load it, each in the review's sandbox, in copies of the
+//! checkouts of its own (STEP_COPY), or, when the sandbox didn't open, in an environment of its own
+//! from the review's snapshot (src/review/env_place.rs), as on this Mac they run in the review's
+//! checkouts.
 //!
 //! The review starts `whooper step <name>` on this Mac, as for a review here, with VAR holding the
 //! StepPlace and TMPDIR a scratch folder of the step's own. The step reads the run directory and the
@@ -53,6 +55,41 @@ status=$?
 rm -f "$log"
 exit $status"#;
 
+/// Where a step in the review's sandbox gets its own copies of the checkouts, in /workspace.
+const STEPS_IN: &str = ".whooper-steps";
+/// Makes a step's own copies of the checkouts in the review's sandbox, at the folder `$1`, relative
+/// to /workspace, where it runs: for the head and the merge base, a git worktree of the commit each
+/// has checked out, so what another step or the agent changed in a checkout isn't in the copy, with
+/// what git doesn't track there, such as node_modules or a virtualenv the setup installed, linked
+/// from the checkout, by a relative link, rather than copied, so the copies share the installed
+/// dependencies. A copy left by an earlier try goes.
+const STEP_COPY: &str = r#"set -e
+to=$1
+for c in head base; do
+  [ -d "$c" ] || continue
+  if [ -d "$to/$c" ]; then git -C "$c" worktree remove --force "$PWD/$to/$c" 2>/dev/null || rm -rf "$to/$c"; fi
+done
+git -C head worktree prune 2>/dev/null || true
+mkdir -p "$to"
+for c in head base; do
+  [ -d "$c" ] || continue
+  git -C "$c" worktree add -q -f --detach "$PWD/$to/$c" HEAD
+  git -C "$c" ls-files -o --directory | while IFS= read -r p; do
+    p=${p%/}
+    case "$p" in ''|.git|.git/*) continue ;; esac
+    [ -e "$to/$c/$p" ] || [ -L "$to/$c/$p" ] && continue
+    mkdir -p "$to/$c/$(dirname "$p")"
+    up=$(printf '%s' "$to/$c/$p" | sed 's|[^/]*/|../|g; s|[^/]*$||')
+    ln -s "$up$c/$p" "$to/$c/$p"
+  done
+done"#;
+/// Removes a step's copies, at `$1`, relative to /workspace, where it runs, once it ends.
+const STEP_UNCOPY: &str = r#"for c in head base; do
+  [ -d "$1/$c" ] && { git -C "$c" worktree remove --force "$PWD/$1/$c" 2>/dev/null || rm -rf "$1/$c"; }
+done
+rm -rf "$1"
+git -C head worktree prune 2>/dev/null || true"#;
+
 /// What a step needs of the review's place to make its environment.
 #[derive(Clone, Debug)]
 pub struct StepPlace {
@@ -75,6 +112,14 @@ pub struct StepPlace {
     pub base: PathBuf,
     /// What the environment checks out first when the snapshot is a dependency store's.
     pub checkout: Option<env_place::StoreCheckout>,
+    /// The file that says the review's sandbox's id once it opened (env_place::SANDBOX_FILE), or
+    /// `none` and why: the step waits for it and then uses the sandbox, ready with the checkouts
+    /// and the start command run, instead of an environment of its own, in copies of the
+    /// checkouts of its own (STEP_COPY), with the variables in `unset` taken out of its commands'
+    /// environment; with none it makes its own, as without a sandbox.
+    pub sandbox: Option<PathBuf>,
+    /// The variables a step's commands in the sandbox go without: the agent's login secret.
+    pub unset: Vec<String>,
 }
 
 impl StepPlace {
@@ -99,6 +144,7 @@ impl StepPlace {
                 _ => Value::Null,
             },
             "store_unpack": matches!(self.checkout, Some(env_place::StoreCheckout::Unpack)),
+            "sandbox": self.sandbox, "unset": self.unset,
         })
         .to_string()
     }
@@ -137,6 +183,15 @@ impl StepPlace {
                 }),
                 _ => None,
             },
+            sandbox: text("sandbox").map(PathBuf::from),
+            unset: v["unset"]
+                .as_array()
+                .map(|list| {
+                    list.iter()
+                        .filter_map(|u| u.as_str().map(str::to_string))
+                        .collect()
+                })
+                .unwrap_or_default(),
         })
     }
 }
@@ -149,6 +204,9 @@ pub struct Remote {
     place: StepPlace,
     /// The step's name, the environment's phase label.
     phase: String,
+    /// Where this Mac's checkouts of the head and the merge base are in the environment, once it
+    /// is made: in the review's sandbox the step's own copies of them, else HEAD_AT and BASE_AT.
+    at: OnceLock<(String, String)>,
     /// The step's scratch folder on this Mac, TMPDIR.
     scratch: PathBuf,
     made: Mutex<Option<Made>>,
@@ -169,6 +227,7 @@ pub fn init(phase: &str) -> Result<()> {
     let _ = REMOTE.set(Remote {
         place,
         phase: phase.to_string(),
+        at: OnceLock::new(),
         scratch,
         made: Mutex::new(None),
     });
@@ -198,11 +257,39 @@ fn trimmed(path: &Path) -> String {
 }
 
 impl Remote {
+    /// Where the checkouts are in the environment (`at`), HEAD_AT and BASE_AT until it is made.
+    fn at(&self) -> &(String, String) {
+        static DEFAULT: OnceLock<(String, String)> = OnceLock::new();
+        self.at
+            .get()
+            .unwrap_or_else(|| DEFAULT.get_or_init(|| (HEAD_AT.to_string(), BASE_AT.to_string())))
+    }
+
+    /// The review's sandbox's id, waiting for the review to open it, or None when it didn't.
+    fn sandbox(&self) -> Option<String> {
+        let file = self.place.sandbox.as_ref()?;
+        let deadline = Instant::now() + eevee::spec::DEFAULT_SETUP_TIMEOUT;
+        loop {
+            if let Ok(text) = fs::read_to_string(file) {
+                let text = text.trim();
+                return match text.strip_prefix("none") {
+                    Some(_) => None,
+                    None if text.is_empty() => None,
+                    None => Some(text.to_string()),
+                };
+            }
+            if proc::stopping() || Instant::now() >= deadline {
+                return None;
+            }
+            std::thread::sleep(Duration::from_millis(250));
+        }
+    }
+
     /// This Mac's paths and the environment's, longest of this Mac's first.
     fn pairs(&self) -> Vec<(String, String)> {
         let mut pairs = vec![
-            (trimmed(&self.place.head), HEAD_AT.to_string()),
-            (trimmed(&self.place.base), BASE_AT.to_string()),
+            (trimmed(&self.place.head), self.at().0.clone()),
+            (trimmed(&self.place.base), self.at().1.clone()),
             (trimmed(&self.scratch), SCRATCH_AT.to_string()),
         ];
         pairs.sort_by_key(|(local, _)| std::cmp::Reverse(local.len()));
@@ -258,6 +345,39 @@ impl Remote {
             Err(e) => return Err(e.message),
         };
         let provider = Arc::new(env_place::spawn(&spec).map_err(|e| e.message)?);
+        if let Some(sandbox) = self.sandbox() {
+            let id = EnvironmentId(sandbox);
+            let copy = format!("{STEPS_IN}/{}", self.phase);
+            let at = format!("{}/{copy}", eevee::spec::SNAPSHOT_FOLDER);
+            let _ = self.at.set((format!("{at}/head"), format!("{at}/base")));
+            env_place::note_ran(&place.record, &place.provider, &self.phase, "provider");
+            let mut printed = Vec::new();
+            let ran = self.exec_in(
+                &provider,
+                &id,
+                vec![
+                    "sh".into(),
+                    "-c".into(),
+                    STEP_COPY.into(),
+                    "sh".into(),
+                    copy,
+                ],
+                eevee::spec::SNAPSHOT_FOLDER,
+                BTreeMap::new(),
+                Instant::now() + eevee::spec::DEFAULT_SETUP_TIMEOUT,
+                &mut |_, data| printed.extend_from_slice(data),
+            );
+            return match ran {
+                Ok(0) => Ok((provider, id)),
+                Ok(code) => Err(format!(
+                    "the step's copy of the checkouts exited {code} in the review's sandbox: {}",
+                    String::from_utf8_lossy(&printed).trim()
+                )),
+                Err(e) => Err(format!(
+                    "the step's copy of the checkouts didn't end in the review's sandbox: {e}"
+                )),
+            };
+        }
         let request = CreateRequest {
             definition: EnvironmentDefinition {
                 image: place.image.clone(),
@@ -290,104 +410,18 @@ impl Remote {
         })?;
         let _ = env_place::add_environment(&place.record, &place.provider, &id.0);
         env_place::note_ran(&place.record, &place.provider, &self.phase, "provider");
-        if let Some(checkout) = &place.checkout
-            && let Err(failure) = self.check_out(&provider, &id, checkout)
-        {
+        if let Err(failure) = ready(
+            &provider,
+            &place.provider,
+            &id,
+            place.checkout.as_ref(),
+            place.start.as_deref(),
+            "the step's environment",
+        ) {
             self.delete(&provider, &id);
             return Err(failure);
         }
-        if let Some(start) = &place.start {
-            let mut printed = Vec::new();
-            let ran = self.exec_in(
-                &provider,
-                &id,
-                vec![
-                    "sh".into(),
-                    "-c".into(),
-                    START.into(),
-                    "sh".into(),
-                    start.clone(),
-                ],
-                eevee::spec::SNAPSHOT_FOLDER,
-                BTreeMap::new(),
-                Instant::now() + eevee::spec::DEFAULT_SETUP_TIMEOUT,
-                &mut |_, data| printed.extend_from_slice(data),
-            );
-            let failure = match ran {
-                Ok(0) => None,
-                Ok(code) => Some(format!(
-                    "the repo's start command exited {code} in the step's environment: {}",
-                    String::from_utf8_lossy(&printed).trim()
-                )),
-                Err(e) => Some(format!(
-                    "the repo's start command didn't end in the step's environment: {e}"
-                )),
-            };
-            if let Some(failure) = failure {
-                self.delete(&provider, &id);
-                return Err(failure);
-            }
-        }
         Ok((provider, id))
-    }
-
-    /// Checks out the head and the merge base in environment id, made from a dependency store: puts
-    /// the pack in parts, then runs env_place::STORE_CHECKOUT.
-    fn check_out(
-        &self,
-        provider: &Provider,
-        id: &EnvironmentId,
-        checkout: &env_place::StoreCheckout,
-    ) -> std::result::Result<(), String> {
-        let deadline = Instant::now() + eevee::spec::DEFAULT_SETUP_TIMEOUT;
-        let pack = match checkout.pack() {
-            Some(pack) => fs::read(pack)
-                .map_err(|e| format!("couldn't read the store checkout's pack: {e}"))?,
-            None => Vec::new(),
-        };
-        let stopped = || proc::stopping() || Instant::now() >= deadline;
-        for (n, part) in pack.chunks(env_place::put_part()).enumerate() {
-            let tar = env_place::part_tar(n, part).map_err(|e| e.message)?;
-            provider
-                .put_within(
-                    id,
-                    env_place::STORE_PARTS_AT,
-                    &tar,
-                    deadline.saturating_duration_since(Instant::now()),
-                    &stopped,
-                )
-                .map_err(|e| {
-                    format!(
-                        "provider {} couldn't put the store checkout's pack: {e}",
-                        self.place.provider
-                    )
-                })?;
-        }
-        let mut printed = Vec::new();
-        let rel = env_place::STORE_PARTS_AT.trim_start_matches("/workspace/");
-        let ran = self.exec_in(
-            provider,
-            id,
-            vec![
-                "sh".into(),
-                "-c".into(),
-                env_place::store_checkout(rel, checkout),
-            ],
-            HEAD_AT,
-            BTreeMap::new(),
-            deadline,
-            &mut |_, data| printed.extend_from_slice(data),
-        );
-        match ran {
-            Ok(0) => Ok(()),
-            Ok(code) => Err(format!(
-                "the checkout from the dependency store exited {code} in the step's environment: {}",
-                String::from_utf8_lossy(&printed).trim()
-            )),
-            Err(e) => Err(format!(
-                "the checkout from the dependency store didn't end in the step's environment: {e}"
-            )),
-        }
     }
 
     /// Runs argv in folder of environment id until deadline or a stop.
@@ -404,7 +438,7 @@ impl Remote {
     ) -> std::result::Result<i32, eevee_sandbox::error::Error> {
         let left = deadline.saturating_duration_since(Instant::now());
         let request = ExecRequest {
-            argv,
+            argv: self.without_unset(argv),
             cwd: Some(folder.to_string()),
             env,
             timeout_seconds: left.as_secs().max(1),
@@ -413,6 +447,21 @@ impl Remote {
         provider.exec(id, &request, output, &|| {
             proc::stopping() || Instant::now() >= deadline
         })
+    }
+
+    /// argv run without the variables the place unsets, the agent's login secret in the review's
+    /// sandbox, through env -u.
+    fn without_unset(&self, argv: Vec<String>) -> Vec<String> {
+        if self.place.unset.is_empty() {
+            return argv;
+        }
+        let mut wrapped = vec!["env".to_string()];
+        for name in &self.place.unset {
+            wrapped.extend(["-u".to_string(), name.clone()]);
+        }
+        // No `--`, which BSD env takes for the program: a program's path holds no `=`.
+        wrapped.extend(argv);
+        wrapped
     }
 
     /// Runs program with args in folder with env added, in the step's environment, until deadline,
@@ -566,7 +615,7 @@ impl Remote {
         let mut argv = vec![self.to_remote(&program.display().to_string())];
         argv.extend(args.iter().map(|a| self.to_remote(a)));
         let request = ExecRequest {
-            argv,
+            argv: self.without_unset(argv),
             cwd: Some(self.to_remote(&folder.display().to_string())),
             env: env
                 .iter()
@@ -712,6 +761,29 @@ impl Remote {
         let Some(Ok((provider, id))) = made else {
             return;
         };
+        // The review's sandbox stays for the review: only the step's copies go.
+        if self
+            .at
+            .get()
+            .is_some_and(|(head, _)| head.contains(STEPS_IN))
+        {
+            let _ = self.exec_in(
+                &provider,
+                &id,
+                vec![
+                    "sh".into(),
+                    "-c".into(),
+                    STEP_UNCOPY.into(),
+                    "sh".into(),
+                    format!("{STEPS_IN}/{}", self.phase),
+                ],
+                eevee::spec::SNAPSHOT_FOLDER,
+                BTreeMap::new(),
+                Instant::now() + env_place::TEARDOWN_LIMIT,
+                &mut |_, _| {},
+            );
+            return;
+        }
         if let Some(teardown) = self.place.teardown.as_ref().filter(|_| !proc::stopping()) {
             match self.exec_in(
                 &provider,
@@ -735,6 +807,125 @@ impl Remote {
         }
         self.delete(&provider, &id);
     }
+}
+
+/// Readies environment id of provider (named provider_name), made from the snapshot, for
+/// commands: checks out from the dependency store first, when its snapshot is one, then runs the
+/// repo's start command, which may leave a database running. what names the environment in a
+/// failure, such as "the step's environment" or "the review's sandbox".
+pub fn ready(
+    provider: &Provider,
+    provider_name: &str,
+    id: &EnvironmentId,
+    checkout: Option<&env_place::StoreCheckout>,
+    start: Option<&str>,
+    what: &str,
+) -> std::result::Result<(), String> {
+    let deadline = Instant::now() + eevee::spec::DEFAULT_SETUP_TIMEOUT;
+    if let Some(checkout) = checkout {
+        let pack = match checkout.pack() {
+            Some(pack) => fs::read(pack)
+                .map_err(|e| format!("couldn't read the store checkout's pack: {e}"))?,
+            None => Vec::new(),
+        };
+        let stopped = || proc::stopping() || Instant::now() >= deadline;
+        for (n, part) in pack.chunks(env_place::put_part()).enumerate() {
+            let tar = env_place::part_tar(n, part).map_err(|e| e.message)?;
+            provider
+                .put_within(
+                    id,
+                    env_place::STORE_PARTS_AT,
+                    &tar,
+                    deadline.saturating_duration_since(Instant::now()),
+                    &stopped,
+                )
+                .map_err(|e| {
+                    format!("provider {provider_name} couldn't put the store checkout's pack: {e}")
+                })?;
+        }
+        let mut printed = Vec::new();
+        let rel = env_place::STORE_PARTS_AT.trim_start_matches("/workspace/");
+        let ran = exec_at(
+            provider,
+            id,
+            vec![
+                "sh".into(),
+                "-c".into(),
+                env_place::store_checkout(rel, checkout),
+            ],
+            HEAD_AT,
+            deadline,
+            &mut |_, data| printed.extend_from_slice(data),
+        );
+        match ran {
+            Ok(0) => {}
+            Ok(code) => {
+                return Err(format!(
+                    "the checkout from the dependency store exited {code} in {what}: {}",
+                    String::from_utf8_lossy(&printed).trim()
+                ));
+            }
+            Err(e) => {
+                return Err(format!(
+                    "the checkout from the dependency store didn't end in {what}: {e}"
+                ));
+            }
+        }
+    }
+    if let Some(start) = start {
+        let mut printed = Vec::new();
+        let ran = exec_at(
+            provider,
+            id,
+            vec![
+                "sh".into(),
+                "-c".into(),
+                START.into(),
+                "sh".into(),
+                start.to_string(),
+            ],
+            eevee::spec::SNAPSHOT_FOLDER,
+            deadline,
+            &mut |_, data| printed.extend_from_slice(data),
+        );
+        match ran {
+            Ok(0) => {}
+            Ok(code) => {
+                return Err(format!(
+                    "the repo's start command exited {code} in {what}: {}",
+                    String::from_utf8_lossy(&printed).trim()
+                ));
+            }
+            Err(e) => {
+                return Err(format!(
+                    "the repo's start command didn't end in {what}: {e}"
+                ));
+            }
+        }
+    }
+    Ok(())
+}
+
+/// Runs argv in folder of environment id until deadline or a stop.
+fn exec_at(
+    provider: &Provider,
+    id: &EnvironmentId,
+    argv: Vec<String>,
+    folder: &str,
+    deadline: Instant,
+    output: &mut dyn FnMut(Stream, &[u8]),
+) -> std::result::Result<i32, eevee_sandbox::error::Error> {
+    let left = deadline.saturating_duration_since(Instant::now());
+    let request = ExecRequest {
+        argv,
+        cwd: Some(folder.to_string()),
+        env: BTreeMap::new(),
+        timeout_seconds: left.as_secs().max(1),
+        stdin: false,
+    };
+    provider.exec(id, &request, output, &|| {
+        proc::stopping() || Instant::now() >= deadline
+    })
 }
 
 /// The stdin of a command start started.
@@ -813,9 +1004,13 @@ mod tests {
                 head: "h".into(),
                 base: "b".into(),
             }),
+            sandbox: Some("/work/provider/sandbox".into()),
+            unset: vec!["SECRET".into()],
         };
         let back = StepPlace::from_json(&place.to_json()).unwrap();
         assert_eq!(back.checkout, place.checkout);
+        assert_eq!(back.sandbox, place.sandbox);
+        assert_eq!(back.unset, place.unset);
         let unpack = StepPlace {
             checkout: Some(env_place::StoreCheckout::Unpack),
             ..place.clone()

@@ -49,7 +49,7 @@ use serde_json::Value;
 use crate::fsx::{Exit, Result};
 
 /// The keys an environment file may hold.
-const KEYS: [&str; 9] = [
+const KEYS: [&str; 10] = [
     "image",
     "setup",
     "setup_secrets",
@@ -58,8 +58,18 @@ const KEYS: [&str; 9] = [
     "teardown",
     "review_network",
     "resources",
+    "review_resources",
     "store",
 ];
+
+/// The review's sandbox's resources when the file names none (src/review/env_place.rs's
+/// open_sandbox): 16 CPUs and 32 GiB, as the agent and every step that runs the PR's code share it.
+pub fn default_review_resources() -> Resources {
+    Resources {
+        cpu: "16".into(),
+        memory: "32Gi".into(),
+    }
+}
 
 /// Each environment's resources when the file names none: 8 CPUs, so a Rust repo's tests, which
 /// build and run on every core, take minutes rather than tens of them.
@@ -104,6 +114,8 @@ pub struct EnvironmentFile {
     pub review_hosts: Vec<String>,
     /// The CPUs and memory of each environment the review makes.
     pub resources: Resources,
+    /// The CPUs and memory of the review's sandbox, which the agent and the steps share.
+    pub review_resources: Resources,
     /// How the repo's dependency stores are made, when it has them.
     pub store: Option<StoreRecipe>,
 }
@@ -126,6 +138,9 @@ pub struct StoreRecipe {
     /// Folders under /workspace the setup fills with many small files, such as node_modules, which
     /// the store keeps as one archive each, since a provider restores a snapshot file by file.
     pub archive: Vec<String>,
+    /// Whether the build drops from the archived folders what no review runs (STORE_PRUNE): source
+    /// maps, packages' own tests, Go modules' tests and test data, and other platforms' binaries.
+    pub prune: bool,
 }
 
 /// How many stores of a repo stay when its environment file's store names no keep.
@@ -190,6 +205,12 @@ pub fn read(path: &Path) -> Result<EnvironmentFile> {
             bad(r#"resources must be {"cpu": ..., "memory": ...}, Kubernetes quantities such as "8" and "16Gi""#.into())
         })?,
     };
+    let review_resources = match object.get("review_resources") {
+        None | Some(Value::Null) => default_review_resources(),
+        Some(v) => self::resources(v).ok_or_else(|| {
+            bad(r#"review_resources must be {"cpu": ..., "memory": ...}, Kubernetes quantities such as "16" and "32Gi""#.into())
+        })?,
+    };
     let store = match object.get("store") {
         None | Some(Value::Null) => None,
         Some(v) => Some(store(v).ok_or_else(|| bad(STORE.into()))?),
@@ -205,20 +226,28 @@ pub fn read(path: &Path) -> Result<EnvironmentFile> {
         teardown: text_of("teardown")?,
         review_hosts,
         resources,
+        review_resources,
         store,
     })
 }
 
 /// What store must be.
-const STORE: &str = r#"store must be {"lockfiles": [...], "setup": ..., "keep": ..., "invalidate": [...], "archive": [...]}: lockfiles a list of path globs such as "services/*/go.sum", at least one; setup, if given, a command; keep, if given, a whole number of stores of at least 1; invalidate, if given, a list of path globs; archive, if given, a list of folders under /workspace, such as "head/app/node_modules", each a plain relative path, never head or its .git"#;
+const STORE: &str = r#"store must be {"lockfiles": [...], "setup": ..., "keep": ..., "invalidate": [...], "archive": [...]}: lockfiles a list of path globs such as "services/*/go.sum", at least one; setup, if given, a command; keep, if given, a whole number of stores of at least 1; invalidate, if given, a list of path globs; archive, if given, a list of folders under /workspace, such as "head/app/node_modules", each a plain relative path, never head or its .git; prune, if given, true or false"#;
 
 /// The store value names, or None unless it is as STORE says.
 fn store(value: &Value) -> Option<StoreRecipe> {
     let object = value.as_object()?;
-    if !object
-        .keys()
-        .all(|k| ["setup", "lockfiles", "keep", "invalidate", "archive"].contains(&k.as_str()))
-    {
+    if !object.keys().all(|k| {
+        [
+            "setup",
+            "lockfiles",
+            "keep",
+            "invalidate",
+            "archive",
+            "prune",
+        ]
+        .contains(&k.as_str())
+    }) {
         return None;
     }
     let globs = |key: &str| -> Option<Vec<String>> {
@@ -259,12 +288,17 @@ fn store(value: &Value) -> Option<StoreRecipe> {
     if !archive.iter().all(plain) {
         return None;
     }
+    let prune = match object.get("prune") {
+        None => false,
+        Some(v) => v.as_bool()?,
+    };
     Some(StoreRecipe {
         setup,
         lockfiles,
         keep,
         invalidate: globs("invalidate")?,
         archive,
+        prune,
     })
 }
 
@@ -440,7 +474,8 @@ mod tests {
                 lockfiles: vec!["**/go.sum".into()],
                 keep: 2,
                 invalidate: vec![],
-                archive: vec![]
+                archive: vec![],
+                prune: false,
             })
         );
         let env = read_text(

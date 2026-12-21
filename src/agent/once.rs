@@ -398,6 +398,8 @@ pub(super) fn provider_spec(
             mounts: step.mounts(),
             outputs: step.outputs(),
             from_snapshot: step.snapshot.clone(),
+            // The review's sandbox, when it opened, rather than an environment of the run's own.
+            environment: step.sandbox.clone(),
             // The environment's setup shares the review's time limit with the agent: the run
             // ends by the review's deadline, which run cancels it at.
             setup_timeout: eevee::spec::DEFAULT_SETUP_TIMEOUT.min(limit),

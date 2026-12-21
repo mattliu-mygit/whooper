@@ -104,8 +104,8 @@ fn test_runs(whooper: &Whooper, remote: Option<&EnvironmentFile>) -> Result<Stri
                 None => "",
             };
             format!(
-                "This review runs on a provider, in an environment of its own with {} CPUs and {} of memory, but its tests share the review's time limit: run a whole package's, crate's, folder's, or repository's tests only when the change reaches across it or they finish in under about 3 minutes.{built} It reaches {network}.",
-                env.resources.cpu, env.resources.memory,
+                "This review runs on a provider, in an environment with {} CPUs and {} of memory that the review's other steps share, and its tests share the review's time limit: run a whole package's, crate's, folder's, or repository's tests only when the change reaches across it or they finish in under about 3 minutes.{built} It reaches {network}.",
+                env.review_resources.cpu, env.review_resources.memory,
             )
         }
     };
@@ -1776,7 +1776,7 @@ notes = "notes.md"
             fs::write(
                 &path,
                 format!(
-                    r#"{{"image": "i", "setup": "make deps", "review_network": {network}, "resources": {{"cpu": "6", "memory": "12Gi"}}}}"#
+                    r#"{{"image": "i", "setup": "make deps", "review_network": {network}, "review_resources": {{"cpu": "6", "memory": "12Gi"}}}}"#
                 ),
             )
             .unwrap();
@@ -1795,7 +1795,7 @@ notes = "notes.md"
         assert_ne!(on_mac, on_provider);
         assert!(mac.contains(on_mac.trim_end()), "{mac}");
         assert!(provider.contains(on_provider.trim_end()), "{provider}");
-        // The provider's names the environment's size and the hosts it reaches.
+        // The provider's names the review's sandbox's size and the hosts it reaches.
         assert!(provider.contains("6 CPUs and 12Gi of memory"), "{provider}");
         assert!(!mac.contains("12Gi"), "{mac}");
         assert!(allowed.contains("pypi.org and example.com"), "{allowed}");

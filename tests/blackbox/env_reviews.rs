@@ -381,9 +381,12 @@ fn a_review_on_a_provider_runs_setup_once_and_each_agent_step_from_its_snapshot(
         "{prompt}"
     );
     assert!(!prompt.contains(&run.display().to_string()), "{prompt}");
-    // An environment file that names no resources gets 8 CPUs and 16 GiB, which the prompt states.
+    // An environment file that names no review_resources gets a sandbox of 16 CPUs and 32 GiB,
+    // which the prompt states.
     assert!(
-        prompt.contains("in an environment of its own with 8 CPUs and 16Gi of memory"),
+        prompt.contains(
+            "in an environment with 16 CPUs and 32Gi of memory that the review's other steps share"
+        ),
         "{prompt}"
     );
 
@@ -398,7 +401,8 @@ fn a_review_on_a_provider_runs_setup_once_and_each_agent_step_from_its_snapshot(
         "{log}"
     );
 
-    // One setup environment, snapshotted, and one environment for the agent step, from the snapshot.
+    // One setup environment, snapshotted, and the review's sandbox, from the snapshot, which the
+    // agent step uses rather than making its own.
     let created = p.sent("create");
     assert_eq!(created.len(), 2, "{created:?}");
     let run_id = run.file_name().unwrap().to_str().unwrap();
@@ -425,13 +429,19 @@ fn a_review_on_a_provider_runs_setup_once_and_each_agent_step_from_its_snapshot(
         })
         .unwrap();
     assert_eq!(step["from_snapshot"], snapshot);
-    for created in [setup, step] {
-        assert_eq!(
-            created["definition"]["resources"],
-            json!({"cpu": "8", "memory": "16Gi"})
-        );
-    }
-    for (created, phase) in [(setup, "setup"), (step, "review")] {
+    assert_eq!(
+        setup["definition"]["resources"],
+        json!({"cpu": "8", "memory": "16Gi"})
+    );
+    assert_eq!(
+        step["definition"]["resources"],
+        json!({"cpu": "16", "memory": "32Gi"})
+    );
+    assert_eq!(
+        step["definition"]["secrets"],
+        json!(["CLAUDE_CODE_OAUTH_TOKEN"])
+    );
+    for (created, phase) in [(setup, "setup"), (step, "sandbox")] {
         let labels = &created["labels"];
         assert_eq!(labels["product"], "whooper", "{labels}");
         assert_eq!(labels["run"], run_id, "{labels}");
@@ -1087,7 +1097,7 @@ fn a_setup_environment_the_provider_didnt_start_is_created_again_with_the_same_k
     assert_eq!(created[0]["labels"]["phase"], "setup");
     assert_eq!(created[0], created[1]);
     assert_eq!(created[0], created[2]);
-    assert_eq!(created[3]["labels"]["phase"], "review");
+    assert_eq!(created[3]["labels"]["phase"], "sandbox");
     kept_only_the_snapshot(&p, &run);
 }
 
@@ -1563,7 +1573,7 @@ pub(crate) const PRICES: &str =
 pub(crate) const PRICES_PR: &str = "package prices\n\n// Clamp keeps n at or under 100.\nfunc Clamp(n int) int {\n\tif n > 100 {\n\t\treturn 100\n\t}\n\treturn n\n}\n";
 
 #[test]
-fn the_steps_and_teardown_run_in_environments_of_their_own_from_the_snapshot_at_its_resources() {
+fn the_steps_and_teardown_run_in_the_reviews_sandbox_from_the_snapshot_at_its_resources() {
     let w = Whooper::new();
     let (item, _) = w.pull_request(
         &[("go.mod", GO_MOD), ("prices/prices.go", PRICES)],
@@ -1582,6 +1592,7 @@ fn the_steps_and_teardown_run_in_environments_of_their_own_from_the_snapshot_at_
         "pwd -P >> \"$WHOOPER_TEST_ROOT/torn\"; test -f deps.txt && echo deps >> \"$WHOOPER_TEST_ROOT/torn\""
     );
     environment["resources"] = json!({"cpu": "2", "memory": "3Gi"});
+    environment["review_resources"] = json!({"cpu": "4", "memory": "6Gi"});
     fs::write(
         w.config.parent().unwrap().join("env.json"),
         environment.to_string(),
@@ -1621,7 +1632,7 @@ case "$*" in
 esac
 for a; do case "$a" in -overlay=*) overlay="${{a#-overlay=}}" ;; esac; done
 cat "$FAKE_PROVIDER_ROOT$overlay" >> '{root}/overlays'
-case "$(pwd -P)" in */workspace/head/prices) r=100 ;; */workspace/base/prices) r=150 ;; *) r=wrong ;; esac
+case "$(pwd -P)" in */workspace/.whooper-steps/examples/head/prices) r=100 ;; */workspace/.whooper-steps/examples/base/prices) r=150 ;; *) r=wrong ;; esac
 echo '{{"Action":"run","Test":"TestWhooperExamples","Package":"example.com/shop/prices"}}'
 printf '{{"Action":"output","Test":"TestWhooperExamples","Package":"example.com/shop/prices","Output":"{{\\"function\\":\\"Clamp\\",\\"input\\":\\"150\\",\\"result\\":%s}}\\n"}}\n' "$r"
 echo '{{"Action":"pass","Test":"TestWhooperExamples","Package":"example.com/shop/prices"}}'"#
@@ -1629,7 +1640,8 @@ echo '{{"Action":"pass","Test":"TestWhooperExamples","Package":"example.com/shop
     );
     let run = reviewed(&p.review());
 
-    // The examples step compared the head with the merge base, in the environment's checkouts.
+    // The examples step compared the head with the merge base, in its own copies of the checkouts
+    // in the review's sandbox.
     let examples = read_json(&run.join("examples.json"));
     assert_eq!(examples["rows"][0]["before"], "150", "{examples}");
     assert_eq!(examples["rows"][0]["after"], "100", "{examples}");
@@ -1642,34 +1654,34 @@ echo '{{"Action":"pass","Test":"TestWhooperExamples","Package":"example.com/shop
     }
     let overlays = fs::read_to_string(p.w.root().join("overlays")).unwrap();
     assert!(
-        overlays.contains("\"/workspace/head/prices/whooper_examples_test.go\""),
+        overlays.contains(
+            "\"/workspace/.whooper-steps/examples/head/prices/whooper_examples_test.go\""
+        ),
         "{overlays}"
     );
     assert!(!overlays.contains(&root), "{overlays}");
 
-    // It ran in an environment of its own, from the setup's snapshot, which the teardown command ran
-    // in before Whooper deleted it, as in the setup's, and so did the connections step, beside the
-    // agent, which looked for gopls there.
+    // It ran in the review's sandbox, from the setup's snapshot, which the agent and the
+    // connections step, which looked for gopls there, used too, and which the teardown command ran
+    // in before Whooper deleted it, as in the setup's; the step's copies are gone.
     let created = p.sent("create");
-    let mut phases: Vec<&str> = created
+    let phases: Vec<&str> = created
         .iter()
         .map(|c| c["labels"]["phase"].as_str().unwrap())
         .collect();
-    phases.sort();
-    assert_eq!(phases, ["connections", "examples", "review", "setup"]);
-    for c in &created[1..] {
-        assert_eq!(c["from_snapshot"], created[1]["from_snapshot"]);
-    }
-    // Every environment, the setup's, the agent's, and each step's, has the file's resources.
-    for c in &created {
-        assert_eq!(
-            c["definition"]["resources"],
-            json!({"cpu": "2", "memory": "3Gi"})
-        );
-    }
+    assert_eq!(phases, ["setup", "sandbox"]);
+    // The setup's environment has the file's resources, the sandbox review_resources'.
+    assert_eq!(
+        created[0]["definition"]["resources"],
+        json!({"cpu": "2", "memory": "3Gi"})
+    );
+    assert_eq!(
+        created[1]["definition"]["resources"],
+        json!({"cpu": "4", "memory": "6Gi"})
+    );
     let torn = fs::read_to_string(p.w.root().join("torn")).unwrap();
     let torn: Vec<&str> = torn.lines().collect();
-    assert_eq!(torn.len(), 6, "{torn:?}");
+    assert_eq!(torn.len(), 4, "{torn:?}");
     for pair in torn.chunks(2) {
         assert!(pair[0].ends_with("/root/workspace"), "{torn:?}");
         assert_eq!(pair[1], "deps");
@@ -1724,20 +1736,16 @@ fn go_shop(environment: Value) -> OnProvider {
     p
 }
 
-/// Checks that the connections step of the review in run ran in an environment of its own, from the
-/// setup's snapshot, which stays for the review's asks, and returns its connections.json.
+/// Checks that the connections step of the review in run ran in the review's sandbox, from the
+/// setup's snapshot, which stays for the review's asks, rather than an environment of its own, and
+/// returns its connections.json.
 fn connected_on_provider(p: &OnProvider, run: &Path) -> Value {
     let created = p.sent("create");
-    let review = created
+    let phases: Vec<&str> = created
         .iter()
-        .find(|c| c["labels"]["phase"] == "review")
-        .unwrap();
-    let connections: Vec<&Value> = created
-        .iter()
-        .filter(|c| c["labels"]["phase"] == "connections")
+        .map(|c| c["labels"]["phase"].as_str().unwrap())
         .collect();
-    assert_eq!(connections.len(), 1, "{created:?}");
-    assert_eq!(connections[0]["from_snapshot"], review["from_snapshot"]);
+    assert_eq!(phases, ["setup", "sandbox"], "{created:?}");
     kept_only_the_snapshot(p, run);
     assert_eq!(
         read_json(&run.join("run.json"))["place"]["ran"]["connections"],
@@ -1772,18 +1780,23 @@ done"#
     );
     let run = reviewed(&p.review());
     let graph = connected_on_provider(&p, &run);
-    // gopls ran in the environment's checkouts, which it was asked about by their paths there.
+    // gopls ran in the step's copies of the checkouts in the review's sandbox, which it was asked
+    // about by their paths there.
+    let copies = "/workspace/.whooper-steps/connections";
     let pwd = fs::read_to_string(p.w.root().join("gopls-pwd")).unwrap();
-    let mut pwd: Vec<&str> = pwd.lines().map(|l| &l[l.len() - 15..]).collect();
+    let mut pwd: Vec<&str> = pwd
+        .lines()
+        .map(|l| &l[l.len() - copies.len() - 5..])
+        .collect();
     pwd.sort();
-    assert_eq!(pwd, ["/workspace/base", "/workspace/head"]);
+    assert_eq!(pwd, [format!("{copies}/base"), format!("{copies}/head")]);
     let requests = fs::read_to_string(p.w.root().join("gopls-requests")).unwrap();
     assert!(
-        requests.contains(r#""rootUri":"file:///workspace/head""#),
+        requests.contains(&format!(r#""rootUri":"file://{copies}/head""#)),
         "{requests}"
     );
     assert!(
-        requests.contains("file:///workspace/head/prices/prices.go"),
+        requests.contains(&format!("file://{copies}/head/prices/prices.go")),
         "{requests}"
     );
     assert!(!requests.contains(&root), "{requests}");
@@ -1883,7 +1896,7 @@ esac"#
     // It loaded the environment's typescript, by the environment's paths.
     let requests = fs::read_to_string(p.w.root().join("ts-requests")).unwrap();
     assert!(
-        requests.contains(r#""typescript":"/workspace/head/shop/node_modules/typescript","root":"/workspace/head""#),
+        requests.contains(r#""typescript":"/workspace/.whooper-steps/connections/head/shop/node_modules/typescript","root":"/workspace/.whooper-steps/connections/head""#),
         "{requests}"
     );
     assert!(!requests.contains(&root), "{requests}");
@@ -2691,7 +2704,7 @@ fn test_gaps_on_a_provider_gets_the_coverage_go_test_writes_in_its_scratch_folde
         "go",
         r#"case "$1" in
   env) [ "$2" = GOWORK ] && echo; echo go1.99.1 ;;
-  list) echo '{"ImportPath": "example.com/shop/prices", "Dir": "/workspace/head/prices", "GoFiles": ["prices.go"]}' ;;
+  list) here=$(pwd -P); root=$(cd "$FAKE_PROVIDER_ROOT" && pwd -P); echo "{\"ImportPath\": \"example.com/shop/prices\", \"Dir\": \"${here#$root}/prices\", \"GoFiles\": [\"prices.go\"]}" ;;
   test)
     for arg; do case "$arg" in -coverprofile=*) profile="${arg#-coverprofile=}" ;; esac; done
     printf 'mode: set\nexample.com/shop/prices/prices.go:4.23,5.13 1 1\nexample.com/shop/prices/prices.go:5.13,7.3 1 0\nexample.com/shop/prices/prices.go:8.2,8.10 1 1\n' > "$FAKE_PROVIDER_ROOT$profile" || exit 1
@@ -2736,7 +2749,7 @@ fn mutation_on_a_provider_measures_where_git_finds_no_merge_base_and_go_download
         r#"case "$1" in
   mod) echo "go: module lookup disabled by GOPROXY=off" >&2; exit 1 ;;
   env) [ "$2" = GOWORK ] && echo; echo go1.99.1 ;;
-  list) echo '{"ImportPath": "example.com/shop/prices", "Dir": "/workspace/head/prices", "GoFiles": ["prices.go"]}' ;;
+  list) here=$(pwd -P); root=$(cd "$FAKE_PROVIDER_ROOT" && pwd -P); echo "{\"ImportPath\": \"example.com/shop/prices\", \"Dir\": \"${here#$root}/prices\", \"GoFiles\": [\"prices.go\"]}" ;;
   test)
     for arg; do case "$arg" in -coverprofile=*) profile="${arg#-coverprofile=}" ;; esac; done
     printf 'mode: set\nexample.com/shop/prices/prices.go:4.23,5.13 1 1\nexample.com/shop/prices/prices.go:5.13,7.3 1 0\nexample.com/shop/prices/prices.go:8.2,8.10 1 1\n' > "$FAKE_PROVIDER_ROOT$profile" || exit 1

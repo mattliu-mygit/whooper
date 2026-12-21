@@ -189,13 +189,20 @@ pub fn setup_of(env: &EnvironmentFile, recipe: &StoreRecipe) -> Option<String> {
 /// A hash of what makes a store of env's what it is: the image, the setup, and the lockfile globs.
 pub fn recipe_key(env: &EnvironmentFile, recipe: &StoreRecipe) -> String {
     use sha2::{Digest, Sha256};
-    let text = match recipe.archive.is_empty() {
-        true => json!([env.image, setup_of(env, recipe), recipe.lockfiles]),
-        false => json!([
+    let text = match (recipe.archive.is_empty(), recipe.prune) {
+        (true, _) => json!([env.image, setup_of(env, recipe), recipe.lockfiles]),
+        (false, false) => json!([
             env.image,
             setup_of(env, recipe),
             recipe.lockfiles,
             recipe.archive
+        ]),
+        (false, true) => json!([
+            env.image,
+            setup_of(env, recipe),
+            recipe.lockfiles,
+            recipe.archive,
+            "prune"
         ]),
     }
     .to_string();
@@ -783,7 +790,7 @@ fn build_in(
         &work,
         BUILD_LIMIT,
     )?;
-    let built = place.build_store(clone, &commit, &recipe.archive);
+    let built = place.build_store(clone, &commit, &recipe.archive, recipe.prune);
     place.end();
     let built = built?;
     let now = jiff::Timestamp::now().as_second();

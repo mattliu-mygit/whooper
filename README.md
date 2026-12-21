@@ -3537,18 +3537,21 @@ environment = "widgets-environment.json"
   runs as one of eevee's services (eevee's README, Services), within eevee's `setup_timeout`; a
   start that hasn't returned by then fails the review, saying the provider didn't finish setting
   up within its setup budget.
-- `teardown`: a command run in `/workspace` of each environment Whooper deletes itself, the setup's
-  and the steps', just before it does, but for a stop, which leaves no time for it. eevee deletes
-  the agent's environment itself, with no command after the agent's, so it doesn't run there.
+- `teardown`: a command run in `/workspace` of each environment Whooper deletes itself, the setup's,
+  the review's sandbox, and any step's of its own, just before it does, but for a stop, which
+  leaves no time for it. eevee deletes an agent's environment of its own itself, with no command
+  after the agent's, so it doesn't run there.
 - `review_network`: the hosts each agent step and step environment reaches besides the agent's own
   service (`off` or `allow`; never `open`).
-- `resources`: the CPUs and memory of each environment the review makes, the setup's, the agent's,
-  each step's, and its asks' and swarm agents', as Kubernetes quantities (`"8"` or `"500m"` CPUs,
-  `"16Gi"` of memory); 8 CPUs and 16 GiB when left out. The prompt tells the agent the size, the
-  network it reaches, and that what the setup built is in place. It runs tests as a review on this
-  Mac does, those of what the change touches, and a whole suite only when the change reaches across
-  it or the suite takes under about 3 minutes: the tests share the review's time limit, and at 4
-  CPUs Whooper's own black-box tests took a review about 55 minutes.
+- `resources`: the CPUs and memory of each environment the review makes but its sandbox, the
+  setup's, a step's of its own, and its asks' and swarm agents', as Kubernetes quantities (`"8"` or
+  `"500m"` CPUs, `"16Gi"` of memory); 8 CPUs and 16 GiB when left out.
+- `review_resources`: the CPUs and memory of the review's sandbox, which the agent and every step
+  share (below); 16 CPUs and 32 GiB when left out. The prompt tells the agent the size, the network
+  it reaches, and that what the setup built is in place. It runs tests as a review on this Mac does,
+  those of what the change touches, and a whole suite only when the change reaches across it or the
+  suite takes under about 3 minutes: the tests share the review's time limit, and at 4 CPUs
+  Whooper's own black-box tests took a review about 55 minutes.
 - `store`: makes the repo's reviews start from a dependency store when they can, which
   [Dependency stores](#dependency-stores) describes: `lockfiles`, required, path globs (`*` and `?`
   within a name, `**` across folders) of the files whose change on the default branch builds a new
@@ -3556,14 +3559,29 @@ environment = "widgets-environment.json"
   `keep`, how many stores of the repo stay, 2 when left out; `invalidate`, path globs of files
   that rule a store out as a hit when they differ from the store's, such as migrations the store's
   setup applied, so the review's setup runs on top of it instead and must bring them up to date
-  (a near miss); and `archive`, folders under `/workspace` the setup fills with many small files, such
-  as `head/app/node_modules` or a Go module cache, which the store keeps as one archive each.
+  (a near miss); `archive`, folders under `/workspace` the setup fills with many small files, such
+  as `head/app/node_modules` or a Go module cache, which the store keeps as one archive each; and
+  `prune`, `true` to drop from those folders, before archiving, what no review runs: JavaScript and
+  CSS source maps, packages' `__tests__` and `__fixtures__`, Go modules' `_test.go` files and
+  `testdata` in the module cache (Go never builds them for a module that imports them), and Mach-O
+  and Windows binaries, which a Linux environment can't run. Check that the repo's tools still run
+  from such a store before relying on it.
 
 A review of a repo on a provider without an environment file fails at once, naming the repo and the
-setting. Each agent step runs in an environment of its own, from the setup's snapshot, holding only
-the agent's login secret, which the provider holds (eevee's README, Logins): the head's and merge
-base's checkouts are at `/workspace/head` and `/workspace/base`, and the run directory, with its
-inputs and the skills the review loads, at `/whooper/run`, which the prompt names.
+setting. As soon as the snapshot its environments start from is known, the dependency store's
+on a hit, else its own once the setup has taken it, the review opens its sandbox: one
+environment from that snapshot, made on a thread of its own while this Mac writes the prompt and
+starts the steps, with the checkout from the store and the `start` command run there once. The
+agent and every step that runs the PR's code then use it (eevee's `ProviderPlacement::environment`),
+so a review restores its snapshot once rather than once per step. It reaches the agent's service
+and `review_network`, has `review_resources`' CPUs and memory, and holds only the agent's login
+secret, which the provider holds (eevee's README, Logins) and the steps' commands run without
+(`env -u`); the head's and merge base's checkouts are at `/workspace/head` and `/workspace/base`,
+and the run directory, with its inputs and the skills the review loads, at `/whooper/run`, which
+the prompt names. A sandbox that doesn't open, which the review's log says, leaves the agent and
+each step to make an environment of its own from the snapshot, as before. The steps share the
+sandbox's CPUs, memory, and databases with the agent and each other, and the agent, which works
+in `/workspace/head`, could reach the steps' copies of the checkouts, which it isn't told about.
 
 The agent runs at the `review_level` its table says, as here (`full` on Devin when left out). At
 `auto`, Claude Code's and Codex's default, it starts in
@@ -3588,8 +3606,12 @@ the agent writes in its run directory (`findings.json`, `overview.json`, `log.md
 `whooper_examples_test.go`) comes back once it ends.
 
 The test-gaps, examples, and mutation steps, which run the PR's code, and the connections step,
-whose language servers load it, run in environments of their own from the same snapshot
-(`src/review/env_step.rs`): each reads the run directory and the checkouts' committed files on this
+whose language servers load it, run in the review's sandbox (`src/review/env_step.rs`), each in
+copies of the checkouts of its own, `/workspace/.whooper-steps/<step>/head` and `base`: git
+worktrees of the commits the checkouts have, so what the agent or another step changes isn't in
+them, with what git doesn't track there, such as `node_modules` or a virtualenv the setup installed,
+linked from the checkouts rather than copied; the copies go when the step ends. Each reads the run
+directory and the checkouts' committed files on this
 Mac, which hold what the environment's checkouts hold, and runs each command, such as `go test`,
 `gremlins`, or `node lib/ts-callers.mjs`, in its environment, with the paths of this Mac's
 checkouts and of its scratch folder given as the environment's, and its scratch folder's files and
@@ -3616,8 +3638,8 @@ the review then, saying what it was doing, rather than taking the whole limit. T
 counts as active while it runs, and the review's time limit ends it.
 
 Every environment carries the labels `owner` (a hash of Whooper's state folder's canonical path),
-`product=whooper`, `run=<run-id>`, `phase` (`setup`, `review`, `connections`, `test-gaps`,
-`mutation`, or `examples`), and `job=review`. `run.json`'s `place` names the provider; the environments that may
+`product=whooper`, `run=<run-id>`, `phase` (`setup`, `sandbox`, `review`, `connections`,
+`test-gaps`, `mutation`, or `examples`), and `job=review`. `run.json`'s `place` names the provider; the environments that may
 still live, the agent's included while it runs, and the snapshot, each until its delete succeeded,
 a failed delete being noted in the review's error output; and what ran where (`ran`, such as
 `{"setup": "provider", "connections": "provider"}`; `connections` is "this Mac" for a diff with no Go,
@@ -3740,7 +3762,8 @@ each folder `archive` names as one tar, and each environment unpacks them first,
 its own in `/dev/shm`, which is in memory, linked from where they were, when it has room for them
 with a quarter to spare: 3.7 GB took 4 seconds there, and 192 seconds unpacked in place. Without
 that room it unpacks them in place. git in the head's checkout ignores the links. The unpacked
-folders take that much of the environment's memory, so size `resources` for it.
+folders take that much of the environment's memory, once a review in its sandbox, so size
+`review_resources` for it, and `resources` for a near miss's setup.
 
 <state>/stores/index.json records the stores. A store is a provider snapshot, so it needs nothing
 but the `snapshots` capability every review on a provider needs already.
