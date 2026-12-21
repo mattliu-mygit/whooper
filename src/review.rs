@@ -2520,8 +2520,8 @@ impl Review {
         }
         match crate::fixes::launch(&self.run, &self.run_id, n) {
             Ok(ask) => {
+                // Without its mark, the hold stays, and counts the fixer while this review runs.
                 if let Err(e) = crate::fixing::mark(&state, &self.run_id, ask) {
-                    crate::fixing::clear(&state, &self.run_id);
                     eprintln!(
                         "whooper-review: couldn't mark the fix agent's ask {ask}: {}",
                         why(e)

@@ -200,6 +200,17 @@ fn parallel_for(whooper: &Whooper) -> (usize, Option<String>) {
     (parallel, None)
 }
 
+/// How many of the round's review slots the fix agents reviews started on their own hold
+/// (fixing::running). They run on this Mac, so they count toward [review] local_parallel only; with
+/// reviews on a provider they take none of provider_parallel, and the swarm checkout folders, 6 per
+/// repo, bound them instead.
+fn fixers(whooper: &Whooper) -> usize {
+    match config::provider_for("review").is_ok_and(|p| p.is_some()) {
+        true => 0,
+        false => crate::fixing::running(&whooper.state),
+    }
+}
+
 fn local_clock() -> String {
     fsx::now().strftime("%Y-%m-%d %H:%M:%S").to_string()
 }
@@ -1023,9 +1034,9 @@ pub fn round(user: bool) -> Result<()> {
                     }
                     let (limit, why) = parallel_for(&whooper);
                     // The fix agents reviews started on their own hold slots too while they run
-                    // (fixing::running). A review holds its fixer's slot right before it begins to
-                    // finish, so until the round sees it finishing, it counts twice for a moment.
-                    let fixers = crate::fixing::running(&state);
+                    // (fixers). A review holds its fixer's slot right before it begins to finish, so
+                    // until the round sees it finishing, it counts twice for a moment.
+                    let fixers = fixers(&whooper);
                     let busy = running.len() + fixers;
                     let why = why.or_else(|| {
                         (fixers > 0 && running.len() < limit).then(|| match fixers {
@@ -1214,7 +1225,7 @@ pub fn round(user: bool) -> Result<()> {
             let waits = blocked.is_none()
                 && !proc::stopping()
                 && (rest.iter().any(|item| finishing(&state, item))
-                    || (!rest.is_empty() && crate::fixing::running(&state) > 0));
+                    || (!rest.is_empty() && fixers(&whooper) > 0));
             if running.is_empty()
                 && cleaning.is_empty()
                 && !waits

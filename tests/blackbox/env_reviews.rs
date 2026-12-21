@@ -1986,6 +1986,18 @@ fn a_round_on_a_provider_runs_provider_parallel_reviews_at_once_whatever_the_mac
             "mkdir -p '{d}/running'\ntouch \"{d}/running/$$\"\nls '{d}/running' | wc -l | tr -d ' ' >> '{d}/counts'\nn=0; while [ ! -e '{g}' ] && [ $n -lt 600 ]; do sleep 0.1; n=$((n+1)); done\nrm \"{d}/running/$$\""
         ),
     );
+    // A fix agent a review started on its own runs on this Mac, which takes none of the provider's
+    // slots: a review about to start one holds its marker while its process runs.
+    let mut reviewer = std::process::Command::new("sh")
+        .args(["-c", "sleep 120; :", "whooper-review"])
+        .spawn()
+        .unwrap();
+    fs::create_dir_all(w.state.join("fixing")).unwrap();
+    fs::write(
+        w.state.join("fixing/20261221T000000Z-11"),
+        json!({"review": reviewer.id()}).to_string(),
+    )
+    .unwrap();
     let log = w.root().join("log");
     let mut round = Started::spawn(
         provider_round_command(&w)
@@ -1998,6 +2010,8 @@ fn a_round_on_a_provider_runs_provider_parallel_reviews_at_once_whatever_the_mac
     });
     fs::write(&gate, "").unwrap();
     let ended = ends(&mut round, 120);
+    let _ = reviewer.kill();
+    let _ = reviewer.wait();
     let text =
         fs::read_to_string(&log).unwrap() + &fs::read_to_string(w.root().join("log.err")).unwrap();
     assert_eq!(ended, Some(0), "{text}");
