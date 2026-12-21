@@ -86,9 +86,19 @@ impl StepPlace {
             "owner": self.owner, "run_id": self.run_id, "record": self.record,
             "hosts": self.hosts, "start": self.start, "teardown": self.teardown,
             "head": self.head, "base": self.base,
-            "store_pack": self.checkout.as_ref().map(|c| &c.pack),
-            "store_head": self.checkout.as_ref().map(|c| &c.head),
-            "store_base": self.checkout.as_ref().map(|c| &c.base),
+            "store_pack": match &self.checkout {
+                Some(env_place::StoreCheckout::Checkout { pack, .. }) => json!(pack),
+                _ => Value::Null,
+            },
+            "store_head": match &self.checkout {
+                Some(env_place::StoreCheckout::Checkout { head, .. }) => json!(head),
+                _ => Value::Null,
+            },
+            "store_base": match &self.checkout {
+                Some(env_place::StoreCheckout::Checkout { base, .. }) => json!(base),
+                _ => Value::Null,
+            },
+            "store_unpack": matches!(self.checkout, Some(env_place::StoreCheckout::Unpack)),
         })
         .to_string()
     }
@@ -118,9 +128,10 @@ impl StepPlace {
             teardown: text("teardown"),
             head: text("head")?.into(),
             base: text("base")?.into(),
-            checkout: match (text("store_head"), text("store_base")) {
-                (Some(head), Some(base)) => Some(env_place::StoreCheckout {
-                    pack: text("store_pack").map(Into::into),
+            checkout: match (text("store_pack"), text("store_head"), text("store_base")) {
+                _ if v["store_unpack"] == true => Some(env_place::StoreCheckout::Unpack),
+                (Some(pack), Some(head), Some(base)) => Some(env_place::StoreCheckout::Checkout {
+                    pack: pack.into(),
                     head,
                     base,
                 }),
@@ -329,7 +340,7 @@ impl Remote {
         checkout: &env_place::StoreCheckout,
     ) -> std::result::Result<(), String> {
         let deadline = Instant::now() + eevee::spec::DEFAULT_SETUP_TIMEOUT;
-        let pack = match &checkout.pack {
+        let pack = match checkout.pack() {
             Some(pack) => fs::read(pack)
                 .map_err(|e| format!("couldn't read the store checkout's pack: {e}"))?,
             None => Vec::new(),
@@ -353,10 +364,7 @@ impl Remote {
                 })?;
         }
         let mut printed = Vec::new();
-        let rel = match checkout.pack {
-            Some(_) => env_place::STORE_PARTS_AT.trim_start_matches("/workspace/"),
-            None => "",
-        };
+        let rel = env_place::STORE_PARTS_AT.trim_start_matches("/workspace/");
         let ran = self.exec_in(
             provider,
             id,
@@ -800,16 +808,21 @@ mod tests {
             teardown: None,
             head: "/head".into(),
             base: "/base".into(),
-            checkout: Some(env_place::StoreCheckout {
-                pack: Some("/pack".into()),
+            checkout: Some(env_place::StoreCheckout::Checkout {
+                pack: "/pack".into(),
                 head: "h".into(),
                 base: "b".into(),
             }),
         };
         let back = StepPlace::from_json(&place.to_json()).unwrap();
+        assert_eq!(back.checkout, place.checkout);
+        let unpack = StepPlace {
+            checkout: Some(env_place::StoreCheckout::Unpack),
+            ..place.clone()
+        };
         assert_eq!(
-            back.checkout.map(|c| (c.pack, c.head, c.base)),
-            Some((Some("/pack".into()), "h".into(), "b".into()))
+            StepPlace::from_json(&unpack.to_json()).unwrap().checkout,
+            Some(env_place::StoreCheckout::Unpack)
         );
         let mut json: Value = serde_json::from_str(&place.to_json()).unwrap();
         assert_eq!(

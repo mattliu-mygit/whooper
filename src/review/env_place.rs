@@ -509,23 +509,37 @@ pub enum Job {
     Store,
 }
 
-/// What an environment made from a dependency store checks out first (STORE_CHECKOUT): the pack
-/// of the objects the store lacks, on this Mac, and the head and merge base; or, from a near miss's
-/// snapshot, which holds the checkouts already, none of them, and only the archives to unpack.
-#[derive(Clone, Debug)]
-pub struct StoreCheckout {
-    pub pack: Option<PathBuf>,
-    pub head: String,
-    pub base: String,
+/// What an environment made from a dependency store does first (STORE_CHECKOUT).
+#[derive(Clone, Debug, PartialEq)]
+pub enum StoreCheckout {
+    /// From the store's snapshot: checks out the head and the merge base from the pack of the
+    /// objects the store lacks, on this Mac, then unpacks the store's archives.
+    Checkout {
+        pack: PathBuf,
+        head: String,
+        base: String,
+    },
+    /// From a near miss's snapshot, which holds the checkouts: only unpacks the archives.
+    Unpack,
 }
 
 impl StoreCheckout {
-    /// What an environment from a near miss's snapshot does first: unpack the archives.
-    pub fn unpack_only() -> StoreCheckout {
-        StoreCheckout {
-            pack: None,
-            head: String::new(),
-            base: String::new(),
+    /// The pack to put in the environment, if any.
+    pub fn pack(&self) -> Option<&Path> {
+        match self {
+            StoreCheckout::Checkout { pack, .. } => Some(pack),
+            StoreCheckout::Unpack => None,
+        }
+    }
+
+    /// STORE_CHECKOUT's arguments, with the pack at pack_at, relative to /workspace: empty ones
+    /// only unpack.
+    fn args(&self, pack_at: &str) -> [String; 3] {
+        match self {
+            StoreCheckout::Checkout { head, base, .. } => {
+                [pack_at.to_string(), head.clone(), base.clone()]
+            }
+            StoreCheckout::Unpack => Default::default(),
         }
     }
 }
@@ -1091,8 +1105,8 @@ impl Place {
         fs::write(&file, pack)?;
         self.snapshot = Some(SnapshotId(snapshot.to_string()));
         self.path = path.to_string();
-        self.checkout = Some(StoreCheckout {
-            pack: Some(file),
+        self.checkout = Some(StoreCheckout::Checkout {
+            pack: file,
             head: head.to_string(),
             base: merge_base.to_string(),
         });
@@ -1128,7 +1142,7 @@ impl Place {
         let printed = self.prepare_in(core, head_sha, Some(merge_base), true, noted);
         let took = self.near.take().map(|n| n.took).unwrap_or_default();
         let printed = printed?;
-        self.checkout = Some(StoreCheckout::unpack_only());
+        self.checkout = Some(StoreCheckout::Unpack);
         update_place(&self.run, &self.name, |place| {
             place.insert(SNAPSHOT_ARCHIVES.into(), json!(true));
         })?;
@@ -1938,7 +1952,7 @@ impl Place {
         self.snapshot = Some(snapshot);
         self.path = path;
         if archived {
-            self.checkout = Some(StoreCheckout::unpack_only());
+            self.checkout = Some(StoreCheckout::Unpack);
         }
     }
 
@@ -2284,16 +2298,13 @@ impl Step {
             at: ASK_IN.into(),
             read_only: true,
         }));
-        mounts.extend(
-            self.checkout
-                .iter()
-                .filter_map(|c| c.pack.clone())
-                .map(|pack| eevee::spec::Mount {
-                    local: pack,
-                    at: STORE_PACK_AT.into(),
-                    read_only: true,
-                }),
-        );
+        mounts.extend(self.checkout.iter().filter_map(|c| c.pack()).map(|pack| {
+            eevee::spec::Mount {
+                local: pack.to_path_buf(),
+                at: STORE_PACK_AT.into(),
+                read_only: true,
+            }
+        }));
         mounts
     }
 
@@ -2351,11 +2362,7 @@ impl Step {
     pub fn before(&self) -> Vec<String> {
         let mut before = Vec::new();
         if let Some(c) = &self.checkout {
-            let pack = match c.pack {
-                Some(_) => format!("..{STORE_PACK_AT}"),
-                None => String::new(),
-            };
-            before.push(store_checkout(&pack, c));
+            before.push(store_checkout(&format!("..{STORE_PACK_AT}"), c));
         }
         if self.carry.is_some() {
             before.push(BEFORE_ASK.to_string());
@@ -2413,14 +2420,15 @@ impl Step {
 }
 
 /// The command that runs STORE_CHECKOUT for checkout in /workspace, from the head's checkout, where
-/// before commands start, with the pack at pack, relative to /workspace.
-pub fn store_checkout(pack: &str, checkout: &StoreCheckout) -> String {
+/// before commands start, with the pack, if any, at pack_at, relative to /workspace.
+pub fn store_checkout(pack_at: &str, checkout: &StoreCheckout) -> String {
     let quote = |s: &str| format!("'{}'", s.replace('\'', "'\\''"));
+    let [pack, head, base] = checkout.args(pack_at);
     format!(
         "cd .. || exit 1\nset -- {} {} {}\n{STORE_CHECKOUT}",
-        quote(pack),
-        quote(&checkout.head),
-        quote(&checkout.base)
+        quote(&pack),
+        quote(&head),
+        quote(&base)
     )
 }
 
