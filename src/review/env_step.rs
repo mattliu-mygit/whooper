@@ -60,12 +60,13 @@ const STEPS_IN: &str = ".whooper-steps";
 /// Makes a step's own copies of the checkouts in the review's sandbox, at the folder `$1`, relative
 /// to /workspace, where it runs: for the head and the merge base, a git worktree of the commit each
 /// has checked out, so what another step or the agent changed in a checkout isn't in the copy, with
-/// what git didn't track there when the sandbox opened (NOTE_UNTRACKED), such as node_modules or a
-/// virtualenv the setup installed, linked from the checkout, by a relative link, rather than
-/// copied, so the copies share the installed dependencies, but not what the agent left since;
-/// without that list, what git ignores there. The linked folders are the checkout's own, so what
-/// the agent changes in them, and in a workspace package a link in node_modules leads back to, a
-/// step sees. What the setup changed in tracked files then
+/// what git didn't track there when the sandbox opened (NOTE_UNTRACKED), but not what the agent
+/// left since (without that list, what git ignores there): node_modules, a virtualenv, and what is
+/// already a link, such as a store's unpacked folder, linked from the checkout by a relative link,
+/// so the copies share the installed dependencies; the rest, such as assets the setup built,
+/// which Go's //go:embed won't take through a link, hard-linked or copied. The linked folders are
+/// the checkout's own, so what the agent changes in them, and in a workspace package a link in
+/// node_modules leads back to, a step sees. What the setup changed in tracked files then
 /// applies, and each submodule the checkout has filled is linked from it. A copy left by an
 /// earlier try goes.
 const STEP_COPY: &str = r#"set -e
@@ -85,8 +86,16 @@ for c in head base; do
     case "$p" in ''|.git|.git/*) continue ;; esac
     [ -e "$to/$c/$p" ] || [ -L "$to/$c/$p" ] && continue
     mkdir -p "$to/$c/$(dirname "$p")"
-    up=$(printf '%s' "$to/$c/$p" | sed 's|[^/]*/|../|g; s|[^/]*$||')
-    ln -s "$up$c/$p" "$to/$c/$p"
+    case "${p##*/}" in
+      node_modules|.venv|venv) link=1 ;;
+      *) if [ -L "$c/$p" ]; then link=1; else link=; fi ;;
+    esac
+    if [ -n "$link" ]; then
+      up=$(printf '%s' "$to/$c/$p" | sed 's|[^/]*/|../|g; s|[^/]*$||')
+      ln -s "$up$c/$p" "$to/$c/$p"
+    else
+      cp -al "$c/$p" "$to/$c/$p" 2>/dev/null || { rm -rf "$to/$c/$p"; cp -a "$c/$p" "$to/$c/$p"; }
+    fi
   done
   changed="$PWD/.whooper-steps/changed-$c"
   if [ -s "$changed" ]; then git -C "$to/$c" apply --binary "$changed"; fi

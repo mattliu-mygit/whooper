@@ -1600,7 +1600,7 @@ fn the_steps_and_teardown_run_in_the_reviews_sandbox_from_the_snapshot_at_its_re
     .unwrap();
     // The setup also edits a tracked file, which the steps' copies carry.
     let mut environment = environment(
-        "echo built > deps.txt && echo '// setup-edit' >> head/go.mod",
+        "echo built > deps.txt && echo built > head/built.txt && echo '// setup-edit' >> head/go.mod",
         "true",
     );
     environment["teardown"] = json!(
@@ -1643,6 +1643,7 @@ fn the_steps_and_teardown_run_in_the_reviews_sandbox_from_the_snapshot_at_its_re
             r#"printf '%s|%s\n' "$(pwd -P)" "$*" >> '{root}/go-calls'
 [ -f probe_test.go ] && echo "$(pwd -P)" >> '{root}/probe-seen'
 grep -qs setup-edit ../go.mod && echo "$(pwd -P)" >> '{root}/setup-edit-seen'
+[ -f ../built.txt ] && [ ! -L ../built.txt ] && echo "$(pwd -P)" >> '{root}/built-seen'
 case "$*" in
   'env GOWORK GOVERSION') echo; echo go1.21.0; exit ;;
   'env GOVERSION') echo go1.21.0; exit ;;
@@ -1663,6 +1664,8 @@ echo '{{"Action":"pass","Test":"TestWhooperExamples","Package":"example.com/shop
     let examples = read_json(&run.join("examples.json"));
     assert_eq!(examples["rows"][0]["before"], "150", "{examples}");
     assert!(!p.w.root().join("probe-seen").exists());
+    // What the setup built is a file in the copy, not a link, as Go's //go:embed needs.
+    assert!(p.w.root().join("built-seen").exists());
     let edited = fs::read_to_string(p.w.root().join("setup-edit-seen")).unwrap();
     assert!(
         edited.contains("/.whooper-steps/examples/head/prices"),
