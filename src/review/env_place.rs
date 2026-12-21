@@ -1114,7 +1114,7 @@ impl Place {
     }
 
     /// A near miss (src/stores.rs): prepares the review's own snapshot as prepare does, but makes the
-    /// setup environment from the store's snapshot, with the image's PATH its build saw, checks out
+    /// setup environment from the store's snapshot, checks out
     /// the head and the merge base over it from pack (the objects they hold that the store's commit
     /// lacks), unpacks the store's archives, and runs the repo's setup on top, so installs fetch
     /// only the difference and migrations apply only new ones; then keeps the archived folders as
@@ -1138,7 +1138,6 @@ impl Place {
             pack: pack.to_vec(),
             took: Duration::ZERO,
         });
-        self.path = store.path.clone();
         let printed = self.prepare_in(core, head_sha, Some(merge_base), true, noted);
         let took = self.near.take().map(|n| n.took).unwrap_or_default();
         let printed = printed?;
