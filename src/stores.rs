@@ -921,18 +921,22 @@ pub struct Policy {
 }
 
 /// The stores to delete, by index in stores: a repo's beyond its keep, least recently used first,
-/// and those of an old recipe or a repo no longer configured; then, while the rest take more than
-/// budget bytes, the least recently used across repos. Never one in in_use, one used within
-/// RECENT_USE of now, or a repo's newest of its recipe.
+/// and those of an old recipe or a repo with no policy; then, while the rest take more than budget
+/// bytes, the least recently used across repos. Never one in in_use, one used within RECENT_USE of
+/// now, a repo's newest of its recipe, or one of a repo in unknown, whose policy can't be read now,
+/// though those count against the budget.
 pub fn choose(
     stores: &[Store],
     policies: &BTreeMap<String, Policy>,
+    unknown: &BTreeSet<String>,
     budget: u64,
     in_use: &BTreeSet<String>,
     now: i64,
 ) -> Vec<usize> {
     let recent = recent_use();
-    let spared = |s: &Store| in_use.contains(&s.snapshot) || now - s.used() < recent;
+    let spared = |s: &Store| {
+        in_use.contains(&s.snapshot) || now - s.used() < recent || unknown.contains(&s.repo)
+    };
     let mut newest: BTreeMap<&str, usize> = BTreeMap::new();
     for (i, s) in stores.iter().enumerate() {
         if policies.get(&s.repo).is_some_and(|p| p.recipe == s.recipe)
@@ -1015,32 +1019,42 @@ pub fn evict(whooper: &Whooper) -> Result<Vec<String>> {
         return Ok(vec![]);
     }
     let mut policies = BTreeMap::new();
-    // A repo whose environment file can't be read now, as while someone edits it, keeps its
-    // stores: only a file that reads without a store gives them up.
-    let mut unreadable = BTreeSet::new();
+    // A repo whose environment file can't be read now, as while someone edits it or after it moved,
+    // keeps its stores until it reads again or the config no longer names it: only a file that
+    // reads without a store gives them up. Each file is read once, so a save between two reads
+    // can't count as both.
+    let mut unknown = BTreeSet::new();
     for repo in configured(whooper) {
-        if whooper
+        match whooper
             .repo(&repo)
             .and_then(|r| whooper.review_place(&repo, &r))
-            .is_err()
         {
-            unreadable.insert(repo.clone());
-        }
-        if let Ok((place, recipe)) = recipe_place(whooper, &repo) {
-            policies.insert(
-                repo,
-                Policy {
-                    keep: recipe.keep,
-                    recipe: recipe_key(&place.environment, &recipe),
-                },
-            );
+            Err(_) => {
+                unknown.insert(repo);
+            }
+            Ok(Some(place)) => {
+                if let Some(recipe) = &place.environment.store {
+                    policies.insert(
+                        repo,
+                        Policy {
+                            keep: recipe.keep,
+                            recipe: recipe_key(&place.environment, recipe),
+                        },
+                    );
+                }
+            }
+            Ok(None) => {}
         }
     }
     let now = jiff::Timestamp::now().as_second();
-    let doomed: Vec<usize> = choose(&stores, &policies, budget(whooper), &used_now(state), now)
-        .into_iter()
-        .filter(|&i| !unreadable.contains(&stores[i].repo))
-        .collect();
+    let doomed = choose(
+        &stores,
+        &policies,
+        &unknown,
+        budget(whooper),
+        &used_now(state),
+        now,
+    );
     let mut lines = vec![];
     let mut providers: BTreeMap<String, eevee_sandbox::client::Provider> = BTreeMap::new();
     for i in doomed {
@@ -1408,7 +1422,7 @@ mod tests {
         )]);
         let picked = |in_use: &[&str], budget: u64| -> Vec<&str> {
             let in_use = in_use.iter().map(|s| s.to_string()).collect();
-            choose(&stores, &policies, budget, &in_use, now)
+            choose(&stores, &policies, &BTreeSet::new(), budget, &in_use, now)
                 .into_iter()
                 .map(|i| stores[i].snapshot.as_str())
                 .collect()
@@ -1418,5 +1432,16 @@ mod tests {
         assert_eq!(picked(&["a1", "g1"], 100), ["a4"]);
         // Over the budget, the least recently used go too, but never a repo's newest or one just used.
         assert_eq!(picked(&[], 1), ["a1", "a2", "a4", "g1"]);
+        // A repo whose environment file can't be read keeps its stores, which still count against
+        // the budget, so another repo's go instead.
+        let unknown = BTreeSet::from(["gone".to_string()]);
+        let kept = |budget: u64| -> Vec<&str> {
+            choose(&stores, &policies, &unknown, budget, &BTreeSet::new(), now)
+                .into_iter()
+                .map(|i| stores[i].snapshot.as_str())
+                .collect()
+        };
+        assert_eq!(kept(100), ["a1", "a4"]);
+        assert_eq!(kept(3), ["a1", "a2", "a4"]);
     }
 }
