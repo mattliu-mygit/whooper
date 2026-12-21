@@ -563,6 +563,7 @@ pub fn ask(args: &[String]) -> Result<()> {
             answer: &answer,
             pool,
             fix,
+            fixes: record["fixes"].as_u64(),
         },
         &mut workspace,
     );
@@ -916,6 +917,9 @@ struct AskRun<'a> {
     /// Whether it is a fix generation's ask (src/fixes.rs), which runs at [agents.<agent>]
     /// fixes_level.
     fix: bool,
+    /// The fix generation it asks about, whose folder a review may have handed its checkout to
+    /// (ask_workspace::hand_over).
+    fixes: Option<u64>,
 }
 
 /// The scratch folder of ask n, asks/<n>.tmp/, the agent's TMPDIR, which goes when the ask ends.
@@ -1382,7 +1386,7 @@ fn take_workspace(
         return Err("the review's run.json names no repo, head, or merge base".into());
     };
     crate::ask_workspace::take(
-        whooper, repo, ask.run, ask.run_id, ask.thread, head, base, ask.pool,
+        whooper, repo, ask.run, ask.run_id, ask.thread, head, base, ask.pool, ask.fixes,
     )
     .map_err(|e| {
         let message = e.message.trim_start_matches("whooper: ").trim();

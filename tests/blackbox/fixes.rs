@@ -740,3 +740,153 @@ fn submit_with_fixes_says_each_step_in_prompting_times_progress_file() {
         "Pushing to sample-org/plain-repo branch pr-12\nPosting the review\n"
     );
 }
+
+/// A review's checkout folder of the review() fixture, its head with installed packages, handed to
+/// the conversation of the run's first fix generation by the hidden whooper hand-over, with env as the
+/// environment its setup script ran with, whose WHOOPER_HEAD names the review's folder; returns the
+/// swarm folder it went to.
+fn handed_over(w: &Whooper, env: &[&str]) -> PathBuf {
+    let clone = w.root().join("cache/whooper/repos/sample-org-plain-repo");
+    let head = w.git(&w.root().join("origin"), &["rev-parse", "pr-12"]);
+    let tree = w
+        .root()
+        .join("cache/whooper/checkouts/sample-org-plain-repo/0/head");
+    w.git(
+        &clone,
+        &[
+            "worktree",
+            "add",
+            "--quiet",
+            "--detach",
+            tree.to_str().unwrap(),
+            &head,
+        ],
+    );
+    fs::create_dir_all(tree.join("node_modules")).unwrap();
+    fs::write(tree.join("node_modules/marker"), "").unwrap();
+    let mut args = vec!["hand-over", RUN_ID, "1"];
+    for pair in env {
+        args.extend(["--env", pair]);
+    }
+    PathBuf::from(w.ok(&args).trim())
+}
+
+/// Sets the plain repo's setup and teardown scripts; the teardown script appends its run ID, head,
+/// and DB_URL to the returned log.
+fn with_teardown(w: &Whooper) -> PathBuf {
+    w.set_config(
+        "[repos.\"sample-org/plain-repo\"]\n",
+        "[repos.\"sample-org/plain-repo\"]\nsetup = \"setup.sh\"\nteardown = \"teardown.sh\"\n",
+    );
+    let log = w.root().join("scripts.log");
+    script(&w.config.with_file_name("setup.sh"), "exit 0");
+    script(
+        &w.config.with_file_name("teardown.sh"),
+        &format!(
+            "echo \"teardown $WHOOPER_RUN_ID $WHOOPER_HEAD $DB_URL\" >> '{}'",
+            log.display()
+        ),
+    );
+    log
+}
+
+/// Makes folder's conversation, or reservation, look IDLE, so the next ask lets it go.
+fn age(folder: &std::path::Path) {
+    let path = folder.join("ask.json");
+    let mut record = read_json(&path);
+    record["used_at"] = json!(0);
+    fs::write(path, record.to_string()).unwrap();
+}
+
+#[test]
+fn hand_over_moves_the_worktrees_and_the_fix_ask_claims_them() {
+    let (w, run) = review();
+    let folder = handed_over(&w, &[]);
+    let name = folder.file_name().unwrap().to_string_lossy();
+    assert!(name.starts_with("swarm-"), "{name}");
+    let slot = w
+        .root()
+        .join("cache/whooper/checkouts/sample-org-plain-repo/0");
+    assert!(!slot.join("head").exists() && !slot.join("base").exists());
+    let clone = w.root().join("cache/whooper/repos/sample-org-plain-repo");
+    let listed = w.git(&clone, &["worktree", "list", "--porcelain"]);
+    for side in ["head", "base"] {
+        let path = format!("worktree {}\n", folder.join(side).display());
+        assert!(listed.contains(&path), "{listed}");
+    }
+    assert!(!listed.contains("/0/head"), "{listed}");
+    assert_eq!(
+        read_json(&folder.join("ask.json"))["reserved"],
+        json!({"run_id": RUN_ID, "fixes": 1})
+    );
+
+    let started: Value = serde_json::from_str(&w.ok(&["fixes", RUN_ID, "--json"])).unwrap();
+    let n = started["ask"].as_u64().unwrap();
+    answered(&run, n);
+    let cwds = fs::read_to_string(w.fakes.join("cwds")).unwrap();
+    assert_eq!(cwds, format!("{}\n", folder.join("head").display()));
+    assert!(folder.join("head/node_modules/marker").is_file());
+    let record = read_json(&folder.join("ask.json"));
+    assert_eq!(record["conversation"], format!("{RUN_ID}/{n}"));
+    assert!(record.get("reserved").is_none(), "{record}");
+    let shown: Value = serde_json::from_str(&w.ok(&["show", RUN_ID])).unwrap();
+    assert_eq!(shown["fixes"]["comments"]["1"]["status"], "fixed");
+}
+
+#[test]
+fn a_handed_over_folder_runs_teardown_when_let_go() {
+    let (w, run) = review();
+    let log = with_teardown(&w);
+    let folder = handed_over(
+        &w,
+        &[
+            &format!("WHOOPER_RUN_ID={RUN_ID}"),
+            "WHOOPER_HEAD=/review/head",
+            "DB_URL=postgres://x",
+        ],
+    );
+    // The agent finds the setup script's lines where ask-setup leaves them.
+    assert!(
+        fs::read_to_string(folder.join("setup.env"))
+            .unwrap()
+            .contains("DB_URL='postgres://x'")
+    );
+    let started: Value = serde_json::from_str(&w.ok(&["fixes", RUN_ID, "--json"])).unwrap();
+    answered(&run, started["ask"].as_u64().unwrap());
+    assert!(!log.exists());
+    // The next ask finds the conversation idle and lets its folder go.
+    age(&folder);
+    w.ok(&["ask", RUN_ID, "Another?"]);
+    assert_eq!(
+        fs::read_to_string(&log).unwrap(),
+        format!(
+            "teardown {RUN_ID} {} postgres://x\n",
+            folder.join("head").display()
+        )
+    );
+    assert!(!folder.join("ask.json").exists());
+}
+
+#[test]
+fn an_unclaimed_reservation_is_let_go_once_idle() {
+    let (w, _) = review();
+    let log = with_teardown(&w);
+    let folder = handed_over(
+        &w,
+        &[
+            &format!("WHOOPER_RUN_ID={RUN_ID}"),
+            "WHOOPER_HEAD=/review/head",
+            "DB_URL=postgres://x",
+        ],
+    );
+    age(&folder);
+    w.ok(&["ask", RUN_ID, "Another?"]);
+    assert_eq!(
+        fs::read_to_string(&log).unwrap(),
+        format!(
+            "teardown {RUN_ID} {} postgres://x\n",
+            folder.join("head").display()
+        )
+    );
+    assert!(!folder.join("ask.json").exists());
+}

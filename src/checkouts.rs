@@ -219,6 +219,45 @@ pub fn put(clone: &Path, tree: &Path, commit: &str, keep_packages: bool) -> Resu
     Ok(())
 }
 
+/// Moves tree, a worktree of clone, to to, as git worktree move does, so the clone lists it there; a
+/// worktree of clone at to goes first, as git worktree remove does, and any other file there. Run under
+/// the clone's flock.
+pub fn move_tree(clone: &Path, tree: &Path, to: &Path) -> Result<()> {
+    if !of_clone(clone, tree) {
+        return Err(Exit::new(
+            1,
+            format!(
+                "whooper: {} is no worktree of {}",
+                tree.display(),
+                clone.display()
+            ),
+        ));
+    }
+    if fs::symlink_metadata(to).is_ok() {
+        if of_clone(clone, to) {
+            let _ = git(clone)
+                .args(["worktree", "remove", "--force", "--force"])
+                .arg(to)
+                .stderr(Stdio::null())
+                .status();
+        }
+        if fs::symlink_metadata(to).is_ok() {
+            fs::remove_dir_all(to).or_else(|_| fs::remove_file(to))?;
+        }
+    }
+    // --force moves it even when the clone still lists a worktree at to whose folder is gone.
+    let out = git(clone)
+        .args(["worktree", "move", "--force"])
+        .arg(tree)
+        .arg(to)
+        .stderr(crate::review::to_stderr())
+        .output()?;
+    if !out.status.success() {
+        return Err(Exit::new(crate::proc::code(out.status), ""));
+    }
+    Ok(())
+}
+
 /// Cleans tree, a worktree of clone, back to its commit as checked out, when it is one; what git fails
 /// to clean, the next review to take the folder cleans.
 pub fn clean(clone: &Path, tree: &Path) {

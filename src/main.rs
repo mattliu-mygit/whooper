@@ -466,6 +466,15 @@ enum Command {
         #[arg(allow_hyphen_values = true, num_args = 1.., trailing_var_arg = true, required = true)]
         args: Vec<String>,
     },
+    /// Checks a review's commits out in a review checkout folder and hands it to its fix generation's
+    /// conversation, for tests (ask_workspace::hand_over_command).
+    #[command(name = "hand-over", hide = true)]
+    HandOver {
+        run_id: String,
+        fixes: u64,
+        #[arg(long)]
+        env: Vec<String>,
+    },
     /// Runs one of a review's steps on its run directory: connections, test-gaps, examples, or mutation.
     #[command(hide = true)]
     Step {
@@ -678,6 +687,9 @@ fn run(cli: Cli) -> Result<()> {
         Command::ReviewLocal { args } => return local::review_local(&args),
         Command::AskRead { args } => return ask_read::ask_read(&args),
         Command::AskSetup { args } => return ask_workspace::ask_setup(&args),
+        Command::HandOver { run_id, fixes, env } => {
+            return ask_workspace::hand_over_command(&run_id, fixes, &env);
+        }
         Command::Cleanup { args } => return cleanups::cleanup(&args),
         Command::AgentEnv { args } => return agent::github::agent_env(&args),
         Command::ProviderServe { args } => {

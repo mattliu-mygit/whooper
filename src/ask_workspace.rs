@@ -203,8 +203,9 @@ fn conversation(run_id: &str, thread: u64) -> String {
 
 /// Takes the checkout folder of the conversation thread of run run_id about repo, from pool, with head
 /// and merge_base checked out in it: the conversation's own folder as its last ask left it, or another,
-/// made ready for it. Waits while every folder of the pool is held by a running ask, as when the user
-/// asks a third question at once with SLOTS 2; a stop ends the wait.
+/// made ready for it. A fix generation's ask, fixes, first claims the folder a review handed its
+/// checkout to for it (hand_over), as it is. Waits while every folder of the pool is held by a running
+/// ask, as when the user asks a third question at once with SLOTS 2; a stop ends the wait.
 #[allow(clippy::too_many_arguments)]
 pub fn take(
     whooper: &Whooper,
@@ -215,6 +216,7 @@ pub fn take(
     head: &str,
     merge_base: &str,
     pool: Pool,
+    fixes: Option<u64>,
 ) -> Result<Workspace> {
     free_idle(whooper);
     let owner = conversation(run_id, thread);
@@ -226,6 +228,12 @@ pub fn take(
         let owned_by = |folder: &Path| {
             fsx::read_json(&folder.join(RECORD))
                 .and_then(|r| r["conversation"].as_str().map(str::to_string))
+        };
+        let reserved = |folder: &Path| {
+            fixes.is_some_and(|n| {
+                fsx::read_json(&folder.join(RECORD))
+                    .is_some_and(|r| r["reserved"] == json!({"run_id": run_id, "fixes": n}))
+            })
         };
         if let Some(folder) = folders
             .iter()
@@ -239,19 +247,27 @@ pub fn take(
                     _flock: flock,
                 });
             }
+        } else if let Some(folder) = folders.iter().find(|f| reserved(f)) {
+            // The review's checkout, with its packages and services, becomes the conversation's.
+            if let Some(flock) = lock::try_exclusive(folder)? {
+                let path = folder.join(RECORD);
+                let mut record = fsx::read_json(&path).unwrap_or_default();
+                if let Some(object) = record.as_object_mut() {
+                    object.remove("reserved");
+                }
+                record["conversation"] = json!(owner);
+                record["run"] = json!(run);
+                record["head_sha"] = json!(head);
+                record["merge_base"] = json!(merge_base);
+                record["used_at"] = json!(jiff::Timestamp::now().as_second());
+                fsx::write_file(&path, &fsx::pretty(&record), false)?;
+                return Ok(Workspace {
+                    folder: fs::canonicalize(folder)?,
+                    _flock: flock,
+                });
+            }
         } else {
-            // A folder no conversation holds first, then the one whose conversation used it least
-            // recently.
-            let mut order: Vec<(i64, &PathBuf)> = folders
-                .iter()
-                .map(|f| {
-                    let used = fsx::read_json(&f.join(RECORD))
-                        .map_or(i64::MIN, |r| r["used_at"].as_i64().unwrap_or(0));
-                    (used, f)
-                })
-                .collect();
-            order.sort();
-            for (_, folder) in order {
+            for folder in by_last_use(&folders) {
                 if let Some(flock) = lock::try_exclusive(folder)? {
                     let workspace = Workspace {
                         folder: fs::canonicalize(folder)?,
@@ -265,6 +281,141 @@ pub fn take(
         proc::check()?;
         std::thread::sleep(Duration::from_millis(200));
     }
+}
+
+/// The folders, one no conversation holds first, then the one whose conversation used it least recently.
+fn by_last_use(folders: &[PathBuf]) -> Vec<&PathBuf> {
+    let mut order: Vec<(i64, &PathBuf)> = folders
+        .iter()
+        .map(|f| {
+            let used = fsx::read_json(&f.join(RECORD))
+                .map_or(i64::MIN, |r| r["used_at"].as_i64().unwrap_or(0));
+            (used, f)
+        })
+        .collect();
+    order.sort();
+    order.into_iter().map(|(_, f)| f).collect()
+}
+
+/// How long hand_over waits for the clone's flock before the review lets its checkout go as usual.
+const HAND_OVER_WAIT: Duration = Duration::from_secs(60);
+
+/// The variables a review gives its setup script, rather than those the script leaves in setup.env.
+const SCRIPT_VARS: [&str; 7] = [
+    "WHOOPER_RUN_ID",
+    "WHOOPER_RUN",
+    "WHOOPER_HEAD",
+    "WHOOPER_BASE",
+    "WHOOPER_CHANGED",
+    "WHOOPER_SETUP_ENV",
+    "GOCACHE",
+];
+
+/// Hands the review run_id's checkout, slot, to the conversation of its fix generation fixes, which
+/// saves that ask the checkout and the setup script's minutes: moves slot's worktrees, as git worktree
+/// move, with their installed packages, to a swarm folder no ask holds, the one used least recently,
+/// letting its old conversation go as take does, and reserves the folder for that ask (take). setup_env
+/// is the environment the review's setup script ran with, empty when none ran; the folder records it
+/// as ask-setup does, with the paths of the folder's own head, base, changed.txt, and setup.env, so
+/// its services stop as an ask's do (let_go), and leaves the script's own lines in setup.env for the
+/// agent. A reservation no ask claims within IDLE is let go as an idle conversation is (free_idle).
+/// Returns the folder; an error, such as every folder held, leaves the slot as it was but for a
+/// worktree git moved.
+pub fn hand_over(
+    whooper: &Whooper,
+    repo: &str,
+    run_id: &str,
+    fixes: u64,
+    slot: &crate::checkouts::Slot,
+    setup_env: &[(String, String)],
+) -> Result<PathBuf> {
+    let clone = whooper.repo(repo)?.clone;
+    let folders = slots(repo, Pool::Swarm);
+    for folder in &folders {
+        fs::create_dir_all(folder)?;
+    }
+    let mut taken = None;
+    for folder in by_last_use(&folders) {
+        if let Some(flock) = lock::try_exclusive(folder)? {
+            taken = Some((fs::canonicalize(folder)?, flock));
+            break;
+        }
+    }
+    let Some((folder, _flock)) = taken else {
+        return Err(Exit::new(
+            1,
+            format!("whooper: every swarm checkout folder of {repo} is in use"),
+        ));
+    };
+    let_go(whooper, &folder);
+    {
+        let _held = lock::clone_write_for(&clone.join(".git"), HAND_OVER_WAIT)
+            .ok_or_else(|| Exit::new(1, format!("whooper: {} stayed busy", clone.display())))?;
+        crate::checkouts::move_tree(&clone, &slot.head(), &folder.join("head"))?;
+        crate::checkouts::move_tree(&clone, &slot.base(), &folder.join("base"))?;
+    }
+    for name in ["setup.env", "changed.txt", "setup.log", "teardown.log"] {
+        let _ = fs::remove_file(folder.join(name));
+    }
+    let shown = |name: &str| folder.join(name).display().to_string();
+    let mut env = serde_json::Map::new();
+    let mut lines = String::new();
+    for (key, value) in setup_env {
+        let value = match key.as_str() {
+            "WHOOPER_HEAD" | "WHOOPER_BASE" => shown(&key["WHOOPER_".len()..].to_lowercase()),
+            "WHOOPER_CHANGED" => {
+                let _ = fs::copy(value, folder.join("changed.txt"));
+                shown("changed.txt")
+            }
+            "WHOOPER_SETUP_ENV" => shown("setup.env"),
+            _ => value.clone(),
+        };
+        if !SCRIPT_VARS.contains(&key.as_str()) {
+            lines += &format!("{key}='{}'\n", value.replace('\'', r"'\''"));
+        }
+        env.insert(key.clone(), json!(value));
+    }
+    let set_up = !setup_env.is_empty();
+    if set_up {
+        fsx::write_file(&folder.join("setup.env"), &lines, false)?;
+    }
+    let record = json!({
+        "reserved": {"run_id": run_id, "fixes": fixes},
+        "repo": repo,
+        "run": whooper.state.join("runs").join(run_id),
+        "used_at": jiff::Timestamp::now().as_second(),
+        "session": null,
+        "setup": if set_up { json!({"env": env}) } else { Value::Null },
+    });
+    fsx::write_file(&folder.join(RECORD), &fsx::pretty(&record), false)?;
+    Ok(folder)
+}
+
+/// whooper hand-over <run-id> <n> [--env KEY=value]...: checks the review's head and merge base out in
+/// a review checkout folder, as a review does, and hands it to fix generation n (hand_over), with the
+/// variables as its setup script's environment; prints the folder. For tests, until reviews hand
+/// their checkouts over themselves.
+pub fn hand_over_command(run_id: &str, fixes: u64, env: &[String]) -> Result<()> {
+    let whooper = Whooper::load()?;
+    let run = crate::status::run_dir(&whooper.state, run_id, "whooper-hand-over")?;
+    let ran = fsx::read_json(&run.join("run.json")).unwrap_or_default();
+    let text = |key: &str| ran[key].as_str().unwrap_or_default().to_string();
+    let repo = text("repo");
+    let clone = whooper.repo(&repo)?.clone;
+    let slot = crate::checkouts::take(&repo)?;
+    {
+        let _held = lock::clone_write(&clone.join(".git"))?;
+        crate::checkouts::put(&clone, &slot.head(), &text("head_sha"), true)?;
+        crate::checkouts::put(&clone, &slot.base(), &text("merge_base"), true)?;
+    }
+    let env: Vec<(String, String)> = env
+        .iter()
+        .filter_map(|pair| pair.split_once('='))
+        .map(|(k, v)| (k.to_string(), v.to_string()))
+        .collect();
+    let folder = hand_over(&whooper, &repo, run_id, fixes, &slot, &env)?;
+    println!("{}", folder.display());
+    Ok(())
 }
 
 /// Makes the folder ready for a new conversation: the old one's teardown script, when its setup ran,
@@ -370,8 +521,8 @@ fn let_go(whooper: &Whooper, folder: &Path) {
     let _ = fs::remove_file(folder.join(RECORD));
 }
 
-/// Lets go every folder of every repo whose conversation's last ask ended more than IDLE ago and that
-/// no ask holds (let_go), so the folder holds no service and goes to the next conversation first, and
+/// Lets go every folder of every repo whose conversation's last ask ended, or that a review handed
+/// over (hand_over), more than IDLE ago and that no ask holds (let_go), so the folder holds no service and goes to the next conversation first, and
 /// the conversation's next ask starts a new session. The worktrees stay as they are
 /// until the next conversation checks out its commits over them.
 pub fn free_idle(whooper: &Whooper) {
