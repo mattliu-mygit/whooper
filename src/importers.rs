@@ -2,7 +2,7 @@
 //! through other files, read from a commit with git alone, for the test-gaps step's Vitest run
 //! (src/gaps.rs). Vitest's own `vitest related` finds them by putting every test file of the
 //! package, and all it imports, through the package's Vite plugins first, which took past 7 minutes
-//! for example-org/example-monorepo's frontends/app (2,100 test files, each module compiled by the React Compiler)
+//! for a 2,100-test-file frontend app (each module compiled by the React Compiler)
 //! before it ran a test; this reads the import lines with one `git grep`, in about a second.
 //!
 //! An import counts when its line names its path in quotes after `from`, `import`, `import(`,
@@ -24,7 +24,7 @@ use crate::gaps::normalize;
 
 /// The tests that import a changed file through other files run only while that file's tests number
 /// at most this many, nearest first, as one change in a large app can reach most of its tests that way:
-/// about 1,300 of 2,100 for each of 40 of example-org/example-monorepo's frontend PRs, against a median of 15 that
+/// about 1,300 of 2,100 for each of 40 PRs to a large frontend app, against a median of 15 that
 /// import a changed file directly, which always run. 32 of that app's test files took 160 s at 8 CPUs.
 pub const NEAR_TESTS: usize = 20;
 
