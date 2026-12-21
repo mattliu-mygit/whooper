@@ -1556,18 +1556,21 @@ echo '{"type":"turn.completed","usage":{"input_tokens":1,"output_tokens":1}}'"#,
         .unwrap();
     reviewed(&out);
     let err = String::from_utf8_lossy(&out.stderr);
-    assert!(
-        err.contains(
+    assert_eq!(
+        err.matches(
             "whooper: warning: reviews run on provider fake at [agents.codex] review_level full"
-        ),
+        )
+        .count(),
+        1,
         "{err}"
     );
     assert!(err.contains("could receive the model login"), "{err}");
 }
 
 #[test]
-fn a_devin_review_on_a_provider_at_its_default_full_warns_of_the_model_login() {
+fn a_command_that_starts_no_review_prints_no_provider_warning() {
     let p = OnProvider::new(Some(environment("true", "true")));
+    // Devin's default review_level is full, which the review would warn of as it starts.
     p.w.set_config("review = \"claude\"", "review = \"devin\"");
     let out =
         p.w.command(&["status"])
@@ -1576,12 +1579,7 @@ fn a_devin_review_on_a_provider_at_its_default_full_warns_of_the_model_login() {
             .unwrap();
     assert!(out.status.success());
     let err = String::from_utf8_lossy(&out.stderr);
-    assert!(
-        err.contains(
-            "whooper: warning: reviews run on provider fake at [agents.devin] review_level full"
-        ),
-        "{err}"
-    );
+    assert!(!err.contains("run on provider"), "{err}");
 }
 
 pub(crate) const GO_MOD: &str = "module example.com/shop\n\ngo 1.21\n";
@@ -2476,16 +2474,24 @@ fn a_swarm_at_ask_on_a_provider_is_refused_and_devin_at_full_warns_of_the_model_
     }
     assert!(p.sent("create").is_empty());
 
-    p.w.set_config("review = \"claude\"", "review = \"devin\"");
+    // Devin, the swarm's agent, at its default full: the page's status reads print nothing, and the
+    // swarm warns as it starts.
+    let warning =
+        "whooper: warning: swarms run on provider fake at [agents.devin] review_level full";
     let out = p.whooper(&["status"]).output().unwrap();
     assert!(out.status.success());
     let err = String::from_utf8_lossy(&out.stderr);
-    assert!(
-        err.contains(
-            "whooper: warning: swarms run on provider fake at [agents.devin] review_level full"
-        ),
-        "{err}"
-    );
+    assert!(!err.contains("run on provider"), "{err}");
+    let out = p
+        .whooper(&["swarm", run_id, "--angles", "trust", "--json"])
+        .output()
+        .unwrap();
+    let err = String::from_utf8_lossy(&out.stderr).into_owned();
+    for n in swarm_asks(&out) {
+        p.ended_ask(&run, n);
+    }
+    stop_hosts(&run);
+    assert_eq!(err.matches(warning).count(), 1, "{err}");
 }
 
 #[test]

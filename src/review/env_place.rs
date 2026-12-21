@@ -861,7 +861,9 @@ pub fn spawn(provider: &eevee_sandbox::config::ProviderSpec) -> Result<Provider>
 /// with job "swarm", that eevee can't run there as Whooper needs, naming the CLI, the level, and what
 /// to set: level ask, whose approvals nobody in an environment can answer; and Devin below full,
 /// which eevee gives no folder but the one it starts in, the head's checkout, so it couldn't write a
-/// review's findings in /whooper/run, or a swarm agent's answer beside it.
+/// review's findings in /whooper/run, or a swarm agent's answer beside it. At full it warns, once per
+/// process and job, that the agent runs every command with its model login in the environment: as the
+/// run starts rather than as the config loads, so the page's frequent status reads print nothing.
 pub fn check_level(agent: &str, level: ReviewLevel, name: &str, job: &str) -> Result<()> {
     let config = crate::config::config_path().display().to_string();
     let (command, jobs, what) = match job {
@@ -879,6 +881,13 @@ pub fn check_level(agent: &str, level: ReviewLevel, name: &str, job: &str) -> Re
         ("devin", ReviewLevel::Auto) => crate::fail!(
             "{command}: {jobs} run on provider {name}, where Devin can't run at [agents.devin] review_level auto: at auto Devin writes only in the folder it starts in, the head's checkout under /workspace, and eevee gives Devin no other folder, so it couldn't write {what}; set [agents.devin] review_level = \"full\" in {config} to let Devin run every command in the provider's environment, or run {jobs} locally with [whooper] {job} = \"local\" in eevee's config"
         ),
+        (_, ReviewLevel::Full) => {
+            static REVIEWS: std::sync::Once = std::sync::Once::new();
+            static SWARMS: std::sync::Once = std::sync::Once::new();
+            let once = if job == "swarm" { &SWARMS } else { &REVIEWS };
+            once.call_once(|| eprintln!("whooper: warning: {jobs} run on provider {name} at [agents.{agent}] review_level full: the agent runs every command it asks for in the provider's environment, which holds its model login, so a prompt injection in the PR could send that login to any host the repo's environment file's review_network allows, which could receive the model login; set review_level = \"auto\" to keep the agent to its CLI's sandbox there"));
+            Ok(())
+        }
         _ => Ok(()),
     }
 }

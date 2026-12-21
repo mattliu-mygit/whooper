@@ -3594,8 +3594,8 @@ The agent runs at the `review_level` its table says, as here (`full` on Devin wh
 `/workspace/head` and may write there and in `/whooper/run`, where it writes its findings, and
 nowhere else (Claude's `--add-dir`, Codex's writable roots). `full` stays your choice: the agent
 then runs every command it asks for in the environment, which holds its model login, so a prompt
-injection in the PR could send that login to a host `review_network` allows; the config check
-warns of that. [Whooper's deny list](#what-reviews-and-fixes-may-not-do), which guards this Mac,
+injection in the PR could send that login to a host `review_network` allows; a review or swarm
+warns of that once as it starts there, not every command, so the page's status reads don't. [Whooper's deny list](#what-reviews-and-fixes-may-not-do), which guards this Mac,
 doesn't apply there. A review that eevee can't run there as Whooper needs is refused before anything is
 made, naming the CLI, the level, and what to set: `ask`, whose approvals nobody in an environment
 can answer, and Devin at `auto`, which eevee gives no folder but the one it starts in, so it
