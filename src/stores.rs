@@ -330,9 +330,11 @@ pub fn nearest<'a>(changed: &[String], known: &BTreeSet<&'a str>) -> BTreeSet<&'
 /// Whether a review whose PR changes changed, with at_head its head's lockfiles and drift the files
 /// that differ between the store's commit and its head, may start from store: Ok, or why not. A
 /// file invalidate matches rules the store out when the PR changes it, or when it differs from the
-/// store's under the folder of a lockfile nearest the PR's changes, such as a migration the default
+/// store's in the project of a lockfile nearest the PR's changes, such as a migration the default
 /// branch added after the PR branched, which the store's setup applied, in the service the PR
-/// changes; a lockfile at the top of the repository puts every file under its folder.
+/// changes. A file's project is that of the innermost lockfiles above it, so a lockfile at the top
+/// of the repository, such as one for the repo's lint tools, holds only the files no other
+/// lockfile's folder does.
 pub fn decide(
     store: &Store,
     invalidate: &[String],
@@ -362,12 +364,35 @@ pub fn decide(
             (_, None) => return Err(format!("{lockfile} is gone at the head")),
         }
     }
-    let under = |file: &str| {
-        touched.iter().any(|l| match l.rsplit_once('/') {
-            Some((folder, _)) => file.starts_with(&format!("{folder}/")),
-            None => true,
-        })
+    let folder = |l: &str| {
+        l.rsplit_once('/')
+            .map_or(String::new(), |(d, _)| d.to_string())
     };
+    // The lockfiles of the deepest folder above file that holds any.
+    let innermost = |file: &str| -> Vec<&str> {
+        let mut best: Option<usize> = None;
+        let mut found = Vec::new();
+        for l in &known {
+            let d = folder(l);
+            if !(d.is_empty() || file.starts_with(&format!("{d}/"))) {
+                continue;
+            }
+            let depth = match d.is_empty() {
+                true => 0,
+                false => d.matches('/').count() + 1,
+            };
+            match best {
+                Some(b) if depth < b => {}
+                Some(b) if depth == b => found.push(*l),
+                _ => {
+                    best = Some(depth);
+                    found = vec![*l];
+                }
+            }
+        }
+        found
+    };
+    let under = |file: &str| innermost(file).iter().any(|l| touched.contains(l));
     if let Some(file) = drift.iter().filter(invalid).find(|f| under(f)) {
         return Err(format!(
             "{file} differs between the store's commit and the head, which the store's invalidate rules out"
@@ -1429,6 +1454,35 @@ mod tests {
         assert_eq!(
             decide(&s, &invalidate, &files(&["app/a.ts"]), &drift, &same),
             Ok(())
+        );
+        // A lockfile at the top, for the repo's tools, is nearest a change outside both projects,
+        // but the migration is svc's, whose go.sum is the innermost above it.
+        let s = store(&[
+            ("bun.lock", "0"),
+            ("app/bun.lock", "1"),
+            ("svc/go.sum", "2"),
+        ]);
+        let same = map(&[
+            ("bun.lock", "0"),
+            ("app/bun.lock", "1"),
+            ("svc/go.sum", "2"),
+        ]);
+        assert_eq!(
+            decide(&s, &invalidate, &files(&["docs/a.ts"]), &drift, &same),
+            Ok(())
+        );
+        assert!(decide(&s, &invalidate, &files(&["svc/x.go"]), &drift, &same).is_err());
+        // A migration in no project of its own is the top lockfile's.
+        let drift = files(&["db/2.sql"]);
+        assert!(
+            decide(
+                &s,
+                &["db/**".to_string()],
+                &files(&["docs/a.ts"]),
+                &drift,
+                &same
+            )
+            .is_err()
         );
     }
 

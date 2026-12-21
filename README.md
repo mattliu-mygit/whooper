@@ -3662,9 +3662,11 @@ snapshot of its own, which saves the minutes a full install takes.
 - **Using.** A review takes the newest store of its recipe on its provider when, for each file the
   PR changes and each lockfile name, the lockfile of that name nearest above the file (in its
   folder, else the folder above, up to the top) is the same at the PR's head as in the store, and
-  no file `invalidate` matches is one the PR changes or, under the folder of such a lockfile, one
+  no file `invalidate` matches is one the PR changes or, in the project of such a lockfile, one
   that differs between the store's commit and the head, such as a migration the default branch
-  added after the PR branched, which the store's setup applied; else it is a near miss (below). Since
+  added after the PR branched, which the store's setup applied (a file's project is that of the
+  innermost lockfiles above it, so one at the top of the repo, such as for its lint tools, holds
+  only the files no other's folder does); else it is a near miss (below). Since
   the PR changes none of those lockfiles, the merge base has the same ones, so the dependencies the
   store holds serve its checkout too; what a setup installs inside a checkout, such as
   `node_modules`, is in the head's alone, as with a review's own setup. Each environment of the
