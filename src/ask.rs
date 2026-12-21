@@ -644,6 +644,8 @@ pub fn ask(args: &[String]) -> Result<()> {
         false,
     )?;
     let _ = fs::remove_file(&marker);
+    // A fix agent its review started on its own lets its review slot go (fixing::running).
+    crate::fixing::ended(&whooper.state, &run_id, n);
     // After the record, which whooper ask --stop waits for: a stopped ask stops the services ask-setup
     // started; its conversation keeps the folder, with the agent's changes, for a retry or follow-up.
     if let Some(workspace) = workspace {

@@ -2434,32 +2434,44 @@ impl Review {
         // of what runs take the review as ended while its teardown and cleanup go on, holding the lock
         // until they end (status::FINISHING). Its watchdog stops, so the page shows no step after.
         let mut this = self;
+        // A review that starts fixes holds its review slot from here on (fixing::hold), so the round
+        // starts no other review in its place before the fix agent's ask began.
+        let fixes = this.done && this.wants_fixes();
+        if fixes && let Err(e) = crate::fixing::hold(&this.whooper.state, &this.run_id) {
+            eprintln!(
+                "whooper-review: couldn't hold a slot for the fix agent: {}",
+                e.message
+            );
+        }
         let _ = fs::write(this.lock.join(crate::status::FINISHING), "");
         drop(this.watch.take());
         // After FINISHING, since an ask refuses a review that still runs (status::running_runs).
-        if this.done {
+        if fixes {
             this.start_fixes();
         }
         this.finish();
         result
     }
 
-    /// Starts the review's first fix generation, as whooper fixes does, once its findings are final,
-    /// unless [fixes] auto is off, the review is local work or a reply check, or no included comment
-    /// takes a fix. On this Mac, the fix conversation gets the review's checkout, with what the setup
-    /// script installed and left running (ask_workspace::hand_over), so the agent starts warm; without
-    /// it, as on a provider, the ask prepares a swarm folder of its own. A failure only says why: the
-    /// review is done.
+    /// Whether the review starts its first fix generation, as whooper fixes does, once its findings
+    /// are final: not when [fixes] auto is off, the review is local work or a reply check, or no
+    /// included comment takes a fix.
+    fn wants_fixes(&self) -> bool {
+        self.whooper.fixes_auto
+            && self.local.is_none()
+            && self.reply_check.is_none()
+            && !proc::stopping()
+            && !self.run.join("submit.json").exists()
+            && !crate::fixes::wanted(&self.run).is_empty()
+    }
+
+    /// Starts the fix generation wants_fixes asks for, and marks the fix agent's ask, which holds the
+    /// review slot fixing::hold held, or lets the slot go when none starts. On this Mac, the fix
+    /// conversation gets the review's checkout, with what the setup script installed and left running
+    /// (ask_workspace::hand_over), so the agent starts warm; without it, as on a provider, the ask
+    /// prepares a swarm folder of its own. A failure only says why: the review is done.
     fn start_fixes(&mut self) {
-        if !self.whooper.fixes_auto
-            || self.local.is_some()
-            || self.reply_check.is_some()
-            || proc::stopping()
-            || self.run.join("submit.json").exists()
-            || crate::fixes::wanted(&self.run).is_empty()
-        {
-            return;
-        }
+        let state = self.whooper.state.clone();
         // The reason without the command's name, such as whooper-fixes:.
         let why = |e: Exit| {
             let message = e.message.trim();
@@ -2470,7 +2482,10 @@ impl Review {
         };
         let n = match crate::config::fixes_local().and_then(|()| crate::fixes::reserve(&self.run)) {
             Ok((n, _)) => n,
-            Err(e) => return eprintln!("whooper-review: no automatic fixes: {}", why(e)),
+            Err(e) => {
+                crate::fixing::clear(&state, &self.run_id);
+                return eprintln!("whooper-review: no automatic fixes: {}", why(e));
+            }
         };
         if self.place.is_none()
             && let Some(slot) = &self.slot
@@ -2505,7 +2520,8 @@ impl Review {
         }
         match crate::fixes::launch(&self.run, &self.run_id, n) {
             Ok(ask) => {
-                if let Err(e) = crate::fixing::mark(&self.whooper.state, &self.run_id, ask) {
+                if let Err(e) = crate::fixing::mark(&state, &self.run_id, ask) {
+                    crate::fixing::clear(&state, &self.run_id);
                     eprintln!(
                         "whooper-review: couldn't mark the fix agent's ask {ask}: {}",
                         why(e)
@@ -2513,7 +2529,10 @@ impl Review {
                 }
                 eprintln!("whooper-review: started fixing as ask {ask}");
             }
-            Err(e) => eprintln!("whooper-review: no automatic fixes: {}", why(e)),
+            Err(e) => {
+                crate::fixing::clear(&state, &self.run_id);
+                eprintln!("whooper-review: no automatic fixes: {}", why(e));
+            }
         }
     }
 

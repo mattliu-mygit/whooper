@@ -398,7 +398,7 @@ What differs between them:
 ## Run it
 
 `bin/whooper run` runs Whooper until you stop it. Each round is `bin/whooper round`, which runs the
-steps below: a sync ([Sync with GitHub](#sync-with-github)), fetch, poll, and select, then for each selected item a dry-run review, and it prints what each step prints. The round runs `[review] local_parallel` reviews at once (3 by default, at most 8; `parallel`, its old name, still counts, and the config check warns to rename it), or `[review] provider_parallel` (5 by default, at most 32) when reviews run on a provider ([Reviews on a provider](#reviews-on-a-provider)), starting them in the order select chose them, but on this Mac starts the next only while fewer than 2 run when the Mac's 1-minute load average is above `[review] busy_load_per_cpu` (2.5 by default; set it in the config file, as the settings form does not show it) times its CPU cores, and says so, as do the queued reviews' rows ("starts next · held: the Mac is busy (load 29.5)"), and prints each review's error output once the review ends, each line marked with its PR. The config's
+steps below: a sync ([Sync with GitHub](#sync-with-github)), fetch, poll, and select, then for each selected item a dry-run review, and it prints what each step prints. The round runs `[review] local_parallel` reviews at once (3 by default, at most 8; `parallel`, its old name, still counts, and the config check warns to rename it), or `[review] provider_parallel` (5 by default, at most 32) when reviews run on a provider ([Reviews on a provider](#reviews-on-a-provider)), starting them in the order select chose them, but on this Mac starts the next only while fewer than 2 run when the Mac's 1-minute load average is above `[review] busy_load_per_cpu` (2.5 by default; set it in the config file, as the settings form does not show it) times its CPU cores, and says so, as do the queued reviews' rows ("starts next · held: the Mac is busy (load 29.5)"), and prints each review's error output once the review ends, each line marked with its PR. A fix agent a review started on its own ([Fix the comments](#fix-the-comments-fixes)) counts as a review while it runs, and the queued reviews' rows say so ("held: an automatic fix agent runs"). The config's
 `[schedule]` sets when: a round starts `interval_minutes` after the last one ended, the first at
 once, but only between `start` and `end` on the listed `days`, and otherwise whooper-run waits for
 the next start. The defaults are 15 minutes, 10:00 to 18:00, Monday to Friday. When a review
@@ -1598,6 +1598,8 @@ moves to a swarm folder with what its setup script left running, so the folder's
 the conversation lets it go; with every swarm folder in use, or on a provider, it takes a swarm
 folder of its own. A failure to start says why on the review's output (`whooper-review: no automatic
 fixes: <why>`), and the review is still done.
+While it runs, the fixer holds its review's slot in the round, one of `[review] local_parallel`,
+so the next review starts once it ends.
 Its time limit is `[fixes] timeout_minutes`, 30 when left out, at most 60. For each comment, its brief
 asks it to:
 
@@ -4279,6 +4281,10 @@ the recheck list while the commands above write to it.
   takes it, deleting what it holds, and whooper-ask, whooper-status, and whooper-show no longer
   count its review as running. The next review also takes over a lock whose process is now some
   other program.
+- `fixing/<run-id>`: the fix agent the review `<run-id>` started on its own, which holds a review
+  slot: `{"review": <pid>}` from right before the review began to finish until the agent's ask
+  started, then `{"ask": <n>}` until that ask ends. The round deletes one whose review or ask no
+  longer runs.
 - `run.lock/`: the running whooper-run's lock, with its process ID in `pid`. A lock whose process is
   gone, or is now some other program, is stale, and the next whooper-run takes it over.
 - `sync/last.json`: what the last sync found ([Sync with GitHub](#sync-with-github)). The folder

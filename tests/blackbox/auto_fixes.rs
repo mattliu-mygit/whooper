@@ -118,6 +118,9 @@ fn a_review_starts_fixes_for_its_included_comments() {
     assert_eq!(sent[0]["id"], "1");
     let ask = crate::fixes::answered(&run, 1);
     assert_eq!(ask["fixes"], 1);
+    // Its ask ended, which forgot the fix agent that held a review slot, right after its record.
+    let marker = w.state.join("fixing").join(run_id(&run));
+    wait_for("the fix agent's marker to go", || !marker.exists());
 
     // The fix agent worked in the review's checkout, moved to a swarm folder with its packages.
     let cwds = fs::read_to_string(w.fakes.join("cwds")).unwrap();

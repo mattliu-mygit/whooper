@@ -568,3 +568,68 @@ fn a_round_runs_at_most_2_reviews_at_once_while_the_load_average_is_above_busy_l
         "{refused:?}"
     );
 }
+
+#[test]
+fn an_automatic_fixer_holds_a_review_slot() {
+    let w = Whooper::new();
+    let agents = w.root().join("agents");
+    let gate = w.root().join("gate");
+    fake_prs(&w, &[12, 13], 1, "");
+    w.set_config("[fixes]\nauto = false\n", "[fixes]\nauto = true\n");
+    w.set_config(
+        "[agents.claude]\n",
+        "[agents.claude]\nfixes_level = \"auto\"\n",
+    );
+    // Each review finds a nit on the line its PR changes, which its fix agent, in a swarm folder,
+    // fixes only once the gate exists.
+    let result = json!({"type": "result", "subtype": "success", "total_cost_usd": 0, "duration_ms": 0,
+        "num_turns": 1, "structured_output": {"status": "reviewed", "skip_reason": "", "findings": [
+            {"id": "1", "path": "a.txt", "line": 1, "side": "RIGHT", "title": "Line 1",
+             "draft": "Line 1 is wrong.", "kind": "nit"}],
+        "approval": {"verdict": "look_first", "reason": "A nit."}}});
+    fs::write(w.fakes.join("result.json"), result.to_string()).unwrap();
+    let (d, g) = (agents.display(), gate.display());
+    w.fake(
+        "claude",
+        &format!(
+            r#"fakes="${{0%/*}}"
+mkdir -p '{d}'
+case "$PWD" in
+  */swarm-*/head)
+    echo fixer >> '{d}/fixers'
+    n=0; while [ ! -e '{g}' ] && [ $n -lt 600 ]; do sleep 0.1; n=$((n+1)); done
+    echo '{{"type": "result", "subtype": "success", "result": "Fixed none."}}'; exit 0 ;;
+  */head) echo "$WHOOPER_RUN_ID" >> '{d}/order'; cat "$fakes/result.json" ;;
+  *) cat "$fakes/answer.json" ;;
+esac"#
+        ),
+    );
+    let log = w.root().join("log");
+    let mut round = w.start(&["round"], &log);
+    wait_for("the first review's fixer", || {
+        agents.join("fixers").exists() || round.0.try_wait().unwrap().is_some()
+    });
+    let first = lines(&agents.join("order"));
+    assert_eq!(first.len(), 1, "{}", fs::read_to_string(&log).unwrap());
+    assert!(w.state.join("fixing").join(&first[0]).is_file());
+    // The first review ended, its cleanup too, yet its fixer holds the only slot.
+    wait_for("the first review's end", || {
+        !w.state.join("locks/sample-org-plain-repo-12").exists()
+    });
+    std::thread::sleep(std::time::Duration::from_secs(2));
+    let text = fs::read_to_string(&log).unwrap();
+    assert_eq!(lines(&agents.join("order")), first, "{text}");
+    assert!(round.0.try_wait().unwrap().is_none(), "{text}");
+    let held = read_json(&w.state.join("round.lock/round.json"))["held"].clone();
+    assert_eq!(held, "an automatic fix agent runs", "{text}");
+    fs::write(&gate, "").unwrap();
+    assert_eq!(
+        ends(&mut round, 60),
+        Some(0),
+        "{}",
+        fs::read_to_string(&log).unwrap()
+    );
+    assert_eq!(lines(&agents.join("order")).len(), 2);
+    // The fixer's ask ended, which forgot it.
+    assert!(!w.state.join("fixing").join(&first[0]).exists());
+}

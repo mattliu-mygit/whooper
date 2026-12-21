@@ -1022,9 +1022,20 @@ pub fn round(user: bool) -> Result<()> {
                         selected_items.insert(next, item);
                     }
                     let (limit, why) = parallel_for(&whooper);
+                    // The fix agents reviews started on their own hold slots too while they run
+                    // (fixing::running). A review holds its fixer's slot right before it begins to
+                    // finish, so until the round sees it finishing, it counts twice for a moment.
+                    let fixers = crate::fixing::running(&state);
+                    let busy = running.len() + fixers;
+                    let why = why.or_else(|| {
+                        (fixers > 0 && running.len() < limit).then(|| match fixers {
+                            1 => "an automatic fix agent runs".to_string(),
+                            n => format!("{n} automatic fix agents run"),
+                        })
+                    });
                     // How many reviews may start now, the next one among them.
-                    let free = limit.saturating_sub(running.len());
-                    if running.len() >= limit {
+                    let free = limit.saturating_sub(busy);
+                    if busy >= limit {
                         // round.json's held says why the queue waits, which its rows show.
                         let now = json!(why);
                         if record.get("held").unwrap_or(&Value::Null) != &now {
@@ -1195,16 +1206,15 @@ pub fn round(user: bool) -> Result<()> {
                 write_last_check(&state, &record, &ended)?;
             }
             // A check that runs keeps the round going, so what it selects joins this round, as does a
-            // review that waits for its PR's last review to finish cleaning up. The round ends once every
-            // review it started ended, its cleanup included, so whatever follows, such as a restart in
-            // place or the trims at its end, finds them done.
+            // review that waits for its PR's last review to finish cleaning up, or for a slot an
+            // automatic fix agent holds. The round ends once every review it started ended, its cleanup
+            // included, so whatever follows, such as a restart in place or the trims at its end, finds
+            // them done.
+            let rest = selected_items.get(next..).unwrap_or_default();
             let waits = blocked.is_none()
                 && !proc::stopping()
-                && selected_items
-                    .get(next..)
-                    .unwrap_or_default()
-                    .iter()
-                    .any(|item| finishing(&state, item));
+                && (rest.iter().any(|item| finishing(&state, item))
+                    || (!rest.is_empty() && crate::fixing::running(&state) > 0));
             if running.is_empty()
                 && cleaning.is_empty()
                 && !waits
