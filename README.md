@@ -3697,7 +3697,8 @@ snapshot of its own, which saves the minutes a full install takes.
   whose migration tool skips versions it already applied, succeeds and leaves the store's copy of
   a migration the PR edits, so check an environment file's setup for this when it names `invalidate`. A setup that fails on top of the store runs
   again from the image, and the review's log says why (`store: the top-up failed, so the setup runs
-  from the image: ...`), so such a setup costs the top-up's time but no review. A repo with no store of the recipe yet sets up from the image, as before
+  from the image: ...`) in what is left of the setup's 20 minutes, so such a setup costs the
+  top-up's time but no review. A repo with no store of the recipe yet sets up from the image, as before
   (`store: miss, none is built yet`).
 - **Evicting.** After each sync and build, Whooper deletes a repo's stores beyond `keep`, least
   recently used first, and those of an old recipe, of a repo the config no longer names or names

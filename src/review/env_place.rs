@@ -1113,6 +1113,13 @@ impl Place {
         Ok(())
     }
 
+    /// Whether the setup's budget, which a top-up and a setup from the image after it share, has
+    /// time left.
+    pub fn setup_time_left(&self) -> bool {
+        self.setup_deadline
+            .is_none_or(|deadline| Instant::now() < deadline)
+    }
+
     /// A near miss (src/stores.rs): prepares the review's own snapshot as prepare does, but makes the
     /// setup environment from the store's snapshot, checks out
     /// the head and the merge base over it from pack (the objects they hold that the store's commit
@@ -1156,7 +1163,11 @@ impl Place {
         setup: bool,
         noted: &dyn Fn(&str),
     ) -> Result<String> {
-        let deadline = self.deadline.min(Instant::now() + self.setup_limit());
+        // A setup from the image after a failed top-up gets what is left of the same budget.
+        let deadline = match self.setup_deadline {
+            Some(earlier) => earlier,
+            None => self.deadline.min(Instant::now() + self.setup_limit()),
+        };
         self.setup_deadline = Some(deadline);
         let repo = match &self.near {
             Some(_) => Vec::new(),

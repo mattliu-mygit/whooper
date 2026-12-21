@@ -1771,8 +1771,9 @@ impl Review {
                         }
                         // A setup that can't run on top of the store, such as one that makes a
                         // database's data folder from nothing, sets up from the image instead, as
-                        // with no store, and the log keeps why.
-                        Err(e) if !proc::stopping() => {
+                        // with no store, in what is left of the setup's time, and the log keeps
+                        // why; one that ran out of that time ends the review as a setup would.
+                        Err(e) if !proc::stopping() && place.setup_time_left() => {
                             let reason =
                                 e.message.trim_start_matches("whooper-review: ").to_string();
                             eprintln!(
