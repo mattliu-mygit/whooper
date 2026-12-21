@@ -696,3 +696,93 @@ fn a_local_review_whose_agent_leaves_no_findings_fails_with_why_and_does_not_cra
         .unwrap();
     assert_eq!(listed["outcome"], "failed", "{listed}");
 }
+
+#[test]
+fn two_local_reviews_started_at_once_each_get_a_run_of_their_own() {
+    let w = Whooper::new();
+    let top = checkout(&w);
+    reviewing_claude(&w);
+    // A second checkout of the repo, on a branch of its own, so the two reviews hold separate locks.
+    let other = w.root().join("other");
+    w.git(
+        &w.root(),
+        &[
+            "clone",
+            "--quiet",
+            top.to_str().unwrap(),
+            other.to_str().unwrap(),
+        ],
+    );
+    w.git(
+        &other,
+        &[
+            "remote",
+            "set-url",
+            "origin",
+            "https://github.com/sample-org/plain-repo.git",
+        ],
+    );
+    w.git(
+        &other,
+        &[
+            "fetch",
+            "--quiet",
+            w.root().join("origin").to_str().unwrap(),
+            "+refs/heads/*:refs/remotes/origin/*",
+        ],
+    );
+    w.git(&other, &["checkout", "--quiet", "-b", "second"]);
+    fs::write(other.join("d.txt"), "other work\n").unwrap();
+
+    // Both start in the same millisecond, as two reviews started at once can.
+    let children: Vec<_> = [&top, &other]
+        .iter()
+        .map(|folder| {
+            w.command(&["review-local", folder.to_str().unwrap(), "--wait", "--json"])
+                .env("WHOOPER_RUN_CLOCK", "2031-07-27T01:02:46.123Z")
+                .stdout(std::process::Stdio::piped())
+                .stderr(std::process::Stdio::piped())
+                .spawn()
+                .unwrap()
+        })
+        .collect();
+    let results: Vec<Value> = children
+        .into_iter()
+        .map(|child| {
+            let out = child.wait_with_output().unwrap();
+            assert!(
+                out.status.success(),
+                "{}{}",
+                String::from_utf8_lossy(&out.stderr),
+                String::from_utf8_lossy(&out.stdout)
+            );
+            serde_json::from_slice(&out.stdout).unwrap()
+        })
+        .collect();
+    let ids: Vec<&str> = results
+        .iter()
+        .map(|r| r["run_id"].as_str().unwrap())
+        .collect();
+    assert_ne!(ids[0], ids[1], "{results:?}");
+    for (result, (branch, line)) in results
+        .iter()
+        .zip([("feature", "+sting"), ("second", "+other work")])
+    {
+        assert_eq!(result["status"], "reviewed", "{result}");
+        assert_eq!(result["branch"], branch, "{result}");
+        let run_id = result["run_id"].as_str().unwrap();
+        assert!(
+            run_id.starts_with("20310727T0102") && run_id.ends_with("-local"),
+            "{run_id}"
+        );
+        let run = w.state.join("runs").join(run_id);
+        let ran = read_json(&run.join("run.json"));
+        assert_eq!(ran["run_id"], run_id);
+        assert_eq!(ran["local"]["branch"], branch);
+        let diff = fs::read_to_string(run.join("diff.patch")).unwrap();
+        assert!(diff.contains(line), "{line} in {diff}");
+        let shown: Value = serde_json::from_str(&w.ok(&["show", run_id])).unwrap();
+        assert_eq!(shown["outcome"], "reviewed");
+        assert_eq!(shown["run"]["local"]["branch"], branch);
+    }
+}

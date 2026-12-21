@@ -349,11 +349,7 @@ pub fn review_local(args: &[String]) -> Result<()> {
     });
     let folder = whooper.state.join("local");
     fs::create_dir_all(&folder)?;
-    let stamp = jiff::Timestamp::now()
-        .strftime("%Y%m%dT%H%M%S%.3fZ")
-        .to_string();
-    let item_path = folder.join(format!("{stamp}.json"));
-    fs::write(&item_path, fsx::pretty(&item))?;
+    let (stamp, item_path) = new_item(&folder, &fsx::pretty(&item))?;
     let printed = folder.join(format!("{stamp}.out"));
     let errors = folder.join(format!("{stamp}.log"));
     let mut command = Command::new(fsx::me()?);
@@ -478,6 +474,37 @@ pub fn review_local(args: &[String]) -> Result<()> {
         Ok(())
     } else {
         Err(Exit::new(1, ""))
+    }
+}
+
+/// Writes the work item text as a new file in folder, named by the UTC time to the millisecond, with
+/// -2, -3, and so on when a review-local started in the same millisecond took that name, and returns
+/// the name and the file. Its .out and .log beside it are this review's alone: two reviews that wrote
+/// one item would review the same work and print one run folder, so each would report the same run.
+fn new_item(folder: &Path, text: &str) -> Result<(String, PathBuf)> {
+    use std::io::Write;
+    let stamp = crate::status::run_clock()
+        .strftime("%Y%m%dT%H%M%S%.3fZ")
+        .to_string();
+    let mut n = 1;
+    loop {
+        let name = match n {
+            1 => stamp.clone(),
+            _ => format!("{stamp}-{n}"),
+        };
+        let path = folder.join(format!("{name}.json"));
+        match fs::OpenOptions::new()
+            .write(true)
+            .create_new(true)
+            .open(&path)
+        {
+            Ok(mut file) => {
+                file.write_all(text.as_bytes())?;
+                return Ok((name, path));
+            }
+            Err(e) if e.kind() == std::io::ErrorKind::AlreadyExists => n += 1,
+            Err(e) => return Err(e.into()),
+        }
     }
 }
 

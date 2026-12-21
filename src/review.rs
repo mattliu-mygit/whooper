@@ -902,7 +902,7 @@ pub fn review(item_path: &Path, as_of: Option<&str>) -> Result<()> {
     };
     let run_id = format!(
         "{}{suffix}",
-        jiff::Timestamp::now().strftime("%Y%m%dT%H%M%SZ")
+        crate::status::run_clock().strftime("%Y%m%dT%H%M%SZ")
     );
     let state = whooper.state.clone();
     let run = state.join("runs").join(&run_id);
@@ -1292,7 +1292,7 @@ impl Review {
         // ID; the second takes the next free second's.
         let runs = self.whooper.state.join("runs");
         fs::create_dir_all(&runs)?;
-        let mut at = jiff::Timestamp::now();
+        let mut at = crate::status::run_clock();
         while let Err(e) = fs::create_dir(&self.run) {
             if e.kind() != std::io::ErrorKind::AlreadyExists {
                 return Err(e.into());

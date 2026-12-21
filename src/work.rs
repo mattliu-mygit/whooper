@@ -893,29 +893,35 @@ pub fn wait_review(state: &Path, item: &Object, cause: &Value, agent: &str) -> R
     }
     let runs = state.join("runs");
     fs::create_dir_all(&runs)?;
-    let mut now = jiff::Timestamp::now();
-    let run = loop {
-        let name = format!("{}-{}", now.strftime("%Y%m%dT%H%M%SZ"), item["pr"]);
-        let run = runs.join(name);
-        if !run.exists() {
-            break run;
-        }
-        now += jiff::SignedDuration::from_secs(1);
-    };
     // The folder appears whole, through a rename, so whooper-status never lists it without its files.
+    // The rename takes the name only while it is free, so a review of a PR with the same number in
+    // another repo that takes the same second keeps its folder, and this run takes the next second's.
     let staging = tempfile::Builder::new()
-        .prefix(&format!(".{}.", fsx::name_of(&run)))
+        .prefix(&format!(".{}.", item["pr"]))
         .tempdir_in(&runs)?;
-    let mut ran = item.clone();
-    ran.insert("run_id".into(), json!(fsx::name_of(&run)));
-    ran.insert("agent".into(), json!(agent));
-    fs::write(
-        staging.path().join("run.json"),
-        fsx::pretty(&Value::Object(ran)),
-    )?;
     fs::write(staging.path().join("waiting.json"), cause_text)?;
-    fs::rename(staging.keep(), &run)?;
-    Ok(run)
+    let mut now = crate::status::run_clock();
+    loop {
+        let run_id = format!("{}-{}", now.strftime("%Y%m%dT%H%M%SZ"), item["pr"]);
+        let run = runs.join(&run_id);
+        let mut ran = item.clone();
+        ran.insert("run_id".into(), json!(run_id));
+        ran.insert("agent".into(), json!(agent));
+        fs::write(
+            staging.path().join("run.json"),
+            fsx::pretty(&Value::Object(ran)),
+        )?;
+        match fsx::rename_new(staging.path(), &run) {
+            Ok(()) => {
+                let _ = staging.keep();
+                return Ok(run);
+            }
+            Err(e) if e.kind() == std::io::ErrorKind::AlreadyExists => {
+                now += jiff::SignedDuration::from_secs(1);
+            }
+            Err(e) => return Err(e.into()),
+        }
+    }
 }
 
 #[cfg(test)]

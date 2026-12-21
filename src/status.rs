@@ -89,6 +89,16 @@ pub fn parse_run_id(run_id: &str) -> Option<(Timestamp, i64)> {
     Some((when, m[3].parse().ok()?))
 }
 
+/// The time a new run ID or local work item is named for: now, or the instant WHOOPER_RUN_CLOCK gives
+/// (such as 2031-07-27T01:02:46Z), which the black-box tests set so two runs started at once take
+/// the same second, as they can at any time.
+pub fn run_clock() -> Timestamp {
+    std::env::var("WHOOPER_RUN_CLOCK")
+        .ok()
+        .and_then(|s| s.parse().ok())
+        .unwrap_or_else(Timestamp::now)
+}
+
 /// The suffix of a local review's run ID, <stamp>-local (whooper review-local).
 pub const LOCAL_RUN: &str = "-local";
 
