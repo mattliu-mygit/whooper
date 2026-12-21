@@ -571,6 +571,13 @@ struct Review {
     /// The provider the review's agent steps run on, when eevee's config names one
     /// (src/review/env_place.rs).
     place: Option<env_place::Place>,
+    /// Whether the repo's setup script ran for the first session, on this Mac.
+    set_up: bool,
+    /// Whether the review wrote its PR's record done, so its findings are final.
+    done: bool,
+    /// Whether the review handed its checkout to its fix conversation (start_fixes), so the
+    /// checkout's worktrees and the first session's services are no longer the review's.
+    handed_over: bool,
 }
 
 /// For a reply check of earlier's head, which reviews no new code and so reports no findings of its
@@ -936,6 +943,9 @@ pub fn review(item_path: &Path, as_of: Option<&str>) -> Result<()> {
         reply_check: None,
         local,
         place: None,
+        set_up: false,
+        done: false,
+        handed_over: false,
     };
     if review.local.is_none() && as_of.is_none() {
         review.reply_check = reply_check_of(&state, &review.item);
@@ -1826,6 +1836,7 @@ impl Review {
             let (out, extra) = self.setup(&script, &run, &work, &env)?;
             setup = out;
             self.env.extend(extra);
+            self.set_up = true;
         }
         self.step = "review".into();
         self.step_log = None;
@@ -2270,6 +2281,7 @@ impl Review {
             fs::write(&log, format!("{}\n{section}", text.trim_end()))?;
         }
         write_record(&state, &item, "done")?;
+        self.done = true;
         if !head_now.is_empty() && head_now != head_sha {
             mark_new_commits(&state, &item, &head_now)?;
             if crate::request::runs_once(&item) {
@@ -2424,8 +2436,85 @@ impl Review {
         let mut this = self;
         let _ = fs::write(this.lock.join(crate::status::FINISHING), "");
         drop(this.watch.take());
+        // After FINISHING, since an ask refuses a review that still runs (status::running_runs).
+        if this.done {
+            this.start_fixes();
+        }
         this.finish();
         result
+    }
+
+    /// Starts the review's first fix generation, as whooper fixes does, once its findings are final,
+    /// unless [fixes] auto is off, the review is local work or a reply check, or no included comment
+    /// takes a fix. On this Mac, the fix conversation gets the review's checkout, with what the setup
+    /// script installed and left running (ask_workspace::hand_over), so the agent starts warm; without
+    /// it, as on a provider, the ask prepares a swarm folder of its own. A failure only says why: the
+    /// review is done.
+    fn start_fixes(&mut self) {
+        if !self.whooper.fixes_auto
+            || self.local.is_some()
+            || self.reply_check.is_some()
+            || proc::stopping()
+            || self.run.join("submit.json").exists()
+            || crate::fixes::wanted(&self.run).is_empty()
+        {
+            return;
+        }
+        // The reason without the command's name, such as whooper-fixes:.
+        let why = |e: Exit| {
+            let message = e.message.trim();
+            match message.split_once(": ") {
+                Some((name, rest)) if name.starts_with("whooper") => rest.to_string(),
+                _ => message.to_string(),
+            }
+        };
+        let n = match crate::config::fixes_local().and_then(|()| crate::fixes::reserve(&self.run)) {
+            Ok((n, _)) => n,
+            Err(e) => return eprintln!("whooper-review: no automatic fixes: {}", why(e)),
+        };
+        if self.place.is_none()
+            && let Some(slot) = &self.slot
+        {
+            // The head as the review checked it out, without what its steps changed there; ignored
+            // files, such as installed packages and build output, stay.
+            let head_sha = str_of(&self.item, "head_sha").unwrap_or("HEAD");
+            let env = if self.set_up {
+                self.env.clone()
+            } else {
+                vec![]
+            };
+            let repo = str_of(&self.item, "repo").unwrap_or_default();
+            let handed = match checkouts::restore(&slot.head(), head_sha) {
+                true => crate::ask_workspace::hand_over(
+                    &self.whooper,
+                    repo,
+                    &self.run_id,
+                    n,
+                    slot,
+                    &env,
+                ),
+                false => Err(Exit::new(1, "its head couldn't be put back as committed")),
+            };
+            match handed {
+                Ok(_) => self.handed_over = true,
+                Err(e) => eprintln!(
+                    "whooper-review: no automatic fixes in the review's checkout: {}",
+                    why(e)
+                ),
+            }
+        }
+        match crate::fixes::launch(&self.run, &self.run_id, n) {
+            Ok(ask) => {
+                if let Err(e) = crate::fixing::mark(&self.whooper.state, &self.run_id, ask) {
+                    eprintln!(
+                        "whooper-review: couldn't mark the fix agent's ask {ask}: {}",
+                        why(e)
+                    );
+                }
+                eprintln!("whooper-review: started fixing as ask {ask}");
+            }
+            Err(e) => eprintln!("whooper-review: no automatic fixes: {}", why(e)),
+        }
     }
 
     /// Merges the findings of the sessions of a review with several (src/sessions.rs), reading each
@@ -2895,12 +2984,17 @@ impl Review {
             place.end();
         }
         // Each session whose setup script got its environment, the first's in the run directory, with
-        // its number and checkout folder.
+        // its number and checkout folder; but the first's when the review handed its checkout to the
+        // fix conversation, which took those services with it.
         let first = self.slot.as_ref().map(|s| s.folder.clone());
         let mut torn = vec![(
             self.run.clone(),
             self.work.clone(),
-            self.env.clone(),
+            if self.handed_over {
+                vec![]
+            } else {
+                self.env.clone()
+            },
             1,
             first,
         )];
@@ -2988,7 +3082,12 @@ impl Review {
                 CLEANUP_LOCK_WAIT.as_secs() / 60
             );
         }
-        for slot in self.slot.iter().chain(self.extras.iter().map(|e| &e.slot)) {
+        for slot in self
+            .slot
+            .iter()
+            .filter(|_| !self.handed_over)
+            .chain(self.extras.iter().map(|e| &e.slot))
+        {
             checkouts::clean(core, &slot.head());
             checkouts::clean(core, &slot.base());
         }

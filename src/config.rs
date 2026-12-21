@@ -1458,7 +1458,6 @@ pub struct Whooper {
     pub login: String,
     pub orgs: Vec<String>,
     /// [fixes] auto: whether fix agents start on their own after each review (fixes_auto).
-    #[expect(dead_code, reason = "read once fix agents start after each review")]
     pub fixes_auto: bool,
 }
 

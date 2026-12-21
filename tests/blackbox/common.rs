@@ -102,6 +102,10 @@ end = "23:59"
 days = ["mon", "tue", "wed", "thu", "fri", "sat", "sun"]
 notify = "notify.sh"
 
+# No fix agent starts after a review unless a test turns it on (tests/blackbox/auto_fixes.rs).
+[fixes]
+auto = false
+
 [repos."example-org/example-repo"]
 notes = "notes.md"
 

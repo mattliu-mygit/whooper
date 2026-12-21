@@ -29,6 +29,7 @@ mod diff;
 mod environment_file;
 mod examples;
 mod fixes;
+mod fixing;
 mod follow_up;
 mod fsx;
 mod gaps;

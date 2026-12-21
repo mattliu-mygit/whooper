@@ -163,6 +163,20 @@ fn reset(tree: &Path, commit: &str, keep_packages: bool) -> bool {
     ok(git(tree).args(["clean", "--quiet", "-ffdx"]).args(&keep))
 }
 
+/// Puts tree, a worktree, back to commit as committed, but keeps its ignored files, such as installed
+/// packages and build output; false when git fails.
+pub fn restore(tree: &Path, commit: &str) -> bool {
+    let ok = |args: &[&str]| {
+        git(tree)
+            .args(args)
+            .stdout(Stdio::null())
+            .stderr(Stdio::null())
+            .status()
+            .is_ok_and(|s| s.success())
+    };
+    ok(&["checkout", "--quiet", "--force", "--detach", commit]) && ok(&["clean", "--quiet", "-ffd"])
+}
+
 /// Whether tree's worktree hides files or their changes, as a PR's own code may leave it for the next
 /// review to take the folder: a sparse checkout, which checks out only the files its patterns name;
 /// files marked skip-worktree, whose edits checkout --force keeps; or files marked assume-unchanged,

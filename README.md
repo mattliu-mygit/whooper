@@ -1590,8 +1590,14 @@ the fix's checkout. At `"ask"` each command its mode wouldn't run on its own wai
 the top of the review's page, and the Fixes line says so. A follow-up in the fix conversation runs at
 `fixes_level` too; every other ask keeps the ask's mode (Claude's auto mode, Devin's smart mode, or
 Codex's workspace-write sandbox).
-`[fixes] auto` is on by default; off (`auto = false`) means fixes start only when you press Generate
-fixes.
+A review starts its first fixes itself once its findings are final, unless `[fixes] auto = false`,
+which leaves them to Generate fixes; a review of local work, a reply check, and a review with no
+included comment to fix start none. On this Mac the fixer works in the review's own checkout, which
+the review puts back to the head as committed, keeping ignored files such as installed packages, and
+moves to a swarm folder with what its setup script left running, so the folder's teardown runs once
+the conversation lets it go; with every swarm folder in use, or on a provider, it takes a swarm
+folder of its own. A failure to start says why on the review's output (`whooper-review: no automatic
+fixes: <why>`), and the review is still done.
 Its time limit is `[fixes] timeout_minutes`, 30 when left out, at most 60. For each comment, its brief
 asks it to:
 

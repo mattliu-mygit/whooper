@@ -125,11 +125,17 @@ pub fn fixes(args: &[String]) -> Result<()> {
     Ok(())
 }
 
-/// Starts fix generation n of run: refuses a submitted review, one whose fix agent still runs, and one
-/// with no included comment to fix (wanted); writes the comments in the generation's folder, under
-/// the next free number, and starts its ask. Returns the generation's number, the ask's, and how many
-/// comments it fixes.
+/// Starts fix generation n of run (reserve, then launch). Returns the generation's number, the ask's,
+/// and how many comments it fixes.
 fn start(run: &Path, run_id: &str) -> Result<(u64, u64, usize)> {
+    let (n, count) = reserve(run)?;
+    Ok((n, launch(run, run_id, n)?, count))
+}
+
+/// Reserves run's next fix generation: refuses a submitted review, one whose fix agent still runs, and
+/// one with no included comment to fix (wanted); writes the comments in the generation's folder, under
+/// the next free number. Returns that number and how many comments it fixes.
+pub fn reserve(run: &Path) -> Result<(u64, usize)> {
     if run.join("submit.json").exists() {
         return Err(die("the review was submitted, so its comments take no fix"));
     }
@@ -158,29 +164,32 @@ fn start(run: &Path, run_id: &str) -> Result<(u64, u64, usize)> {
         &fsx::pretty(&json!(comments)),
         false,
     )?;
-    let started = crate::swarm::start_ask(
+    Ok((n, comments.len()))
+}
+
+/// Starts the ask of generation n of run, which reserve wrote; removes the generation when it fails to
+/// start. Returns the ask's number.
+pub fn launch(run: &Path, run_id: &str, n: u64) -> Result<u64> {
+    crate::swarm::start_ask(
         run,
         run_id,
         &["--fixes".to_string(), n.to_string()],
         &crate::swarm::Options::default(),
         "fix",
         |ask| ask["fixes"] == json!(n),
-    );
-    match started {
-        Ok(ask) => Ok((n, ask, comments.len())),
-        Err(e) => {
-            let _ = fs::remove_dir_all(folder(run, n));
-            Err(Exit::new(
-                e.code,
-                e.message.replacen("whooper-swarm:", "whooper-fixes:", 1),
-            ))
-        }
-    }
+    )
+    .map_err(|e| {
+        let _ = fs::remove_dir_all(folder(run, n));
+        Exit::new(
+            e.code,
+            e.message.replacen("whooper-swarm:", "whooper-fixes:", 1),
+        )
+    })
 }
 
 /// The comments a new generation fixes: each draft comment the user included, but a question, which
 /// has no fix, and one whose fix is current (fixed, for the comment's text as it is now).
-fn wanted(run: &Path) -> Vec<Value> {
+pub fn wanted(run: &Path) -> Vec<Value> {
     let fixed = read_all(run)["comments"].clone();
     let Some(Value::Object(drafts)) = crate::prompt::draft_comments(run) else {
         return vec![];
