@@ -18,6 +18,11 @@
 //! (start), and only its folder, arguments, and variables have their paths mapped.
 //! Once the step ends (end), the repo's teardown command runs there, and the environment goes. A
 //! failure of the provider's is the step's, which the review goes on without, as for any step.
+//!
+//! In the review's sandbox, which holds the agent's login, a step's commands run as a user of the
+//! steps' own (STEP_USER), with a home, caches, and scratch folder of its own and its own copies
+//! of the checkouts, once eevee's check finds that user can't read root's or the agent user's
+//! variables or files there; when it can, the step runs nothing and says why.
 
 use std::collections::BTreeMap;
 use std::fs;
@@ -57,6 +62,50 @@ exit $status"#;
 
 /// Where a step in the review's sandbox gets its own copies of the checkouts, in /workspace.
 const STEPS_IN: &str = ".whooper-steps";
+/// The uid and gid a step's commands run as in the review's sandbox, which holds the agent's
+/// login: a user of the steps' own, neither root, as whom the agent and eevee's steps run there
+/// and whose processes' variables hold the login, nor eevee's agent user (10001), so the PR's
+/// code a step runs can read neither's variables nor files (eevee::user::apart_check, which each
+/// step runs first, refusing the step when it can).
+pub const STEP_USER: u32 = 10002;
+/// The step user's home in the review's sandbox, with its caches and temporary folder, which the
+/// steps share: the image's caches, under /workspace, are root's, and the dependencies there are
+/// the step user's to read, never to write.
+const STEP_HOME: &str = "/tmp/whooper-step";
+
+/// The variables a step's commands in the review's sandbox get unless the step sets them: the
+/// step user's home, caches (Go's build cache, npm's, Bun's), and temporary folder, all in
+/// STEP_HOME, and git's safe.directory for any folder, since the checkouts the copies are
+/// worktrees of are root's.
+fn step_env() -> Vec<(String, String)> {
+    [
+        ("HOME", STEP_HOME.to_string()),
+        ("XDG_CACHE_HOME", format!("{STEP_HOME}/.cache")),
+        ("GOCACHE", format!("{STEP_HOME}/.cache/go-build")),
+        ("npm_config_cache", format!("{STEP_HOME}/.npm")),
+        (
+            "BUN_INSTALL_CACHE_DIR",
+            format!("{STEP_HOME}/.bun/install/cache"),
+        ),
+        ("TMPDIR", format!("{STEP_HOME}/tmp")),
+        ("GIT_CONFIG_COUNT", "1".to_string()),
+        ("GIT_CONFIG_KEY_0", "safe.directory".to_string()),
+        ("GIT_CONFIG_VALUE_0", "*".to_string()),
+    ]
+    .into_iter()
+    .map(|(k, v)| (k.to_string(), v))
+    .collect()
+}
+
+/// Puts the tar on its stdin into the step's scratch folder `$1`, run as the step user, so what
+/// goes in is that user's own without root changing any file's owner: root's `chown -R` of a
+/// folder the step user writes would give it any file of root's it hard-linked there.
+const SCRATCH_IN: &str = r#"tar -xf - -C "$1""#;
+/// Writes the step's scratch folder `$1` as a tar on its stdout, run as the step user, which reads
+/// only what that user may: a plain ustar archive, with no extended headers, nor the AppleDouble
+/// entries (COPYFILE_DISABLE) the test provider's bsdtar would add for a file's attributes.
+const SCRATCH_OUT: &str = r#"cd "$1" 2>/dev/null || exit 0
+COPYFILE_DISABLE=1 tar --format=ustar -cf - ."#;
 /// Makes a step's own copies of the checkouts in the review's sandbox, at the folder `$1`, relative
 /// to /workspace, where it runs: for the head and the merge base, a git worktree of the commit each
 /// has checked out, so what another step or the agent changed in a checkout isn't in the copy, with
@@ -70,14 +119,30 @@ const STEPS_IN: &str = ".whooper-steps";
 /// can). The linked folders are the checkout's own, so what the agent changes in them a step
 /// sees. What the setup changed in
 /// tracked files then applies, and each submodule the checkout has filled is linked from it. A
-/// copy left by an earlier try goes.
+/// copy left by an earlier try goes. A node_modules folder's caches (.vite, .vitest, .cache) aren't
+/// linked, so a test runner writes its own in the copy. Then the step user `$2` (`uid:gid`) gets
+/// the checkouts' copies, and git's own folder of each worktree, all of which root just made, each
+/// folder after what is in it, its home `$3`, mode 0700, and its scratch folder `$4`, empty, each
+/// as root makes it: root never gives the step user what that user could already write, where it
+/// could have linked a file of root's. The folder `$1` itself stays root's, as does what the copy
+/// links to, for the step user to read. First, so the step user can't replace what
+/// the agent, which runs as root, uses there, such as a cache's folder, nothing in /workspace, which
+/// a provider may make writable by every user, down to three folders deep, is writable by others
+/// but the steps' copies, and it fails when something there still is, or is the step user's.
 const STEP_COPY: &str = r#"set -e
-to=$1
-for c in head base; do
-  [ -d "$c" ] || continue
-  if [ -d "$to/$c" ]; then git -C "$c" worktree remove --force "$PWD/$to/$c" 2>/dev/null || rm -rf "$to/$c"; fi
-done
+to=$1 user=$2 home=$3 scratch=$4
+chmod go-w .
+find . -maxdepth 3 -xdev -type d -perm -0002 ! -path ./.whooper-steps ! -path './.whooper-steps/*' -exec chmod o-w {} + 2>/dev/null || true
+left=$(find . -maxdepth 3 -xdev \( -perm -0002 -type d -o -user "${user%%:*}" \) ! -path ./.whooper-steps ! -path './.whooper-steps/*' -print 2>/dev/null | head -n 3)
+if [ -n "$left" ]; then
+  echo "these stay the step user's to change in /workspace, where root's processes run: $left" >&2
+  exit 1
+fi
+# An earlier try's copy goes, as STEP_UNCOPY removes it.
+if [ -f "$to/.admin" ]; then while IFS= read -r a; do rm -rf "$a"; done < "$to/.admin"; fi
+rm -rf "$to"
 git -C head worktree prune 2>/dev/null || true
+# Root's, so the step user writes only in the checkouts' copies in it, never beside them.
 mkdir -p "$to"
 for c in head base; do
   [ -d "$c" ] || continue
@@ -101,6 +166,7 @@ for c in head base; do
         [ -e "$e" ] || [ -L "$e" ] || continue
         n=${e##*/}
         case "$n" in
+          .vite|.vitest|.cache) continue ;;
           @*) if [ -d "$e" ] && [ ! -L "$e" ]; then
                 mkdir -p "$to/$c/$p/$n"
                 for f in "$e"/* "$e"/.[!.]*; do
@@ -129,7 +195,23 @@ for c in head base; do
     up=$(printf '%s' "$to/$c/$p" | sed 's|[^/]*/|../|g; s|[^/]*$||')
     ln -s "$up$c/$p" "$to/$c/$p"
   done
-done"#;
+  # Each folder after what is in it (-depth), so the step user, who can write in a folder only
+  # once it is theirs, can't put there a link to a file of root's for this to give them.
+  # git's own folder of the copy, noted, while root's alone, for STEP_UNCOPY.
+  admin=$(git -C "$to/$c" rev-parse --absolute-git-dir)
+  printf '%s\n' "$admin" >> "$to/.admin"
+  find "$to/$c" "$admin" -depth -exec chown -h "$user" {} +
+done
+rm -rf "$scratch"
+mkdir -m 700 "$scratch"
+chown -h "$user" "$scratch"
+# The steps' shared home: made once, with its tmp, by whichever step comes first, each later step
+# taking the one there. Root gives the step user only the two folders it has just made, while
+# they are its own: anything there already may be the step user's link to a file of root's.
+if mkdir -m 700 "$home" 2>/dev/null; then
+  mkdir -m 700 "$home/tmp"
+  chown -h "$user" "$home/tmp" "$home"
+fi"#;
 /// Notes, in /workspace, where it runs, what git doesn't track in each checkout as the review's
 /// sandbox opens, before the agent or a step changed anything, which STEP_COPY links, and what the
 /// setup changed in tracked files, which STEP_COPY applies.
@@ -140,10 +222,11 @@ for c in head base; do
   git -C "$c" diff --binary HEAD > ".whooper-steps/changed-$c" || exit 1
 done"#;
 
-/// Removes a step's copies, at `$1`, relative to /workspace, where it runs, once it ends.
-const STEP_UNCOPY: &str = r#"for c in head base; do
-  [ -d "$1/$c" ] && { git -C "$c" worktree remove --force "$PWD/$1/$c" 2>/dev/null || rm -rf "$1/$c"; }
-done
+/// Removes a step's copies, at `$1`, relative to /workspace, where it runs, once it ends: with rm,
+/// whose walk never follows a link a process the step user left running swaps in, rather than
+/// git worktree remove, whose walk could, and git's own folders of the copies those STEP_COPY
+/// noted while they were root's alone, not where the copies' .git files, the step user's, point.
+const STEP_UNCOPY: &str = r#"if [ -f "$1/.admin" ]; then while IFS= read -r a; do rm -rf "$a"; done < "$1/.admin"; fi
 rm -rf "$1"
 git -C head worktree prune 2>/dev/null || true"#;
 
@@ -347,7 +430,7 @@ impl Remote {
         let mut pairs = vec![
             (trimmed(&self.place.head), self.at().0.clone()),
             (trimmed(&self.place.base), self.at().1.clone()),
-            (trimmed(&self.scratch), SCRATCH_AT.to_string()),
+            (trimmed(&self.scratch), self.scratch_at()),
         ];
         pairs.sort_by_key(|(local, _)| std::cmp::Reverse(local.len()));
         pairs
@@ -384,7 +467,15 @@ impl Remote {
     fn environment(&self) -> Made {
         let mut made = self.made.lock().unwrap_or_else(|e| e.into_inner());
         if made.is_none() {
-            *made = Some(self.make());
+            let making = self.make();
+            // Said once, as a command that asks which program is there reads none as missing.
+            if let Err(why) = &making {
+                eprintln!(
+                    "whooper-step: the {} step has no environment: {why}",
+                    self.phase
+                );
+            }
+            *made = Some(making);
         }
         made.clone().unwrap_or_else(|| Err("no environment".into()))
     }
@@ -408,8 +499,32 @@ impl Remote {
             let at = format!("{}/{copy}", eevee::spec::SNAPSHOT_FOLDER);
             let _ = self.at.set((format!("{at}/head"), format!("{at}/base")));
             env_place::note_ran(&place.record, &place.provider, &self.phase, "provider");
+            // Run as root, with the variables every command there gets, the login among them,
+            // which the step user must not read.
+            let checked = exec_at(
+                &provider,
+                &id,
+                eevee::user::apart_check(STEP_USER),
+                "/",
+                Instant::now() + ASK_LIMIT,
+                &mut |_, _| {},
+            );
+            match checked {
+                Ok(code) => {
+                    if let Some(why) = eevee::user::apart_refusal(STEP_USER, code) {
+                        return Err(format!(
+                            "the step's commands run in the review's sandbox, which holds the agent's login, as a user of their own, and {why}"
+                        ));
+                    }
+                }
+                Err(e) => {
+                    return Err(format!(
+                        "the check that the step's user is kept from the agent's login didn't end in the review's sandbox: {e}"
+                    ));
+                }
+            }
             let mut printed = Vec::new();
-            let ran = self.exec_in(
+            let ran = self.exec_root(
                 &provider,
                 &id,
                 vec![
@@ -418,6 +533,9 @@ impl Remote {
                     STEP_COPY.into(),
                     "sh".into(),
                     copy,
+                    format!("{STEP_USER}:{STEP_USER}"),
+                    STEP_HOME.into(),
+                    self.scratch_in_steps(),
                 ],
                 eevee::spec::SNAPSHOT_FOLDER,
                 BTreeMap::new(),
@@ -482,9 +600,105 @@ impl Remote {
         Ok((provider, id))
     }
 
-    /// Runs argv in folder of environment id until deadline or a stop.
+    /// Runs a step's command, argv, in folder of environment id until deadline or a stop: in the
+    /// review's sandbox as the step user (as_step).
     #[allow(clippy::too_many_arguments)]
     fn exec_in(
+        &self,
+        provider: &Provider,
+        id: &EnvironmentId,
+        argv: Vec<String>,
+        folder: &str,
+        mut env: BTreeMap<String, String>,
+        deadline: Instant,
+        output: &mut dyn FnMut(Stream, &[u8]),
+    ) -> std::result::Result<i32, eevee_sandbox::error::Error> {
+        let argv = self.as_step(argv, &mut env);
+        self.exec_root(provider, id, argv, folder, env, deadline, output)
+    }
+
+    /// Whether the step runs in the review's sandbox, in copies of its own.
+    fn in_sandbox(&self) -> bool {
+        self.at
+            .get()
+            .is_some_and(|(head, _)| head.contains(STEPS_IN))
+    }
+
+    /// Where the step's scratch folder is in its environment: in the review's sandbox one of the
+    /// step's own, as steps run there at once.
+    fn scratch_at(&self) -> String {
+        match self.in_sandbox() {
+            true => format!(
+                "{}/{}",
+                eevee::spec::SNAPSHOT_FOLDER,
+                self.scratch_in_steps()
+            ),
+            false => SCRATCH_AT.to_string(),
+        }
+    }
+
+    /// The step's scratch folder in the review's sandbox, beside its copy, relative to /workspace,
+    /// where the commands that put and get its files run, as the test provider has them run on this
+    /// Mac: root makes it for the step user, empty, as the step starts (STEP_COPY).
+    fn scratch_in_steps(&self) -> String {
+        format!("{STEPS_IN}/{}.scratch", self.phase)
+    }
+
+    /// argv as a step's command: in the review's sandbox, run as the step user (STEP_USER), with
+    /// step_env's variables added to env where it hasn't them; elsewhere, argv as it is.
+    fn as_step(&self, argv: Vec<String>, env: &mut BTreeMap<String, String>) -> Vec<String> {
+        if !self.in_sandbox() {
+            return argv;
+        }
+        for (k, v) in step_env() {
+            env.entry(k).or_insert(v);
+        }
+        let unset: Vec<&str> = self.place.unset.iter().map(String::as_str).collect();
+        eevee::user::as_user(STEP_USER, &unset, &argv)
+    }
+
+    /// Runs the step's command argv in environment id from /workspace with input on its stdin,
+    /// until deadline or a stop; its exit code, and its standard output.
+    fn exec_with_input(
+        &self,
+        provider: &Provider,
+        id: &EnvironmentId,
+        argv: Vec<String>,
+        input: &[u8],
+        deadline: Instant,
+    ) -> std::result::Result<(i32, Vec<u8>, Vec<u8>), eevee_sandbox::error::Error> {
+        let mut env = BTreeMap::new();
+        let argv = self.without_unset(self.as_step(argv, &mut env));
+        let left = deadline.saturating_duration_since(Instant::now());
+        let request = ExecRequest {
+            argv,
+            cwd: Some(eevee::spec::SNAPSHOT_FOLDER.to_string()),
+            env,
+            timeout_seconds: left.as_secs().max(1),
+            stdin: true,
+        };
+        let stopped = || proc::stopping() || Instant::now() >= deadline;
+        let running = provider.start_within(id, &request, left.min(ASK_LIMIT), &stopped)?;
+        let written = running.write_stdin(input, true, &stopped);
+        if written.is_err() {
+            let _ = running.cancel();
+        }
+        let (mut out, mut err) = (Vec::new(), Vec::new());
+        while let Some((stream, data)) = running.next() {
+            match stream {
+                Stream::Stdout => out.extend_from_slice(&data),
+                _ => err.extend_from_slice(&data),
+            }
+        }
+        let code = running.ended();
+        written?;
+        Ok((code?, out, err))
+    }
+
+    /// Runs argv in folder of environment id until deadline or a stop, as the environment's user,
+    /// root, without the variables the place unsets.
+    #[allow(clippy::too_many_arguments)]
+    fn exec_root(
         &self,
         provider: &Provider,
         id: &EnvironmentId,
@@ -663,13 +877,15 @@ impl Remote {
         }
         let mut argv = vec![self.to_remote(&program.display().to_string())];
         argv.extend(args.iter().map(|a| self.to_remote(a)));
+        let mut env: BTreeMap<String, String> = env
+            .iter()
+            .map(|(k, v)| (k.to_string(), self.to_remote(v)))
+            .collect();
+        let argv = self.as_step(argv, &mut env);
         let request = ExecRequest {
             argv: self.without_unset(argv),
             cwd: Some(self.to_remote(&folder.display().to_string())),
-            env: env
-                .iter()
-                .map(|(k, v)| (k.to_string(), self.to_remote(v)))
-                .collect(),
+            env,
             timeout_seconds: deadline
                 .saturating_duration_since(Instant::now())
                 .as_secs()
@@ -731,10 +947,31 @@ impl Remote {
             }
         }
         let tar = tar.into_inner().map_err(|e| e.to_string())?;
+        // In the review's sandbox the step user unpacks it, owning what it puts.
+        if self.in_sandbox() {
+            let argv = vec![
+                "sh".into(),
+                "-c".into(),
+                SCRATCH_IN.into(),
+                "sh".into(),
+                self.scratch_in_steps(),
+            ];
+            return match self.exec_with_input(provider, id, argv, &tar, deadline) {
+                Ok((0, _, _)) => Ok(()),
+                Ok((code, _, err)) => Err(format!(
+                    "putting the step's files exited {code}: {}",
+                    String::from_utf8_lossy(&err).trim()
+                )),
+                Err(e) => Err(format!(
+                    "provider {} couldn't put the step's files: {e}",
+                    self.place.provider
+                )),
+            };
+        }
         provider
             .put_within(
                 id,
-                SCRATCH_AT,
+                &self.scratch_at(),
                 &tar,
                 deadline.saturating_duration_since(Instant::now()),
                 &|| proc::stopping() || Instant::now() >= deadline,
@@ -749,12 +986,39 @@ impl Remote {
 
     /// Brings SCRATCH_AT's files back into the scratch folder, with this Mac's paths in their text.
     fn pull(&self, provider: &Provider, id: &EnvironmentId) -> std::result::Result<(), String> {
-        let tar = provider.get(id, SCRATCH_AT).map_err(|e| {
-            format!(
-                "provider {} couldn't get the step's files: {e}",
-                self.place.provider
-            )
-        })?;
+        // In the review's sandbox the step user packs it, reading only what it may.
+        let tar = match self.in_sandbox() {
+            true => {
+                let argv = vec![
+                    "sh".into(),
+                    "-c".into(),
+                    SCRATCH_OUT.into(),
+                    "sh".into(),
+                    self.scratch_in_steps(),
+                ];
+                match self.exec_with_input(provider, id, argv, &[], Instant::now() + ASK_LIMIT) {
+                    Ok((0, out, _)) => out,
+                    Ok((code, _, err)) => {
+                        return Err(format!(
+                            "getting the step's files exited {code}: {}",
+                            String::from_utf8_lossy(&err).trim()
+                        ));
+                    }
+                    Err(e) => {
+                        return Err(format!(
+                            "provider {} couldn't get the step's files: {e}",
+                            self.place.provider
+                        ));
+                    }
+                }
+            }
+            false => provider.get(id, &self.scratch_at()).map_err(|e| {
+                format!(
+                    "provider {} couldn't get the step's files: {e}",
+                    self.place.provider
+                )
+            })?,
+        };
         let mut archive = tar::Archive::new(tar.as_slice());
         let entries = archive.entries().map_err(|e| e.to_string())?;
         for entry in entries {
@@ -811,12 +1075,8 @@ impl Remote {
             return;
         };
         // The review's sandbox stays for the review: only the step's copies go.
-        if self
-            .at
-            .get()
-            .is_some_and(|(head, _)| head.contains(STEPS_IN))
-        {
-            let _ = self.exec_in(
+        if self.in_sandbox() {
+            let _ = self.exec_root(
                 &provider,
                 &id,
                 vec![
@@ -1148,12 +1408,26 @@ mod tests {
     #[test]
     fn a_steps_copy_links_packages_but_keeps_workspace_links_leading_into_the_copy() {
         let dir = tempfile::tempdir().unwrap();
+        // chown stands in for root's, which this test's user hasn't: it gives nothing away.
+        let bin = dir.path().join(".bin");
+        fs::create_dir_all(&bin).unwrap();
+        fs::write(bin.join("chown"), "#!/bin/sh\nexit 0\n").unwrap();
+        {
+            use std::os::unix::fs::PermissionsExt;
+            fs::set_permissions(bin.join("chown"), fs::Permissions::from_mode(0o755)).unwrap();
+        }
+        let path = format!(
+            "{}:{}",
+            bin.display(),
+            std::env::var("PATH").unwrap_or_default()
+        );
         let sh = |script: &str, args: &[&str]| {
             let out = std::process::Command::new("sh")
                 .arg("-c")
                 .arg(script)
                 .arg("sh")
                 .args(args)
+                .env("PATH", &path)
                 .current_dir(dir.path())
                 .output()
                 .unwrap();
@@ -1168,11 +1442,64 @@ mod tests {
              echo lib > packages/lib/index.ts && echo app > packages/app/cart.ts && \
              git add . && git -c user.name=t -c user.email=t@t commit -qm c && \
              mkdir -p node_modules/@app node_modules/left-pad && \
-             ln -s ../../packages/lib node_modules/@app/lib && echo pad > node_modules/left-pad/i.js",
+             ln -s ../../packages/lib node_modules/@app/lib && echo pad > node_modules/left-pad/i.js && \
+             mkdir -p node_modules/.vite/vitest",
             &[],
         );
         sh(NOTE_UNTRACKED, &[]);
-        sh(STEP_COPY, &[".whooper-steps/x"]);
+        // A folder of the checkout's that every user may write isn't, once the copy is made.
+        fs::create_dir_all(dir.path().join("head/open")).unwrap();
+        use std::os::unix::fs::PermissionsExt;
+        fs::set_permissions(
+            dir.path().join("head/open"),
+            fs::Permissions::from_mode(0o777),
+        )
+        .unwrap();
+        sh(
+            STEP_COPY,
+            &[
+                ".whooper-steps/x",
+                "10002:10002",
+                "step-home",
+                ".whooper-steps/x.scratch",
+            ],
+        );
+        // The step's scratch folder, empty, the step user's alone.
+        let scratch = fs::metadata(dir.path().join(".whooper-steps/x.scratch")).unwrap();
+        assert_eq!(scratch.permissions().mode() & 0o777, 0o700);
+        // A later step's copy gives the step user nothing of the home it may have written in, and
+        // each folder of its copy after what is in it.
+        let log = dir.path().join("chowned");
+        fs::write(
+            bin.join("chown"),
+            format!(
+                "#!/bin/sh\nfor a; do echo \"$a\"; done >> '{}'\n",
+                log.display()
+            ),
+        )
+        .unwrap();
+        sh(
+            STEP_COPY,
+            &[
+                ".whooper-steps/y",
+                "10002:10002",
+                "step-home",
+                ".whooper-steps/y.scratch",
+            ],
+        );
+        let chowned = fs::read_to_string(&log).unwrap();
+        let lines: Vec<&str> = chowned.lines().collect();
+        assert!(!chowned.contains("step-home"), "{chowned}");
+        let at = |path: &str| lines.iter().position(|l| *l == path).unwrap();
+        assert!(at(".whooper-steps/y/head/packages/lib") < at(".whooper-steps/y/head/packages"));
+        assert!(at(".whooper-steps/y/head/packages") < at(".whooper-steps/y/head"));
+        assert!(!lines.contains(&".whooper-steps/y"), "{chowned}");
+        let open = fs::metadata(dir.path().join("head/open")).unwrap();
+        assert_eq!(open.permissions().mode() & 0o777, 0o775);
+        // The step user's home, its temporary folder in it, is its own alone.
+        let home = fs::metadata(dir.path().join("step-home")).unwrap();
+        assert_eq!(home.permissions().mode() & 0o777, 0o700);
+        assert!(dir.path().join("step-home/tmp").is_dir());
         let copy = dir.path().join(".whooper-steps/x/head");
         let modules = copy.join("node_modules");
         assert!(!fs::symlink_metadata(&modules).unwrap().is_symlink());
@@ -1186,6 +1513,70 @@ mod tests {
             fs::canonicalize(modules.join("left-pad")).unwrap(),
             fs::canonicalize(dir.path().join("head/node_modules/left-pad")).unwrap()
         );
+        // A test runner's cache, the checkout's, which the step user couldn't write, isn't.
+        assert!(fs::symlink_metadata(modules.join(".vite")).is_err());
+        // Removing the copies takes git's own folders of them, which git then forgets.
+        sh(STEP_UNCOPY, &[".whooper-steps/x"]);
+        sh(STEP_UNCOPY, &[".whooper-steps/y"]);
+        assert!(!dir.path().join(".whooper-steps/x").exists());
+        let worktrees = dir.path().join("head/.git/worktrees");
+        assert_eq!(fs::read_dir(&worktrees).map(|d| d.count()).unwrap_or(0), 0);
+    }
+
+    #[test]
+    fn two_steps_copying_at_once_share_the_home_whichever_makes_it() {
+        let dir = tempfile::tempdir().unwrap();
+        // chown stands in for root's, which this test's user hasn't.
+        let bin = dir.path().join(".bin");
+        fs::create_dir_all(&bin).unwrap();
+        fs::write(bin.join("chown"), "#!/bin/sh\nexit 0\n").unwrap();
+        use std::os::unix::fs::PermissionsExt;
+        fs::set_permissions(bin.join("chown"), fs::Permissions::from_mode(0o755)).unwrap();
+        let path = format!(
+            "{}:{}",
+            bin.display(),
+            std::env::var("PATH").unwrap_or_default()
+        );
+        let run = |script: &str, args: &[&str]| {
+            std::process::Command::new("sh")
+                .arg("-c")
+                .arg(script)
+                .arg("sh")
+                .args(args)
+                .env("PATH", &path)
+                .current_dir(dir.path())
+                .stdout(std::process::Stdio::null())
+                .stderr(std::process::Stdio::piped())
+                .spawn()
+                .unwrap()
+        };
+        let ok = |child: std::process::Child| {
+            let out = child.wait_with_output().unwrap();
+            assert!(
+                out.status.success(),
+                "{}",
+                String::from_utf8_lossy(&out.stderr)
+            );
+        };
+        ok(run("mkdir -p .whooper-steps", &[]));
+        for i in 0..20 {
+            let home = format!("home-{i}");
+            let copy = |step: &str| {
+                run(
+                    STEP_COPY,
+                    &[
+                        &format!(".whooper-steps/{step}-{i}"),
+                        "10002:10002",
+                        &home,
+                        &format!(".whooper-steps/{step}-{i}.scratch"),
+                    ],
+                )
+            };
+            let (a, b) = (copy("connections"), copy("test-gaps"));
+            ok(a);
+            ok(b);
+            assert!(dir.path().join(&home).join("tmp").is_dir());
+        }
     }
 
     #[test]

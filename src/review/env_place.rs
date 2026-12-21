@@ -664,6 +664,9 @@ if [ -d .whooper-store ]; then
   to=
   if [ -n "$free" ] && [ "$free" -gt $((need + need / 4)) ]; then
     to=$(mktemp -d /dev/shm/whooper-store.XXXXXX 2>/dev/null) || to=
+    # Every user there reads the folders, as where they were: the steps' user and an ask's agent
+    # user among them.
+    [ -z "$to" ] || chmod 755 "$to" || to=
   fi
   unpacks=
   for t in .whooper-store/*.tar; do

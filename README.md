@@ -3587,10 +3587,28 @@ the prompt names. A sandbox that doesn't open, which the review's log says, leav
 each step to make an environment of its own from the snapshot, as before. The steps share the
 sandbox's CPUs, memory, and databases with the agent and each other, and the agent, which works
 in `/workspace/head`, could reach the steps' copies of the checkouts, which it isn't told about.
-The steps' commands now run the PR's code beside the agent's login: `env -u` keeps it out of
-their own environment, but a PR's test could still read it from another process there, as the
-agent's, and the steps' output comes back without eevee's redaction. A review at `full` already
-runs the PR's code beside it, through the agent.
+The steps' commands run the PR's code beside the agent's login, so they run as a user of their
+own, uid and gid 10002 (eevee's `user::as_user`), without the login's variable (`env -u`): the
+agent and eevee's steps there run as root, and Linux keeps another user from reading their
+`/proc/<pid>/environ` and from root's files, the agent's login file among them. Each step first
+checks that in the sandbox (eevee's `user::apart_check`, run as root): when the steps' user could
+read root's or eevee's agent user's variables, or a login file, the step runs nothing there and
+says why in the review's log. The steps' user owns its copies of the checkouts
+(`/workspace/.whooper-steps/<step>`), its scratch folder beside them, whose files it puts and
+packs itself, so root never changes the owner of a file the steps' user could have linked to one
+of root's, and a home of its own, made once,
+`/tmp/whooper-step`, with Go's build cache, npm's and Bun's caches, and its temporary folder
+(`HOME`, `XDG_CACHE_HOME`, `GOCACHE`, `npm_config_cache`, `BUN_INSTALL_CACHE_DIR`, `TMPDIR`, unless
+the step sets them), which the steps share; it reads the installed dependencies, which stay
+root's (the folders a store's archives unpack to in `/dev/shm` included), and reaches the
+databases the `start` command left running over their ports. Before a step's first copy, nothing
+in `/workspace` down to three folders deep but the steps' copies stays writable by others, which
+a provider may make `/workspace` itself, so the PR's code can't replace a folder the agent, as
+root, uses, such as a cache's; the step fails when something there still is. So the
+steps don't reuse a build cache the setup or the agent filled under `/workspace`, and a
+`node_modules` folder's caches (`.vite`, `.vitest`, `.cache`) aren't linked into a copy. The
+steps' output still comes back without eevee's redaction. A review at `full` already runs the
+PR's code beside the login, through the agent.
 
 The agent runs at the `review_level` its table says, as here (`full` on Devin when left out). At
 `auto`, Claude Code's and Codex's default, it starts in

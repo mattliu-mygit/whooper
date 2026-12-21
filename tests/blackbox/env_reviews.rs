@@ -137,25 +137,37 @@ while (1) {
 kill 'KILL', $child if $child;
 "#;
 
-/// Installs DEVIN_ACP as `devin`, with the stand-ins of what readies a session's agent user, which
-/// the fake provider, running commands as this test's user, can't do, as eevee's own tests have
-/// them: `id` says root, or the user `setpriv` switched to; `setpriv` runs its command as that user,
-/// giving the setup's check pid 0, which no process has; `chown` does nothing.
+/// Installs DEVIN_ACP as `devin`, with the stand-ins of the user switch (switch_stand_ins).
 pub(crate) fn devin_acp(w: &Whooper) {
     fs::write(w.fakes.join("devin-acp.pl"), DEVIN_ACP).unwrap();
     w.fake("devin", "exec perl \"${0%/*}/devin-acp.pl\" \"$@\"");
+    switch_stand_ins(w);
+}
+
+/// Stand-ins of what readies a user of its own in an environment, a session's agent's or the
+/// steps' in the review's sandbox, which the fake provider, running commands as this test's user,
+/// can't do, as eevee's own tests have them: `id` says root, or the user `setpriv` switched to;
+/// `setpriv` logs its arguments to setpriv.log in the test's folder, a line per call, and runs its
+/// command as that user, giving a check (`sh -c <check> sh <id> <pid>`) pid 0, which no process
+/// has, and no files to try, as the real switch keeps that user out of root's; `chown` does
+/// nothing.
+pub(crate) fn switch_stand_ins(w: &Whooper) {
     w.fake(
         "id",
         "case \"$1\" in -u|-g|-G) echo \"${STANDIN_UID:-0}\" ;; *) exit 1 ;; esac",
     );
     w.fake(
         "setpriv",
-        "for arg; do
+        &format!(
+            "{{ printf '%s' \"$*\" | tr '\\n' ' '; echo; }} >> '{}'
+for arg; do
   shift
-  case $arg in --reuid=*) STANDIN_UID=${arg#--reuid=}; export STANDIN_UID ;; --) break ;; esac
+  case $arg in --reuid=*) STANDIN_UID=${{arg#--reuid=}}; export STANDIN_UID ;; --) break ;; esac
 done
-if [ $# -eq 6 ] && [ \"$1 $2 $4\" = 'sh -c sh' ]; then set -- \"$1\" \"$2\" \"$3\" sh \"$5\" 0; fi
+if [ $# -eq 6 ] && [ \"$1 $2 $4\" = 'sh -c sh' ]; then set -- \"$1\" \"$2\" \"$3\" sh \"$5\" 0; exec \"$@\" </dev/null; fi
 exec \"$@\"",
+            w.root().join("setpriv.log").display()
+        ),
     );
     w.fake("chown", "exit 0");
 }
@@ -213,6 +225,7 @@ impl OnProvider {
         environment: Option<Value>,
     ) -> OnProvider {
         let (item, _) = w.pull_request(base, head);
+        switch_stand_ins(&w);
         fs::write(
             w.root().join("eevee.toml"),
             format!(
@@ -1588,6 +1601,10 @@ pub(crate) const PRICES: &str =
 pub(crate) const PRICES_PR: &str = "package prices\n\n// Clamp keeps n at or under 100.\nfunc Clamp(n int) int {\n\tif n > 100 {\n\t\treturn 100\n\t}\n\treturn n\n}\n";
 
 #[test]
+#[cfg_attr(
+    target_os = "linux",
+    ignore = "eevee's check of the steps' user reads /proc, where the fake provider's commands all run as this test's user"
+)]
 fn the_steps_and_teardown_run_in_the_reviews_sandbox_from_the_snapshot_at_its_resources() {
     let w = Whooper::new();
     let (item, _) = w.pull_request(
@@ -1621,6 +1638,7 @@ fn the_steps_and_teardown_run_in_the_reviews_sandbox_from_the_snapshot_at_its_re
         "[repos.\"sample-org/plain-repo\"]\n",
         "[repos.\"sample-org/plain-repo\"]\nenvironment = \"env.json\"\n",
     );
+    switch_stand_ins(&w);
     let p = OnProvider { w, item };
     rooted(&p);
     let root = p.w.root().display().to_string();
@@ -1672,6 +1690,24 @@ echo '{{"Action":"pass","Test":"TestWhooperExamples","Package":"example.com/shop
     // The step's commands, and the teardown, ran without the agent's login the sandbox holds.
     let logins = fs::read_to_string(p.w.root().join("step-login")).unwrap();
     assert!(logins.lines().all(|l| l == "login:"), "{logins}");
+    // They ran as the steps' own user, through eevee's switch, once its check found that user
+    // can't read the login: go test among them.
+    let switched = fs::read_to_string(p.w.root().join("setpriv.log")).unwrap();
+    let as_step = "--reuid=10002 --regid=10002 --clear-groups --no-new-privs -- ";
+    assert!(
+        switched
+            .lines()
+            .filter_map(|l| l.strip_prefix(as_step))
+            .any(|l| l.split(' ').next().is_some_and(|p| p.ends_with("/go"))
+                && l.contains(" test -json")),
+        "{switched}"
+    );
+    assert!(
+        switched
+            .lines()
+            .any(|l| l.starts_with(as_step) && l.contains("[ \"$(id -u)\" = \"$1\" ]")),
+        "{switched}"
+    );
     let torn = fs::read_to_string(p.w.root().join("torn-login")).unwrap();
     assert!(
         torn.lines().all(|l| l == "login:") && !torn.is_empty(),
@@ -1797,6 +1833,10 @@ fn connected_on_provider(p: &OnProvider, run: &Path) -> Value {
 }
 
 #[test]
+#[cfg_attr(
+    target_os = "linux",
+    ignore = "eevee's check of the steps' user reads /proc, where the fake provider's commands all run as this test's user"
+)]
 fn the_connections_step_speaks_to_gopls_in_an_environment_of_its_own() {
     let p = go_shop(environment("true", "true"));
     let root = p.w.root().display().to_string();
@@ -1846,6 +1886,10 @@ done"#
 }
 
 #[test]
+#[cfg_attr(
+    target_os = "linux",
+    ignore = "eevee's check of the steps' user reads /proc, where the fake provider's commands all run as this test's user"
+)]
 fn without_gopls_in_the_image_the_connections_step_links_go_by_name_search_and_says_so() {
     let p = go_shop(environment("true", "true"));
     // go install puts tools in a folder the image lacks.
@@ -1906,6 +1950,10 @@ fn ts_shop() -> OnProvider {
 }
 
 #[test]
+#[cfg_attr(
+    target_os = "linux",
+    ignore = "eevee's check of the steps' user reads /proc, where the fake provider's commands all run as this test's user"
+)]
 fn the_connections_step_runs_ts_callers_with_the_typescript_the_environment_installed() {
     let p = ts_shop();
     let root = p.w.root().display().to_string();
@@ -1943,6 +1991,10 @@ esac"#
 }
 
 #[test]
+#[cfg_attr(
+    target_os = "linux",
+    ignore = "eevee's check of the steps' user reads /proc, where the fake provider's commands all run as this test's user"
+)]
 fn without_node_in_the_image_the_connections_step_links_typescript_by_name_search_and_says_so() {
     let p = ts_shop();
     let run = reviewed(&p.review());
@@ -2709,6 +2761,10 @@ fn kept_only_the_snapshot(p: &OnProvider, run: &Path) {
 }
 
 #[test]
+#[cfg_attr(
+    target_os = "linux",
+    ignore = "eevee's check of the steps' user reads /proc, where the fake provider's commands all run as this test's user"
+)]
 fn test_gaps_on_a_provider_says_the_reviews_environment_lacks_the_go_the_repository_names() {
     let base = [
         (".go-version", "1.21.5\n"),
@@ -2731,6 +2787,10 @@ fn test_gaps_on_a_provider_says_the_reviews_environment_lacks_the_go_the_reposit
 }
 
 #[test]
+#[cfg_attr(
+    target_os = "linux",
+    ignore = "eevee's check of the steps' user reads /proc, where the fake provider's commands all run as this test's user"
+)]
 fn test_gaps_on_a_provider_gets_the_coverage_go_test_writes_in_its_scratch_folder() {
     let base = [
         ("go.mod", GO_MOD),
@@ -2774,6 +2834,10 @@ esac"#,
 }
 
 #[test]
+#[cfg_attr(
+    target_os = "linux",
+    ignore = "eevee's check of the steps' user reads /proc, where the fake provider's commands all run as this test's user"
+)]
 fn mutation_on_a_provider_measures_where_git_finds_no_merge_base_and_go_downloads_nothing() {
     let base = [
         ("go.mod", GO_MOD),
@@ -2837,4 +2901,48 @@ echo '{{"files": [{{"file_name": "prices.go", "mutations": [{{"type": "CONDITION
         "{gaps}"
     );
     assert_eq!(gaps["summary"]["survived"], 1, "{gaps}");
+}
+
+#[test]
+fn a_step_whose_user_isnt_kept_from_the_agents_login_runs_nothing_in_the_sandbox_and_says_why() {
+    let base = [
+        ("go.mod", GO_MOD),
+        ("prices/prices.go", PRICES),
+        (
+            "prices/prices_test.go",
+            "package prices\n\nimport \"testing\"\n\nfunc TestClamp(t *testing.T) {\n\tClamp(1)\n}\n",
+        ),
+    ];
+    let p = OnProvider::of(
+        &base,
+        &over(&base, &[("prices/prices.go", PRICES_PR)]),
+        Some(environment("true", "true")),
+    );
+    agent(&p.w, "");
+    let root = p.w.root().display().to_string();
+    p.w.fake(
+        "go",
+        &format!("echo \"$(pwd) $*\" >> '{root}/go-ran'; echo go1.99.1"),
+    );
+    // The environment's commands don't run as root, so the switch to the steps' user can't keep
+    // the PR's code from the agent's login.
+    p.w.fake("id", "echo 501");
+    p.w.set_config("sessions = 1\n", "sessions = 1\nskip = []\n");
+    let out = p.review();
+    let run = reviewed(&out);
+    // go ran only in the setup's environment, which asks where its module cache is.
+    let ran = fs::read_to_string(p.w.root().join("go-ran")).unwrap_or_default();
+    assert!(!ran.contains(".whooper-steps"), "{ran}");
+    let gaps = read_json(&run.join("test_gaps.json"));
+    assert_ne!(gaps["measured"], true, "{gaps}");
+    let said = texts(&run)
+        .into_iter()
+        .map(|(_, text)| text)
+        .chain([String::from_utf8_lossy(&out.stderr).into_owned()])
+        .collect::<Vec<_>>()
+        .join("\n");
+    assert!(
+        said.contains("the test-gaps step has no environment: the step's commands run in the review's sandbox, which holds the agent's login, as a user of their own, and uid 10002 isn't kept apart there: the environment's commands don't run as root"),
+        "{said}"
+    );
 }
