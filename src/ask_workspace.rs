@@ -183,6 +183,9 @@ impl Workspace {
                 .arg("-C")
                 .arg(&head)
                 .args(["-c", "core.hooksPath=/dev/null"])
+                // Restored commits are the agent's, never the user's, so a user who signs commits
+                // doesn't lose every restore to a signing prompt or a missing key.
+                .args(["-c", "commit.gpgsign=false"])
                 // As push.rs: no automatic maintenance, which takes minutes on a large clone.
                 .args(["-c", "maintenance.auto=false", "-c", "gc.auto=0"])
                 .args(args)

@@ -499,27 +499,27 @@ pub fn read_all(run: &Path) -> Value {
     json!({"jobs": jobs, "comments": comments})
 }
 
-/// Writes OUT/FILE in head, a fix conversation's checkout made afresh, as its agent last wrote it: the
-/// newest generation's entries, each fixed one's commit the one restored, (patch, commit) pairs, made
-/// again from its patch (ask_workspace::Workspace::restore_fixes), so the conversation's next ask
-/// collects its fixes as before rather than finding no FILE. A fix whose patch was not restored is
-/// left out: its old commit is not in the checkout, though the clone still has it, and collect would
-/// save it as fixed again.
+/// Writes OUT/FILE in head, a fix conversation's checkout made afresh, as its agent last wrote it:
+/// each comment's newest entry over every generation, as patches_in_order restores each comment's
+/// newest patch, each fixed one's commit the one restored, (patch, commit) pairs, made again from its
+/// patch (ask_workspace::Workspace::restore_fixes), so the conversation's next ask collects its fixes
+/// as before rather than finding no FILE. A fix whose patch was not restored is left out: its old
+/// commit is not in the checkout, though the clone still has it, and collect would save it as fixed
+/// again.
 pub fn restore_list(run: &Path, head: &Path, restored: &[(PathBuf, String)]) {
-    let Some(n) = generations(run).last().copied() else {
-        return;
-    };
-    let Some(fixes) =
-        fsx::read_json(&folder(run, n).join(RESULT)).and_then(|r| r["fixes"].as_array().cloned())
-    else {
-        return;
-    };
-    let list: Vec<Value> = fixes
-        .into_iter()
-        .filter_map(|mut fix| {
+    // None until a generation's ask ended: the first one's agent finds no FILE.
+    let mut list: Option<Vec<Value>> = None;
+    for n in generations(run) {
+        let Some(result) = fsx::read_json(&folder(run, n).join(RESULT)) else {
+            continue;
+        };
+        let list = list.get_or_insert_default();
+        for mut fix in result["fixes"].as_array().cloned().into_iter().flatten() {
             if let Some(name) = fix["patch"].as_str() {
                 let patch = folder(run, n).join(name);
-                let (_, commit) = restored.iter().find(|(p, _)| *p == patch)?;
+                let Some((_, commit)) = restored.iter().find(|(p, _)| *p == patch) else {
+                    continue;
+                };
                 fix["commit"] = json!(commit);
             }
             // What collect added to the agent's entry.
@@ -528,9 +528,13 @@ pub fn restore_list(run: &Path, head: &Path, restored: &[(PathBuf, String)]) {
                     f.remove(key);
                 }
             }
-            Some(fix)
-        })
-        .collect();
+            list.retain(|f| f["comment"] != fix["comment"]);
+            list.push(fix);
+        }
+    }
+    let Some(list) = list else {
+        return;
+    };
     let _ = fs::create_dir_all(head.join(OUT));
     let _ = fsx::write_file(
         &head.join(OUT).join(FILE),

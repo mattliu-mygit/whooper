@@ -180,8 +180,8 @@ const LIGHT_PARALLEL: usize = 2;
 /// load; else [review] local_parallel, or at most LIGHT_PARALLEL when the 1-minute load average is
 /// above [review] busy_load_per_cpu times the CPU cores, since then reviews running at once slow each
 /// other down, and the connections step's language servers run out of time.
-fn parallel_for(whooper: &Whooper) -> (usize, Option<String>) {
-    if config::provider_for("review").is_ok_and(|p| p.is_some()) {
+fn parallel_for(whooper: &Whooper, on_provider: bool) -> (usize, Option<String>) {
+    if on_provider {
         return (whooper.limits.provider_parallel, None);
     }
     let parallel = whooper.limits.local_parallel;
@@ -204,8 +204,8 @@ fn parallel_for(whooper: &Whooper) -> (usize, Option<String>) {
 /// (fixing::running). They run on this Mac, so they count toward [review] local_parallel only; with
 /// reviews on a provider they take none of provider_parallel, and the swarm checkout folders, 6 per
 /// repo, bound them instead.
-fn fixers(whooper: &Whooper) -> usize {
-    match config::provider_for("review").is_ok_and(|p| p.is_some()) {
+fn fixers(whooper: &Whooper, on_provider: bool) -> usize {
+    match on_provider {
         true => 0,
         false => crate::fixing::running(&whooper.state),
     }
@@ -915,6 +915,8 @@ pub fn round(user: bool) -> Result<()> {
         let mut checking: Option<(i64, mpsc::Receiver<Checked>)> = None;
         // What the check that just ended found, which LAST_CHECK gets once its reviews started.
         let mut check_ended: Option<Value> = None;
+        // Whether the round's reviews run on a provider, which the config the round read settles.
+        let on_provider = config::provider_for("review").is_ok_and(|p| p.is_some());
         loop {
             looked.clear();
             // whooper check asked for a check while the round runs its reviews: the round syncs,
@@ -1032,11 +1034,11 @@ pub fn round(user: bool) -> Result<()> {
                         let item = selected_items.remove(later);
                         selected_items.insert(next, item);
                     }
-                    let (limit, why) = parallel_for(&whooper);
+                    let (limit, why) = parallel_for(&whooper, on_provider);
                     // The fix agents reviews started on their own hold slots too while they run
                     // (fixers). A review holds its fixer's slot right before it begins to finish, so
                     // until the round sees it finishing, it counts twice for a moment.
-                    let fixers = fixers(&whooper);
+                    let fixers = fixers(&whooper, on_provider);
                     let busy = running.len() + fixers;
                     let why = why.or_else(|| {
                         (fixers > 0 && running.len() < limit).then(|| match fixers {
@@ -1225,7 +1227,7 @@ pub fn round(user: bool) -> Result<()> {
             let waits = blocked.is_none()
                 && !proc::stopping()
                 && (rest.iter().any(|item| finishing(&state, item))
-                    || (!rest.is_empty() && fixers(&whooper) > 0));
+                    || (!rest.is_empty() && fixers(&whooper, on_provider) > 0));
             if running.is_empty()
                 && cleaning.is_empty()
                 && !waits

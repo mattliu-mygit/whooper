@@ -933,6 +933,10 @@ fn a_follow_up_after_the_folder_was_let_go_sees_the_fixes() {
     let n = started["ask"].as_u64().unwrap().to_string();
     answered(&run, n.parse().unwrap());
     let head = w.git(&w.root().join("origin"), &["rev-parse", "pr-12"]);
+    // A user who signs commits: the restore makes its commits unsigned rather than failing.
+    let clone = w.root().join("cache/whooper/repos/sample-org-plain-repo");
+    w.git(&clone, &["config", "commit.gpgsign", "true"]);
+    w.git(&clone, &["config", "gpg.program", "false"]);
     // Each follow-up's agent records the commits on top of the review's head in its checkout.
     w.fake(
         "claude",
@@ -1000,5 +1004,53 @@ printf '{{"type": "result", "subtype": "success", "result": "%s"}}\n' "Checked."
     assert_eq!(comments["1"]["included"], true, "{comments}");
     for id in ["2", "3"] {
         assert!(comments.get(id).is_none(), "{id}: {comments}");
+    }
+}
+
+#[test]
+fn a_follow_up_after_the_folder_was_let_go_sees_every_generations_fixes() {
+    let (w, run) = review();
+    let first: Value = serde_json::from_str(&w.ok(&["fixes", RUN_ID, "--json"])).unwrap();
+    let n = first["ask"].as_u64().unwrap().to_string();
+    answered(&run, n.parse().unwrap());
+    // The second generation's agent lists only the comment it was asked about again.
+    w.fake(
+        "claude",
+        r#"fakes="${0%/*}"
+pwd >> "$fakes/cwds"
+echo $PPID > "$fakes/ask.pid"
+echo '[{"comment": "5", "status": "declined", "reason": "still a schema change"}]' > .whooper-fixes/fixes.json
+printf '{"type": "result", "subtype": "success", "result": "%s"}\n' "Declined 5.""#,
+    );
+    let again: Value = serde_json::from_str(&w.ok(&["fixes", RUN_ID, "--json"])).unwrap();
+    assert_eq!(again["fixes"], 2);
+    answered(&run, again["ask"].as_u64().unwrap());
+    // Its ask marks the folder used as it ends, after its answer.
+    assert!(ends_within(pid_in(&w.fakes.join("ask.pid")), 30));
+    // The follow-up's agent keeps the fixes.json its new checkout came with.
+    w.fake(
+        "claude",
+        r#"fakes="${0%/*}"
+cp .whooper-fixes/fixes.json "$fakes/restored.json"
+printf '{"type": "result", "subtype": "success", "result": "%s"}\n' "Checked.""#,
+    );
+    let cwds = fs::read_to_string(w.fakes.join("cwds")).unwrap();
+    age(PathBuf::from(cwds.lines().last().unwrap())
+        .parent()
+        .unwrap());
+    w.ok(&["ask", RUN_ID, "Check them.", "--thread", &n]);
+    let list = read_json(&w.fakes.join("restored.json"));
+    let status = |id: &str| {
+        let entry = list.as_array().unwrap().iter().find(|f| f["comment"] == id);
+        entry.map(|f| f["status"].as_str().unwrap().to_string())
+    };
+    // Generation 1's fixes, whose commits were restored, are listed beside generation 2's entry.
+    for id in ["1", "2", "3"] {
+        assert_eq!(status(id).as_deref(), Some("fixed"), "{id}: {list}");
+    }
+    assert_eq!(status("5").as_deref(), Some("declined"), "{list}");
+    let shown: Value = serde_json::from_str(&w.ok(&["show", RUN_ID])).unwrap();
+    for id in ["1", "2", "3"] {
+        assert_eq!(shown["fixes"]["comments"][id]["status"], "fixed", "{id}");
     }
 }

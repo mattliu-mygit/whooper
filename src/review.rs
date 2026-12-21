@@ -2454,15 +2454,19 @@ impl Review {
     }
 
     /// Whether the review starts its first fix generation, as whooper fixes does, once its findings
-    /// are final: not when [fixes] auto is off, the review is local work or a reply check, or no
-    /// included comment takes a fix.
+    /// are final: not when [fixes] auto is off, the review is local work or a reply check, was
+    /// submitted, or no included comment takes a fix; nor, saying so, when the review is stopping.
     fn wants_fixes(&self) -> bool {
-        self.whooper.fixes_auto
+        let wanted = self.whooper.fixes_auto
             && self.local.is_none()
             && self.reply_check.is_none()
-            && !proc::stopping()
             && !self.run.join("submit.json").exists()
-            && !crate::fixes::wanted(&self.run).is_empty()
+            && !crate::fixes::wanted(&self.run).is_empty();
+        if wanted && proc::stopping() {
+            eprintln!("whooper-review: no automatic fixes: the review is stopping");
+            return false;
+        }
+        wanted
     }
 
     /// Starts the fix generation wants_fixes asks for, and marks the fix agent's ask, which holds the
@@ -2490,16 +2494,20 @@ impl Review {
         if self.place.is_none()
             && let Some(slot) = &self.slot
         {
-            // The head as the review checked it out, without what its steps changed there; ignored
-            // files, such as installed packages and build output, stay.
+            // The head and merge base as the review checked them out, without what its steps
+            // changed there; ignored files, such as installed packages and build output, stay.
             let head_sha = str_of(&self.item, "head_sha").unwrap_or("HEAD");
+            let ran = fsx::read_object(&self.run.join("run.json")).unwrap_or_default();
+            let merge_base = str_of(&ran, "merge_base");
             let env = if self.set_up {
                 self.env.clone()
             } else {
                 vec![]
             };
             let repo = str_of(&self.item, "repo").unwrap_or_default();
-            let handed = match checkouts::restore(&slot.head(), head_sha) {
+            let restored = checkouts::restore(&slot.head(), head_sha)
+                && merge_base.is_some_and(|base| checkouts::restore(&slot.base(), base));
+            let handed = match restored {
                 true => crate::ask_workspace::hand_over(
                     &self.whooper,
                     repo,
@@ -2508,7 +2516,10 @@ impl Review {
                     slot,
                     &env,
                 ),
-                false => Err(Exit::new(1, "its head couldn't be put back as committed")),
+                false => Err(Exit::new(
+                    1,
+                    "its head or merge base couldn't be put back as committed",
+                )),
             };
             match handed {
                 Ok(_) => self.handed_over = true,

@@ -63,7 +63,7 @@ fn reviewed(w: &Whooper, auto: bool, findings: Value) -> (Output, PathBuf, PathB
         "claude",
         r#"fakes="${0%/*}"
 case "$*" in
-  *--json-schema*) echo changed >> a.txt; touch stray; cat "$fakes/result.json"; exit 0 ;;
+  *--json-schema*) echo changed >> a.txt; touch stray ../base/stray; cat "$fakes/result.json"; exit 0 ;;
 esac
 case "$PWD" in
   */swarm-*/head)
@@ -135,8 +135,10 @@ fn a_review_starts_fixes_for_its_included_comments() {
         "{cwds}"
     );
     assert!(head.join("node_modules/marker").is_file());
-    // Without what the review changed there.
+    // Without what the review changed there, in the head or the merge base.
     assert!(!head.join("stray").exists());
+    assert!(folder.join("base/a.txt").is_file());
+    assert!(!folder.join("base/stray").exists());
     assert!(!checkouts(&w).join("0/head").exists());
     // The review ran no teardown: its services are the folder's, which tears them down when it lets
     // the conversation go.
@@ -221,4 +223,95 @@ fn a_review_with_every_swarm_folder_held_still_finishes() {
     assert!(run.join("fixes/1/comments.json").is_file());
     drop(held);
     crate::fixes::answered(&run, 1);
+}
+
+#[test]
+fn a_new_head_is_reviewed_while_the_last_reviews_fixer_still_runs() {
+    let w = Whooper::new();
+    fs::write(w.fakes.join("hold"), "").unwrap();
+    let (out, first, _) = reviewed(&w, true, nit_and_question());
+    assert!(out.status.success(), "{}", err(&out));
+    wait_for("the fix agent", || w.fakes.join("cwds").exists());
+    // The PR gets a new head.
+    let origin = w.root().join("origin");
+    w.git(&origin, &["checkout", "--quiet", "pr-12"]);
+    fs::write(origin.join("b.txt"), "new\n").unwrap();
+    w.git(&origin, &["add", "b.txt"]);
+    w.git(&origin, &["commit", "--quiet", "-m", "more"]);
+    let head = w.git(&origin, &["rev-parse", "HEAD"]);
+    w.git(&origin, &["checkout", "--quiet", "main"]);
+    let item = w.root().join("item2.json");
+    fs::write(
+        &item,
+        work_item("sample-org/plain-repo", 12, &head).to_string(),
+    )
+    .unwrap();
+    let out = w.run(&["review", item.to_str().unwrap()]);
+    assert!(out.status.success(), "{}", err(&out));
+    let second = PathBuf::from(String::from_utf8_lossy(&out.stdout).trim());
+    assert_ne!(second, first);
+    assert_eq!(record(&w, &second)["status"], "done");
+    // It carried in the first review's comments, so it starts a fixer of its own beside the first.
+    assert!(
+        err(&out).contains("started fixing as ask 1"),
+        "{}",
+        err(&out)
+    );
+
+    // The first review's fixer, released, still finishes, and its fix is saved under its run, as
+    // the second's is under its own.
+    fs::remove_file(w.fakes.join("hold")).unwrap();
+    for run in [&first, &second] {
+        crate::fixes::answered(run, 1);
+        let shown: Value = serde_json::from_str(&w.ok(&["show", &run_id(run)])).unwrap();
+        assert_eq!(shown["fixes"]["jobs"][0]["status"], "done", "{shown}");
+        let fix = &shown["fixes"]["comments"]["1"];
+        assert_eq!(fix["status"], "fixed", "{fix}");
+        assert!(fix["patch"].as_str().unwrap().contains("+ONE"), "{fix}");
+    }
+}
+
+#[test]
+fn a_review_on_a_provider_starts_its_fixes_in_a_swarm_folder_on_this_mac() {
+    let p =
+        crate::env_reviews::OnProvider::new(Some(crate::env_reviews::environment("true", "true")));
+    p.w.set_config("[fixes]\nauto = false\n", "[fixes]\nauto = true\n");
+    p.w.set_config(
+        "[agents.claude]\n",
+        "[agents.claude]\nfixes_level = \"auto\"\n",
+    );
+    p.w.fake_claude("");
+    let mut result = read_json(&p.w.fakes.join("result.json"));
+    result["structured_output"]["findings"] = json!([finding("1", 1, "nit")]);
+    fs::write(p.w.fakes.join("result.json"), result.to_string()).unwrap();
+    // The review on the provider, and the fix agent, which records where it runs.
+    p.w.fake(
+        "claude",
+        r#"fakes="${0%/*}"
+case "$*" in
+  *--json-schema*) cat > /dev/null; echo '# Log' > "$FAKE_PROVIDER_ROOT$WHOOPER_RUN/log.md"; cat "$fakes/result.json" ;;
+  *) pwd >> "$fakes/cwds"; echo '{"type": "result", "subtype": "success", "result": "Checked."}' ;;
+esac"#,
+    );
+    let out = p.review();
+    let run = crate::env_reviews::reviewed(&out);
+    assert!(
+        err(&out).contains("started fixing as ask 1"),
+        "{}",
+        err(&out)
+    );
+    assert!(!err(&out).contains("no automatic fixes"), "{}", err(&out));
+    let ask = crate::fixes::answered(&run, 1);
+    assert_eq!(ask["fixes"], 1);
+    // The ask prepared a swarm folder of its own on this Mac: the review had no checkout to hand over.
+    let cwds = fs::read_to_string(p.w.fakes.join("cwds")).unwrap();
+    let head = PathBuf::from(cwds.trim());
+    assert!(head.starts_with(checkouts(&p.w)), "{cwds}");
+    let folder = head
+        .parent()
+        .unwrap()
+        .file_name()
+        .unwrap()
+        .to_string_lossy();
+    assert!(folder.starts_with("swarm-"), "{cwds}");
 }
