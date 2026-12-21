@@ -1753,6 +1753,31 @@ impl Review {
                             Ok(text)
                         })
                 }
+                Some(crate::stores::Lookup::Near(store, pack, why)) => {
+                    eprintln!("whooper-review: {}", crate::stores::near_line(store, why));
+                    let prepared = place.prepare_near(
+                        &core,
+                        &head_sha,
+                        &merge_base,
+                        (&store.snapshot, &store.path, &store.commit),
+                        pack,
+                        &noted,
+                    );
+                    match prepared {
+                        Ok((printed, took)) => {
+                            let line = crate::stores::topped_line(why, took);
+                            eprintln!("whooper-review: {line}");
+                            env_place::update_place(&run, &place.name, |p| {
+                                if let Some(store) = p.get_mut("store") {
+                                    store["topped_up_seconds"] = json!(took.as_secs());
+                                    store["line"] = json!(line);
+                                }
+                            })?;
+                            Ok(printed)
+                        }
+                        Err(e) => Err(e),
+                    }
+                }
                 miss => {
                     if let Some(crate::stores::Lookup::Miss(why)) = miss {
                         eprintln!("whooper-review: store: miss, {why}");

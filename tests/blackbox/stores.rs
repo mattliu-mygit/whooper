@@ -23,7 +23,7 @@ const REPO: &str = "sample-org/plain-repo";
 /// head/app/deps/one.txt, in a folder the store keeps as an archive.
 pub(crate) fn with_store(invalidate: &[&str]) -> Value {
     let mut env = environment(
-        "echo by-review > deps.txt; echo 'The review set up.'",
+        "echo by-review > deps.txt; echo \"${WHOOPER_STORE_COMMIT:-none}\" > store-commit.txt; echo 'The review set up.'",
         "true",
     );
     env["store"] = json!({
@@ -196,35 +196,112 @@ fn a_review_whose_lockfiles_match_a_store_starts_from_it_without_a_setup() {
 }
 
 #[test]
-fn a_pr_that_changes_a_lockfile_or_an_invalidated_file_sets_up_as_before_saying_why() {
+fn a_pr_that_changes_a_lockfile_or_an_invalidated_file_tops_up_the_newest_store_saying_why() {
     for (head, why) in [
         (
             vec![("a.txt", "2\n"), ("app/deps.lock", "v2\n")],
-            "store: miss, app/deps.lock changed",
+            "store: near miss, app/deps.lock changed",
         ),
         (
             vec![("a.txt", "2\n"), ("db/1.sql", "y\n")],
-            "store: miss, db/1.sql changed, which the store's invalidate rules out",
+            "store: near miss, db/1.sql changed, which the store's invalidate rules out",
         ),
     ] {
         let p = store_pr(&head, &["db/**"]);
-        build(&p);
+        let store = build(&p);
+        let snapshot = store["snapshot"].as_str().unwrap().to_string();
         seeing(&p);
         let out = p.review();
         let run = reviewed(&out);
         let err = String::from_utf8_lossy(&out.stderr);
         assert!(err.contains(why), "{err}");
-        // The review's own setup ran, from no snapshot, and the agent from its snapshot.
-        assert_eq!(seen(&p), "by-review\n2\n1\n");
+        assert!(err.contains("(topped up in "), "{err}");
+        // The review's own setup ran on top of the store, from its snapshot, and the agent from
+        // the review's snapshot, which keeps the store's folders as archives, unpacked again.
+        assert_eq!(seen(&p), "installed\nby-review\n2\n1\n");
+        assert_eq!(
+            fs::read_to_string(p.w.fakes.join("seen-packed")).unwrap(),
+            "packed\n"
+        );
+        let status = fs::read_to_string(p.w.fakes.join("seen-status")).unwrap();
+        assert!(!status.contains("app/deps/"), "{status}");
+        // The merge base's worktree, made in the setup's environment, works in the agent's.
+        let diff = fs::read_to_string(p.w.fakes.join("seen-diff")).unwrap();
+        assert!(
+            diff.contains("a.txt ") && diff.contains("2 files changed"),
+            "{diff:?}"
+        );
         let created = p.sent("create");
         assert_eq!(created.len(), 3, "{created:?}");
-        assert_eq!(created[1]["from_snapshot"], Value::Null);
+        assert_eq!(created[1]["from_snapshot"], snapshot.as_str());
+        assert_eq!(created[1]["labels"]["phase"], "setup");
         let place = read_json(&run.join("run.json"))["place"].clone();
         assert_eq!(place["store"]["hit"], false, "{place}");
-        assert!(place["snapshot"].is_string(), "{place}");
+        assert_eq!(place["store"]["near"], true, "{place}");
+        assert!(place["store"]["topped_up_seconds"].is_u64(), "{place}");
+        assert!(
+            place["store"]["line"]
+                .as_str()
+                .unwrap()
+                .starts_with(&format!("{why} (topped up in ")),
+            "{place}"
+        );
+        assert_eq!(place["snapshot_archives"], true, "{place}");
+        let own = place["snapshot"].as_str().unwrap();
+        assert_eq!(created[2]["from_snapshot"], own);
+        let kept = p.w.root().join("provider/snapshots").join(own);
+        assert!(kept.join(".whooper-store/1.tar").is_file());
+        assert!(!kept.join("head/app/deps").exists());
+        assert!(kept.join("deps.txt").is_file());
+        // The setup got the store's commit.
+        assert_eq!(
+            fs::read_to_string(kept.join("store-commit.txt")).unwrap(),
+            format!("{}\n", store["commit"].as_str().unwrap())
+        );
+        // The store itself is never written.
+        let shared = p.w.root().join("provider/snapshots").join(&snapshot);
+        assert!(!shared.join("deps.txt").exists());
         let log = fs::read_to_string(run.join("log.md")).unwrap();
-        assert!(log.contains("No dependency store fit this review"), "{log}");
+        assert!(
+            log.contains("so the repo's setup ran on top of the newest"),
+            "{log}"
+        );
+        let out = p.whooper(&["store", "status"]).output().unwrap();
+        let status = String::from_utf8_lossy(&out.stdout);
+        assert!(
+            status.contains("0 of 1 started from a store, 1 topped one up"),
+            "{status}"
+        );
     }
+}
+
+#[test]
+fn a_store_of_another_recipe_leaves_the_review_to_set_up_from_the_image() {
+    let p = store_pr(&[("a.txt", "2\n")], &[]);
+    build(&p);
+    // Another lockfile list is another recipe, whose store isn't built yet.
+    let mut env = with_store(&[]);
+    env["store"]["lockfiles"] = json!(["**/other.lock"]);
+    fs::write(
+        p.w.config.parent().unwrap().join("env.json"),
+        env.to_string(),
+    )
+    .unwrap();
+    seeing(&p);
+    let out = p.review();
+    let run = reviewed(&out);
+    let err = String::from_utf8_lossy(&out.stderr);
+    assert!(
+        err.contains(
+            "store: miss, no store matches the environment file's image, setup, and lockfiles yet"
+        ),
+        "{err}"
+    );
+    assert_eq!(seen(&p), "by-review\n2\n1\n");
+    let created = p.sent("create");
+    assert_eq!(created[1]["from_snapshot"], Value::Null);
+    let log = fs::read_to_string(run.join("log.md")).unwrap();
+    assert!(log.contains("No dependency store fit this review"), "{log}");
 }
 
 #[test]

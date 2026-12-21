@@ -229,6 +229,36 @@ fn an_ask_about_a_review_that_started_from_a_dependency_store_runs_from_the_stor
 }
 
 #[test]
+fn an_ask_about_a_near_miss_runs_from_the_reviews_snapshot_unpacking_its_archives() {
+    let p = OnProvider::of(
+        &[("a.txt", "1\n"), ("app/deps.lock", "v1\n")],
+        &[("a.txt", "2\n"), ("app/deps.lock", "v2\n")],
+        Some(crate::stores::with_store(&[])),
+    );
+    asker(&p.w);
+    crate::stores::build(&p);
+    let run = reviewed(&p.review());
+    let place = read_json(&run.join("run.json"))["place"].clone();
+    assert_eq!(place["store"]["near"], true, "{place}");
+    let own = place["snapshot"].as_str().unwrap().to_string();
+    let before = p.sent("exec").len();
+    let first = answered(&ask(&p, &run, "What does a.txt hold?", None));
+    assert_eq!(
+        first["answer"],
+        "turns 0, agent 1, loaded none, a.txt 2, new.txt no"
+    );
+    let created = ask_creates(&p);
+    assert_eq!(created.len(), 1, "{created:?}");
+    assert_eq!(created[0]["from_snapshot"], own.as_str());
+    // Its environment unpacked the archives first, with no checkout to make.
+    let unpacked = p.sent("exec")[before..]
+        .iter()
+        .any(|e| e.to_string().contains("set -- '' '' ''"));
+    assert!(unpacked, "{:?}", &p.sent("exec")[before..]);
+    stop_host(&p, &run, 1);
+}
+
+#[test]
 fn an_idle_conversation_pauses_and_resumes_with_its_edits() {
     let (p, run) = pausing_review(0.02);
     let first = answered(&ask(&p, &run, "EDIT a.txt, please.", None));

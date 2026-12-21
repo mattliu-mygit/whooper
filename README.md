@@ -3663,7 +3663,7 @@ snapshot of its own, which saves the minutes a full install takes.
   folder, else the folder above, up to the top) is the same at the PR's head as in the store, and
   no file `invalidate` matches is one the PR changes or, under the folder of such a lockfile, one
   that differs between the store's commit and the head, such as a migration the default branch
-  added after the PR branched, which the store's setup applied; else it sets up as before. Since
+  added after the PR branched, which the store's setup applied; else it is a near miss (below). Since
   the PR changes none of those lockfiles, the merge base has the same ones, so the dependencies the
   store holds serve its checkout too; what a setup installs inside a checkout, such as
   `node_modules`, is in the head's alone, as with a review's own setup. Each environment of the
@@ -3671,10 +3671,25 @@ snapshot of its own, which saves the minutes a full install takes.
   first checks out the head over the store's checkout, keeping the files the setup added that git
   doesn't track, such as `node_modules`, and the merge base as a worktree at `/workspace/base`,
   from a pack of the objects they hold that the store's commit lacks, made on this Mac from the
-  repo's clone. A PR whose pack would pass 48 MiB sets up as before. The review's log, `run.json`'s
+  repo's clone. A PR whose pack would pass 48 MiB is a near miss. The review's log, `run.json`'s
   `place.store`, `setup.log`, and `log.md`'s "Where this review ran" say which it was, and why a
-  store didn't fit, such as `store: miss, frontends/app/bun.lock changed`; the prompt gets what the
-  store's setup printed.
+  store didn't fit, such as `store: near miss, frontends/app/bun.lock changed (topped up in 41 s)`;
+  the prompt gets what the store's setup printed.
+- **Near miss.** When a store of the recipe exists but none fits, the review's setup environment is
+  made from the newest, rather than from the image: the head and the merge base are checked out
+  over it, its archives unpacked, and the environment file's `setup` runs on top, with the store's
+  commit in `WHOOPER_STORE_COMMIT`, so installs fetch only what changed and migrations apply only
+  the new ones; then the archived folders become
+  archives again and the review snapshots `/workspace`, as a review without a store does, and each
+  of its environments, asks' and swarm agents' too, unpacks them first. The store itself is never
+  written: only the setup environment's copy changes, so one PR can't change what another review
+  starts from. So `setup` must work on top of what the store installed: package installs (npm,
+  pnpm, yarn, bun, `go mod download`, `uv sync`, pip) already do, but a step that makes something
+  from nothing, such as initializing a database's data folder, must check first whether it is
+  there, and migrations must cope with a database a few migrations ahead of the merge base, such
+  as by recreating it when `git diff --name-status "$WHOOPER_STORE_COMMIT" <merge base> --
+  <migrations folder>` shows more than added files. A repo with no store of the recipe yet sets up from the image, as before
+  (`store: miss, none is built yet`).
 - **Evicting.** After each sync and build, Whooper deletes a repo's stores beyond `keep`, least
   recently used first, and those of an old recipe, of a repo the config no longer names or names
   no environment file for, whose reviews no longer run on a provider, or whose environment file
@@ -3685,7 +3700,8 @@ snapshot of its own, which saves the minutes a full install takes.
   config no longer names it. It never deletes a store a running review, swarm agent, or ask started from, one
   used in the last 10 minutes, or a repo's newest. `whooper clean` and Remove never delete a store.
 - `whooper store status` lists each repo's stores (commit, provider, size, when built and last
-  used, snapshot), its build, and how many of its reviews in the last 7 days started from a store.
+  used, snapshot), its build, and how many of its reviews in the last 7 days started from a store
+  and how many topped one up.
 
 A provider restores a snapshot file by file: on CoreWeave a 4.5 GB store whose `node_modules` and
 Go module cache held 540,000 files took 3.5 to 7 minutes to restore, where one file of the same

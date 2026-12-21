@@ -37,7 +37,7 @@ use crate::config::{ReviewPlace, Whooper};
 use crate::fsx::{self, Exit, Result};
 use crate::lock::{self, Flock};
 use crate::proc;
-use crate::review::env_place::{self, Carry, Job, Place, SNAPSHOT_PATH, Step};
+use crate::review::env_place::{self, Carry, Job, Place, SNAPSHOT_ARCHIVES, SNAPSHOT_PATH, Step};
 
 /// The file in the run directory whose flock one process at a time holds while it reads or changes
 /// the snapshot's users, and while it makes the snapshot.
@@ -223,7 +223,11 @@ pub fn start(
             from_store(whooper, &mut place, run, &recorded)
         }
         (Some(id), Some(path), true) => {
-            place.use_snapshot(SnapshotId(id.to_string()), path.to_string());
+            place.use_snapshot(
+                SnapshotId(id.to_string()),
+                path.to_string(),
+                recorded[SNAPSHOT_ARCHIVES] == true,
+            );
             Ok(())
         }
         // A snapshot recorded without the image's PATH is one a review, or a swarm's setup, left
@@ -337,6 +341,7 @@ pub fn start_ask(
     let held = lock_until(run, deadline)?;
     let recorded = place_of(run);
     let store = crate::stores::recorded(&whooper.state, &recorded).is_some();
+    let archived = recorded[SNAPSHOT_ARCHIVES] == true;
     let own = match (
         recorded["snapshot"].as_str(),
         recorded[SNAPSHOT_PATH].as_str(),
@@ -368,7 +373,7 @@ pub fn start_ask(
     })?;
     let used = match own {
         Some((id, path)) => {
-            place.use_snapshot(SnapshotId(id), path);
+            place.use_snapshot(SnapshotId(id), path, archived);
             Ok(())
         }
         None => from_store(whooper, &mut place, run, &recorded),

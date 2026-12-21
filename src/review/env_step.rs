@@ -118,9 +118,9 @@ impl StepPlace {
             teardown: text("teardown"),
             head: text("head")?.into(),
             base: text("base")?.into(),
-            checkout: match (text("store_pack"), text("store_head"), text("store_base")) {
-                (Some(pack), Some(head), Some(base)) => Some(env_place::StoreCheckout {
-                    pack: pack.into(),
+            checkout: match (text("store_head"), text("store_base")) {
+                (Some(head), Some(base)) => Some(env_place::StoreCheckout {
+                    pack: text("store_pack").map(Into::into),
                     head,
                     base,
                 }),
@@ -329,8 +329,11 @@ impl Remote {
         checkout: &env_place::StoreCheckout,
     ) -> std::result::Result<(), String> {
         let deadline = Instant::now() + eevee::spec::DEFAULT_SETUP_TIMEOUT;
-        let pack = fs::read(&checkout.pack)
-            .map_err(|e| format!("couldn't read the store checkout's pack: {e}"))?;
+        let pack = match &checkout.pack {
+            Some(pack) => fs::read(pack)
+                .map_err(|e| format!("couldn't read the store checkout's pack: {e}"))?,
+            None => Vec::new(),
+        };
         let stopped = || proc::stopping() || Instant::now() >= deadline;
         for (n, part) in pack.chunks(env_place::put_part()).enumerate() {
             let tar = env_place::part_tar(n, part).map_err(|e| e.message)?;
@@ -350,7 +353,10 @@ impl Remote {
                 })?;
         }
         let mut printed = Vec::new();
-        let rel = env_place::STORE_PARTS_AT.trim_start_matches("/workspace/");
+        let rel = match checkout.pack {
+            Some(_) => env_place::STORE_PARTS_AT.trim_start_matches("/workspace/"),
+            None => "",
+        };
         let ran = self.exec_in(
             provider,
             id,
@@ -795,7 +801,7 @@ mod tests {
             head: "/head".into(),
             base: "/base".into(),
             checkout: Some(env_place::StoreCheckout {
-                pack: "/pack".into(),
+                pack: Some("/pack".into()),
                 head: "h".into(),
                 base: "b".into(),
             }),
@@ -803,7 +809,7 @@ mod tests {
         let back = StepPlace::from_json(&place.to_json()).unwrap();
         assert_eq!(
             back.checkout.map(|c| (c.pack, c.head, c.base)),
-            Some(("/pack".into(), "h".into(), "b".into()))
+            Some((Some("/pack".into()), "h".into(), "b".into()))
         );
         let mut json: Value = serde_json::from_str(&place.to_json()).unwrap();
         assert_eq!(

@@ -26,8 +26,12 @@
 //! same at the PR's head as at X, and no file the recipe's `invalidate` matches differs (decide): a
 //! HIT. Each environment the review makes then starts from the store and checks out the head and
 //! the merge base from a pack of the objects they hold that X lacks, made here from the clone
-//! (checkout_pack; env_place::STORE_CHECKOUT). Otherwise, a MISS, the review sets up as before, and
-//! run.json's place.store and the review's log say why.
+//! (checkout_pack; env_place::STORE_CHECKOUT). Otherwise, when a store of the recipe exists, a NEAR
+//! MISS: the review's setup environment starts from the newest, checks out over it, and runs the
+//! repo's setup on top, which installs only the difference, before the review's own snapshot
+//! (env_place::Place::prepare_near); the store itself is never written. With no store of the
+//! recipe, a MISS, the review sets up from the image as before. run.json's place.store and the
+//! review's log say which, and why.
 
 use std::collections::{BTreeMap, BTreeSet};
 use std::fs;
@@ -419,6 +423,9 @@ pub fn checkout_pack(
 /// none.
 pub enum Lookup {
     Hit(Box<Store>, Vec<u8>),
+    /// No store matches, but one exists for the repo and recipe: the newest, the pack of its
+    /// checkouts, and why none matched. The review's setup tops it up (Place::prepare_near).
+    Near(Box<Store>, Vec<u8>, String),
     Miss(String),
 }
 
@@ -454,6 +461,7 @@ pub fn lookup(
         let changed = changed_between(clone, base, head)?;
         let at_head = lockfiles_at(clone, head, &recipe.lockfiles)?;
         let mut why = None;
+        let newest = stores[0].clone();
         for store in stores {
             let drift = changed_between(clone, &store.commit, head)?;
             if let Err(w) = decide(&store, &recipe.invalidate, &changed, &drift, &at_head) {
@@ -471,17 +479,27 @@ pub fn lookup(
             }
             return Ok(Lookup::Hit(Box::new(store), pack));
         }
-        Err(why.unwrap_or_else(|| "no store fits".into()))
+        let why = why.unwrap_or_else(|| "no store fits".into());
+        // The checkouts of a near miss go to its setup environment in parts, so no size limit.
+        let pack = checkout_pack(clone, &newest.commit, head, base)?;
+        Ok(Lookup::Near(Box::new(newest), pack, why))
     })();
+    let used = |store: &Store| {
+        let now = jiff::Timestamp::now().as_second();
+        let _ = change(state, |stores| {
+            for s in stores.iter_mut().filter(|s| s.snapshot == store.snapshot) {
+                s.last_used_at = now;
+            }
+        });
+    };
     Some(match found {
         Ok(Lookup::Hit(store, pack)) => {
-            let now = jiff::Timestamp::now().as_second();
-            let _ = change(state, |stores| {
-                for s in stores.iter_mut().filter(|s| s.snapshot == store.snapshot) {
-                    s.last_used_at = now;
-                }
-            });
+            used(&store);
             Lookup::Hit(store, pack)
+        }
+        Ok(Lookup::Near(store, pack, why)) => {
+            used(&store);
+            Lookup::Near(store, pack, why)
         }
         Ok(miss) => miss,
         Err(why) => Lookup::Miss(why),
@@ -1104,11 +1122,11 @@ fn ago(seconds: i64) -> String {
     format!("{} ago", fsx::plural(n as usize, unit, &format!("{unit}s")))
 }
 
-/// How many of the reviews of each repo that started in the last days looked for a store, and how
-/// many started from one.
-fn hits(state: &Path, days: i64) -> BTreeMap<String, (usize, usize)> {
+/// How many of the reviews of each repo that started in the last days looked for a store, how
+/// many started from one, and how many topped one up (near misses).
+fn hits(state: &Path, days: i64) -> BTreeMap<String, (usize, usize, usize)> {
     let since = jiff::Timestamp::now().as_second() - days * 86400;
-    let mut counts: BTreeMap<String, (usize, usize)> = BTreeMap::new();
+    let mut counts: BTreeMap<String, (usize, usize, usize)> = BTreeMap::new();
     for run in fsx::entries(&state.join("runs")) {
         let Some(ran) = fsx::read_json(&run.join("run.json")) else {
             continue;
@@ -1124,6 +1142,8 @@ fn hits(state: &Path, days: i64) -> BTreeMap<String, (usize, usize)> {
         entry.0 += 1;
         if hit {
             entry.1 += 1;
+        } else if store["near"] == true {
+            entry.2 += 1;
         }
     }
     counts
@@ -1182,10 +1202,10 @@ fn status_lines(whooper: &Whooper) -> Vec<String> {
                 ago(now - last["ended_at"].as_i64().unwrap_or(now))
             ));
         }
-        let (looked, hit) = hits.get(&repo).copied().unwrap_or_default();
+        let (looked, hit, near) = hits.get(&repo).copied().unwrap_or_default();
         if looked > 0 {
             lines.push(format!(
-                "  reviews in the last 7 days: {hit} of {looked} started from a store"
+                "  reviews in the last 7 days: {hit} of {looked} started from a store, {near} topped one up"
             ));
         }
     }
@@ -1242,6 +1262,16 @@ pub fn hit_line(store: &Store, pack: usize) -> String {
     )
 }
 
+/// The review's log line for a near miss on store, why no store matched, before its setup tops
+/// the store up.
+pub fn near_line(store: &Store, why: &str) -> String {
+    format!(
+        "store: near miss, {why}; the setup tops up the store of {} built {}",
+        &store.commit[..store.commit.len().min(12)],
+        ago(jiff::Timestamp::now().as_second() - store.built_at),
+    )
+}
+
 /// What a review that starts from store says of its setup, in the prompt and setup.log: that a
 /// store stood for it, and what the store's setup printed.
 pub fn setup_text(store: &Store) -> String {
@@ -1260,8 +1290,21 @@ pub fn record(found: &Lookup) -> Value {
             "hit": true, "at": at, "snapshot": store.snapshot, "commit": store.commit,
             "path": store.path, "built_at": store.built_at, "pack_bytes": pack.len(),
         }),
+        Lookup::Near(store, pack, why) => json!({
+            "hit": false, "near": true, "at": at, "why": why, "snapshot": store.snapshot,
+            "commit": store.commit, "built_at": store.built_at, "pack_bytes": pack.len(),
+        }),
         Lookup::Miss(why) => json!({"hit": false, "at": at, "why": why}),
     }
+}
+
+/// What a near miss says once its setup topped the store up in took: the status line, which
+/// run.json's store also keeps.
+pub fn topped_line(why: &str, took: Duration) -> String {
+    format!(
+        "store: near miss, {why} (topped up in {} s)",
+        took.as_secs()
+    )
 }
 
 /// The store a review's run.json records it started from: its snapshot, commit, and the image's

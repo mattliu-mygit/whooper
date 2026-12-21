@@ -510,13 +510,46 @@ pub enum Job {
 }
 
 /// What an environment made from a dependency store checks out first (STORE_CHECKOUT): the pack
-/// of the objects the store lacks, on this Mac, and the head and merge base.
+/// of the objects the store lacks, on this Mac, and the head and merge base; or, from a near miss's
+/// snapshot, which holds the checkouts already, none of them, and only the archives to unpack.
 #[derive(Clone, Debug)]
 pub struct StoreCheckout {
-    pub pack: PathBuf,
+    pub pack: Option<PathBuf>,
     pub head: String,
     pub base: String,
 }
+
+impl StoreCheckout {
+    /// What an environment from a near miss's snapshot does first: unpack the archives.
+    pub fn unpack_only() -> StoreCheckout {
+        StoreCheckout {
+            pack: None,
+            head: String::new(),
+            base: String::new(),
+        }
+    }
+}
+
+/// After a near miss's setup topped up a store's dependencies, keeps each folder the store keeps as
+/// an archive as one again, run in /workspace: from where STORE_CHECKOUT unpacked it, in memory or in
+/// place, replacing the store's own tar in this environment's copy, and removes the folder, all at
+/// once, so the review's snapshot restores as quickly as the store's.
+const STORE_REARCHIVE: &str = r#"set -e
+tars=
+for f in .whooper-store/*.path; do
+  [ -f "$f" ] || continue
+  n=${f%.path}; p=$(cat "$f")
+  if [ -L "$p" ]; then
+    d=$(readlink "$p")
+    { tar -cf "$n.tar.new" -C "$(dirname "$d")" "$(basename "$d")" && rm "$p" && rm -rf "$d" && mv "$n.tar.new" "$n.tar"; } &
+  elif [ -e "$p" ]; then
+    { tar -cf "$n.tar.new" -C "$(dirname "$p")" "$(basename "$p")" && rm -rf "$p" && mv "$n.tar.new" "$n.tar"; } &
+  else
+    continue
+  fi
+  tars="$tars $!"
+done
+for t in $tars; do wait "$t" || { echo "couldn't archive the topped-up folders again" >&2; exit 1; }; done"#;
 
 /// Keeps each folder it is given, under /workspace, where it runs, as one tar in .whooper-store,
 /// beside a file naming the folder, and removes the folder, after a store's setup: a provider restores
@@ -534,6 +567,15 @@ for p; do
   printf '%s\n' "$p" > ".whooper-store/$n.path"
 done"#;
 
+/// Where a near miss's setup environment starts (prepare_near): the store's snapshot and the pack
+/// of its checkouts, and how long the setup command took on top.
+struct NearStart {
+    snapshot: String,
+    commit: String,
+    pack: Vec<u8>,
+    took: Duration,
+}
+
 /// Where an agent step's environment gets the store checkout's pack.
 const STORE_PACK_AT: &str = "/whooper-store/checkout.pack";
 /// Where a step's environment that runs the PR's code gets it, in parts (src/review/env_step.rs).
@@ -548,10 +590,13 @@ pub const STORE_PARTS_AT: &str = "/workspace/.whooper-store-pack";
 /// /workspace/base. Meanwhile it unpacks the folders the store keeps as archives (STORE_ARCHIVE),
 /// all at once, into a folder of its own in /dev/shm, which is in memory, linked from where they
 /// were, when it has room for them with a quarter to spare, else in place, and has git ignore those
-/// in the head's checkout.
+/// in the head's checkout. With no head, as from a near miss's snapshot, which holds the checkouts,
+/// it only unpacks, and points the merge base's worktree and the head's repository at each other
+/// where this environment's /workspace is, which a provider may put elsewhere than the setup's.
 pub const STORE_CHECKOUT: &str = r#"set -e
 pack=$1 head=$2 base=$3
-(
+checkouts=
+if [ -n "$head" ]; then (
   if [ -d "$pack" ]; then
     cat "$pack"/part-* | git -C head index-pack --stdin >/dev/null
     rm -rf "$pack"
@@ -566,6 +611,10 @@ pack=$1 head=$2 base=$3
   git -C head worktree add -q -f --detach ../base "$base" & worktree=$!
   wait "$checkout" && wait "$worktree"
 ) & checkouts=$!
+elif [ -f base/.git ] && [ -d head/.git/worktrees/base ]; then
+  printf 'gitdir: %s\n' "$PWD/head/.git/worktrees/base" > base/.git
+  printf '%s\n' "$PWD/base/.git" > head/.git/worktrees/base/gitdir
+fi
 if [ -d .whooper-store ]; then
   need=$(du -sk .whooper-store | cut -f1)
   free=$(df -Pk /dev/shm 2>/dev/null | awk 'NR == 2 {print $4}')
@@ -594,7 +643,7 @@ if [ -d .whooper-store ]; then
     [ -e "$p" ] || { echo "couldn't unpack the store's $p" >&2; exit 1; }
   done
 fi
-wait "$checkouts" || { echo "couldn't check out the head and the merge base over the store" >&2; exit 1; }"#;
+[ -z "$checkouts" ] || wait "$checkouts" || { echo "couldn't check out the head and the merge base over the store" >&2; exit 1; }"#;
 
 /// A review's or a swarm agent's provider, its environment file, and what it made there.
 pub struct Place {
@@ -624,6 +673,8 @@ pub struct Place {
     measured: u64,
     /// The folders a store's build keeps as archives (STORE_ARCHIVE).
     archive: Vec<String>,
+    /// A near miss's start, while prepare_near runs.
+    near: Option<NearStart>,
     /// Whether a stop started whooper clean --run for the run (spawn_reaper).
     reaped: Arc<AtomicBool>,
 }
@@ -884,6 +935,7 @@ impl Place {
             checkout: None,
             measured: 0,
             archive: Vec::new(),
+            near: None,
             reaped: Arc::new(AtomicBool::new(false)),
         };
         update_place(run, &place.name, |_| {})?;
@@ -1040,11 +1092,47 @@ impl Place {
         self.snapshot = Some(SnapshotId(snapshot.to_string()));
         self.path = path.to_string();
         self.checkout = Some(StoreCheckout {
-            pack: file,
+            pack: Some(file),
             head: head.to_string(),
             base: merge_base.to_string(),
         });
         Ok(())
+    }
+
+    /// A near miss (src/stores.rs): prepares the review's own snapshot as prepare does, but makes the
+    /// setup environment from the store's snapshot, with the image's PATH its build saw, checks out
+    /// the head and the merge base over it from pack (the objects they hold that the store's commit
+    /// lacks), unpacks the store's archives, and runs the repo's setup on top, so installs fetch
+    /// only the difference and migrations apply only new ones; then keeps the archived folders as
+    /// archives again (STORE_REARCHIVE) before the snapshot, which each environment from it unpacks.
+    /// The store itself is never written: only this setup environment's copy changes. The setup gets
+    /// the store's commit as WHOOPER_STORE_COMMIT, so it can tell what changed since, such as which
+    /// migrations the store's databases lack. Returns what the setup printed and how long the setup
+    /// command took.
+    pub fn prepare_near(
+        &mut self,
+        core: &Path,
+        head_sha: &str,
+        merge_base: &str,
+        store: (&str, &str, &str),
+        pack: &[u8],
+        noted: &dyn Fn(&str),
+    ) -> Result<(String, Duration)> {
+        self.near = Some(NearStart {
+            snapshot: store.0.to_string(),
+            commit: store.2.to_string(),
+            pack: pack.to_vec(),
+            took: Duration::ZERO,
+        });
+        self.path = store.1.to_string();
+        let printed = self.prepare_in(core, head_sha, Some(merge_base), true, noted);
+        let took = self.near.take().map(|n| n.took).unwrap_or_default();
+        let printed = printed?;
+        self.checkout = Some(StoreCheckout::unpack_only());
+        update_place(&self.run, &self.name, |place| {
+            place.insert(SNAPSHOT_ARCHIVES.into(), json!(true));
+        })?;
+        Ok((printed, took))
     }
 
     fn prepare_in(
@@ -1057,9 +1145,22 @@ impl Place {
     ) -> Result<String> {
         let deadline = self.deadline.min(Instant::now() + self.setup_limit());
         self.setup_deadline = Some(deadline);
-        let repo = self.shallow_repo(core, head_sha, merge_base)?;
+        let repo = match &self.near {
+            Some(_) => Vec::new(),
+            None => self.shallow_repo(core, head_sha, merge_base)?,
+        };
         let env = &self.environment;
-        let command = env.setup.clone().filter(|_| setup);
+        let command = env
+            .setup
+            .clone()
+            .filter(|_| setup)
+            .map(|c| match &self.near {
+                Some(near) => format!(
+                    "WHOOPER_STORE_COMMIT={}; export WHOOPER_STORE_COMMIT\n{c}",
+                    near.commit
+                ),
+                None => c,
+            });
         let request = CreateRequest {
             definition: EnvironmentDefinition {
                 image: env.image.clone(),
@@ -1085,7 +1186,7 @@ impl Place {
                     self.owner
                 ),
             },
-            from_snapshot: None,
+            from_snapshot: self.near.as_ref().map(|n| SnapshotId(n.snapshot.clone())),
         };
         let stopped = || proc::stopping() || Instant::now() >= deadline;
         let created =
@@ -1182,42 +1283,47 @@ impl Place {
         noted: &dyn Fn(&str),
     ) -> Result<String> {
         let stopped = || proc::stopping() || Instant::now() >= deadline;
-        // One put carries at most 64 MiB, and a repository's tar may be larger, as example-org/example-monorepo's
-        // (109 MB), so it goes in parts, one after another, which the checkouts join and unpack.
-        for (n, part) in repo.chunks(put_part()).enumerate() {
-            self.provider
-                .put_within(
+        match self.near.as_ref().map(|n| n.pack.clone()) {
+            Some(pack) => self.check_out_near(id, &pack, head_sha, merge_base, deadline)?,
+            None => {
+                // One put carries at most 64 MiB, and a repository's tar may be larger, as example-org/example-monorepo's
+                // (109 MB), so it goes in parts, one after another, which the checkouts join and unpack.
+                for (n, part) in repo.chunks(put_part()).enumerate() {
+                    self.provider
+                        .put_within(
+                            id,
+                            PARTS_AT,
+                            &part_tar(n, part)?,
+                            deadline.saturating_duration_since(Instant::now()),
+                            &stopped,
+                        )
+                        .map_err(|e| self.ended(e, deadline, "put the repository"))?;
+                }
+                let mut printed = Vec::new();
+                let code = self.exec(
                     id,
-                    PARTS_AT,
-                    &part_tar(n, part)?,
-                    deadline.saturating_duration_since(Instant::now()),
-                    &stopped,
-                )
-                .map_err(|e| self.ended(e, deadline, "put the repository"))?;
-        }
-        let mut printed = Vec::new();
-        let code = self.exec(
-            id,
-            vec![
-                "sh".into(),
-                "-c".into(),
-                CHECKOUTS.into(),
-                "sh".into(),
-                head_sha.into(),
-                merge_base.into(),
-            ],
-            deadline.min(Instant::now() + CHECKOUT_LIMIT),
-            "check out the head and the merge base",
-            &mut |_, data| printed.extend_from_slice(data),
-        )?;
-        if code != 0 {
-            return Err(Exit::new(
-                1,
-                format!(
-                    "whooper-review: the checkouts in the setup environment failed, exiting {code}: {}; the image needs git and tar",
-                    String::from_utf8_lossy(&printed).trim()
-                ),
-            ));
+                    vec![
+                        "sh".into(),
+                        "-c".into(),
+                        CHECKOUTS.into(),
+                        "sh".into(),
+                        head_sha.into(),
+                        merge_base.into(),
+                    ],
+                    deadline.min(Instant::now() + CHECKOUT_LIMIT),
+                    "check out the head and the merge base",
+                    &mut |_, data| printed.extend_from_slice(data),
+                )?;
+                if code != 0 {
+                    return Err(Exit::new(
+                        1,
+                        format!(
+                            "whooper-review: the checkouts in the setup environment failed, exiting {code}: {}; the image needs git and tar",
+                            String::from_utf8_lossy(&printed).trim()
+                        ),
+                    ));
+                }
+            }
         }
         let mut path = Vec::new();
         self.exec(
@@ -1233,34 +1339,46 @@ impl Place {
         )?;
         self.path = String::from_utf8_lossy(&path).into_owned();
         let mut shown = String::new();
+        let mut minted = None;
         if let Some(command) = command {
-            let minted = Minted(self.mint());
-            shown = self.run_setup(id, command, &minted, deadline, noted)?;
-            self.check_secrets(id, &minted, deadline)?;
+            let made = Minted(self.mint());
+            let started = Instant::now();
+            shown = self.run_setup(id, command, &made, deadline, noted)?;
+            if let Some(near) = &mut self.near {
+                near.took = started.elapsed();
+            }
+            minted = Some(made);
             self.note_ran("setup", "provider");
         }
-        if matches!(self.job, Job::Store) && !self.archive.is_empty() {
-            let mut argv = vec![
-                "sh".to_string(),
-                "-c".to_string(),
-                STORE_ARCHIVE.to_string(),
-                "sh".to_string(),
-            ];
-            argv.extend(self.archive.iter().cloned());
+        // The archived folders become archives, the store's at its build and a near miss's again,
+        // before the check for the setup's secrets, which then reads them in the tars, as grep -r
+        // follows no link into memory.
+        let archiving = match (&self.job, &self.near) {
+            (Job::Store, _) if !self.archive.is_empty() => {
+                let mut argv = vec!["sh".into(), "-c".into(), STORE_ARCHIVE.into(), "sh".into()];
+                argv.extend(self.archive.iter().cloned());
+                Some((argv, "archive the store's folders"))
+            }
+            (_, Some(_)) => Some((
+                vec!["sh".into(), "-c".into(), STORE_REARCHIVE.into()],
+                "archive the topped-up folders again",
+            )),
+            _ => None,
+        };
+        if let Some((argv, doing)) = archiving {
             let mut printed = Vec::new();
-            let code = self.exec(
-                id,
-                argv,
-                deadline,
-                "archive the store's folders",
-                &mut |_, data| printed.extend_from_slice(data),
-            )?;
+            let code = self.exec(id, argv, deadline, doing, &mut |_, data| {
+                printed.extend_from_slice(data)
+            })?;
             if code != 0 {
                 crate::fail!(
-                    "whooper-review: archiving the store's folders exited {code}: {}",
+                    "whooper-review: couldn't {doing}, exiting {code}: {}",
                     String::from_utf8_lossy(&printed).trim()
                 )
             }
+        }
+        if let Some(minted) = &minted {
+            self.check_secrets(id, minted, deadline)?;
         }
         if matches!(self.job, Job::Store) {
             let mut out = Vec::new();
@@ -1291,6 +1409,58 @@ impl Place {
             true => "the environment's setup printed nothing".into(),
             false => shown,
         })
+    }
+
+    /// A near miss's checkouts in its setup environment id, made from the store's snapshot: puts
+    /// pack in parts at STORE_PARTS_AT and runs STORE_CHECKOUT, which also unpacks the store's
+    /// archives.
+    fn check_out_near(
+        &self,
+        id: &EnvironmentId,
+        pack: &[u8],
+        head_sha: &str,
+        merge_base: &str,
+        deadline: Instant,
+    ) -> Result<()> {
+        let stopped = || proc::stopping() || Instant::now() >= deadline;
+        for (n, part) in pack.chunks(put_part()).enumerate() {
+            self.provider
+                .put_within(
+                    id,
+                    STORE_PARTS_AT,
+                    &part_tar(n, part)?,
+                    deadline.saturating_duration_since(Instant::now()),
+                    &stopped,
+                )
+                .map_err(|e| self.ended(e, deadline, "put the store checkout's pack"))?;
+        }
+        let parts = STORE_PARTS_AT.trim_start_matches("/workspace/");
+        let mut printed = Vec::new();
+        let code = self.exec(
+            id,
+            vec![
+                "sh".into(),
+                "-c".into(),
+                STORE_CHECKOUT.into(),
+                "sh".into(),
+                match pack.is_empty() {
+                    true => String::new(),
+                    false => parts.to_string(),
+                },
+                head_sha.into(),
+                merge_base.into(),
+            ],
+            deadline.min(Instant::now() + CHECKOUT_LIMIT),
+            "check out the head and the merge base over the store",
+            &mut |_, data| printed.extend_from_slice(data),
+        )?;
+        if code != 0 {
+            crate::fail!(
+                "whooper-review: the checkouts over the store in the setup environment failed, exiting {code}: {}",
+                String::from_utf8_lossy(&printed).trim()
+            )
+        }
+        Ok(())
     }
 
     /// Runs the repo's setup command in /workspace of environment id until deadline, less what
@@ -1759,9 +1929,12 @@ impl Place {
     }
 
     /// Starts the swarm agent's steps from snapshot, which another agent or the review made.
-    pub fn use_snapshot(&mut self, snapshot: SnapshotId, path: String) {
+    pub fn use_snapshot(&mut self, snapshot: SnapshotId, path: String, archived: bool) {
         self.snapshot = Some(snapshot);
         self.path = path;
+        if archived {
+            self.checkout = Some(StoreCheckout::unpack_only());
+        }
     }
 
     /// Ends a swarm agent's or an ask's use of the provider: deletes what of its own the provider
@@ -1849,6 +2022,9 @@ pub fn remove_environment(run: &Path, name: &str, id: &str) -> Result<()> {
 pub const SNAPSHOT: &str = "snapshot";
 pub const SNAPSHOT_PATH: &str = "snapshot_path";
 pub const SNAPSHOT_AT: &str = "snapshot_at";
+/// The key of run.json's place that says the run's snapshot keeps folders as archives, which each
+/// environment from it unpacks first (a near miss's, prepare_near).
+pub const SNAPSHOT_ARCHIVES: &str = "snapshot_archives";
 
 /// Records snapshot, made now by a setup that saw path as the image's PATH, in run's place.
 pub fn keep_snapshot(run: &Path, name: &str, snapshot: &SnapshotId, path: &str) -> Result<()> {
@@ -1865,7 +2041,7 @@ pub fn keep_snapshot(run: &Path, name: &str, snapshot: &SnapshotId, path: &str) 
 /// Drops the snapshot from run's place, once it is deleted.
 pub fn drop_snapshot(run: &Path, name: &str) -> Result<()> {
     update_place(run, name, |place| {
-        for key in [SNAPSHOT, SNAPSHOT_PATH, SNAPSHOT_AT] {
+        for key in [SNAPSHOT, SNAPSHOT_PATH, SNAPSHOT_AT, SNAPSHOT_ARCHIVES] {
             place.remove(key);
         }
     })
@@ -2103,11 +2279,16 @@ impl Step {
             at: ASK_IN.into(),
             read_only: true,
         }));
-        mounts.extend(self.checkout.iter().map(|c| eevee::spec::Mount {
-            local: c.pack.clone(),
-            at: STORE_PACK_AT.into(),
-            read_only: true,
-        }));
+        mounts.extend(
+            self.checkout
+                .iter()
+                .filter_map(|c| c.pack.clone())
+                .map(|pack| eevee::spec::Mount {
+                    local: pack,
+                    at: STORE_PACK_AT.into(),
+                    read_only: true,
+                }),
+        );
         mounts
     }
 
@@ -2165,7 +2346,11 @@ impl Step {
     pub fn before(&self) -> Vec<String> {
         let mut before = Vec::new();
         if let Some(c) = &self.checkout {
-            before.push(store_checkout(&format!("..{STORE_PACK_AT}"), c));
+            let pack = match c.pack {
+                Some(_) => format!("..{STORE_PACK_AT}"),
+                None => String::new(),
+            };
+            before.push(store_checkout(&pack, c));
         }
         if self.carry.is_some() {
             before.push(BEFORE_ASK.to_string());
@@ -2331,6 +2516,17 @@ pub fn ran_where(run: &Path) -> Option<String> {
             store["commit"]
                 .as_str()
                 .map_or("", |c| &c[..c.len().min(12)])
+        ),
+        Some(false) if store["near"] == true => format!(
+            " No dependency store matched this review ({}), so the repo's setup ran on top of the newest, of the default branch at {}, installing only the difference{}.",
+            store["why"].as_str().unwrap_or(""),
+            store["commit"]
+                .as_str()
+                .map_or("", |c| &c[..c.len().min(12)]),
+            store["topped_up_seconds"]
+                .as_u64()
+                .map(|s| format!(" in {s} s"))
+                .unwrap_or_default()
         ),
         Some(false) => format!(
             " No dependency store fit this review, so the repo's setup ran: {}.",
