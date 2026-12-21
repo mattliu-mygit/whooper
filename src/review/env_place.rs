@@ -165,7 +165,8 @@ pub const REAP_LIMIT: Duration = Duration::from_secs(28);
 /// secret's value replaced, so only that leaves the environment. Run in /workspace as
 /// `perl -e SETUP_RUN -- <seconds> <setup> <secret names>`, with the minted secrets on its input as
 /// `NAME=value` lines (a provider can't hold a value Whooper makes, and a command's arguments and
-/// environment would show it), which it adds to its environment and the names: it runs `sh -c <setup>` in its own process
+/// environment would show it; eevee's contract, Secrets, has a product's own value go on a command's
+/// stdin, which a provider never logs), which it adds to its environment and the names: it runs `sh -c <setup>` in its own process
 /// group, which a provider's cancel stops whole, its output in files outside /workspace; stops it
 /// after seconds, exiting 124; then
 /// replaces, longest first, each secret's whole value and each line of it, trimmed, of at least 8
