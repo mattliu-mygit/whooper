@@ -3437,7 +3437,10 @@ environment = "widgets-environment.json"
 
 ```json
 {"image": "registry.example.com/widgets-review:1",
- "setup": "make deps", "setup_secrets": ["GITHUB_READ_TOKEN"],
+ "setup": "make deps",
+ "setup_secrets": ["GITHUB_READ_TOKEN",
+                   {"name": "REGISTRY_TOKEN", "command": ["/path/to/mint-token", "--ttl", "3600"],
+                    "fix": "sign in with mint-token login"}],
  "setup_network": {"mode": "allow", "hosts": ["proxy.golang.org", "github.com"]},
  "start": "make db", "teardown": "make db-stop", "review_network": {"mode": "off"},
  "resources": {"cpu": "8", "memory": "16Gi"}}
@@ -3460,8 +3463,18 @@ environment = "widgets-environment.json"
   in puts of at most 64 MiB, the most one carries, so a large repository such as `example-org/example-monorepo`,
   about 109 MB, takes two), which alone holds `setup_secrets` (names the provider resolves, such as
   a read-only GitHub token for Go modules), only when a setup command runs there, and reaches
-  `setup_network` (`off`, `open`, or `allow` with hosts). Its output stays in a file in that
-  environment until a step there replaced each secret's value, and each line of it, of at least 8
+  `setup_network` (`off`, `open`, or `allow` with hosts). A setup secret may instead be minted on
+  this Mac for each setup, such as a short-lived token for a private package registry: give
+  `{"name": ..., "command": [...]}`, and just before the setup command, Whooper runs `command`
+  without a shell, for at most 60 seconds, and the setup command alone gets its output, trimmed, as
+  variable `name`. The value goes on the input of the setup command's wrapper, never in a command's
+  arguments, in the environment's definition (which only names secrets the provider holds), or in a
+  file, so the checkouts, the teardown, and every environment made from the snapshot don't get it.
+  A command that fails, or prints fewer than 8 characters or more than one line, leaves the setup
+  without that variable, and the review's log says so with `fix`, if given, saying how to mend it.
+  (A provider resolves secrets only from its own store, and CoreWeave's SDK forbids secret values
+  in a sandbox's environment variables, so a value made per review can't be a provider secret.)
+  The setup's output stays in a file in that environment until a step there replaced each secret's value, and each line of it, of at least 8
   characters, with `[setup secret NAME]`; only that comes back, to the run's `setup.log`, to the
   last lines `failure.txt` and `failure.json` keep when it fails, and, its standard output, into
   the prompt. A value the setup transformed, such as base64, isn't recognized, so don't print one.

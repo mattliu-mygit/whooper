@@ -1064,6 +1064,176 @@ fn the_setup_secrets_reach_no_environment_when_no_setup_command_runs() {
     assert_eq!(p.sent("create")[0]["definition"]["secrets"], json!([]));
 }
 
+/// The value the fake mint command prints for MINTED_TOKEN, a setup secret minted on this Mac.
+const MINTED_SECRET: &str = "minted-5ecret-6012-on-this-mac";
+
+/// environment(setup, "true"), whose setup also gets MINTED_TOKEN, minted on this Mac by the script
+/// mint in the test's folder, which body makes. The script records its arguments in mint-args.
+fn minting(p: &OnProvider, setup: &str, body: &str, fix: Option<&str>) {
+    let mint = p.w.root().join("mint");
+    script(
+        &mint,
+        &format!(
+            "printf '%s\\n' \"$@\" > '{}/mint-args'\n{body}",
+            p.w.root().display()
+        ),
+    );
+    let mut env = environment(setup, "true");
+    let mut minted = json!({"name": "MINTED_TOKEN", "command": [mint, "$HOME", "a b"]});
+    if let Some(fix) = fix {
+        minted["fix"] = json!(fix);
+    }
+    env["setup_secrets"] = json!(["GITHUB_READ_TOKEN", minted]);
+    fs::write(
+        p.w.config.parent().unwrap().join("env.json"),
+        env.to_string(),
+    )
+    .unwrap();
+    rooted(p);
+}
+
+/// Fails unless nothing on this Mac that Whooper wrote holds the minted secret as it is: the run
+/// directory, what Whooper printed, and every message to and from the provider but the setup
+/// command's input, which carries it base64-encoded.
+fn minted_kept_out(p: &OnProvider, out: &Output) {
+    for (path, text) in texts(&p.w.state) {
+        assert!(!text.contains(MINTED_SECRET), "{}: {text}", path.display());
+    }
+    for printed in [&out.stdout, &out.stderr] {
+        assert!(!String::from_utf8_lossy(printed).contains(MINTED_SECRET));
+    }
+    let log = fs::read_to_string(p.w.root().join("provider.log")).unwrap();
+    assert!(!log.contains(MINTED_SECRET));
+}
+
+#[test]
+fn a_minted_setup_secret_reaches_only_the_setup_command() {
+    let p = OnProvider::new(Some(environment("true", "true")));
+    minting(
+        &p,
+        "printf %s \"$MINTED_TOKEN\" > '$WHOOPER_TEST_ROOT/setup-saw'; echo \"token $MINTED_TOKEN\"; echo \"err $MINTED_TOKEN\" >&2",
+        &format!("echo '  {MINTED_SECRET}  '"),
+        None,
+    );
+    let root = p.w.root().display().to_string();
+    agent(
+        &p.w,
+        &format!(
+            "env > '{root}/agent-env'; grep -r -D skip '{MINTED_SECRET}' \"$FAKE_PROVIDER_ROOT/workspace\" \"$FAKE_PROVIDER_ROOT/whooper\" . > '{root}/agent-grep' 2>&1; echo \"grep $?\" >> '{root}/agent-grep';"
+        ),
+    );
+    let out = p.review();
+    let run = reviewed(&out);
+    // The mint ran without a shell, and its output, trimmed, reached the setup command.
+    assert_eq!(
+        fs::read_to_string(p.w.root().join("mint-args")).unwrap(),
+        "$HOME\na b\n"
+    );
+    assert_eq!(
+        fs::read_to_string(p.w.root().join("setup-saw")).unwrap(),
+        MINTED_SECRET
+    );
+    let log = fs::read_to_string(run.join("setup.log")).unwrap();
+    assert!(log.contains("token [setup secret MINTED_TOKEN]"), "{log}");
+    assert!(log.contains("err [setup secret MINTED_TOKEN]"), "{log}");
+    // No environment's definition names it, and the agent's environment doesn't hold it.
+    for created in p.sent("create") {
+        assert!(
+            !created["definition"]["secrets"]
+                .to_string()
+                .contains("MINTED_TOKEN"),
+            "{created}"
+        );
+    }
+    let env = fs::read_to_string(p.w.root().join("agent-env")).unwrap();
+    assert!(!env.contains(MINTED_SECRET), "{env}");
+    assert!(!env.contains("MINTED_TOKEN"), "{env}");
+    assert_eq!(
+        fs::read_to_string(p.w.root().join("agent-grep")).unwrap(),
+        "grep 1\n"
+    );
+    // It went only as the setup command's input, never in a command's arguments or environment.
+    for exec in p.sent("exec") {
+        assert!(!exec.to_string().contains(MINTED_SECRET), "{exec}");
+    }
+    minted_kept_out(&p, &out);
+    secret_kept_out(&p, &out);
+}
+
+#[test]
+fn a_setup_that_leaves_a_minted_secret_in_the_workspace_fails_naming_the_file_but_not_the_value() {
+    let p = OnProvider::new(Some(environment("true", "true")));
+    minting(
+        &p,
+        "mkdir -p conf && printf 'token=%s\\n' \"$MINTED_TOKEN\" > conf/bunfig.toml",
+        &format!("echo {MINTED_SECRET}"),
+        None,
+    );
+    agent(&p.w, "");
+    let out = p.review();
+    assert_eq!(out.status.code(), Some(1));
+    let run = only_run(&p);
+    let failure = fs::read_to_string(run.join("failure.txt")).unwrap();
+    assert!(failure.contains("/workspace/conf/bunfig.toml"), "{failure}");
+    assert!(failure.contains("MINTED_TOKEN"), "{failure}");
+    assert!(p.sent("snapshot").is_empty());
+    assert_eq!(p.left(), (vec![], vec![]));
+    minted_kept_out(&p, &out);
+}
+
+#[test]
+fn a_mint_that_fails_leaves_the_setup_without_it_and_says_how_to_fix_it() {
+    for (body, why) in [
+        (
+            "echo 'not signed in' >&2; exit 3",
+            "exited 3: not signed in",
+        ),
+        ("echo short", "printed fewer than 8 characters"),
+        (
+            "printf 'two\\nlines-of-it\\n'",
+            "printed more than one line",
+        ),
+    ] {
+        let p = OnProvider::new(Some(environment("true", "true")));
+        minting(
+            &p,
+            "if [ -z \"${MINTED_TOKEN:-}\" ]; then echo 'skipped the private packages'; fi",
+            body,
+            Some("sign in with mint login"),
+        );
+        agent(&p.w, "");
+        let out = p.review();
+        let run = reviewed(&out);
+        let log = fs::read_to_string(run.join("setup.log")).unwrap();
+        assert!(log.contains("skipped the private packages"), "{log}");
+        let said = String::from_utf8_lossy(&out.stderr);
+        let line = said
+            .lines()
+            .find(|l| l.contains("couldn't mint setup secret MINTED_TOKEN"))
+            .unwrap_or_else(|| panic!("{said}"));
+        assert!(line.contains(why), "{line}");
+        assert!(line.contains("the setup runs without it"), "{line}");
+        assert!(line.contains("sign in with mint login"), "{line}");
+    }
+    // A program that isn't there fails the same way.
+    let p = OnProvider::new(Some(environment("true", "true")));
+    minting(&p, "true", "true", None);
+    let env = p.w.config.parent().unwrap().join("env.json");
+    let text = fs::read_to_string(&env)
+        .unwrap()
+        .replace("/mint\"", "/no-such-mint\"");
+    fs::write(&env, text).unwrap();
+    agent(&p.w, "");
+    let out = p.review();
+    reviewed(&out);
+    let said = String::from_utf8_lossy(&out.stderr);
+    assert!(
+        said.contains("couldn't mint setup secret MINTED_TOKEN with ")
+            && said.contains("no-such-mint"),
+        "{said}"
+    );
+}
+
 #[test]
 fn a_cache_left_at_its_default_outside_the_workspace_is_named_in_the_setup_log() {
     let p = OnProvider::new(Some(environment("echo set up", "true")));

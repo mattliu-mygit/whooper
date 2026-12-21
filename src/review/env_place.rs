@@ -9,7 +9,9 @@
 //! of at most 64 MiB, one put's most, which the checkouts join and unpack; checks them out
 //! as /workspace/head and /workspace/base; runs the file's setup command in /workspace, with the
 //! file's setup_secrets (given to that environment only when a setup command runs there) and
-//! setup_network; checks that no secret's value is left under /workspace; snapshots /workspace; runs
+//! setup_network, the setup command alone also getting the secrets Whooper minted on this Mac just
+//! before it (mint), on its input (SETUP_RUN); checks that no secret's value is left under
+//! /workspace; snapshots /workspace; runs
 //! the file's teardown command; and deletes the environment. The setup's output stays in a file
 //! there until a step there replaced each secret's value with `[setup secret NAME]` (SETUP_RUN); only
 //! that comes back, to the run directory's setup.log and the prompt. The setup also warns when Go's
@@ -148,6 +150,11 @@ const CREATE_RETRY_WAITS: [Duration; 2] = [Duration::from_secs(5), Duration::fro
 const SETUP_SHOWN: usize = 4096;
 /// What of the review's time the setup leaves for reading its output back once its command ends.
 const SETUP_RESERVE: Duration = Duration::from_secs(30);
+/// How long a minted setup secret's command may take on this Mac.
+const MINT_LIMIT: Duration = Duration::from_secs(60);
+/// The shortest value a minted setup secret may have: SETUP_RUN replaces and SECRETS_LEFT looks for
+/// only values at least this long, as shorter text turns up by chance.
+const MINT_SHORTEST: usize = 8;
 /// The teardown command's time limit in each environment.
 pub const TEARDOWN_LIMIT: Duration = Duration::from_secs(2 * 60);
 /// How long whooper clean --run may take, which a stop starts: the 30 seconds a stopped review's
@@ -156,7 +163,9 @@ pub const REAP_LIMIT: Duration = Duration::from_secs(28);
 
 /// Runs the repo's setup command in its environment and prints what it printed with each setup
 /// secret's value replaced, so only that leaves the environment. Run in /workspace as
-/// `perl -e SETUP_RUN -- <seconds> <setup> <secret names>`: it runs `sh -c <setup>` in its own process
+/// `perl -e SETUP_RUN -- <seconds> <setup> <secret names>`, with the minted secrets on its input as
+/// `NAME=value` lines (a provider can't hold a value Whooper makes, and a command's arguments and
+/// environment would show it), which it adds to its environment and the names: it runs `sh -c <setup>` in its own process
 /// group, which a provider's cancel stops whole, its output in files outside /workspace; stops it
 /// after seconds, exiting 124; then
 /// replaces, longest first, each secret's whole value and each line of it, trimmed, of at least 8
@@ -171,6 +180,13 @@ use warnings;
 use File::Temp qw(tempfile);
 use POSIX ();
 my ($seconds, $setup, @names) = @ARGV;
+while (my $line = <STDIN>) {
+  chomp $line;
+  my ($name, $value) = split(/=/, $line, 2);
+  next unless defined $value;
+  $ENV{$name} = $value;
+  push @names, $name;
+}
 my $wrap = <<'SH';
 status=0
 eval "$1" || status=$?
@@ -261,9 +277,14 @@ exit(($status & 127) ? 128 + ($status & 127) : $status >> 8);
 "#;
 
 /// Lists the files under /workspace, the folder it runs in, that hold the value of a setup secret, as
-/// `NAME<tab>/workspace/<path>`, never the value: run as `sh -c SECRETS_LEFT sh <secret names>`. It
-/// looks for each line of a value of at least 8 characters with grep -rlF, which follows no link.
-const SECRETS_LEFT: &str = r#"patterns=$(mktemp) || exit 125
+/// `NAME<tab>/workspace/<path>`, never the value: run as `sh -c SECRETS_LEFT sh <secret names>`, with
+/// the minted secrets on its input as SETUP_RUN takes them. It looks for each line of a value of at
+/// least 8 characters with grep -rlF, which follows no link.
+const SECRETS_LEFT: &str = r#"while IFS= read -r line; do
+  export "${line%%=*}=${line#*=}"
+  set -- "$@" "${line%%=*}"
+done
+patterns=$(mktemp) || exit 125
 for name; do
   eval "value=\${$name-}"
   printf '%s\n' "$value" | awk 'length($0) >= 8' > "$patterns"
@@ -328,6 +349,88 @@ while (1) {
   elsif ($tag eq 'x' && $length == 4) { exit(unpack('l>', $bytes) & 255) }
 }
 "#;
+
+/// The setup secrets Whooper minted on this Mac for one setup, as (name, value): they live only in
+/// this process's memory and the setup command's environment.
+struct Minted(Vec<(String, String)>);
+
+impl Minted {
+    /// The input of SETUP_RUN and SECRETS_LEFT: a `NAME=value` line each.
+    fn input(&self) -> Vec<u8> {
+        self.0
+            .iter()
+            .map(|(name, value)| format!("{name}={value}\n"))
+            .collect::<String>()
+            .into_bytes()
+    }
+
+    /// text with each value replaced, as SETUP_RUN replaces it.
+    fn hide(&self, text: &str) -> String {
+        let mut text = text.to_string();
+        for (name, value) in &self.0 {
+            text = text.replace(value.as_str(), &format!("[setup secret {name}]"));
+        }
+        text
+    }
+}
+
+/// Runs a minted setup secret's command on this Mac, without a shell, within MINT_LIMIT, and returns
+/// its output, trimmed, or why it isn't a value: it failed, or printed less than MINT_SHORTEST
+/// characters, or more than one line. Why never holds what it printed on its standard output.
+fn mint(command: &[String]) -> std::result::Result<String, String> {
+    use std::io::Read;
+    let mut child = Command::new(&command[0]);
+    child
+        .args(&command[1..])
+        .stdin(Stdio::null())
+        .stdout(Stdio::piped())
+        .stderr(Stdio::piped());
+    let mut child = proc::spawn(&mut child).map_err(|e| format!("couldn't start it: {e}"))?;
+    let read = |mut from: Box<dyn Read + Send>| {
+        std::thread::spawn(move || {
+            let mut bytes = Vec::new();
+            let _ = from.read_to_end(&mut bytes);
+            bytes
+        })
+    };
+    let out = read(Box::new(child.stdout.take().expect("piped")));
+    let err = read(Box::new(child.stderr.take().expect("piped")));
+    let ended = proc::wait(&mut child, Some(MINT_LIMIT));
+    let out = String::from_utf8(out.join().unwrap_or_default()).unwrap_or_default();
+    let err = String::from_utf8_lossy(&err.join().unwrap_or_default()).into_owned();
+    match ended {
+        proc::Ended::Exited(0) => {}
+        proc::Ended::Exited(code) => {
+            let said = err
+                .lines()
+                .rev()
+                .find(|l| !l.trim().is_empty())
+                .unwrap_or("");
+            let said: String = said.trim().chars().take(200).collect();
+            return Err(
+                match said.is_empty() || said.contains(out.trim()) && !out.trim().is_empty() {
+                    true => format!("it exited {code}"),
+                    false => format!("it exited {code}: {said}"),
+                },
+            );
+        }
+        proc::Ended::TimedOut => {
+            return Err(format!(
+                "it didn't end within {} seconds",
+                MINT_LIMIT.as_secs()
+            ));
+        }
+        proc::Ended::Stopped => return Err("the review was stopped".into()),
+    }
+    let value = out.trim();
+    if value.contains(['\n', '\r', '\0']) {
+        return Err("it printed more than one line".into());
+    }
+    if value.chars().count() < MINT_SHORTEST {
+        return Err(format!("it printed fewer than {MINT_SHORTEST} characters"));
+    }
+    Ok(value.to_string())
+}
 
 /// Whose environments a Place makes: a review's, a swarm agent's (src/swarm_place.rs), ask n of the
 /// run, which takes an angle, or any other ask's on a provider, ask n (src/ask_place.rs).
@@ -877,8 +980,9 @@ impl Place {
         self.path = String::from_utf8_lossy(&path).into_owned();
         let mut shown = String::new();
         if let Some(command) = command {
-            shown = self.run_setup(id, command, deadline)?;
-            self.check_secrets(id, deadline)?;
+            let minted = Minted(self.mint());
+            shown = self.run_setup(id, command, &minted, deadline)?;
+            self.check_secrets(id, &minted, deadline)?;
             self.note_ran("setup", "provider");
         }
         let snapshot = self
@@ -896,7 +1000,13 @@ impl Place {
     /// reading its output back takes (SETUP_RUN), and writes what it printed, each setup secret's
     /// value replaced, to the run directory's setup.log, as a setup script's log is on this Mac.
     /// Returns the start of its standard output, for the prompt.
-    fn run_setup(&self, id: &EnvironmentId, command: String, deadline: Instant) -> Result<String> {
+    fn run_setup(
+        &self,
+        id: &EnvironmentId,
+        command: String,
+        minted: &Minted,
+        deadline: Instant,
+    ) -> Result<String> {
         let doing = "end the repo's setup command";
         let left = deadline.saturating_duration_since(Instant::now());
         if left <= SETUP_RESERVE {
@@ -913,9 +1023,10 @@ impl Place {
         ];
         argv.extend(self.environment.setup_secrets.iter().cloned());
         let (mut out, mut err) = (Vec::new(), Vec::new());
-        let code = self.exec(
+        let code = self.exec_input(
             id,
             argv,
+            &minted.input(),
             deadline,
             doing,
             &mut |stream, data| match stream {
@@ -923,9 +1034,10 @@ impl Place {
                 _ => err.extend_from_slice(data),
             },
         )?;
+        // SETUP_RUN replaced them already; this keeps them out should it have missed one.
         let (out, err) = (
-            String::from_utf8_lossy(&out).into_owned(),
-            String::from_utf8_lossy(&err).into_owned(),
+            minted.hide(&String::from_utf8_lossy(&out)),
+            minted.hide(&String::from_utf8_lossy(&err)),
         );
         let log = match out.is_empty() {
             true => err.clone(),
@@ -957,17 +1069,18 @@ impl Place {
     /// Fails when a file under /workspace of the setup environment id holds a setup secret's value,
     /// which the snapshot would give every review environment, naming the file and the secret, never
     /// its value.
-    fn check_secrets(&self, id: &EnvironmentId, deadline: Instant) -> Result<()> {
-        if self.environment.setup_secrets.is_empty() {
+    fn check_secrets(&self, id: &EnvironmentId, minted: &Minted, deadline: Instant) -> Result<()> {
+        if self.environment.setup_secrets.is_empty() && minted.0.is_empty() {
             return Ok(());
         }
         let mut argv: Vec<String> =
             vec!["sh".into(), "-c".into(), SECRETS_LEFT.into(), "sh".into()];
         argv.extend(self.environment.setup_secrets.iter().cloned());
         let mut out = Vec::new();
-        self.exec(
+        self.exec_input(
             id,
             argv,
+            &minted.input(),
             deadline,
             "look for setup secrets left in /workspace",
             &mut |stream, data| {
@@ -994,6 +1107,86 @@ impl Place {
                 fsx::listed(&found, 5)
             ),
         ))
+    }
+
+    /// The environment file's minted setup secrets, each the output of its command on this Mac,
+    /// trimmed (mint). One whose command fails is left out, which the review's log says, with how to
+    /// mend it, so the setup runs without it, as it would without a provider's secret.
+    fn mint(&self) -> Vec<(String, String)> {
+        let mut minted = Vec::new();
+        for secret in &self.environment.minted_secrets {
+            match mint(&secret.command) {
+                Ok(value) => minted.push((secret.name.clone(), value)),
+                Err(why) => eprintln!(
+                    "whooper-review: couldn't mint setup secret {} with {}: {why}, so the setup runs without it; {}",
+                    secret.name,
+                    secret.command[0],
+                    match &secret.fix {
+                        Some(fix) => fix.clone(),
+                        None => format!(
+                            "check that the command, in setup_secrets of {}, works on this Mac",
+                            self.environment.path.display()
+                        ),
+                    }
+                ),
+            }
+        }
+        minted
+    }
+
+    /// exec, with input on argv's input, which closes after it: none, as exec, when input is empty.
+    fn exec_input(
+        &self,
+        id: &EnvironmentId,
+        argv: Vec<String>,
+        input: &[u8],
+        deadline: Instant,
+        doing: &str,
+        output: &mut dyn FnMut(Stream, &[u8]),
+    ) -> Result<i32> {
+        if input.is_empty() {
+            return self.exec(id, argv, deadline, doing, output);
+        }
+        let left = deadline.saturating_duration_since(Instant::now());
+        if left.is_zero() {
+            return Err(self.ended_by_time(deadline, doing));
+        }
+        let request = ExecRequest {
+            argv,
+            cwd: Some(eevee::spec::SNAPSHOT_FOLDER.into()),
+            env: BTreeMap::new(),
+            timeout_seconds: left.as_secs().max(1),
+            stdin: true,
+        };
+        let stopped = || proc::stopping() || Instant::now() >= deadline;
+        let running = self
+            .provider
+            .start_within(id, &request, left, &stopped)
+            .map_err(|e| self.ended(e, deadline, doing))?;
+        let ended = AtomicBool::new(false);
+        let code = std::thread::scope(|scope| {
+            // Provider::exec's cancel, for a command whose input this writes.
+            scope.spawn(|| {
+                while !ended.load(Ordering::SeqCst) {
+                    if stopped() {
+                        let _ = running.cancel();
+                        return;
+                    }
+                    std::thread::sleep(Duration::from_millis(200));
+                }
+            });
+            let written = running.write_stdin(input, true, &stopped);
+            if written.is_err() {
+                let _ = running.cancel();
+            }
+            while let Some((stream, data)) = running.next() {
+                output(stream, &data);
+            }
+            let code = running.ended();
+            ended.store(true, Ordering::SeqCst);
+            written.and(code)
+        });
+        code.map_err(|e| self.ended(e, deadline, doing))
     }
 
     /// Runs argv, which is doing what, in /workspace of environment id until deadline, a stop ending

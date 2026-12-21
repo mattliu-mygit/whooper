@@ -4,7 +4,10 @@
 //!
 //! ```json
 //! {"image": "registry.example.com/core-review:1",
-//!  "setup": "make deps", "setup_secrets": ["GITHUB_READ_TOKEN"],
+//!  "setup": "make deps",
+//!  "setup_secrets": ["GITHUB_READ_TOKEN",
+//!                    {"name": "REGISTRY_TOKEN", "command": ["mint-token", "--ttl", "3600"],
+//!                     "fix": "sign in with mint-token login"}],
 //!  "setup_network": {"mode": "allow", "hosts": ["proxy.golang.org"]},
 //!  "start": "make db", "teardown": "make db-stop", "review_network": {"mode": "off"},
 //!  "resources": {"cpu": "8", "memory": "16Gi"}}
@@ -19,7 +22,10 @@
 //! the steps', just before it does, as a repo's teardown script does on this Mac. Only `image` is
 //! required; a network left out is `off`, and `resources`, the CPUs and memory of each environment
 //! the review makes (the setup's, every step's, and its asks' and swarm agents'), as Kubernetes quantities, default to 8 CPUs
-//! and 16 GiB. A review environment's network is
+//! and 16 GiB. A setup secret is the name of one the provider holds, or an object whose command Whooper
+//! runs on this Mac, without a shell, before each setup command, its output trimmed being the value
+//! (src/review/env_place.rs's mint), with `fix`, if given, saying how to mend a command that fails.
+//! A review environment's network is
 //! always an allowlist (eevee keeps an agent to its service's hosts plus a list), so
 //! `review_network` can't be `open`.
 
@@ -59,12 +65,27 @@ static CPU: LazyLock<Regex> = LazyLock::new(|| Regex::new(r"^[0-9]+(\.[0-9]+)?m?
 static MEMORY: LazyLock<Regex> =
     LazyLock::new(|| Regex::new(r"^[0-9]+(\.[0-9]+)?([KMGTP]i|[kMGTP])?$").unwrap());
 
+/// A setup secret whose value Whooper makes on this Mac for each setup, by running command.
+#[derive(Clone, Debug, PartialEq)]
+pub struct MintedSecret {
+    pub name: String,
+    pub command: Vec<String>,
+    /// How to mend a command that fails, such as "sign in with mint-token login".
+    pub fix: Option<String>,
+}
+
+/// A secret's name, which the setup gets as an environment variable of that name.
+static NAME: LazyLock<Regex> = LazyLock::new(|| Regex::new(r"^[A-Za-z_][A-Za-z0-9_]*$").unwrap());
+
 #[derive(Clone, Debug, PartialEq)]
 pub struct EnvironmentFile {
     pub path: PathBuf,
     pub image: String,
     pub setup: Option<String>,
+    /// The names of the setup's secrets that the provider holds.
     pub setup_secrets: Vec<String>,
+    /// The setup's secrets that Whooper mints on this Mac.
+    pub minted_secrets: Vec<MintedSecret>,
     pub setup_network: Network,
     pub start: Option<String>,
     pub teardown: Option<String>,
@@ -113,16 +134,10 @@ pub fn read(path: &Path) -> Result<EnvironmentFile> {
             "it names no image, the registry reference its environments come from".into(),
         ));
     };
-    let setup_secrets = match object.get("setup_secrets") {
-        None | Some(Value::Null) => vec![],
-        Some(Value::Array(names)) => names
-            .iter()
-            .map(|n| match n.as_str() {
-                Some(name) if !name.is_empty() => Ok(name.to_string()),
-                _ => Err(bad("setup_secrets must list secrets' names".into())),
-            })
-            .collect::<Result<_>>()?,
-        Some(_) => return Err(bad("setup_secrets must list secrets' names".into())),
+    let (setup_secrets, minted_secrets) = match object.get("setup_secrets") {
+        None | Some(Value::Null) => (vec![], vec![]),
+        Some(Value::Array(entries)) => secrets(entries).map_err(bad)?,
+        Some(_) => return Err(bad(SECRETS.into())),
     };
     let review_hosts = match network("review_network")? {
         Network::Off => vec![],
@@ -144,12 +159,65 @@ pub fn read(path: &Path) -> Result<EnvironmentFile> {
         image,
         setup: text_of("setup")?,
         setup_secrets,
+        minted_secrets,
         setup_network: network("setup_network")?,
         start: text_of("start")?,
         teardown: text_of("teardown")?,
         review_hosts,
         resources,
     })
+}
+
+/// What setup_secrets must be.
+const SECRETS: &str = r#"setup_secrets must list secrets: each the name of one the provider holds, or {"name": ..., "command": [...], "fix": ...}, one Whooper mints on this Mac by running command (fix is optional), each name a variable's, such as "GITHUB_READ_TOKEN", and named once"#;
+
+/// The setup secrets entries list, the provider's names and the minted ones, or why they aren't as
+/// SECRETS says.
+fn secrets(entries: &[Value]) -> std::result::Result<(Vec<String>, Vec<MintedSecret>), String> {
+    let (mut named, mut minted) = (vec![], vec![]);
+    let mut seen = std::collections::BTreeSet::new();
+    for entry in entries {
+        let name = match entry {
+            Value::String(name) => {
+                named.push(name.clone());
+                name.clone()
+            }
+            Value::Object(object) => {
+                let text = |v: &Value| {
+                    v.as_str()
+                        .filter(|s| !s.trim().is_empty())
+                        .map(String::from)
+                };
+                let name = object.get("name").and_then(text);
+                let command: Option<Vec<String>> = match object.get("command") {
+                    Some(Value::Array(argv)) if !argv.is_empty() => argv.iter().map(text).collect(),
+                    _ => None,
+                };
+                let fix = match object.get("fix") {
+                    None => Some(None),
+                    Some(v) => text(v).map(Some),
+                };
+                let known = object
+                    .keys()
+                    .all(|k| ["name", "command", "fix"].contains(&k.as_str()));
+                let (Some(name), Some(command), Some(fix), true) = (name, command, fix, known)
+                else {
+                    return Err(SECRETS.into());
+                };
+                minted.push(MintedSecret {
+                    name: name.clone(),
+                    command,
+                    fix,
+                });
+                name
+            }
+            _ => return Err(SECRETS.into()),
+        };
+        if !NAME.is_match(&name) || !seen.insert(name) {
+            return Err(SECRETS.into());
+        }
+    }
+    Ok((named, minted))
 }
 
 /// The resources value names, or None unless it holds exactly a CPU and a memory quantity, each more
@@ -211,6 +279,53 @@ mod tests {
         ] {
             let e = read_text(text).unwrap_err();
             assert!(e.message.contains(why), "{}", e.message);
+        }
+    }
+
+    #[test]
+    fn a_setup_secret_is_a_providers_name_or_a_command_minting_it_on_this_mac() {
+        let env = read_text(
+            r#"{"image": "i", "setup_secrets": ["T", {"name": "M", "command": ["mint", "--ttl", "60"]},
+                {"name": "N", "command": ["n"], "fix": "sign in with n login"}]}"#,
+        )
+        .unwrap();
+        assert_eq!(env.setup_secrets, ["T"]);
+        assert_eq!(
+            env.minted_secrets,
+            [
+                MintedSecret {
+                    name: "M".into(),
+                    command: vec!["mint".into(), "--ttl".into(), "60".into()],
+                    fix: None
+                },
+                MintedSecret {
+                    name: "N".into(),
+                    command: vec!["n".into()],
+                    fix: Some("sign in with n login".into())
+                }
+            ]
+        );
+        for secrets in [
+            r#"[""]"#,
+            r#"["A-B"]"#,
+            r#"["T", "T"]"#,
+            r#"["T", {"name": "T", "command": ["m"]}]"#,
+            r#"[{"name": "M"}]"#,
+            r#"[{"name": "M", "command": []}]"#,
+            r#"[{"name": "M", "command": "mint"}]"#,
+            r#"[{"name": "M", "command": ["mint", ""]}]"#,
+            r#"[{"command": ["mint"]}]"#,
+            r#"[{"name": "M", "command": ["mint"], "fix": ""}]"#,
+            r#"[{"name": "M", "command": ["mint"], "shell": true}]"#,
+            r#"[1]"#,
+        ] {
+            let e =
+                read_text(&format!(r#"{{"image": "i", "setup_secrets": {secrets}}}"#)).unwrap_err();
+            assert!(
+                e.message.contains("setup_secrets must list secrets"),
+                "{secrets}: {}",
+                e.message
+            );
         }
     }
 
