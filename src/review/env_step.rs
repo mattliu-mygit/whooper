@@ -63,7 +63,9 @@ const STEPS_IN: &str = ".whooper-steps";
 /// what git didn't track there when the sandbox opened (NOTE_UNTRACKED), such as node_modules or a
 /// virtualenv the setup installed, linked from the checkout, by a relative link, rather than
 /// copied, so the copies share the installed dependencies, but not what the agent left since;
-/// without that list, what git ignores there. What the setup changed in tracked files then
+/// without that list, what git ignores there. The linked folders are the checkout's own, so what
+/// the agent changes in them, and in a workspace package a link in node_modules leads back to, a
+/// step sees. What the setup changed in tracked files then
 /// applies, and each submodule the checkout has filled is linked from it. A copy left by an
 /// earlier try goes.
 const STEP_COPY: &str = r#"set -e
