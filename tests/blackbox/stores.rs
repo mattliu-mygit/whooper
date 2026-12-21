@@ -409,3 +409,39 @@ fn an_environment_file_with_a_bad_store_is_refused_naming_it() {
     let err = String::from_utf8_lossy(&out.stderr);
     assert!(err.contains("store must be"), "{err}");
 }
+
+#[test]
+fn a_sync_deletes_the_stores_of_a_repo_whose_environment_file_names_none_but_not_one_it_cant_read()
+{
+    let p = store_pr(&[("a.txt", "2\n")], &[]);
+    let store = build(&p);
+    let env = p.w.config.parent().unwrap().join("env.json");
+    let sync = || {
+        let out = p
+            .whooper(&["store", "sync"])
+            .env("WHOOPER_STORE_RECENT_SECONDS", "0")
+            .output()
+            .unwrap();
+        String::from_utf8_lossy(&out.stdout).into_owned()
+    };
+    // A file being edited, which doesn't read, keeps the store.
+    let text = fs::read_to_string(&env).unwrap();
+    fs::write(&env, &text[..text.len() / 2]).unwrap();
+    sync();
+    assert_eq!(stores(&p).len(), 1);
+    assert_eq!(
+        p.left().1,
+        vec![store["snapshot"].as_str().unwrap().to_string()]
+    );
+    // One that names no store gives it up, from the provider and the index.
+    let mut without: Value = serde_json::from_str(&text).unwrap();
+    without.as_object_mut().unwrap().remove("store");
+    fs::write(&env, without.to_string()).unwrap();
+    let said = sync();
+    assert!(
+        said.contains("sample-org/plain-repo: deleted the store of"),
+        "{said}"
+    );
+    assert_eq!(stores(&p).len(), 0);
+    assert_eq!(p.left().1, Vec::<String>::new());
+}

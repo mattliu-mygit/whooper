@@ -3676,7 +3676,8 @@ snapshot of its own, which saves the minutes a full install takes.
   store didn't fit, such as `store: miss, frontends/app/bun.lock changed`; the prompt gets what the
   store's setup printed.
 - **Evicting.** After each sync and build, Whooper deletes a repo's stores beyond `keep`, least
-  recently used first, and those of an old recipe or of a repo no longer configured; then, while
+  recently used first, and those of an old recipe or of a repo whose environment file reads
+  without a `store` (one that doesn't read, as while you edit it, keeps them); then, while
   the stores take more than `[review] store_budget_gb` (50 when left out), the least recently used
   across repos. It never deletes a store a running review, swarm agent, or ask started from, one
   used in the last 10 minutes, or a repo's newest. `whooper clean` and Remove never delete a store.

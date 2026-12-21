@@ -56,6 +56,16 @@ pub const BUDGET_GB: f64 = 50.0;
 /// How recently a store was used, in seconds, for eviction to leave it: a review records the store
 /// in its run.json moments after it picks it.
 const RECENT_USE: i64 = 10 * 60;
+/// RECENT_USE, or the shorter time WHOOPER_STORE_RECENT_SECONDS gives: the black-box tests set it,
+/// so a test of eviction needn't wait 10 minutes.
+fn recent_use() -> i64 {
+    std::env::var("WHOOPER_STORE_RECENT_SECONDS")
+        .ok()
+        .and_then(|s| s.parse::<i64>().ok())
+        .filter(|&n| (0..RECENT_USE).contains(&n))
+        .unwrap_or(RECENT_USE)
+}
+
 /// How long after a build failed a sync waits to build the same recipe and lockfiles again.
 const RETRY_AFTER: i64 = 6 * 3600;
 /// What the store's setup gets in its environment, so a setup shared with reviews installs
@@ -921,7 +931,8 @@ pub fn choose(
     in_use: &BTreeSet<String>,
     now: i64,
 ) -> Vec<usize> {
-    let spared = |s: &Store| in_use.contains(&s.snapshot) || now - s.used() < RECENT_USE;
+    let recent = recent_use();
+    let spared = |s: &Store| in_use.contains(&s.snapshot) || now - s.used() < recent;
     let mut newest: BTreeMap<&str, usize> = BTreeMap::new();
     for (i, s) in stores.iter().enumerate() {
         if policies.get(&s.repo).is_some_and(|p| p.recipe == s.recipe)
@@ -1004,7 +1015,17 @@ pub fn evict(whooper: &Whooper) -> Result<Vec<String>> {
         return Ok(vec![]);
     }
     let mut policies = BTreeMap::new();
+    // A repo whose environment file can't be read now, as while someone edits it, keeps its
+    // stores: only a file that reads without a store gives them up.
+    let mut unreadable = BTreeSet::new();
     for repo in configured(whooper) {
+        if whooper
+            .repo(&repo)
+            .and_then(|r| whooper.review_place(&repo, &r))
+            .is_err()
+        {
+            unreadable.insert(repo.clone());
+        }
         if let Ok((place, recipe)) = recipe_place(whooper, &repo) {
             policies.insert(
                 repo,
@@ -1016,7 +1037,10 @@ pub fn evict(whooper: &Whooper) -> Result<Vec<String>> {
         }
     }
     let now = jiff::Timestamp::now().as_second();
-    let doomed = choose(&stores, &policies, budget(whooper), &used_now(state), now);
+    let doomed: Vec<usize> = choose(&stores, &policies, budget(whooper), &used_now(state), now)
+        .into_iter()
+        .filter(|&i| !unreadable.contains(&stores[i].repo))
+        .collect();
     let mut lines = vec![];
     let mut providers: BTreeMap<String, eevee_sandbox::client::Provider> = BTreeMap::new();
     for i in doomed {
