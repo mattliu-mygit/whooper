@@ -175,7 +175,7 @@ pub fn start(
     progress: &dyn Fn(&str),
 ) -> Result<Agent> {
     let name = chosen.provider.name.clone();
-    let start = chosen.environment.start.is_some();
+    let start = chosen.environment.file.start.is_some();
     let run_id = fsx::name_of(run);
     let asked_at = jiff::Timestamp::now().as_millisecond();
     let held = lock_until(run, deadline)?;
@@ -427,7 +427,7 @@ pub fn start_ask(
     progress: &dyn Fn(&str),
 ) -> Result<Agent> {
     let name = chosen.provider.name.clone();
-    let start = chosen.environment.start.is_some();
+    let start = chosen.environment.file.start.is_some();
     let held = lock_until(run, deadline)?;
     let recorded = place_of(run);
     let store = crate::stores::recorded(&whooper.state, &recorded).is_some();

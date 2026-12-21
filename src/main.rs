@@ -26,6 +26,7 @@ mod decide;
 mod description;
 mod details;
 mod diff;
+mod env_init;
 mod environment_file;
 mod examples;
 mod fixes;
@@ -442,6 +443,12 @@ enum Command {
         #[arg(trailing_var_arg = true, allow_hyphen_values = true)]
         args: Vec<String>,
     },
+    /// Environment files: init <owner/name> writes a starter file for the repo from the lockfiles on
+    /// its default branch in Whooper's clone, refusing to replace one (src/env_init.rs).
+    Env {
+        #[arg(trailing_var_arg = true, allow_hyphen_values = true)]
+        args: Vec<String>,
+    },
     /// Writes the user's open GitHub review requests to <state>/poll/github.json.
     #[command(hide = true)]
     Fetch,
@@ -681,6 +688,7 @@ fn run(cli: Cli) -> Result<()> {
             return backfill::backfill(quiet);
         }
         Command::Store { args } => return stores::command(&args),
+        Command::Env { args } => return env_init::command(&args),
         Command::Round { user } => return round::round(user),
         Command::Ask { args } => return ask::ask(&args),
         Command::Swarm { args } => return swarm::swarm(&args),

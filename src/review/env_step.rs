@@ -1156,7 +1156,7 @@ pub fn ready(
     })
 }
 
-/// Checks out from the dependency store in environment id (env_place::STORE_CHECKOUT): puts the
+/// Checks out from the dependency store in environment id (env_place::store_checkout): puts the
 /// pack, in parts, and runs the checkout, with note listing what git doesn't track as well
 /// (NOTE_UNTRACKED), as the review's sandbox opens.
 pub fn check_out(

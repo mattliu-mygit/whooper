@@ -3494,9 +3494,9 @@ environment = "widgets-environment.json"
 
 ```json
 {"image": "registry.example.com/widgets-review:1",
- "setup": "make deps",
+ "setup": {"steps": [{"uses": "go"}, {"uses": "npm", "token": "REGISTRY_TOKEN"}, {"run": "make db"}]},
  "setup_secrets": ["GITHUB_READ_TOKEN",
-                   {"name": "REGISTRY_TOKEN", "command": ["/path/to/mint-token", "--ttl", "3600"],
+                   {"name": "REGISTRY_TOKEN", "from": "command", "command": ["/path/to/mint-token", "--ttl", "3600"],
                     "fix": "sign in with mint-token login"}],
  "setup_network": {"mode": "allow", "hosts": ["proxy.golang.org", "github.com"]},
  "start": "make db", "teardown": "make db-stop", "review_network": {"mode": "off"},
@@ -3517,20 +3517,34 @@ environment = "widgets-environment.json"
   (`example-org/example-monorepo`, `example-org/example-app`) share, `ghcr.io/mattliu-mygit/whooper-review-work`, with only
   public tools: Devin, Go, Bun, Node, uv with Python, gopls, gremlins, and MySQL and ClickHouse
   servers, which each repo's environment file fills and starts.
-- `setup`: a command run once a review, in `/workspace`, after the checkouts, in a setup
+eevee-env reads the file (eevee's README, "Environments (eevee-env)", says what each key takes), with
+`review_network` and `review_resources` as its work network and resources. `whooper env init
+<owner/name>` writes a starter file for a repo from the lockfiles in Whooper's clone of it.
+
+- `setup`: a command, or built-in steps (`{"steps": [...]}`, eevee's README, "Setup steps"), run once a
+  review, in `/workspace`, after the checkouts, in a setup
   environment of its own (the head's and merge base's commits go in as a shallow git repository,
   in puts of at most 64 MiB, the most one carries, so a large repository such as `example-org/example-monorepo`,
   about 109 MB, takes two), which alone holds `setup_secrets` (names the provider resolves, such as
   a read-only GitHub token for Go modules), only when a setup command runs there, and reaches
-  `setup_network` (`off`, `open`, or `allow` with hosts). A setup secret may instead be minted on
-  this Mac for each setup, such as a short-lived token for a private package registry: give
-  `{"name": ..., "command": [...]}`, and just before the setup command, Whooper runs `command`
-  without a shell, for at most 60 seconds, and the setup command alone gets its output, trimmed, as
-  variable `name`. The value goes on the input of the setup command's wrapper, never in a command's
-  arguments, in the environment's definition (which only names secrets the provider holds), or in a
-  file, so the checkouts, the teardown, and every environment made from the snapshot don't get it.
-  A command that fails, or prints fewer than 8 characters or more than one line, leaves the setup
-  without that variable, and the review's log says so with `fix`, if given, saying how to mend it.
+  `setup_network` (`off`, `open`, or `allow` with hosts), with its dead proxy: a request to a host it
+  doesn't list, such as a registry's redirect to a download host, fails at once rather than hanging
+  until the setup's budget ends. Steps install the projects the PR changes (`where: "changed"`), or
+  every project in a store's build; their caches go under `/workspace/.cache`, and the settings
+  later steps need offline, such as `GOPROXY` pointing at the module cache, go to
+  `/workspace/.whooper-setup-env`, which the review image's `go` and `bun` read, and to the agent's
+  variables. A setup secret may instead be made on this Mac for each setup, such as a short-lived
+  token for a private package registry: `{"name": ..., "from": ...}`, from a command (run without a
+  shell, for at most 60 seconds, its output trimmed or a field of its JSON), the macOS Keychain, a
+  variable of Whooper's, or a file only you can read (eevee's README, "Setup secrets", has recipes
+  for common registries); `{"name": ..., "command": [...]}` is a command. Just before the setup, the
+  setup alone gets the value as variable `name`. The value and the setup itself go on the input of
+  the setup's wrapper, never in a command's arguments (where a steps script for a large PR could
+  pass Linux's 128 KiB limit on one argument), in the environment's definition (which only names
+  secrets the provider holds), or in a file, so the checkouts, the teardown, and every environment
+  made from the snapshot don't get it. A source that fails, or gives fewer than 8 characters or
+  more than one line, leaves the setup without that variable, and the review's log says so with
+  `fix`, if given, saying how to mend it.
   (A provider resolves secrets only from its own store, and CoreWeave's SDK forbids secret values
   in a sandbox's environment variables, so a value made per review can't be a provider secret.)
   The setup's output stays in a file in that environment until a step there replaced each secret's value, and each line of it, of at least 8
@@ -3755,15 +3769,21 @@ its default branch's checkout after the store's setup installed its dependencies
 whose PR fits one starts every environment from it, with no setup environment, setup command, or
 snapshot of its own, which saves the minutes a full install takes.
 
+eevee-env holds the parts any product shares (eevee's README, "Dependency stores" and "Preparing an
+environment"): the index, `<state>/stores/index.json` here, the recipe key, the fit rule, the
+checkout pack, which stores eviction picks, and the scripts that archive, unpack, and check out a
+store. Whooper decides when to build, builds, and says what each review found.
+
 - **Building.** `whooper run` runs `whooper store sync` as it starts and every 15 minutes. For each
   repo with a `store` whose reviews run on a provider, it reads the default branch's newest commit
   on origin and the git blob IDs of the files `lockfiles` and `invalidate` match there, and, when no
-  store of the same recipe (the image, the setup, and the lockfile globs) has those files, starts `whooper
+  store of the same recipe (the image, the setup, the lockfile globs, and the archives) has those files, starts `whooper
   store build <repo>` in a session of its own, which outlives `whooper run`'s restarts, one per repo
   at a time. A build makes a setup environment as a review's setup does, with `setup_secrets` and
   `setup_network`, checks out only the default branch's commit, at `/workspace/head`, with its
-  `.git`, runs the store's setup in `/workspace` with `WHOOPER_STORE=1`, so a setup it shares with
-  reviews can install everything a typical review needs rather than what one PR changes, checks
+  `.git`, runs the store's setup in `/workspace` (steps install every project; a command gets
+  `WHOOPER_STORE=1`), so a setup it shares with reviews installs everything a typical review needs
+  rather than what one PR changes, checks
   that no secret's value is left there, and snapshots `/workspace`. Stores are built only from
   merged code on the default branch, never from a PR's, so a PR can't put anything in a store
   another review starts from. A failed build of the same lockfiles is tried again after 6 hours.

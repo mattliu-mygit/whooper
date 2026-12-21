@@ -7,15 +7,17 @@
 //! its folder; puts in a shallow git repository holding the head and merge-base commits (a git bundle
 //! can't hold commits without their history, which Whooper's blob-less clone lacks), as a tar in parts
 //! of at most 64 MiB, one put's most, which the checkouts join and unpack; checks them out
-//! as /workspace/head and /workspace/base; runs the file's setup command in /workspace, with the
-//! file's setup_secrets (given to that environment only when a setup command runs there) and
-//! setup_network, the setup command alone also getting the secrets Whooper minted on this Mac just
-//! before it (mint), on its input (SETUP_RUN); checks that no secret's value is left under
-//! /workspace; snapshots /workspace; runs
-//! the file's teardown command; and deletes the environment. The setup's output stays in a file
-//! there until a step there replaced each secret's value with `[setup secret NAME]` (SETUP_RUN); only
-//! that comes back, to the run directory's setup.log and the prompt. The setup also warns when Go's
-//! or npm's cache is outside /workspace, since a snapshot keeps only that folder.
+//! as /workspace/head and /workspace/base; runs the file's setup in /workspace (setup_script: a
+//! command as it is, or eevee-env's script of its steps, which install the projects the PR changes),
+//! with the file's provider setup_secrets (given to that environment only when a setup runs there)
+//! and setup_network with its dead proxy, through eevee-env's prepare::SETUP_RUN, which gets the
+//! secrets Whooper made on this Mac just before it (mint, eevee-env's Minter) and the setup itself on
+//! its input, never in an argument; checks that no secret's value is left under /workspace
+//! (prepare::SECRETS_LEFT); snapshots /workspace; runs the file's teardown command; and deletes the
+//! environment. The setup's output stays in a file there until SETUP_RUN replaced each secret's value
+//! with `[setup secret NAME]`; only that comes back, to the run directory's setup.log and the prompt.
+//! The setup also warns when Go's or npm's cache is outside /workspace, since a snapshot keeps only
+//! that folder.
 //!
 //! As soon as that snapshot (or a dependency store's) is known, the review opens its sandbox
 //! (open_sandbox): one environment from it, on a thread of its own, with the store's checkout and
@@ -56,7 +58,7 @@
 //!
 //! A review that a dependency store fits (src/stores.rs) makes no setup environment and no snapshot:
 //! use_store has every environment of the job start from the store's snapshot and first check out
-//! the head and the merge base over the store's checkout (STORE_CHECKOUT), from a pack of the objects
+//! the head and the merge base over the store's checkout (store_layout's checkout), from a pack of the objects
 //! they hold that the store's commit lacks: an agent step's goes in at STORE_PACK_AT with its other
 //! mounts and is checked out by its first before command, a PR-code step's goes in parts at
 //! STORE_PARTS_AT (src/review/env_step.rs). run.json's place records the store as `store`, never as
@@ -89,6 +91,8 @@ use eevee_sandbox::types::{
     SnapshotId, Stream,
 };
 use serde_json::{Value, json};
+
+use eevee_env::{Minted, prepare};
 
 use crate::config::{ReviewLevel, ReviewPlace};
 use crate::environment_file::EnvironmentFile;
@@ -175,201 +179,23 @@ const CREATE_RETRY_WAITS: [Duration; 2] = [Duration::from_secs(5), Duration::fro
 const SETUP_SHOWN: usize = 4096;
 /// What of the review's time the setup leaves for reading its output back once its command ends.
 const SETUP_RESERVE: Duration = Duration::from_secs(30);
-/// How long a minted setup secret's command may take on this Mac.
-const MINT_LIMIT: Duration = Duration::from_secs(60);
-/// The shortest value a minted setup secret may have: SETUP_RUN replaces and SECRETS_LEFT looks for
-/// only values at least this long, as shorter text turns up by chance.
-const MINT_SHORTEST: usize = 8;
+/// The file a setup's steps write the settings later steps need to (eevee-env's
+/// Context::settings_file), and a setup command may write too: each `NAME=value` line, such as
+/// `GOPROXY=file:///workspace/.cache/go-mod/cache/download`. The review image's go and bun read it
+/// (sandbox/review-work.Dockerfile), and the agent gets the steps' settings as variables.
+pub const SETUP_ENV: &str = "/workspace/.whooper-setup-env";
+
+/// Where a store's archives and checkouts are in /workspace (eevee-env's prepare::Layout): the
+/// archives in .whooper-store, the store's checkout at head, the merge base's worktree at base.
+pub fn store_layout() -> eevee_env::prepare::Layout {
+    eevee_env::prepare::Layout::new(".whooper-store", "head", "base", "whooper")
+        .expect("plain names")
+}
 /// The teardown command's time limit in each environment.
 pub const TEARDOWN_LIMIT: Duration = Duration::from_secs(2 * 60);
 /// How long whooper clean --run may take, which a stop starts: the 30 seconds a stopped review's
 /// environments may outlive it.
 pub const REAP_LIMIT: Duration = Duration::from_secs(28);
-
-/// Runs the repo's setup command in its environment and prints what it printed with each setup
-/// secret's value replaced, so only that leaves the environment. Run in /workspace as
-/// `perl -e SETUP_RUN -- <seconds> <setup> <secret names>`, with the minted secrets on its input as
-/// `NAME=value` lines (a provider can't hold a value Whooper makes, and a command's arguments and
-/// environment would show it; eevee's contract, Secrets, has a product's own value go on a
-/// command's stdin, which a provider never logs), which it adds to its environment and the names.
-/// It runs `sh -c <setup>` in its own process group, which a provider's cancel stops whole, its
-/// output in files outside /workspace; stops it after seconds, exiting 124; then replaces, longest first, each secret's whole value and each line of it, trimmed, of at least 8
-/// characters, as written and as a JSON string escapes it, with `[setup secret NAME]`, and prints the
-/// setup's output on stdout and its errors on stderr, each its last 4 MiB, starting at a whole line.
-/// While the setup runs, it looks at its output every second and, when the setup printed whole lines
-/// since, prints on stderr SETUP_LINE and the newest of them, its secrets replaced as above and cut
-/// to what a terminal shows last (after a carriage return, without color codes), so Whooper sees the
-/// setup at work before it ends (Place::run_setup). A line it read only part of, as one longer than
-/// the 64 KiB it reads, it leaves out, since a secret's value in it could be cut where no
-/// replacement matches. The setup runs in this shell's sh, so what it exports is seen after it: then
-/// it warns, on stderr, when Go's module cache or npm's cache, as go and npm report them, or as
-/// GOMODCACHE and npm_config_cache say where those tools are missing, is outside /workspace, which the
-/// snapshot keeps alone. It exits as the setup exited.
-const SETUP_RUN: &str = r#"use strict;
-use warnings;
-use File::Temp qw(tempfile);
-use POSIX ();
-use Time::HiRes ();
-my ($seconds, $setup, @names) = @ARGV;
-while (my $line = <STDIN>) {
-  chomp $line;
-  my ($name, $value) = split(/=/, $line, 2);
-  next unless defined $value;
-  $ENV{$name} = $value;
-  push @names, $name;
-}
-my $wrap = <<'SH';
-status=0
-eval "$1" || status=$?
-warn_outside() {
-  case "$2" in
-    ''|/workspace|/workspace/*) ;;
-    *) echo "whooper: $1 is $2, outside /workspace: the snapshot keeps only /workspace, so the review's agent won't find what the setup put there; set $3 under /workspace" >&2 ;;
-  esac
-}
-if command -v go >/dev/null 2>&1; then
-  warn_outside "go env GOMODCACHE" "$(go env GOMODCACHE 2>/dev/null)" GOMODCACHE
-else
-  warn_outside GOMODCACHE "${GOMODCACHE-}" GOMODCACHE
-fi
-if command -v npm >/dev/null 2>&1; then
-  warn_outside "npm config get cache" "$(npm config get cache 2>/dev/null)" npm_config_cache
-else
-  warn_outside npm_config_cache "${npm_config_cache-}" npm_config_cache
-fi
-exit $status
-SH
-my @found;
-for my $name (@names) {
-  my $value = $ENV{$name};
-  next unless defined $value;
-  for my $text ($value, split(/\r?\n/, $value)) {
-    (my $trimmed = $text) =~ s/^\s+|\s+$//g;
-    next unless length($trimmed) >= 8;
-    push @found, [$trimmed, $name];
-    (my $json = $trimmed) =~ s/(["\\])/\\$1/g;
-    $json =~ s/([\x00-\x1f])/sprintf("\\u%04x", ord($1))/ge;
-    push @found, [$json, $name] if $json ne $trimmed;
-  }
-}
-@found = sort { length($b->[0]) <=> length($a->[0]) } @found;
-sub scrub {
-  my ($text) = @_;
-  for my $secret (@found) {
-    my ($value, $name) = @$secret;
-    $text =~ s/\Q$value\E/[setup secret $name]/g;
-  }
-  return $text;
-}
-my ($out_fh, $out) = tempfile();
-my ($err_fh, $err) = tempfile();
-my $pid = fork();
-exit 125 unless defined $pid;
-if ($pid == 0) {
-  open(STDIN, '<', '/dev/null');
-  open(STDOUT, '>&', $out_fh);
-  open(STDERR, '>&', $err_fh);
-  exec('sh', '-c', $wrap, 'sh', $setup) or POSIX::_exit(127);
-}
-# How far each file's whole lines were read, which starts a line.
-my %read = ($out => 0, $err => 0);
-sub note {
-  my ($line, $when);
-  for my $path ($out, $err) {
-    my @stat = Time::HiRes::stat($path) or next;
-    my ($size, $old) = ($stat[7], $read{$path});
-    next if $size <= $old;
-    my $from = $size - $old > 65536 ? $size - 65536 : $old;
-    open(my $in, '<', $path) or next;
-    binmode $in;
-    seek($in, $from, 0);
-    my $got = '';
-    read($in, $got, $size - $from);
-    close $in;
-    my $end = rindex($got, "\n");
-    next if $end < 0;
-    $read{$path} = $from + $end + 1;
-    my $start = $end > 0 ? rindex($got, "\n", $end - 1) : -1;
-    my $text = $start < 0 && $from != $old ? '' : substr($got, $start + 1, $end - $start - 1);
-    ($line, $when) = ($text, $stat[9]) if !defined $when || $stat[9] >= $when;
-  }
-  return unless defined $line;
-  $line = scrub($line);
-  $line =~ s/\r\z//;
-  $line =~ s/.*\r//s;
-  $line =~ s/\e\[[0-9;?]*[ -\/]*[\@-~]//g;
-  $line =~ s/[\x00-\x1f\x7f]+/ /g;
-  $line =~ s/^\s+|\s+$//g;
-  syswrite(STDERR, "\x1ewhooper-setup-line\t" . substr($line, 0, 1000) . "\n");
-}
-my $deadline = time + $seconds;
-my $next_note = Time::HiRes::time() + 1;
-my ($status, $late) = (0, 0);
-while (1) {
-  my $done = waitpid($pid, POSIX::WNOHANG());
-  if ($done == $pid) { $status = $?; last; }
-  if (time >= $deadline) {
-    $SIG{TERM} = 'IGNORE';
-    kill('TERM', -getpgrp());
-    sleep 3;
-    kill('KILL', $pid);
-    waitpid($pid, 0);
-    $late = 1;
-    last;
-  }
-  if (Time::HiRes::time() >= $next_note) {
-    note();
-    $next_note = Time::HiRes::time() + 1;
-  }
-  select(undef, undef, undef, 0.2);
-}
-sub shown {
-  my ($path) = @_;
-  open(my $in, '<', $path) or return '';
-  binmode $in;
-  local $/;
-  my $text = <$in>;
-  close $in;
-  $text = '' unless defined $text;
-  my $most = 4 * 1024 * 1024;
-  if (length($text) > $most) {
-    $text = substr($text, -$most);
-    $text =~ s/\A[^\n]*\n?//;
-  }
-  return scrub($text);
-}
-binmode STDOUT;
-binmode STDERR;
-print STDOUT shown($out);
-print STDERR shown($err);
-unlink $out, $err;
-exit 124 if $late;
-exit(($status & 127) ? 128 + ($status & 127) : $status >> 8);
-"#;
-
-/// What starts each line SETUP_RUN prints on stderr while the setup runs, which says the setup's
-/// newest line of output, for the review's progress; the rest of the line is that line.
-const SETUP_LINE: &[u8] = b"\x1ewhooper-setup-line\t";
-
-/// Lists the files under /workspace, the folder it runs in, that hold the value of a setup secret, as
-/// `NAME<tab>/workspace/<path>`, never the value: run as `sh -c SECRETS_LEFT sh <secret names>`, with
-/// the minted secrets on its input as SETUP_RUN takes them. It looks for each line of a value of at
-/// least 8 characters with grep -rlF, which follows no link.
-const SECRETS_LEFT: &str = r#"while IFS= read -r line; do
-  export "${line%%=*}=${line#*=}"
-  set -- "$@" "${line%%=*}"
-done
-patterns=$(mktemp) || exit 125
-for name; do
-  eval "value=\${$name-}"
-  printf '%s\n' "$value" | awk 'length($0) >= 8' > "$patterns"
-  if [ -s "$patterns" ]; then
-    grep -rlF -f "$patterns" -- . 2>/dev/null | while IFS= read -r file; do
-      printf '%s\t/workspace/%s\n' "$name" "${file#./}"
-    done
-  fi
-done
-rm -f "$patterns""#;
 
 /// The checkouts, run in /workspace as `sh -c CHECKOUTS sh <head> <merge base>`, a store's build
 /// (src/stores.rs) giving no merge base, which it then doesn't check out: first unpacks the
@@ -426,88 +252,6 @@ while (1) {
 }
 "#;
 
-/// The setup secrets Whooper minted on this Mac for one setup, as (name, value): they live only in
-/// this process's memory and the setup command's environment.
-struct Minted(Vec<(String, String)>);
-
-impl Minted {
-    /// The input of SETUP_RUN and SECRETS_LEFT: a `NAME=value` line each.
-    fn input(&self) -> Vec<u8> {
-        self.0
-            .iter()
-            .map(|(name, value)| format!("{name}={value}\n"))
-            .collect::<String>()
-            .into_bytes()
-    }
-
-    /// text with each value replaced, as SETUP_RUN replaces it.
-    fn hide(&self, text: &str) -> String {
-        let mut text = text.to_string();
-        for (name, value) in &self.0 {
-            text = text.replace(value.as_str(), &format!("[setup secret {name}]"));
-        }
-        text
-    }
-}
-
-/// Runs a minted setup secret's command on this Mac, without a shell, within MINT_LIMIT, and returns
-/// its output, trimmed, or why it isn't a value: it failed, or printed less than MINT_SHORTEST
-/// characters, or more than one line. Why never holds what it printed on its standard output.
-fn mint(command: &[String]) -> std::result::Result<String, String> {
-    use std::io::Read;
-    let mut child = Command::new(&command[0]);
-    child
-        .args(&command[1..])
-        .stdin(Stdio::null())
-        .stdout(Stdio::piped())
-        .stderr(Stdio::piped());
-    let mut child = proc::spawn(&mut child).map_err(|e| format!("couldn't start it: {e}"))?;
-    let read = |mut from: Box<dyn Read + Send>| {
-        std::thread::spawn(move || {
-            let mut bytes = Vec::new();
-            let _ = from.read_to_end(&mut bytes);
-            bytes
-        })
-    };
-    let out = read(Box::new(child.stdout.take().expect("piped")));
-    let err = read(Box::new(child.stderr.take().expect("piped")));
-    let ended = proc::wait(&mut child, Some(MINT_LIMIT));
-    let out = String::from_utf8(out.join().unwrap_or_default()).unwrap_or_default();
-    let err = String::from_utf8_lossy(&err.join().unwrap_or_default()).into_owned();
-    match ended {
-        proc::Ended::Exited(0) => {}
-        proc::Ended::Exited(code) => {
-            let said = err
-                .lines()
-                .rev()
-                .find(|l| !l.trim().is_empty())
-                .unwrap_or("");
-            let said: String = said.trim().chars().take(200).collect();
-            return Err(
-                match said.is_empty() || said.contains(out.trim()) && !out.trim().is_empty() {
-                    true => format!("it exited {code}"),
-                    false => format!("it exited {code}: {said}"),
-                },
-            );
-        }
-        proc::Ended::TimedOut => {
-            return Err(format!(
-                "it didn't end within {} seconds",
-                MINT_LIMIT.as_secs()
-            ));
-        }
-        proc::Ended::Stopped => return Err("the review was stopped".into()),
-    }
-    let value = out.trim();
-    if value.contains(['\n', '\r', '\0']) {
-        return Err("it printed more than one line".into());
-    }
-    if value.chars().count() < MINT_SHORTEST {
-        return Err(format!("it printed fewer than {MINT_SHORTEST} characters"));
-    }
-    Ok(value.to_string())
-}
-
 /// Whose environments a Place makes: a review's, a swarm agent's (src/swarm_place.rs), ask n of the
 /// run, which takes an angle, or any other ask's on a provider, ask n (src/ask_place.rs).
 #[derive(Clone, Debug)]
@@ -524,7 +268,7 @@ pub enum Job {
     Store,
 }
 
-/// What an environment made from a dependency store does first (STORE_CHECKOUT).
+/// What an environment made from a dependency store does first (store_layout's checkout).
 #[derive(Clone, Debug, PartialEq)]
 pub enum StoreCheckout {
     /// From the store's snapshot: checks out the head and the merge base from the pack of the
@@ -547,7 +291,7 @@ impl StoreCheckout {
         }
     }
 
-    /// STORE_CHECKOUT's arguments, with the pack at pack_at, relative to /workspace: empty ones
+    /// The store checkout's arguments, with the pack at pack_at, relative to /workspace: empty ones
     /// only unpack.
     fn args(&self, pack_at: &str) -> [String; 3] {
         match self {
@@ -558,63 +302,6 @@ impl StoreCheckout {
         }
     }
 }
-
-/// After a near miss's setup topped up a store's dependencies, keeps each folder the store keeps as
-/// an archive as one again, run in /workspace: from where STORE_CHECKOUT unpacked it, in memory or in
-/// place, replacing the store's own tar in this environment's copy, and removes the folder, all at
-/// once, so the review's snapshot restores as quickly as the store's.
-const STORE_REARCHIVE: &str = r#"set -e
-tars=
-for f in .whooper-store/*.path; do
-  [ -f "$f" ] || continue
-  n=${f%.path}; p=$(cat "$f")
-  if [ -L "$p" ]; then
-    d=$(readlink "$p")
-    { tar -cf "$n.tar.new" -C "$(dirname "$d")" "$(basename "$d")" && rm "$p" && rm -rf "$d" && mv "$n.tar.new" "$n.tar"; } &
-  elif [ -e "$p" ]; then
-    { tar -cf "$n.tar.new" -C "$(dirname "$p")" "$(basename "$p")" && rm -rf "$p" && mv "$n.tar.new" "$n.tar"; } &
-  else
-    continue
-  fi
-  tars="$tars $!"
-done
-for t in $tars; do wait "$t" || { echo "couldn't archive the topped-up folders again" >&2; exit 1; }; done"#;
-
-/// Keeps each folder it is given, under /workspace, where it runs, as one tar in .whooper-store,
-/// beside a file naming the folder, and removes the folder, after a store's setup: a provider restores
-/// a snapshot file by file, so a node_modules folder of 300,000 files took CoreWeave
-/// minutes, where one archive of the same bytes took seconds (STORE_CHECKOUT unpacks them).
-const STORE_ARCHIVE: &str = r#"set -e
-rm -rf .whooper-store
-mkdir .whooper-store
-n=0
-for p; do
-  n=$((n + 1))
-  [ -e "$p" ] || continue
-  tar -cf ".whooper-store/$n.tar" -C "$(dirname "$p")" "$(basename "$p")"
-  rm -rf "$p"
-  printf '%s\n' "$p" > ".whooper-store/$n.path"
-done"#;
-
-/// Drops from each folder it is given, under /workspace, where it runs, what no review runs, before
-/// a store's build archives them (a recipe's `prune`): source maps (`*.js.map` and the like),
-/// packages' own tests
-/// (`__tests__`, `__fixtures__`), Go modules' tests and test data (`*_test.go` and `testdata` in a
-/// module cache's `<module>@<version>` folders, which Go never builds for a module that imports
-/// them), and other platforms' binaries (Mach-O and Windows executables and libraries, which a
-/// Linux environment can't run). It prints how many KiB it dropped.
-const STORE_PRUNE: &str = r#"before=$(du -sk "$@" 2>/dev/null | awk '{s+=$1} END {print s+0}')
-for p; do
-  [ -d "$p" ] || continue
-  find "$p" \( -type d \( -name __tests__ -o -name __fixtures__ -o \( -name testdata -path '*@*' \) \) -prune -print0 \) -o \
-    \( -type f \( -name '*.js.map' -o -name '*.mjs.map' -o -name '*.cjs.map' -o -name '*.css.map' -o -name '*.d.ts.map' -o \( -name '*_test.go' -path '*@*' \) \) -print0 \) 2>/dev/null |
-    xargs -0 sh -c 'for f; do chmod u+w "${f%/*}" 2>/dev/null; chmod -R u+w "$f" 2>/dev/null; rm -rf "$f"; done' sh
-  find "$p" -type f -size +64k \( -name '*.node' -o -name '*.dylib' -o -name '*.dll' -o -name '*.exe' -o ! -name '*.*' \) -print0 2>/dev/null |
-    perl -0ne 'chomp; open(my $f, "<", $_) or next; read($f, my $m, 4); close $f;
-      unlink $_ if $m =~ /\A(\xcf\xfa\xed\xfe|\xce\xfa\xed\xfe|\xfe\xed\xfa\xcf|\xfe\xed\xfa\xce|MZ)/'
-done
-after=$(du -sk "$@" 2>/dev/null | awk '{s+=$1} END {print s+0}')
-echo "pruned $((before - after)) KiB""#;
 
 /// Where a near miss's setup environment starts (prepare_near): the store's snapshot and the pack
 /// of its checkouts, and how long the setup command took on top.
@@ -629,105 +316,6 @@ struct NearStart {
 const STORE_PACK_AT: &str = "/whooper-store/checkout.pack";
 /// Where a step's environment that runs the PR's code gets it, in parts (src/review/env_step.rs).
 pub const STORE_PARTS_AT: &str = "/workspace/.whooper-store-pack";
-
-/// Checks out the head and the merge base in an environment made from a dependency store, whose
-/// /workspace/head holds a shallow repository of the store's commit with its dependencies installed
-/// beside the files, run in /workspace as `sh -c STORE_CHECKOUT sh <pack> <head> <merge base>
-/// [memory]`. It adds the pack, a file or a folder of parts, to the repository; marks the two
-/// commits shallow, as their history isn't there; and checks the head out in place, leaving the
-/// files the setup added that git doesn't track, such as node_modules, while it adds the merge base
-/// as a worktree at /workspace/base. Meanwhile it unpacks the folders the store keeps as archives
-/// (STORE_ARCHIVE), all at once, into a folder of its own in /dev/shm, which is in memory, linked
-/// from where they were, when it has room for them with a quarter to spare, else in place, and has
-/// git ignore those in the head's checkout. With no head, as from a near miss's snapshot, which
-/// holds the checkouts, it only unpacks, and points the merge base's worktree and the head's
-/// repository at each other where this environment's /workspace is, which a provider may put
-/// elsewhere than the setup's.
-///
-/// With `memory`, in an environment no snapshot is taken of, the merge base's worktree goes in a
-/// folder of its own in /dev/shm too, linked from /workspace/base, when what is left there holds
-/// the merge base's files with a quarter to spare: on CoreWeave, writing 30,000 files there took
-/// 1.3 s against 11.6 s in /workspace. It takes the environment's memory, about 0.5 GB for such a
-/// checkout. A near miss's setup environment, whose snapshot keeps /workspace alone, passes none.
-///
-/// The head's repository compares only a file's size and modification time with what its index
-/// noted (core.checkStat=minimal, core.trustctime=false): a provider restores a snapshot's files
-/// with new inode numbers and change times, so git would otherwise read all 30,000 files again
-/// to check out over them (0.6 s against about 10 s). The cost is that git misses an edit made in
-/// the same second as the file's last write that keeps its size. Every file of the checkout comes
-/// from the pack or the store's snapshot, written before this script ran, and an agent's or a
-/// step's edit comes seconds later, so none is missed in practice.
-pub const STORE_CHECKOUT: &str = r#"set -e
-pack=$1 head=$2 base=$3 memory=$4
-shm=${WHOOPER_SHM:-/dev/shm}
-free=$(df -Pk "$shm" 2>/dev/null | awk 'NR == 2 {print $4}')
-free=${free:-0}
-to=
-if [ -d .whooper-store ]; then
-  need=$(du -sk .whooper-store | cut -f1)
-  if [ "$free" -gt $((need + need / 4)) ]; then
-    to=$(mktemp -d "$shm/whooper-store.XXXXXX" 2>/dev/null) || to=
-    # Every user there reads the folders, as where they were: the steps' user and an ask's agent
-    # user among them.
-    [ -z "$to" ] || chmod 755 "$to" || to=
-  fi
-  [ -z "$to" ] || free=$((free - need - need / 4))
-fi
-checkouts=
-if [ -n "$head" ]; then (
-  if [ -d "$pack" ]; then
-    cat "$pack"/part-* | git -C head index-pack --stdin >/dev/null
-    rm -rf "$pack"
-  elif [ -s "$pack" ]; then
-    git -C head index-pack --stdin < "$pack" >/dev/null
-  fi
-  for c in "$head" "$base"; do
-    grep -qx "$c" head/.git/shallow 2>/dev/null || echo "$c" >> head/.git/shallow
-  done
-  git -C head config core.checkStat minimal
-  git -C head config core.trustctime false
-  rm -rf base
-  at=../base
-  if [ -n "$memory" ]; then
-    size=$(git -C head ls-tree -r -l "$base" | awk '$4 != "-" {s += $4} END {print int(s / 1024)}')
-    # Every user reads it, as /workspace/base: the steps' user among them.
-    if [ "$free" -gt $((size + size / 4)) ] && m=$(mktemp -d "$shm/whooper-base.XXXXXX" 2>/dev/null) &&
-      chmod 755 "$m"; then
-      at=$m/base
-    fi
-  fi
-  git -C head checkout -q -f --detach "$head" & checkout=$!
-  git -C head worktree add -q -f --detach "$at" "$base" & worktree=$!
-  wait "$checkout" && wait "$worktree"
-  [ "$at" = ../base ] || ln -s "$at" base
-) & checkouts=$!
-elif [ -f base/.git ] && [ -d head/.git/worktrees/base ]; then
-  printf 'gitdir: %s\n' "$PWD/head/.git/worktrees/base" > base/.git
-  printf '%s\n' "$PWD/base/.git" > head/.git/worktrees/base/gitdir
-fi
-if [ -d .whooper-store ]; then
-  unpacks=
-  for t in .whooper-store/*.tar; do
-    [ -f "$t" ] || continue
-    n=${t%.tar}; p=$(cat "$n.path")
-    rm -rf "$p"
-    if [ -n "$to" ]; then
-      d="$to/${n##*/}"; mkdir -p "$d"
-      { tar -xf "$t" -C "$d" && ln -s "$d/${p##*/}" "$p"; } &
-    else
-      tar -xf "$t" -C "$(dirname "$p")" &
-    fi
-    unpacks="$unpacks $!"
-    case $p in head/*) mkdir -p head/.git/info; echo "/${p#head/}" >> head/.git/info/exclude ;; esac
-  done
-  for u in $unpacks; do wait "$u" || { echo "couldn't unpack the store's archives" >&2; exit 1; }; done
-  for t in .whooper-store/*.path; do
-    [ -f "$t" ] || continue
-    p=$(cat "$t")
-    [ -e "$p" ] || { echo "couldn't unpack the store's $p" >&2; exit 1; }
-  done
-fi
-[ -z "$checkouts" ] || wait "$checkouts" || { echo "couldn't check out the head and the merge base over the store" >&2; exit 1; }"#;
 
 /// A review's or a swarm agent's provider, its environment file, and what it made there.
 pub struct Place {
@@ -758,9 +346,9 @@ pub struct Place {
     checkout: Option<StoreCheckout>,
     /// The bytes /workspace took when a store's build snapshotted it.
     measured: u64,
-    /// The folders a store's build keeps as archives (STORE_ARCHIVE).
+    /// The folders a store's build keeps as archives (store_layout's archive).
     archive: Vec<String>,
-    /// Whether a store's build prunes them first (STORE_PRUNE).
+    /// Whether a store's build prunes them first (eevee-env's prepare::PRUNE).
     prune: bool,
     /// A near miss's start, while prepare_near runs.
     near: Option<NearStart>,
@@ -1272,17 +860,17 @@ impl Place {
                 return None;
             }
         };
-        for host in &self.environment.review_hosts {
+        for host in &self.environment.file.work_hosts {
             if !hosts.contains(host) {
                 hosts.push(host.clone());
             }
         }
         let request = CreateRequest {
             definition: EnvironmentDefinition {
-                image: self.environment.image.clone(),
+                image: self.environment.file.image.clone(),
                 install: None,
                 workdir: eevee::spec::SNAPSHOT_FOLDER.to_string(),
-                resources: self.environment.review_resources.clone(),
+                resources: self.environment.file.work_resources.clone(),
                 // The steps after the agent, examples and mutation, may run past the review's
                 // deadline, each to its own limit; the provider's longest lifetime at most.
                 lifetime_seconds: (self.deadline.saturating_duration_since(Instant::now())
@@ -1409,7 +997,7 @@ impl Place {
             self.name.clone(),
             self.run.clone(),
         );
-        let (checkout, start) = (self.checkout.clone(), self.environment.start.clone());
+        let (checkout, start) = (self.checkout.clone(), self.environment.file.start.clone());
         let file = self.staging.join(SANDBOX_FILE);
         let unset = vec![cli.secret().to_string()];
         let lifetime = Duration::from_secs(request.definition.lifetime_seconds);
@@ -1554,7 +1142,7 @@ impl Place {
     /// the head and the merge base over it from pack (the objects they hold that the store's commit
     /// lacks), unpacks the store's archives, and runs the repo's setup on top, so installs fetch
     /// only the difference and migrations apply only new ones; then keeps the archived folders as
-    /// archives again (STORE_REARCHIVE) before the snapshot, which each environment from it unpacks.
+    /// archives again (store_layout's rearchive) before the snapshot, which each environment from it unpacks.
     /// The store itself is never written: only this setup environment's copy changes. The setup gets
     /// the store's commit as WHOOPER_STORE_COMMIT, so it can tell what changed since, such as which
     /// migrations the store's databases lack. Returns what the setup printed and how long the setup
@@ -1602,29 +1190,27 @@ impl Place {
             Some(_) => Vec::new(),
             None => self.shallow_repo(core, head_sha, merge_base)?,
         };
+        let command = match self.environment.file.setup.as_ref().filter(|_| setup) {
+            Some(steps) => Some(self.setup_script(steps, core, head_sha, merge_base)?),
+            None => None,
+        };
         let env = &self.environment;
-        let command = env
-            .setup
-            .clone()
-            .filter(|_| setup)
-            .map(|c| match &self.near {
-                Some(near) => format!(
-                    "WHOOPER_STORE_COMMIT={}; export WHOOPER_STORE_COMMIT\n{c}",
-                    near.commit
-                ),
-                None => c,
-            });
         let request = CreateRequest {
             definition: EnvironmentDefinition {
-                image: env.image.clone(),
+                image: env.file.image.clone(),
                 install: None,
                 workdir: eevee::spec::SNAPSHOT_FOLDER.to_string(),
-                resources: env.resources.clone(),
+                resources: env.file.resources.clone(),
                 lifetime_seconds: (self.limit + LIFETIME_MARGIN).as_secs(),
-                network: env.setup_network.clone(),
+                network: env.file.setup_network.clone(),
                 // The setup's secrets go only where its command runs.
                 secrets: match command {
-                    Some(_) => env.setup_secrets.clone(),
+                    Some(_) => env
+                        .file
+                        .provider_secrets()
+                        .into_iter()
+                        .map(String::from)
+                        .collect(),
                     None => vec![],
                 },
                 services: None,
@@ -1689,10 +1275,54 @@ impl Place {
         result
     }
 
+    /// The script the setup environment runs (eevee-env's Setup::script): a command as it is, or the
+    /// steps' script, which installs the projects the PR changes (head against merge_base, from the
+    /// clone core), or every project in a store's build, with each install seeing only its own token
+    /// and the settings later steps need written to SETUP_ENV. A store's build exports STORE_VARIABLE
+    /// first, and a near miss's top-up WHOOPER_STORE_COMMIT, the store's commit.
+    fn setup_script(
+        &self,
+        setup: &eevee_env::Setup,
+        core: &Path,
+        head_sha: &str,
+        merge_base: Option<&str>,
+    ) -> Result<String> {
+        let changes = match (&self.job, merge_base) {
+            (Job::Store, _) | (_, None) => eevee_env::Changes::Everything,
+            (_, Some(base)) => match crate::stores::git(core).changed_between(base, head_sha) {
+                Ok(files) => eevee_env::Changes::Files(files),
+                Err(why) => {
+                    eprintln!(
+                        "whooper-review: couldn't list the PR's changed files ({why}), so the setup's steps install every project"
+                    );
+                    eevee_env::Changes::Everything
+                }
+            },
+        };
+        let context = eevee_env::Context::new("head", eevee::spec::SNAPSHOT_FOLDER)
+            .and_then(|c| c.settings_file(SETUP_ENV))
+            .map_err(|e| Exit::new(1, format!("whooper-review: {e}")))?
+            .changes(changes)
+            .secrets(self.environment.file.secret_names());
+        let script = setup.script(&context);
+        Ok(match (&self.job, &self.near) {
+            (Job::Store, _) => format!(
+                "{}=1; export {}\n{script}",
+                crate::stores::STORE_VARIABLE,
+                crate::stores::STORE_VARIABLE
+            ),
+            (_, Some(near)) => format!(
+                "WHOOPER_STORE_COMMIT={}; export WHOOPER_STORE_COMMIT\n{script}",
+                near.commit
+            ),
+            _ => script,
+        })
+    }
+
     /// Runs the environment file's teardown command in /workspace of environment id, which goes next,
     /// noting a failure without failing the review.
     fn teardown(&self, id: &EnvironmentId) {
-        let Some(command) = &self.environment.teardown else {
+        let Some(command) = &self.environment.file.teardown else {
             return;
         };
         let deadline = Instant::now() + TEARDOWN_LIMIT;
@@ -1815,7 +1445,7 @@ impl Place {
         let mut shown = String::new();
         let mut minted = None;
         if let Some(command) = command {
-            let made = Minted(self.mint());
+            let made = self.mint();
             let started = Instant::now();
             shown = self.run_setup(id, command, &made, deadline, noted)?;
             if let Some(near) = &mut self.near {
@@ -1830,7 +1460,12 @@ impl Place {
         // before the check for the setup's secrets, which then reads them in the tars, as grep -r
         // follows no link into memory.
         if matches!(self.job, Job::Store) && self.prune && !self.archive.is_empty() {
-            let mut argv = vec!["sh".into(), "-c".into(), STORE_PRUNE.into(), "sh".into()];
+            let mut argv = vec![
+                "sh".into(),
+                "-c".into(),
+                eevee_env::prepare::PRUNE.into(),
+                "sh".into(),
+            ];
             argv.extend(self.archive.iter().cloned());
             let mut printed = Vec::new();
             self.exec(
@@ -1844,12 +1479,17 @@ impl Place {
         }
         let archiving = match (&self.job, &self.near) {
             (Job::Store, _) if !self.archive.is_empty() => {
-                let mut argv = vec!["sh".into(), "-c".into(), STORE_ARCHIVE.into(), "sh".into()];
+                let mut argv = vec![
+                    "sh".into(),
+                    "-c".into(),
+                    store_layout().archive(),
+                    "sh".into(),
+                ];
                 argv.extend(self.archive.iter().cloned());
                 Some((argv, "archive the store's folders"))
             }
             (_, Some(_)) => Some((
-                vec!["sh".into(), "-c".into(), STORE_REARCHIVE.into()],
+                vec!["sh".into(), "-c".into(), store_layout().rearchive()],
                 "archive the topped-up folders again",
             )),
             _ => None,
@@ -1923,7 +1563,7 @@ impl Place {
     }
 
     /// A near miss's checkouts in its setup environment id, made from the store's snapshot: puts
-    /// pack in parts at STORE_PARTS_AT and runs STORE_CHECKOUT, which also unpacks the store's
+    /// pack in parts at STORE_PARTS_AT and runs the store checkout, which also unpacks the store's
     /// archives.
     fn check_out_near(
         &self,
@@ -1952,7 +1592,7 @@ impl Place {
             vec![
                 "sh".into(),
                 "-c".into(),
-                STORE_CHECKOUT.into(),
+                store_layout().checkout(),
                 "sh".into(),
                 match pack.is_empty() {
                     true => String::new(),
@@ -1974,8 +1614,8 @@ impl Place {
         Ok(())
     }
 
-    /// Runs the repo's setup command in /workspace of environment id until deadline, less what
-    /// reading its output back takes (SETUP_RUN), and writes what it printed, each setup secret's
+    /// Runs the repo's setup in /workspace of environment id until deadline, less what reading its
+    /// output back takes (eevee-env's prepare::SETUP_RUN), and writes what it printed, each setup secret's
     /// value replaced, to the run directory's setup.log, as a setup script's log is on this Mac, and
     /// gives noted each newest line SETUP_RUN says as it runs. Returns the start of its standard
     /// output, for the prompt.
@@ -1993,21 +1633,19 @@ impl Place {
             return Err(self.ended_by_time(deadline, doing));
         }
         let seconds = (left - SETUP_RESERVE).as_secs().max(1);
-        let mut argv: Vec<String> = vec![
-            "perl".into(),
-            "-e".into(),
-            SETUP_RUN.into(),
-            "--".into(),
-            seconds.to_string(),
-            command,
-        ];
-        argv.extend(self.environment.setup_secrets.iter().cloned());
+        // The setup goes on its input after the minted secrets, never in an argument, which Linux
+        // caps at 128 KiB: a steps script for a large PR lists every changed folder.
+        let argv = prepare::setup_argv(
+            seconds,
+            eevee::spec::SNAPSHOT_FOLDER,
+            &self.environment.file.provider_secrets(),
+        );
         // stderr goes through by whole lines, SETUP_RUN's own to noted, the rest to err.
         let (mut out, mut err, mut partial) = (Vec::new(), Vec::new(), Vec::new());
         let code = self.exec_input(
             id,
             argv,
-            &minted.input(),
+            &prepare::setup_input(minted, &command),
             deadline,
             doing,
             &mut |stream, data| match stream {
@@ -2016,7 +1654,7 @@ impl Place {
                     partial.extend_from_slice(data);
                     while let Some(end) = partial.iter().position(|&b| b == b'\n') {
                         let line: Vec<u8> = partial.drain(..=end).collect();
-                        match line.strip_prefix(SETUP_LINE) {
+                        match line.strip_prefix(prepare::SETUP_LINE) {
                             Some(said) => {
                                 noted(&minted.hide(String::from_utf8_lossy(said).trim_end()))
                             }
@@ -2063,17 +1701,22 @@ impl Place {
     /// which the snapshot would give every review environment, naming the file and the secret, never
     /// its value.
     fn check_secrets(&self, id: &EnvironmentId, minted: &Minted, deadline: Instant) -> Result<()> {
-        if self.environment.setup_secrets.is_empty() && minted.0.is_empty() {
+        let provider = self.environment.file.provider_secrets();
+        if provider.is_empty() && minted.0.is_empty() {
             return Ok(());
         }
-        let mut argv: Vec<String> =
-            vec!["sh".into(), "-c".into(), SECRETS_LEFT.into(), "sh".into()];
-        argv.extend(self.environment.setup_secrets.iter().cloned());
+        let mut argv: Vec<String> = vec![
+            "sh".into(),
+            "-c".into(),
+            prepare::SECRETS_LEFT.into(),
+            "sh".into(),
+        ];
+        argv.extend(provider.into_iter().map(String::from));
         let mut out = Vec::new();
         self.exec_input(
             id,
             argv,
-            &minted.input(),
+            &minted.lines(),
             deadline,
             "look for setup secrets left in /workspace",
             &mut |stream, data| {
@@ -2086,7 +1729,10 @@ impl Place {
             .lines()
             .filter_map(|line| {
                 let (name, file) = line.split_once('\t')?;
-                Some(format!("{file} holds the value of {name}"))
+                Some(format!(
+                    "{}/{file} holds the value of {name}",
+                    eevee::spec::SNAPSHOT_FOLDER
+                ))
             })
             .collect();
         if found.is_empty() {
@@ -2102,32 +1748,34 @@ impl Place {
         ))
     }
 
-    /// The environment file's minted setup secrets, each the output of its command on this Mac,
-    /// trimmed (mint). One whose command fails is left out, which the review's log says, with how to
-    /// mend it, so the setup runs without it, as it would without a provider's secret.
-    fn mint(&self) -> Vec<(String, String)> {
-        let mut minted = Vec::new();
-        for secret in &self.environment.minted_secrets {
-            match mint(&secret.command) {
-                Ok(value) => minted.push((secret.name.clone(), value)),
-                Err(why) => eprintln!(
-                    "whooper-review: couldn't mint setup secret {} with {}: {why}, so the setup runs without it; {}",
-                    secret.name,
-                    secret.command[0],
-                    match &secret.fix {
-                        Some(fix) => fix.clone(),
-                        None => format!(
-                            "check that the command, in setup_secrets of {}, works on this Mac",
-                            self.environment.path.display()
-                        ),
-                    }
-                ),
-            }
+    /// The setup secrets Whooper makes on this Mac (eevee-env's Minter): each from its source, a
+    /// command, the Keychain, a variable, or a file. One that fails is left out, which the review's
+    /// log says, with how to mend it, so the setup runs without it, as it would without a provider's
+    /// secret.
+    fn mint(&self) -> Minted {
+        let minting = eevee_env::Minter::default().mint(&self.environment.file.setup_secrets);
+        for failure in &minting.failures {
+            eprintln!(
+                "whooper-review: couldn't mint setup secret {} from {}: {}, so the setup runs without it; {}",
+                failure.name,
+                failure.source,
+                failure.why,
+                match &failure.fix {
+                    Some(fix) => fix.clone(),
+                    None => format!(
+                        "check that its source, in setup_secrets of {}, works on this Mac",
+                        self.environment.path.display()
+                    ),
+                }
+            );
         }
-        minted
+        minting.minted
     }
 
     /// exec, with input on argv's input, which closes after it: none, as exec, when input is empty.
+    /// It runs in the setup environment, with setup_network's dead proxy (eevee-sandbox's
+    /// Network::dead_proxy), so a request to a host the network doesn't list, such as a registry's
+    /// redirect to a download host, fails at once rather than hanging until the setup's time ends.
     fn exec_input(
         &self,
         id: &EnvironmentId,
@@ -2147,7 +1795,13 @@ impl Place {
         let request = ExecRequest {
             argv,
             cwd: Some(eevee::spec::SNAPSHOT_FOLDER.into()),
-            env: BTreeMap::new(),
+            env: self
+                .environment
+                .file
+                .setup_network
+                .dead_proxy()
+                .into_iter()
+                .collect(),
             timeout_seconds: left.as_secs().max(1),
             stdin: true,
         };
@@ -2347,6 +2001,18 @@ impl Place {
             ("GH_PROMPT_DISABLED".to_string(), "1".to_string()),
             ("GIT_TERMINAL_PROMPT".to_string(), "0".to_string()),
         ]);
+        // What a setup's steps installed, the review's own or its store's, the agent's commands
+        // find without a network: the caches under /workspace and the tools' offline settings,
+        // as the steps wrote them to SETUP_ENV.
+        let file = &self.environment.file;
+        for setup in [file.setup.as_ref(), file.store_setup()]
+            .into_iter()
+            .flatten()
+        {
+            for (name, value) in setup.settings(eevee::spec::SNAPSHOT_FOLDER) {
+                env.entry(name).or_insert(value);
+            }
+        }
         let bin = format!("{MOUNT_AT}/bin");
         env.insert(
             "PATH".into(),
@@ -2359,14 +2025,14 @@ impl Place {
             kind,
             provider: self.provider.clone(),
             name: self.name.clone(),
-            image: self.environment.image.clone(),
-            resources: self.environment.resources.clone(),
+            image: self.environment.file.image.clone(),
+            resources: self.environment.file.resources.clone(),
             labels: self.labels(phase),
             snapshot: self.snapshot.as_ref().map(|s| s.0.clone()),
             staging: self.staging.join("whooper"),
             env,
-            hosts: self.environment.review_hosts.clone(),
-            start: self.environment.start.clone(),
+            hosts: self.environment.file.work_hosts.clone(),
+            start: self.environment.file.start.clone(),
             run: run.to_path_buf(),
             record: self.run.clone(),
             skills: skills.to_vec(),
@@ -2385,8 +2051,8 @@ impl Place {
     pub fn step_variable(&self, head: &Path, base: &Path) -> (String, String) {
         let place = crate::review::env_step::StepPlace {
             provider: self.name.clone(),
-            image: self.environment.image.clone(),
-            resources: self.environment.resources.clone(),
+            image: self.environment.file.image.clone(),
+            resources: self.environment.file.resources.clone(),
             snapshot: self
                 .snapshot
                 .as_ref()
@@ -2395,9 +2061,9 @@ impl Place {
             owner: self.owner.clone(),
             run_id: self.run_id.clone(),
             record: self.run.clone(),
-            hosts: self.environment.review_hosts.clone(),
-            start: self.environment.start.clone(),
-            teardown: self.environment.teardown.clone(),
+            hosts: self.environment.file.work_hosts.clone(),
+            start: self.environment.file.start.clone(),
+            teardown: self.environment.file.teardown.clone(),
             head: head.to_path_buf(),
             base: base.to_path_buf(),
             checkout: self.checkout.clone(),
@@ -2994,7 +2660,7 @@ impl Step {
     }
 }
 
-/// The command that runs STORE_CHECKOUT for checkout in /workspace, from the head's checkout, where
+/// The command that runs the store checkout (store_layout) for checkout in /workspace, from the head's checkout, where
 /// before commands start, with the pack, if any, at pack_at, relative to /workspace, and the merge
 /// base in memory, as no snapshot is taken of the environment; then, with note, as the review's
 /// sandbox opens, NOTE_UNTRACKED, in the same command, which saves a command's round trip.
@@ -3006,10 +2672,11 @@ pub fn store_checkout(pack_at: &str, checkout: &StoreCheckout, note: bool) -> St
         false => String::new(),
     };
     format!(
-        "cd .. || exit 1\nset -- {} {} {} memory\n{STORE_CHECKOUT}{note}",
+        "cd .. || exit 1\nset -- {} {} {} memory\n{}{note}",
         quote(&pack),
         quote(&head),
-        quote(&base)
+        quote(&base),
+        store_layout().checkout()
     )
 }
 
@@ -3161,7 +2828,7 @@ pub fn network(hosts: &[String]) -> Network {
 mod tests {
     use super::*;
 
-    /// Runs script with args in dir, with WHOOPER_SHM at shm, failing the test when it fails;
+    /// Runs script with args in dir, with EEVEE_SHM at shm, failing the test when it fails;
     /// returns its standard output.
     fn run_sh(dir: &Path, shm: &Path, script: &str, args: &[&str]) -> String {
         // chown stands in for root's, which this test's user hasn't: it gives nothing away.
@@ -3180,7 +2847,7 @@ mod tests {
             .arg("sh")
             .args(args)
             .current_dir(dir)
-            .env("WHOOPER_SHM", shm)
+            .env("EEVEE_SHM", shm)
             .env("PATH", path)
             .output()
             .unwrap();

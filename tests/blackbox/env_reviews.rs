@@ -818,6 +818,32 @@ fn a_setup_that_goes_quiet_shows_no_progress_with_its_last_line_if_it_printed_on
 }
 
 #[test]
+fn a_steps_setup_runs_with_the_dead_proxy_and_hands_its_settings_to_the_agent() {
+    let mut env = environment("true", "true");
+    env["setup"] = json!({"steps": [
+        {"uses": "go", "where": ["."]},
+        {"run": "echo \"proxy $HTTPS_PROXY direct $NO_PROXY\""}
+    ]});
+    let p = OnProvider::new(Some(env));
+    agent(&p.w, "echo \"$GOPROXY\" > \"${0%/*}/goproxy-seen\"");
+    let run = reviewed(&p.review());
+    let log = fs::read_to_string(run.join("setup.log")).unwrap();
+    // The setup reaches setup_network's hosts direct, and anything else fails at once.
+    assert!(
+        log.contains("proxy http://127.0.0.1:9 direct proxy.golang.org,localhost"),
+        "{log}"
+    );
+    // Each install says how it went in one line: the PR's repository holds no go.mod.
+    assert!(log.contains("setup: go at the checkout's root: "), "{log}");
+    // The agent finds what Go's install fetched without a network.
+    let seen = fs::read_to_string(p.w.fakes.join("goproxy-seen")).unwrap();
+    assert_eq!(
+        seen.trim(),
+        "file:///workspace/.cache/go-mod/cache/download"
+    );
+}
+
+#[test]
 fn a_cache_outside_the_workspace_is_named_in_the_setup_log() {
     let p = OnProvider::new(Some(environment(
         "export GOMODCACHE=/tmp/gomod npm_config_cache=/workspace/.npm; echo set up",
@@ -1341,11 +1367,8 @@ fn a_mint_that_fails_leaves_the_setup_without_it_and_says_how_to_fix_it() {
             "echo 'not signed in' >&2; exit 3",
             "exited 3: not signed in",
         ),
-        ("echo short", "printed fewer than 8 characters"),
-        (
-            "printf 'two\\nlines-of-it\\n'",
-            "printed more than one line",
-        ),
+        ("echo short", "it is shorter than 8 characters"),
+        ("printf 'two\\nlines-of-it\\n'", "it is more than one line"),
     ] {
         let p = OnProvider::new(Some(environment("true", "true")));
         minting(
@@ -1381,7 +1404,7 @@ fn a_mint_that_fails_leaves_the_setup_without_it_and_says_how_to_fix_it() {
     reviewed(&out);
     let said = String::from_utf8_lossy(&out.stderr);
     assert!(
-        said.contains("couldn't mint setup secret MINTED_TOKEN with ")
+        said.contains("couldn't mint setup secret MINTED_TOKEN from command ")
             && said.contains("no-such-mint"),
         "{said}"
     );

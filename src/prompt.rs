@@ -87,7 +87,7 @@ fn test_runs(whooper: &Whooper, remote: Option<&EnvironmentFile>) -> Result<Stri
     let place = match remote {
         None => "Each test command starts the test runner over and uses many CPU cores, and other reviews share this Mac, so never run a test command without a file or test-name filter, such as a whole package's or folder's tests.".to_string(),
         Some(env) => {
-            let network = match env.review_hosts.as_slice() {
+            let network = match env.file.work_hosts.as_slice() {
                 [] => "no network besides the model's service, so a test that downloads something fails".to_string(),
                 hosts => {
                     let hosts: Vec<&str> = hosts.iter().map(String::as_str).collect();
@@ -99,13 +99,13 @@ fn test_runs(whooper: &Whooper, remote: Option<&EnvironmentFile>) -> Result<Stri
             };
             // The setup command is the environment file's own, such as `cargo test --no-run` for a
             // Rust repo, so the prompt names what it may have built without naming a tool.
-            let built = match env.setup {
+            let built = match env.file.setup {
                 Some(_) => " The environment starts from what the repository's setup command left in /workspace, so what it installed and built there, such as dependencies or compiled tests, is in place.",
                 None => "",
             };
             format!(
                 "This review runs on a provider, in an environment with {} CPUs and {} of memory that the review's other steps share, and its tests share the review's time limit: run a whole package's, crate's, folder's, or repository's tests only when the change reaches across it or they finish in under about 3 minutes.{built} It reaches {network}.",
-                env.review_resources.cpu, env.review_resources.memory,
+                env.file.work_resources.cpu, env.file.work_resources.memory,
             )
         }
     };
