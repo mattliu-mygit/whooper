@@ -1142,7 +1142,7 @@ fn hits(state: &Path, days: i64) -> BTreeMap<String, (usize, usize, usize)> {
         entry.0 += 1;
         if hit {
             entry.1 += 1;
-        } else if store["near"] == true {
+        } else if store["near"] == true && store["top_up_failed"].is_null() {
             entry.2 += 1;
         }
     }

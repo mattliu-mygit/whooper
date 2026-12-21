@@ -276,6 +276,41 @@ fn a_pr_that_changes_a_lockfile_or_an_invalidated_file_tops_up_the_newest_store_
 }
 
 #[test]
+fn a_setup_that_fails_on_top_of_the_store_runs_again_from_the_image() {
+    let p = store_pr(&[("a.txt", "2\n"), ("app/deps.lock", "v2\n")], &[]);
+    build(&p);
+    // The review's setup refuses what the store installed, as one that makes a data folder would.
+    let mut env = with_store(&[]);
+    env["setup"] = json!(
+        "if [ -e head/installed.txt ]; then echo 'already there' >&2; exit 3; fi; echo by-review > deps.txt"
+    );
+    fs::write(
+        p.w.config.parent().unwrap().join("env.json"),
+        env.to_string(),
+    )
+    .unwrap();
+    seeing(&p);
+    let out = p.review();
+    let run = reviewed(&out);
+    let err = String::from_utf8_lossy(&out.stderr);
+    assert!(
+        err.contains("store: the top-up failed, so the setup runs from the image"),
+        "{err}"
+    );
+    assert_eq!(seen(&p), "by-review\n2\n1\n");
+    let created = p.sent("create");
+    assert_eq!(created.len(), 4, "{created:?}");
+    assert_eq!(created[2]["from_snapshot"], Value::Null);
+    let place = read_json(&run.join("run.json"))["place"].clone();
+    assert!(place["store"]["top_up_failed"].is_string(), "{place}");
+    assert!(place["snapshot_archives"].is_null(), "{place}");
+    assert!(run.join("setup-top-up.log").is_file());
+    let log = fs::read_to_string(run.join("log.md")).unwrap();
+    assert!(log.contains("failed on top of the newest"), "{log}");
+    assert_eq!(p.left().0, Vec::<String>::new());
+}
+
+#[test]
 fn a_store_of_another_recipe_leaves_the_review_to_set_up_from_the_image() {
     let p = store_pr(&[("a.txt", "2\n")], &[]);
     build(&p);

@@ -1775,6 +1775,23 @@ impl Review {
                             })?;
                             Ok(printed)
                         }
+                        // A setup that can't run on top of the store, such as one that makes a
+                        // database's data folder from nothing, sets up from the image instead, as
+                        // with no store, and the log keeps why.
+                        Err(e) if !proc::stopping() => {
+                            let reason =
+                                e.message.trim_start_matches("whooper-review: ").to_string();
+                            eprintln!(
+                                "whooper-review: store: the top-up failed, so the setup runs from the image: {reason}"
+                            );
+                            let _ = fs::rename(run.join("setup.log"), run.join("setup-top-up.log"));
+                            env_place::update_place(&run, &place.name, |p| {
+                                if let Some(store) = p.get_mut("store") {
+                                    store["top_up_failed"] = json!(reason);
+                                }
+                            })?;
+                            place.prepare(&core, &head_sha, &merge_base, true, &noted)
+                        }
                         Err(e) => Err(e),
                     }
                 }

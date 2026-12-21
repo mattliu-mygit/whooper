@@ -3688,7 +3688,9 @@ snapshot of its own, which saves the minutes a full install takes.
   from nothing, such as initializing a database's data folder, must check first whether it is
   there, and migrations must cope with a database a few migrations ahead of the merge base, such
   as by recreating it when `git diff --name-status "$WHOOPER_STORE_COMMIT" <merge base> --
-  <migrations folder>` shows more than added files. A repo with no store of the recipe yet sets up from the image, as before
+  <migrations folder>` shows more than added files. A setup that fails on top of the store runs
+  again from the image, and the review's log says why (`store: the top-up failed, so the setup runs
+  from the image: ...`), so such a setup costs the top-up's time but no review. A repo with no store of the recipe yet sets up from the image, as before
   (`store: miss, none is built yet`).
 - **Evicting.** After each sync and build, Whooper deletes a repo's stores beyond `keep`, least
   recently used first, and those of an old recipe, of a repo the config no longer names or names

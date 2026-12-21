@@ -2517,6 +2517,11 @@ pub fn ran_where(run: &Path) -> Option<String> {
                 .as_str()
                 .map_or("", |c| &c[..c.len().min(12)])
         ),
+        Some(false) if store["near"] == true && store["top_up_failed"].is_string() => format!(
+            " No dependency store matched this review ({}), and the repo's setup failed on top of the newest ({}), so it ran from the image.",
+            store["why"].as_str().unwrap_or(""),
+            store["top_up_failed"].as_str().unwrap_or("")
+        ),
         Some(false) if store["near"] == true => format!(
             " No dependency store matched this review ({}), so the repo's setup ran on top of the newest, of the default branch at {}, installing only the difference{}.",
             store["why"].as_str().unwrap_or(""),
