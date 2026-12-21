@@ -61,12 +61,14 @@ const STEPS_IN: &str = ".whooper-steps";
 /// to /workspace, where it runs: for the head and the merge base, a git worktree of the commit each
 /// has checked out, so what another step or the agent changed in a checkout isn't in the copy, with
 /// what git didn't track there when the sandbox opened (NOTE_UNTRACKED), but not what the agent
-/// left since (without that list, what git ignores there): node_modules, a virtualenv, and what is
-/// already a link, such as a store's unpacked folder, linked from the checkout by a relative link,
-/// so the copies share the installed dependencies; the rest, such as assets the setup built,
+/// left since (without that list, what git ignores there): a virtualenv, and what is already a
+/// link, such as a store's unpacked folder, linked from the checkout by a relative link, and a
+/// node_modules folder of the copy's own whose packages are linked from the checkout's, but for
+/// links already there, as a workspace package's, kept as they are, so that a relative one leads
+/// to the copy's package; so the copies share the installed dependencies; the rest, such as assets the setup built,
 /// which Go's //go:embed won't take through a link, copied (sharing blocks where the filesystem
-/// can). The linked folders are the checkout's own, so what the agent changes in them, and in a
-/// workspace package a link in node_modules leads back to, a step sees. What the setup changed in
+/// can). The linked folders are the checkout's own, so what the agent changes in them a step
+/// sees. What the setup changed in
 /// tracked files then applies, and each submodule the checkout has filled is linked from it. A
 /// copy left by an earlier try goes.
 const STEP_COPY: &str = r#"set -e
@@ -87,10 +89,30 @@ for c in head base; do
     [ -e "$to/$c/$p" ] || [ -L "$to/$c/$p" ] && continue
     mkdir -p "$to/$c/$(dirname "$p")"
     case "${p##*/}" in
-      node_modules|.venv|venv) link=1 ;;
+      node_modules) if [ -L "$c/$p" ]; then link=1; else link=modules; fi ;;
+      .venv|venv) link=1 ;;
       *) if [ -L "$c/$p" ]; then link=1; else link=; fi ;;
     esac
-    if [ -n "$link" ]; then
+    if [ "$link" = modules ]; then
+      # A folder of its own, each package linked from the checkout's, but a link already there,
+      # as a workspace package's, kept as it is, so a relative one leads into the copy.
+      mkdir -p "$to/$c/$p"
+      for e in "$c/$p"/* "$c/$p"/.[!.]*; do
+        [ -e "$e" ] || [ -L "$e" ] || continue
+        n=${e##*/}
+        case "$n" in
+          @*) if [ -d "$e" ] && [ ! -L "$e" ]; then
+                mkdir -p "$to/$c/$p/$n"
+                for f in "$e"/* "$e"/.[!.]*; do
+                  [ -e "$f" ] || [ -L "$f" ] || continue
+                  if [ -L "$f" ]; then cp -P "$f" "$to/$c/$p/$n/"; else ln -s "$PWD/$f" "$to/$c/$p/$n/${f##*/}"; fi
+                done
+                continue
+              fi ;;
+        esac
+        if [ -L "$e" ]; then cp -P "$e" "$to/$c/$p/"; else ln -s "$PWD/$e" "$to/$c/$p/$n"; fi
+      done
+    elif [ -n "$link" ]; then
       up=$(printf '%s' "$to/$c/$p" | sed 's|[^/]*/|../|g; s|[^/]*$||')
       ln -s "$up$c/$p" "$to/$c/$p" || echo "couldn't link $c/$p into the step's copy" >&2
     else
@@ -1122,6 +1144,49 @@ impl Read for Output {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_steps_copy_links_packages_but_keeps_workspace_links_leading_into_the_copy() {
+        let dir = tempfile::tempdir().unwrap();
+        let sh = |script: &str, args: &[&str]| {
+            let out = std::process::Command::new("sh")
+                .arg("-c")
+                .arg(script)
+                .arg("sh")
+                .args(args)
+                .current_dir(dir.path())
+                .output()
+                .unwrap();
+            assert!(
+                out.status.success(),
+                "{}",
+                String::from_utf8_lossy(&out.stderr)
+            );
+        };
+        sh(
+            "git init -q head && cd head && mkdir -p packages/lib packages/app && \
+             echo lib > packages/lib/index.ts && echo app > packages/app/cart.ts && \
+             git add . && git -c user.name=t -c user.email=t@t commit -qm c && \
+             mkdir -p node_modules/@app node_modules/left-pad && \
+             ln -s ../../packages/lib node_modules/@app/lib && echo pad > node_modules/left-pad/i.js",
+            &[],
+        );
+        sh(NOTE_UNTRACKED, &[]);
+        sh(STEP_COPY, &[".whooper-steps/x"]);
+        let copy = dir.path().join(".whooper-steps/x/head");
+        let modules = copy.join("node_modules");
+        assert!(!fs::symlink_metadata(&modules).unwrap().is_symlink());
+        // The workspace package leads to the copy's own package.
+        assert_eq!(
+            fs::canonicalize(modules.join("@app/lib")).unwrap(),
+            fs::canonicalize(copy.join("packages/lib")).unwrap()
+        );
+        // An installed package is the checkout's.
+        assert_eq!(
+            fs::canonicalize(modules.join("left-pad")).unwrap(),
+            fs::canonicalize(dir.path().join("head/node_modules/left-pad")).unwrap()
+        );
+    }
 
     #[test]
     fn a_place_without_resources_from_an_older_whooper_takes_the_default() {

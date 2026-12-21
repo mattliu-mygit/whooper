@@ -3616,11 +3616,12 @@ whose language servers load it, run in the review's sandbox (`src/review/env_ste
 copies of the checkouts of its own, `/workspace/.whooper-steps/<step>/head` and `base`: git
 worktrees of the commits the checkouts have, so what the agent or another step changes isn't in
 them, with what git didn't track there when the sandbox opened, but not what the agent left there
-since: `node_modules`, a virtualenv, and what is already a link, such as a dependency store's
-unpacked folder, linked from the checkouts; the rest, such as assets the setup built, which Go's
+since: a virtualenv, and what is already a link, such as a dependency store's unpacked folder,
+linked from the checkouts; a `node_modules` of the copy's own, with each package linked from the
+checkout's, but for a workspace package's link, kept as it is so it leads to the copy's package;
+the rest, such as assets the setup built, which Go's
 `//go:embed` won't take through a link, copied. The copies go when the step ends.
-The linked folders are the checkouts' own, so what the agent changes in them, and in a workspace
-package that a link in `node_modules` leads back to in the head's checkout, a step sees. Each reads the run
+The linked folders are the checkouts' own, so what the agent changes in them a step sees. Each reads the run
 directory and the checkouts' committed files on this
 Mac, which hold what the environment's checkouts hold, and runs each command, such as `go test`,
 `gremlins`, or `node lib/ts-callers.mjs`, in its environment, with the paths of this Mac's
