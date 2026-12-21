@@ -29,8 +29,11 @@ the ask's mode instead: Claude's auto mode, Devin's smart mode, or Codex's works
 (`src/agent/`). The fix agent's ask alone runs at `[agents.<cli>] fixes_level`: by default `full` on
 Devin and Claude (dangerous or `bypassPermissions` mode with Whooper's deny list, `src/agent/deny.rs`)
 and `auto` on Codex, which has no deny rules; at `ask` each call its mode wouldn't run waits for a
-confirmed `answer-approval`. Keep every other ask out of `bypassPermissions`, `dangerous` mode, and
-`--dangerously-bypass-approvals-and-sandbox`: an ask's prompt is the user's question plus the PR's
+confirmed `answer-approval`. A review may start that ask itself once its findings are final
+(`[fixes] auto`, `src/review.rs` `start_fixes`), with no page request: that is fine, since it runs
+the same brief at the same `fixes_level` as a fix the user starts, on the comments the review's own
+agent wrote after already running on the PR's text at `review_level`. Keep every other ask out of
+`bypassPermissions`, `dangerous` mode, and `--dangerously-bypass-approvals-and-sandbox`: an ask's prompt is the user's question plus the PR's
 text, and the page that sends it is not confirmed. The other exceptions are asks on a provider,
 never on this Mac: a swarm agent (`src/swarm_place.rs`), whose prompt is Whooper's fixed brief plus
 the PR's text, as a review's is, runs as a review's agent step does there, at its AI's

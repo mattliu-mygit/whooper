@@ -565,7 +565,8 @@ tests run side by side instead of one file after another; a new file there needs
 Whooper's defaults for what the config leaves out. They are the ones a settings form may edit:
 the AI each job runs on, `[schedule]`, `[poll] timeout_minutes`, each AI's models, `[review]`
 `timeout_minutes`, `stall_minutes`, `local_parallel`, `provider_parallel`, `sessions`, `skip`, and `skills`, `[ask] timeout_minutes`,
-`stall_minutes`, `provider_snapshot_days`, and `provider_idle_minutes`, and `[sync]`.
+`stall_minutes`, `provider_snapshot_days`, and `provider_idle_minutes`, `[fixes] auto` and
+`timeout_minutes`, and `[sync]`.
 `bin/whooper settings set '{"schedule": {"interval_minutes": 30}}'` saves part of them. It checks
 the values against the schema, and the config as it would be saved with the checks Whooper runs
 when it starts, and only then rewrites the lines of those keys, keeping the file's comments. On a
@@ -1591,13 +1592,15 @@ the top of the review's page, and the Fixes line says so. A follow-up in the fix
 `fixes_level` too; every other ask keeps the ask's mode (Claude's auto mode, Devin's smart mode, or
 Codex's workspace-write sandbox).
 A review starts its first fixes itself once its findings are final, unless `[fixes] auto = false`,
-which leaves them to Generate fixes; a review of local work, a reply check, and a review with no
-included comment to fix start none. On this Mac the fixer works in the review's own checkout, which
+which leaves them to Generate fixes; a review of local work, a reply check, a review with no
+included comment to fix, one already submitted, and one being stopped start none, and with eevee's
+config running asks on a provider none starts, since the fix conversation runs on this Mac only. On this Mac the fixer works in the review's own checkout, which
 the review puts back to the head as committed, keeping ignored files such as installed packages, and
 moves to a swarm folder with what its setup script left running, so the folder's teardown runs once
 the conversation lets it go; with every swarm folder in use, or on a provider, it takes a swarm
 folder of its own. A failure to start says why on the review's output (`whooper-review: no automatic
-fixes: <why>`), and the review is still done.
+fixes: <why>`), and the review is still done. It runs as one you start would, with the same brief
+and `fixes_level`, and `whooper show` lists it under `fixes` the same way.
 While it runs, the fixer holds its review's slot in the round, one of `[review] local_parallel`,
 so the next review starts once it ends; with reviews on a provider it holds none.
 Its time limit is `[fixes] timeout_minutes`, 30 when left out, at most 60. For each comment, its brief
@@ -3270,7 +3273,11 @@ A review whose findings and PR record are written counts as done before its tear
 cleanup run, which took about a minute, and up to 6 when the cleanup waited for the clone's lock. It
 leaves `finishing` in its PR's lock folder and stops its watchdog. The page, `whooper status`,
 Submit, Ask, Stop, and syncs then treat it as ended, and the round notifies and starts its next
-review. The review keeps its lock and checkout folder until its cleanup ends, so a sweep leaves its
+review, unless it started fixes on its own ([Fix the comments](#fix-the-comments-fixes)), whose agent
+keeps its slot until its ask ends. Such a review hands its checkout folder's worktrees, and what its
+setup script left running, to the fix conversation's swarm folder, so its own teardown script and
+cleanup skip that first session's checkout; the teardown script runs for it when the conversation lets
+the folder go, as for an Ask conversation. The review keeps its lock and checkout folder until its cleanup ends, so a sweep leaves its
 files alone, and a new review of the same PR waits in the round's queue for that, while other
 reviews start ahead of it. The round itself ends only once every review it started ended, cleanup
 included, and trims the Go build cache after each one's cleanup. A review that fails still counts
@@ -4079,8 +4086,12 @@ the folder cleans them.
 
 Asks have checkout folders of their own beside the reviews', `ask-0` and `ask-1`, each kept for one
 conversation and reset for the next ([Ask about a review](#ask-about-a-review)), and a swarm's agents
-up to six more, `swarm-0` to `swarm-5`, each checked out when a swarm first needs it
-([Try to break a PR](#try-to-break-a-pr-swarm-mode)).
+up to six more, `swarm-0` to `swarm-5`, each checked out when a swarm or a fix conversation first
+needs it ([Try to break a PR](#try-to-break-a-pr-swarm-mode)). A review that starts fixes on its own
+moves its `head` and `base` worktrees, installed packages included, into the least recently used
+swarm folder no ask holds (`git worktree move`), replacing what that folder held, so no checkout is
+made or copied; the review's own numbered folder is left without worktrees, and the next review to
+take it checks them out anew.
 
 A review also removes its `tmp/`, every other folder its agent made in the run folder, and its
 `refs/whooper/<run-id>/` refs in the repo's clone when it ends; the run folder keeps its files,
