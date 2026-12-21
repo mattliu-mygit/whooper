@@ -3584,6 +3584,10 @@ the prompt names. A sandbox that doesn't open, which the review's log says, leav
 each step to make an environment of its own from the snapshot, as before. The steps share the
 sandbox's CPUs, memory, and databases with the agent and each other, and the agent, which works
 in `/workspace/head`, could reach the steps' copies of the checkouts, which it isn't told about.
+The steps' commands now run the PR's code beside the agent's login: `env -u` keeps it out of
+their own environment, but a PR's test could still read it from another process there, as the
+agent's, and the steps' output comes back without eevee's redaction. A review at `full` already
+runs the PR's code beside it, through the agent.
 
 The agent runs at the `review_level` its table says, as here (`full` on Devin when left out). At
 `auto`, Claude Code's and Codex's default, it starts in

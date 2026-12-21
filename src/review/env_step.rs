@@ -63,7 +63,9 @@ const STEPS_IN: &str = ".whooper-steps";
 /// what git didn't track there when the sandbox opened (NOTE_UNTRACKED), such as node_modules or a
 /// virtualenv the setup installed, linked from the checkout, by a relative link, rather than
 /// copied, so the copies share the installed dependencies, but not what the agent left since;
-/// without that list, what git ignores there. A copy left by an earlier try goes.
+/// without that list, what git ignores there. What the setup changed in tracked files then
+/// applies, and each submodule the checkout has filled is linked from it. A copy left by an
+/// earlier try goes.
 const STEP_COPY: &str = r#"set -e
 to=$1
 for c in head base; do
@@ -84,13 +86,23 @@ for c in head base; do
     up=$(printf '%s' "$to/$c/$p" | sed 's|[^/]*/|../|g; s|[^/]*$||')
     ln -s "$up$c/$p" "$to/$c/$p"
   done
+  changed="$PWD/.whooper-steps/changed-$c"
+  if [ -s "$changed" ]; then git -C "$to/$c" apply --binary "$changed"; fi
+  git -C "$c" ls-files -s | awk '$1 == "160000" {print $4}' | while IFS= read -r p; do
+    [ -n "$(ls -A "$c/$p" 2>/dev/null)" ] || continue
+    rm -rf "$to/$c/$p"
+    up=$(printf '%s' "$to/$c/$p" | sed 's|[^/]*/|../|g; s|[^/]*$||')
+    ln -s "$up$c/$p" "$to/$c/$p"
+  done
 done"#;
 /// Notes, in /workspace, where it runs, what git doesn't track in each checkout as the review's
-/// sandbox opens, before the agent or a step changed anything, which STEP_COPY links.
+/// sandbox opens, before the agent or a step changed anything, which STEP_COPY links, and what the
+/// setup changed in tracked files, which STEP_COPY applies.
 pub const NOTE_UNTRACKED: &str = r#"mkdir -p .whooper-steps || exit 1
 for c in head base; do
   [ -d "$c" ] || continue
   git -C "$c" ls-files -o --directory > ".whooper-steps/untracked-$c" || exit 1
+  git -C "$c" diff --binary HEAD > ".whooper-steps/changed-$c" || exit 1
 done"#;
 
 /// Removes a step's copies, at `$1`, relative to /workspace, where it runs, once it ends.
@@ -973,9 +985,10 @@ pub fn start_held(
             vec![
                 "sh".into(),
                 "-c".into(),
-                // The start command alone within the setup's limit; START holds no `'`.
+                // The start command alone within the setup's limit, in the held command's process
+                // group (--foreground), so cancelling it ends what start left; START holds no `'`.
                 format!(
-                    "timeout {} sh -c '{START}' sh \"$1\" || exit $?\necho {STARTED}\nexec cat >/dev/null",
+                    "timeout --foreground {} sh -c '{START}' sh \"$1\" || exit $?\necho {STARTED}\nexec cat >/dev/null",
                     eevee::spec::DEFAULT_SETUP_TIMEOUT.as_secs()
                 ),
                 "sh".into(),
