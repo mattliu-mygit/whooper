@@ -132,6 +132,10 @@ const LEFT_OUT: [&str; 13] = [
 ];
 /// How long past what a review or step may take an environment may live, which the provider enforces.
 pub const LIFETIME_MARGIN: Duration = Duration::from_secs(5 * 60);
+/// How long the steps that run after the agent, examples and mutation, may take past the review's
+/// deadline, each to its own limit, which the review's sandbox lives for too.
+const AFTER_AGENT: Duration =
+    Duration::from_secs((crate::examples::SECONDS + crate::gaps::MUTATION_SECONDS) as u64);
 /// The checkouts' time limit in the setup environment.
 const CHECKOUT_LIMIT: Duration = Duration::from_secs(10 * 60);
 /// The setup's budget: how long the setup environment, from its create to its snapshot, may take
@@ -1215,9 +1219,13 @@ impl Place {
                 install: None,
                 workdir: eevee::spec::SNAPSHOT_FOLDER.to_string(),
                 resources: self.environment.review_resources.clone(),
+                // The steps after the agent, examples and mutation, may run past the review's
+                // deadline, each to its own limit; the provider's longest lifetime at most.
                 lifetime_seconds: (self.deadline.saturating_duration_since(Instant::now())
+                    + AFTER_AGENT
                     + LIFETIME_MARGIN)
-                    .as_secs(),
+                    .as_secs()
+                    .min(self.provider.capabilities().max_lifetime_seconds),
                 network: Network::Allow { hosts },
                 secrets: vec![cli.secret().to_string()],
                 services: None,

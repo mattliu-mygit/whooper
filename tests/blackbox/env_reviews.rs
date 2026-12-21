@@ -441,6 +441,12 @@ fn a_review_on_a_provider_runs_setup_once_and_each_agent_step_from_its_snapshot(
         step["definition"]["secrets"],
         json!(["CLAUDE_CODE_OAUTH_TOKEN"])
     );
+    // It outlives the review's deadline by the examples' and mutation's limits, which run after
+    // the agent, and a margin.
+    assert!(
+        step["definition"]["lifetime_seconds"].as_u64().unwrap() > (5 + 15 + 5) * 60,
+        "{step}"
+    );
     for (created, phase) in [(setup, "setup"), (step, "sandbox")] {
         let labels = &created["labels"];
         assert_eq!(labels["product"], "whooper", "{labels}");
