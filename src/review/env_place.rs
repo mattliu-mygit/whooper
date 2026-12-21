@@ -19,8 +19,10 @@
 //!
 //! As soon as that snapshot (or a dependency store's) is known, the review opens its sandbox
 //! (open_sandbox): one environment from it, on a thread of its own, with the store's checkout and
-//! the start command run there once, which the agent step and every step that runs the PR's code
-//! then share, so the review restores its snapshot once. Each agent step (Step) is then an eevee
+//! the start command run there once, side by side, which the agent step and every step that runs
+//! the PR's code then share, so the review restores its snapshot once. A repo with a store asks for
+//! it from its newest store as the review starts (ask_sandbox_early), and the review deletes that
+//! one when it starts from anything else. Each agent step (Step) is then an eevee
 //! provider run from that snapshot, in the sandbox (eevee's ProviderPlacement::environment) or, when
 //! it didn't open, in an environment of the run's own, holding only the agent's login secret, at the
 //! review_level its CLI's table says (check_level refuses what eevee can't run
@@ -630,18 +632,47 @@ pub const STORE_PARTS_AT: &str = "/workspace/.whooper-store-pack";
 
 /// Checks out the head and the merge base in an environment made from a dependency store, whose
 /// /workspace/head holds a shallow repository of the store's commit with its dependencies installed
-/// beside the files, run in /workspace as `sh -c STORE_CHECKOUT sh <pack> <head> <merge base>`. It
-/// adds the pack, a file or a folder of parts, to the repository; marks the two commits shallow, as
-/// their history isn't there; and checks the head out in place, leaving the files the setup added
-/// that git doesn't track, such as node_modules, while it adds the merge base as a worktree at
-/// /workspace/base. Meanwhile it unpacks the folders the store keeps as archives (STORE_ARCHIVE),
-/// all at once, into a folder of its own in /dev/shm, which is in memory, linked from where they
-/// were, when it has room for them with a quarter to spare, else in place, and has git ignore those
-/// in the head's checkout. With no head, as from a near miss's snapshot, which holds the checkouts,
-/// it only unpacks, and points the merge base's worktree and the head's repository at each other
-/// where this environment's /workspace is, which a provider may put elsewhere than the setup's.
+/// beside the files, run in /workspace as `sh -c STORE_CHECKOUT sh <pack> <head> <merge base>
+/// [memory]`. It adds the pack, a file or a folder of parts, to the repository; marks the two
+/// commits shallow, as their history isn't there; and checks the head out in place, leaving the
+/// files the setup added that git doesn't track, such as node_modules, while it adds the merge base
+/// as a worktree at /workspace/base. Meanwhile it unpacks the folders the store keeps as archives
+/// (STORE_ARCHIVE), all at once, into a folder of its own in /dev/shm, which is in memory, linked
+/// from where they were, when it has room for them with a quarter to spare, else in place, and has
+/// git ignore those in the head's checkout. With no head, as from a near miss's snapshot, which
+/// holds the checkouts, it only unpacks, and points the merge base's worktree and the head's
+/// repository at each other where this environment's /workspace is, which a provider may put
+/// elsewhere than the setup's.
+///
+/// With `memory`, in an environment no snapshot is taken of, the merge base's worktree goes in a
+/// folder of its own in /dev/shm too, linked from /workspace/base, when what is left there holds
+/// the merge base's files with a quarter to spare: on CoreWeave, writing 30,000 files there took
+/// 1.3 s against 11.6 s in /workspace. It takes the environment's memory, about 0.5 GB for such a
+/// checkout. A near miss's setup environment, whose snapshot keeps /workspace alone, passes none.
+///
+/// The head's repository compares only a file's size and modification time with what its index
+/// noted (core.checkStat=minimal, core.trustctime=false): a provider restores a snapshot's files
+/// with new inode numbers and change times, so git would otherwise read all 30,000 files again
+/// to check out over them (0.6 s against about 10 s). The cost is that git misses an edit made in
+/// the same second as the file's last write that keeps its size. Every file of the checkout comes
+/// from the pack or the store's snapshot, written before this script ran, and an agent's or a
+/// step's edit comes seconds later, so none is missed in practice.
 pub const STORE_CHECKOUT: &str = r#"set -e
-pack=$1 head=$2 base=$3
+pack=$1 head=$2 base=$3 memory=$4
+shm=${WHOOPER_SHM:-/dev/shm}
+free=$(df -Pk "$shm" 2>/dev/null | awk 'NR == 2 {print $4}')
+free=${free:-0}
+to=
+if [ -d .whooper-store ]; then
+  need=$(du -sk .whooper-store | cut -f1)
+  if [ "$free" -gt $((need + need / 4)) ]; then
+    to=$(mktemp -d "$shm/whooper-store.XXXXXX" 2>/dev/null) || to=
+    # Every user there reads the folders, as where they were: the steps' user and an ask's agent
+    # user among them.
+    [ -z "$to" ] || chmod 755 "$to" || to=
+  fi
+  [ -z "$to" ] || free=$((free - need - need / 4))
+fi
 checkouts=
 if [ -n "$head" ]; then (
   if [ -d "$pack" ]; then
@@ -653,25 +684,28 @@ if [ -n "$head" ]; then (
   for c in "$head" "$base"; do
     grep -qx "$c" head/.git/shallow 2>/dev/null || echo "$c" >> head/.git/shallow
   done
+  git -C head config core.checkStat minimal
+  git -C head config core.trustctime false
   rm -rf base
+  at=../base
+  if [ -n "$memory" ]; then
+    size=$(git -C head ls-tree -r -l "$base" | awk '$4 != "-" {s += $4} END {print int(s / 1024)}')
+    # Every user reads it, as /workspace/base: the steps' user among them.
+    if [ "$free" -gt $((size + size / 4)) ] && m=$(mktemp -d "$shm/whooper-base.XXXXXX" 2>/dev/null) &&
+      chmod 755 "$m"; then
+      at=$m/base
+    fi
+  fi
   git -C head checkout -q -f --detach "$head" & checkout=$!
-  git -C head worktree add -q -f --detach ../base "$base" & worktree=$!
+  git -C head worktree add -q -f --detach "$at" "$base" & worktree=$!
   wait "$checkout" && wait "$worktree"
+  [ "$at" = ../base ] || ln -s "$at" base
 ) & checkouts=$!
 elif [ -f base/.git ] && [ -d head/.git/worktrees/base ]; then
   printf 'gitdir: %s\n' "$PWD/head/.git/worktrees/base" > base/.git
   printf '%s\n' "$PWD/base/.git" > head/.git/worktrees/base/gitdir
 fi
 if [ -d .whooper-store ]; then
-  need=$(du -sk .whooper-store | cut -f1)
-  free=$(df -Pk /dev/shm 2>/dev/null | awk 'NR == 2 {print $4}')
-  to=
-  if [ -n "$free" ] && [ "$free" -gt $((need + need / 4)) ]; then
-    to=$(mktemp -d /dev/shm/whooper-store.XXXXXX 2>/dev/null) || to=
-    # Every user there reads the folders, as where they were: the steps' user and an ask's agent
-    # user among them.
-    [ -z "$to" ] || chmod 755 "$to" || to=
-  fi
   unpacks=
   for t in .whooper-store/*.tar; do
     [ -f "$t" ] || continue
@@ -738,6 +772,10 @@ pub struct Place {
     secret: Option<String>,
     /// The sandbox's start command, held running until the review ends (Opened).
     held: Mutex<Option<eevee_sandbox::client::Running>>,
+    /// The sandbox ask_sandbox_early asked for, until open_sandbox uses or discards it, and the
+    /// threads deleting those discarded, which end waits for.
+    early: Option<Early>,
+    discards: Vec<std::thread::JoinHandle<()>>,
     /// When the place was made, near the review's start, which `seconds` counts from too.
     started: Instant,
 }
@@ -747,6 +785,14 @@ pub struct Place {
 enum Sandbox {
     Opening(std::thread::JoinHandle<std::result::Result<Opened, String>>),
     Open(Option<String>),
+}
+
+/// The review's sandbox as ask_sandbox_early asked for it: the store's snapshot it is made from,
+/// when it was asked for, and the thread creating it, which gives its id or why there is none.
+struct Early {
+    snapshot: String,
+    since: Instant,
+    creating: std::thread::JoinHandle<std::result::Result<EnvironmentId, String>>,
 }
 
 /// The review's sandbox once it opened: its id, and the repo's start command, still running
@@ -1030,6 +1076,8 @@ impl Place {
             sandbox: Mutex::new(None),
             secret: None,
             held: Mutex::new(None),
+            early: None,
+            discards: Vec::new(),
             started: Instant::now(),
         };
         update_place(run, &place.name, |_| {})?;
@@ -1195,25 +1243,21 @@ impl Place {
         Ok(())
     }
 
-    /// Opens the review's sandbox, on a thread of its own, as soon as the snapshot the review's
-    /// environments start from is known (a dependency store's, with its checkout, or the review's
-    /// own): one environment from it, which the agent `agent` and every step that runs the PR's
-    /// code then use (eevee's ProviderPlacement::environment, src/review/env_step.rs), each step in
-    /// copies of the checkouts of its own, so the review restores the snapshot once, ahead of the
-    /// agent, rather than once per step. It reaches the agent's hosts and review_network's, holds
-    /// the agent's login secret, which eevee gives the agent and the steps' commands go without,
-    /// and has review_resources' CPUs and memory; the checkout from the store and the repo's start
-    /// command run there once. One that doesn't open leaves each step to make its own, as before.
-    pub fn open_sandbox(&mut self, agent: &str) {
-        let Some(snapshot) = self.snapshot.clone() else {
-            return;
-        };
+    /// The request for the review's sandbox for the agent `agent`, from snapshot, with the
+    /// idempotency key's word key: None, saying why, when the agent has none or its hosts can't be
+    /// read.
+    fn sandbox_request(
+        &self,
+        agent: &str,
+        snapshot: SnapshotId,
+        key: &str,
+    ) -> Option<(eevee::registry::Cli, CreateRequest)> {
         let cli = match agent {
             "claude" => eevee::registry::Cli::Claude,
             "codex" => eevee::registry::Cli::Codex,
             "devin" => eevee::registry::Cli::Devin,
             "cursor" => eevee::registry::Cli::Cursor,
-            _ => return,
+            _ => return None,
         };
         let home = std::env::var_os("HOME")
             .map(PathBuf::from)
@@ -1225,7 +1269,7 @@ impl Place {
                     "whooper-review: no sandbox for the review, so each step makes an environment of its own: {}",
                     e.message
                 );
-                return;
+                return None;
             }
         };
         for host in &self.environment.review_hosts {
@@ -1251,8 +1295,113 @@ impl Place {
                 services: None,
             },
             labels: self.labels("sandbox"),
-            idempotency_key: format!("{}-sandbox-{}", self.run_id, self.owner),
+            idempotency_key: format!("{}-{key}-{}", self.run_id, self.owner),
             from_snapshot: Some(snapshot),
+        };
+        Some((cli, request))
+    }
+
+    /// Asks for the review's sandbox at the review's start, before the fetch and GitHub's reads,
+    /// from the snapshot of the newest dependency store of the repo's recipe (stores::newest), on a
+    /// thread of its own, since creating it takes about half a minute: most reviews start from
+    /// that store (55 of 58 on one repository). open_sandbox then uses it when the review starts
+    /// from that store, and deletes it otherwise, a near miss's or a miss's review, or one from an
+    /// older store, which then asks for its own as before.
+    pub fn ask_sandbox_early(&mut self, repo: &str, agent: &str) {
+        if !matches!(self.job, Job::Review) || self.early.is_some() {
+            return;
+        }
+        let Some(store) = crate::stores::newest(&self.state, &self.name, repo, &self.environment)
+        else {
+            return;
+        };
+        let snapshot = SnapshotId(store.snapshot.clone());
+        let Some((_, request)) = self.sandbox_request(agent, snapshot, "sandbox-early") else {
+            return;
+        };
+        let (provider, name, run) = (
+            Arc::clone(&self.provider),
+            self.name.clone(),
+            self.run.clone(),
+        );
+        let (deadline, place_started) = (self.deadline, self.started);
+        let since = Instant::now();
+        let creating = std::thread::spawn(move || {
+            note_seconds(&run, &name, "sandbox_asked", place_started);
+            let stopped = || proc::stopping() || Instant::now() >= deadline;
+            let id = create_retrying(&provider, &request, "the review's sandbox", &stopped)
+                .map_err(|e| format!("provider {name} couldn't create it: {e}"))?;
+            let _ = add_environment(&run, &name, &id.0);
+            note_seconds(&run, &name, "sandbox_create", since);
+            Ok(id)
+        });
+        self.early = Some(Early {
+            snapshot: store.snapshot,
+            since,
+            creating,
+        });
+    }
+
+    /// Deletes the sandbox ask_sandbox_early asked for unless it is of snapshot, the store the
+    /// review starts from: at once for a near miss or a miss, whose setup takes minutes.
+    pub fn keep_early_only(&mut self, snapshot: Option<&str>) {
+        if let Some(early) = self.early.take() {
+            match snapshot == Some(early.snapshot.as_str()) {
+                true => self.early = Some(early),
+                false => self.discard_early(early),
+            }
+        }
+    }
+
+    /// Deletes the sandbox ask_sandbox_early asked for, which the review doesn't use, once its
+    /// create ends, on a thread end waits for.
+    fn discard_early(&mut self, early: Early) {
+        let (provider, name, run) = (
+            Arc::clone(&self.provider),
+            self.name.clone(),
+            self.run.clone(),
+        );
+        self.discards.push(std::thread::spawn(move || {
+            if let Ok(Ok(id)) = early.creating.join()
+                && provider.delete(&id).is_ok()
+            {
+                let _ = remove_environment(&run, &name, &id.0);
+            }
+        }));
+    }
+
+    /// Opens the review's sandbox, on a thread of its own, as soon as the snapshot the review's
+    /// environments start from is known (a dependency store's, with its checkout, or the review's
+    /// own): one environment from it, which the agent `agent` and every step that runs the PR's
+    /// code then use (eevee's ProviderPlacement::environment, src/review/env_step.rs), each step in
+    /// copies of the checkouts of its own, so the review restores the snapshot once, ahead of the
+    /// agent, rather than once per step. It reaches the agent's hosts and review_network's, holds
+    /// the agent's login secret, which eevee gives the agent and the steps' commands go without,
+    /// and has review_resources' CPUs and memory; the checkout from the store and the repo's start
+    /// command run there once, side by side (env_step::ready says what that asks of the start
+    /// command), and what git doesn't track is noted with the checkout. The environment
+    /// ask_sandbox_early asked for is used when it is of the same snapshot. One that doesn't open
+    /// leaves each step to make its own, as before.
+    pub fn open_sandbox(&mut self, agent: &str) {
+        let Some(snapshot) = self.snapshot.clone() else {
+            if let Some(early) = self.early.take() {
+                self.discard_early(early);
+            }
+            return;
+        };
+        let early = match self.early.take() {
+            Some(early) if early.snapshot == snapshot.0 => Some(early),
+            Some(early) => {
+                self.discard_early(early);
+                None
+            }
+            None => None,
+        };
+        let Some((cli, request)) = self.sandbox_request(agent, snapshot, "sandbox") else {
+            if let Some(early) = early {
+                self.discard_early(early);
+            }
+            return;
         };
         self.secret = Some(cli.secret().to_string());
         let (provider, name, run) = (
@@ -1267,43 +1416,61 @@ impl Place {
         let _ = fs::remove_file(&file);
         let (deadline, place_started) = (self.deadline, self.started);
         let handle = std::thread::spawn(move || {
-            let since = Instant::now();
-            note_seconds(&run, &name, "sandbox_asked", place_started);
+            let since = early.as_ref().map_or_else(Instant::now, |e| e.since);
             let opened = (|| {
                 let stopped = || proc::stopping() || Instant::now() >= deadline;
-                let id = create_retrying(&provider, &request, "the review's sandbox", &stopped)
-                    .map_err(|e| format!("provider {name} couldn't create it: {e}"))?;
-                let _ = add_environment(&run, &name, &id.0);
-                note_seconds(&run, &name, "sandbox_create", since);
+                // The early one, else a create of its own, as one whose create failed gets.
+                let created = match early.map(|e| e.creating.join()) {
+                    Some(Ok(Ok(id))) => Ok(id),
+                    _ => {
+                        note_seconds(&run, &name, "sandbox_asked", place_started);
+                        let id =
+                            create_retrying(&provider, &request, "the review's sandbox", &stopped);
+                        if let Ok(id) = &id {
+                            let _ = add_environment(&run, &name, &id.0);
+                            note_seconds(&run, &name, "sandbox_create", since);
+                        }
+                        id
+                    }
+                };
+                let id = created.map_err(|e| format!("provider {name} couldn't create it: {e}"))?;
                 // The start command stays running while the review does, where the provider can
                 // keep a command's stdin open, so what it leaves running, such as a database, ends
                 // with it as with the sandbox; else it runs to its end.
                 let hold = start.is_some() && provider.capabilities().stdin;
-                let readied = crate::review::env_step::ready(
-                    &provider,
-                    &name,
-                    &id,
-                    checkout.as_ref(),
-                    start.as_deref().filter(|_| !hold),
-                    &unset,
-                    "the review's sandbox",
-                )
-                .and_then(|()| match start.as_deref().filter(|_| hold) {
-                    Some(start) => crate::review::env_step::start_held(
-                        &provider,
-                        &name,
-                        &id,
-                        start,
-                        &unset,
-                        lifetime,
-                        "the review's sandbox",
-                    )
-                    .map(Some),
-                    None => Ok(None),
-                })
-                .and_then(|held| {
-                    crate::review::env_step::note_untracked(&provider, &id, "the review's sandbox")
-                        .map(|()| held)
+                let what = "the review's sandbox";
+                let readied = std::thread::scope(|scope| {
+                    let started = scope.spawn(|| match start.as_deref() {
+                        Some(start) if hold => crate::review::env_step::start_held(
+                            &provider, &name, &id, start, &unset, lifetime, what,
+                        )
+                        .map(Some),
+                        Some(start) => {
+                            crate::review::env_step::run_start(&provider, &id, start, &unset, what)
+                                .map(|()| None)
+                        }
+                        None => Ok(None),
+                    });
+                    let checked = match checkout.as_ref() {
+                        Some(checkout) => crate::review::env_step::check_out(
+                            &provider, &name, &id, checkout, true, what,
+                        ),
+                        None => crate::review::env_step::note_untracked(&provider, &id, what),
+                    };
+                    let started = started.join().unwrap_or_else(|_| {
+                        Err(format!(
+                            "the repo's start command's thread panicked in {what}"
+                        ))
+                    });
+                    match (checked, started) {
+                        (Ok(()), started) => started,
+                        (Err(why), started) => {
+                            if let Ok(Some(held)) = started {
+                                let _ = held.cancel();
+                            }
+                            Err(why)
+                        }
+                    }
                 });
                 let held = match readied {
                     Ok(held) => held,
@@ -2248,7 +2415,15 @@ impl Place {
     /// (swarm_place::end_review). run.json keeps each environment a delete failed for, for whooper
     /// clean. A stop that came before this and found no thread to see it starts whooper clean --run
     /// too, which deletes the snapshot as well.
-    pub fn end(self) {
+    pub fn end(mut self) {
+        // A sandbox asked for early that nothing used, and those being deleted, end first, so
+        // none is created after the list below.
+        if let Some(early) = self.early.take() {
+            self.discard_early(early);
+        }
+        for discard in std::mem::take(&mut self.discards) {
+            let _ = discard.join();
+        }
         // The review's sandbox gets the repo's teardown command first, as each environment the
         // review made for a step did, but for a stop.
         if let Some(id) = self.sandbox()
@@ -2758,7 +2933,7 @@ impl Step {
     pub fn before(&self) -> Vec<String> {
         let mut before = Vec::new();
         if let Some(c) = self.checkout.as_ref().filter(|_| self.sandbox.is_none()) {
-            before.push(store_checkout(&format!("..{STORE_PACK_AT}"), c));
+            before.push(store_checkout(&format!("..{STORE_PACK_AT}"), c, false));
         }
         if self.carry.is_some() {
             before.push(BEFORE_ASK.to_string());
@@ -2820,12 +2995,18 @@ impl Step {
 }
 
 /// The command that runs STORE_CHECKOUT for checkout in /workspace, from the head's checkout, where
-/// before commands start, with the pack, if any, at pack_at, relative to /workspace.
-pub fn store_checkout(pack_at: &str, checkout: &StoreCheckout) -> String {
+/// before commands start, with the pack, if any, at pack_at, relative to /workspace, and the merge
+/// base in memory, as no snapshot is taken of the environment; then, with note, as the review's
+/// sandbox opens, NOTE_UNTRACKED, in the same command, which saves a command's round trip.
+pub fn store_checkout(pack_at: &str, checkout: &StoreCheckout, note: bool) -> String {
     let quote = |s: &str| format!("'{}'", s.replace('\'', "'\\''"));
     let [pack, head, base] = checkout.args(pack_at);
+    let note = match note {
+        true => format!("\n{}", crate::review::env_step::NOTE_UNTRACKED),
+        false => String::new(),
+    };
     format!(
-        "cd .. || exit 1\nset -- {} {} {}\n{STORE_CHECKOUT}",
+        "cd .. || exit 1\nset -- {} {} {} memory\n{STORE_CHECKOUT}{note}",
         quote(&pack),
         quote(&head),
         quote(&base)
@@ -2979,6 +3160,106 @@ pub fn network(hosts: &[String]) -> Network {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// Runs script with args in dir, with WHOOPER_SHM at shm, failing the test when it fails;
+    /// returns its standard output.
+    fn run_sh(dir: &Path, shm: &Path, script: &str, args: &[&str]) -> String {
+        // chown stands in for root's, which this test's user hasn't: it gives nothing away.
+        let bin = shm.join(".bin");
+        fs::create_dir_all(&bin).unwrap();
+        fs::write(bin.join("chown"), "#!/bin/sh\nexit 0\n").unwrap();
+        fs::set_permissions(bin.join("chown"), fs::Permissions::from_mode(0o755)).unwrap();
+        let path = format!(
+            "{}:{}",
+            bin.display(),
+            std::env::var("PATH").unwrap_or_default()
+        );
+        let out = Command::new("sh")
+            .arg("-c")
+            .arg(script)
+            .arg("sh")
+            .args(args)
+            .current_dir(dir)
+            .env("WHOOPER_SHM", shm)
+            .env("PATH", path)
+            .output()
+            .unwrap();
+        assert!(
+            out.status.success(),
+            "{}",
+            String::from_utf8_lossy(&out.stderr)
+        );
+        String::from_utf8_lossy(&out.stdout).trim().to_string()
+    }
+
+    #[test]
+    fn a_checkout_from_a_store_puts_the_merge_base_in_memory_and_notes_what_git_doesnt_track() {
+        let dir = tempfile::tempdir().unwrap();
+        let shm = tempfile::tempdir().unwrap();
+        let (work, shm) = (dir.path(), shm.path());
+        // The store's commit, then the merge base's, then the head's, in a repository at head
+        // checked out at the store's, with a dependency folder git doesn't track.
+        let commit = "git -c user.name=t -c user.email=t@t commit -qm";
+        let revs = run_sh(
+            work,
+            shm,
+            &format!(
+                "git init -q head && cd head && echo store > a && git add a && {commit} store && \
+                 echo base > a && {commit} base -a && echo head > a && {commit} head -a && \
+                 git rev-parse HEAD HEAD~1 && git checkout -q HEAD~2 && \
+                 mkdir node_modules && echo pad > node_modules/p"
+            ),
+            &[],
+        );
+        let (head, base_commit) = revs.split_once('\n').unwrap();
+        let (head, base_commit) = (head.to_string(), base_commit.to_string());
+        let script = store_checkout(
+            "none",
+            &StoreCheckout::Checkout {
+                pack: PathBuf::from("none"),
+                head: head.clone(),
+                base: base_commit.clone(),
+            },
+            true,
+        );
+        run_sh(&work.join("head"), shm, &script, &[]);
+        // The head in place, the merge base a worktree named base in memory, linked from base.
+        assert_eq!(fs::read_to_string(work.join("head/a")).unwrap(), "head\n");
+        let link = fs::read_link(work.join("base")).unwrap();
+        assert!(link.starts_with(shm) && link.ends_with("base"), "{link:?}");
+        assert_eq!(fs::read_to_string(work.join("base/a")).unwrap(), "base\n");
+        assert!(work.join("head/.git/worktrees/base").is_dir());
+        assert_eq!(
+            run_sh(work, shm, "git -C head config core.checkStat", &[]),
+            "minimal"
+        );
+        // Noted with the checkout: the dependency folder, and no change to tracked files.
+        let untracked = fs::read_to_string(work.join(".whooper-steps/untracked-head")).unwrap();
+        assert_eq!(untracked, "node_modules/\n");
+        assert!(work.join(".whooper-steps/untracked-base").is_file());
+        // Every user reads the merge base in memory, and a step's copy of it, made through the
+        // link, holds its commit.
+        let mode = fs::metadata(link.parent().unwrap())
+            .unwrap()
+            .permissions()
+            .mode();
+        assert_eq!(mode & 0o777, 0o755);
+        run_sh(
+            work,
+            shm,
+            crate::review::env_step::STEP_COPY,
+            &[
+                ".whooper-steps/x",
+                "10002:10002",
+                "step-home",
+                ".whooper-steps/x.scratch",
+            ],
+        );
+        assert_eq!(
+            fs::read_to_string(work.join(".whooper-steps/x/base/a")).unwrap(),
+            "base\n"
+        );
+    }
 
     #[test]
     fn a_whole_part_and_its_tar_fit_one_puts_64_mib() {

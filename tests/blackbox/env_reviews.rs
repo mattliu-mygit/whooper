@@ -316,7 +316,12 @@ impl OnProvider {
                 })
                 .unwrap_or_default()
         };
-        (names("envs"), names("snapshots"))
+        // The fake keeps each snapshot's labels beside it, as <snapshot>.json.
+        let snapshots = names("snapshots")
+            .into_iter()
+            .filter(|name| !name.ends_with(".json"))
+            .collect();
+        (names("envs"), snapshots)
     }
 }
 

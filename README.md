@@ -3534,8 +3534,11 @@ environment = "widgets-environment.json"
   when Go's module cache (`go env GOMODCACHE`) or npm's (`npm config get cache`) is elsewhere, as
   they are by default, in the home folder.
 - `start`: a command run in `/workspace` before each agent step and in each step environment, such
-  as one starting the database the repo's tests need. It must return once its services are up,
-  leaving them running in the background, such as
+  as one starting the database the repo's tests need. It runs while the head and the merge base
+  are checked out from a dependency store, and while the review's sandbox lists what git doesn't
+  track in them, so it can't count on them, and should keep what it writes out of them, as in
+  `/workspace/.db`: a step's copy of a checkout may lack it. It must return once its services are
+  up, leaving them running in the background, such as
   `(postgres -D "$PGDATA" >/tmp/postgres.log 2>&1 &) && until pg_isready -q; do sleep 0.2; done`:
   what it leaves running keeps running while the agent or the step does. Before an agent step it
   runs as one of eevee's services (eevee's README, Services), within eevee's `setup_timeout`; a
@@ -3575,7 +3578,14 @@ A review of a repo on a provider without an environment file fails at once, nami
 setting. As soon as the snapshot its environments start from is known, the dependency store's
 on a hit, else its own once the setup has taken it, the review opens its sandbox: one
 environment from that snapshot, made on a thread of its own while this Mac writes the prompt and
-starts the steps, with the checkout from the store and the `start` command run there once. The
+starts the steps, with the checkout from the store and the `start` command run there once, side by
+side with the checkout and with the list of what git doesn't track in the checkouts, which the
+steps' copies take: so the `start` command can't count on the checkouts or the store's unpacked
+folders, and what it writes in a checkout may be missing from a step's copy (a database whose
+files the setup left in `/workspace/.db` meets neither). Creating it takes about half a
+minute, so a repo with a `store` asks for it from its newest store as the review starts, before
+the fetch and GitHub's reads, as most reviews start from that store; a review that starts from
+another, or tops one up, or sets up from the image, deletes it and asks for its own. The
 agent and every step that runs the PR's code then use it (eevee's `ProviderPlacement::environment`),
 so a review restores its snapshot once rather than once per step. It reaches the agent's service
 and `review_network`, has `review_resources`' CPUs and memory, and holds only the agent's login
@@ -3814,7 +3824,15 @@ its own in `/dev/shm`, which is in memory, linked from where they were, when it 
 with a quarter to spare: 3.7 GB took 4 seconds there, and 192 seconds unpacked in place. Without
 that room it unpacks them in place. git in the head's checkout ignores the links. The unpacked
 folders take that much of the environment's memory, once a review in its sandbox, so size
-`review_resources` for it, and `resources` for a near miss's setup.
+`review_resources` for it, and `resources` for a near miss's setup. In an environment of which no
+snapshot is taken, the review's sandbox and a step's own, the merge base's worktree goes in
+`/dev/shm` too, linked from `/workspace/base`, when what is left there holds it with a quarter to
+spare: 30,000 files took 1.3 seconds there and 11.6 in `/workspace`, and take about 0.5 GB of the
+environment's memory. git in the head's repository compares only a file's size and modification
+time with its index (`core.checkStat=minimal`, `core.trustctime=false`), since a restore gives every
+file a new inode and change time and git would otherwise read all of them again to check out over
+them (0.6 seconds against about 10). It would miss an edit made in the same second as the file's
+last write that keeps its size, which a checkout written before anyone edits it doesn't meet.
 
 <state>/stores/index.json records the stores. A store is a provider snapshot, so it needs nothing
 but the `snapshots` capability every review on a provider needs already.

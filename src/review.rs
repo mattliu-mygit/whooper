@@ -1350,7 +1350,7 @@ impl Review {
             if let (Some(watch), Some(program)) = (&self.watch, chosen.provider.command.first()) {
                 watch.on_provider(&chosen.provider.name, program);
             }
-            self.place = Some(env_place::Place::start(
+            let mut place = env_place::Place::start(
                 chosen,
                 env_place::Job::Review,
                 &state,
@@ -1358,7 +1358,13 @@ impl Review {
                 &run,
                 &work,
                 limit,
-            )?);
+            )?;
+            // The review's sandbox, from the newest dependency store, is asked for now, while
+            // this Mac fetches and reads GitHub, as most reviews start from that store.
+            if !self.left_out("setup") {
+                place.ask_sandbox_early(&repo_name, &agent);
+            }
+            self.place = Some(place);
         }
 
         // Checked only now, so a review of a repo without a clone leaves its run directory and failure.
@@ -1742,6 +1748,10 @@ impl Review {
                     )
                 })
                 .flatten();
+            place.keep_early_only(match &found {
+                Some(crate::stores::Lookup::Hit(store, _)) => Some(store.snapshot.as_str()),
+                _ => None,
+            });
             if let Some(found) = &found {
                 let record = crate::stores::record(found);
                 env_place::update_place(&run, &place.name, |p| {

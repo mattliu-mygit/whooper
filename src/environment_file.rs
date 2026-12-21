@@ -17,8 +17,9 @@
 //!
 //! `image` is a registry reference holding the agent's CLI, git, and perl. `setup` runs once a
 //! review, in /workspace of a setup environment of its own, which alone holds `setup_secrets` and
-//! reaches `setup_network`; `start` runs in /workspace before each agent step, in an environment
-//! made from the setup's snapshot, which reaches the agent's service and `review_network`'s hosts,
+//! reaches `setup_network`; `start` runs in /workspace before each agent step (while the checkouts
+//! are made, in an environment from a dependency store), in an environment made from the setup's
+//! snapshot, which reaches the agent's service and `review_network`'s hosts,
 //! and in each environment of the review's steps that run the PR's code (test-gaps, mutation,
 //! examples); `teardown` runs in /workspace of each environment Whooper deletes itself, the setup's and
 //! the steps', just before it does, as a repo's teardown script does on this Mac. Only `image` is
