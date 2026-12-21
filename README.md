@@ -3534,8 +3534,9 @@ environment = "widgets-environment.json"
   within a name, `**` across folders) of the files whose change on the default branch builds a new
   store; `setup`, the command that installs the dependencies, the file's `setup` when left out;
   `keep`, how many stores of the repo stay, 2 when left out; `invalidate`, path globs of files
-  that rule a store out when they differ from the store's, such as migrations the store's setup
-  applied; and `archive`, folders under `/workspace` the setup fills with many small files, such
+  that rule a store out as a hit when they differ from the store's, such as migrations the store's
+  setup applied, so the review's setup runs on top of it instead and must bring them up to date
+  (a near miss); and `archive`, folders under `/workspace` the setup fills with many small files, such
   as `head/app/node_modules` or a Go module cache, which the store keeps as one archive each.
 
 A review of a repo on a provider without an environment file fails at once, naming the repo and the
@@ -3690,7 +3691,9 @@ snapshot of its own, which saves the minutes a full install takes.
   as by recreating it when `git -C head diff --name-status "$WHOOPER_STORE_COMMIT" <commit> --
   <migrations folder>` shows more than added files, where `<commit>` is the one whose migrations
   the setup applies: `HEAD` for the head's, which also catches the PR's own edits to them, or
-  `"$(git -C base rev-parse HEAD)"` for the merge base's. A setup that fails on top of the store runs
+  `"$(git -C base rev-parse HEAD)"` for the merge base's. A setup that doesn't, such as one
+  whose migration tool skips versions it already applied, succeeds and leaves the store's copy of
+  a migration the PR edits, so check an environment file's setup for this when it names `invalidate`. A setup that fails on top of the store runs
   again from the image, and the review's log says why (`store: the top-up failed, so the setup runs
   from the image: ...`), so such a setup costs the top-up's time but no review. A repo with no store of the recipe yet sets up from the image, as before
   (`store: miss, none is built yet`).

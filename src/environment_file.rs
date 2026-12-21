@@ -32,7 +32,9 @@
 //! snapshot of the default branch's checkout after `store.setup` (the file's `setup` when left out)
 //! ran there, rebuilt when a file `lockfiles` matches changes on the default branch, at most `keep` of
 //! them (2 when left out) kept; a file `invalidate` matches, such as a migration the store's setup
-//! applied, that differs from the store's rules a store out (src/stores.rs's decide).
+//! applied, that differs from the store's rules a store out as a hit (src/stores.rs's decide), so
+//! the review's setup runs on top of the newest store, which must then bring such files up to date
+//! itself (a near miss).
 //! A review environment's network is
 //! always an allowlist (eevee keeps an agent to its service's hosts plus a list), so
 //! `review_network` can't be `open`.
@@ -117,7 +119,8 @@ pub struct StoreRecipe {
     pub lockfiles: Vec<String>,
     /// How many stores of the repo stay.
     pub keep: usize,
-    /// Path globs of files that rule a store out when they differ from its own, such as migrations
+    /// Path globs of files that rule a store out as a hit when they differ from its own, so the
+    /// review's setup runs on top of it (a near miss), such as migrations
     /// the setup applied.
     pub invalidate: Vec<String>,
     /// Folders under /workspace the setup fills with many small files, such as node_modules, which
