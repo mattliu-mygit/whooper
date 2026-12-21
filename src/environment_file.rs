@@ -10,7 +10,9 @@
 //!                     "fix": "sign in with mint-token login"}],
 //!  "setup_network": {"mode": "allow", "hosts": ["proxy.golang.org"]},
 //!  "start": "make db", "teardown": "make db-stop", "review_network": {"mode": "off"},
-//!  "resources": {"cpu": "8", "memory": "16Gi"}}
+//!  "resources": {"cpu": "8", "memory": "16Gi"},
+//!  "store": {"lockfiles": ["package-lock.json", "services/*/go.sum"], "keep": 2,
+//!            "invalidate": ["db/migrations/**"]}}
 //! ```
 //!
 //! `image` is a registry reference holding the agent's CLI, git, and perl. `setup` runs once a
@@ -25,6 +27,11 @@
 //! and 16 GiB. A setup secret is the name of one the provider holds, or an object whose command Whooper
 //! runs on this Mac, without a shell, before each setup command, its output trimmed being the value
 //! (src/review/env_place.rs's mint), with `fix`, if given, saying how to mend a command that fails.
+//! `store` makes the repo's reviews start from a dependency store when they can (src/stores.rs): a
+//! snapshot of the default branch's checkout after `store.setup` (the file's `setup` when left out)
+//! ran there, rebuilt when a file `lockfiles` matches changes on the default branch, at most `keep` of
+//! them (2 when left out) kept; a PR that changes a file `invalidate` matches, such as a migration
+//! the store's setup applied, never starts from one.
 //! A review environment's network is
 //! always an allowlist (eevee keeps an agent to its service's hosts plus a list), so
 //! `review_network` can't be `open`.
@@ -39,7 +46,7 @@ use serde_json::Value;
 use crate::fsx::{Exit, Result};
 
 /// The keys an environment file may hold.
-const KEYS: [&str; 8] = [
+const KEYS: [&str; 9] = [
     "image",
     "setup",
     "setup_secrets",
@@ -48,6 +55,7 @@ const KEYS: [&str; 8] = [
     "teardown",
     "review_network",
     "resources",
+    "store",
 ];
 
 /// Each environment's resources when the file names none: 8 CPUs, so a Rust repo's tests, which
@@ -93,7 +101,27 @@ pub struct EnvironmentFile {
     pub review_hosts: Vec<String>,
     /// The CPUs and memory of each environment the review makes.
     pub resources: Resources,
+    /// How the repo's dependency stores are made, when it has them.
+    pub store: Option<StoreRecipe>,
 }
+
+/// The `store` of an environment file: how the repo's dependency stores are made and when a review
+/// may start from one (src/stores.rs).
+#[derive(Clone, Debug, PartialEq)]
+pub struct StoreRecipe {
+    /// The command that installs the dependencies, the file's setup when the store names none.
+    pub setup: Option<String>,
+    /// Path globs of the files whose change on the default branch makes a new store, such as
+    /// lockfiles; a review starts from a store only while the lockfiles nearest its changes match.
+    pub lockfiles: Vec<String>,
+    /// How many stores of the repo stay.
+    pub keep: usize,
+    /// Path globs of files a PR changes that rule a store out, such as migrations the setup applied.
+    pub invalidate: Vec<String>,
+}
+
+/// How many stores of a repo stay when its environment file's store names no keep.
+pub const STORE_KEEP: usize = 2;
 
 /// Reads the environment file at path, refusing one that isn't as the module's comment says.
 pub fn read(path: &Path) -> Result<EnvironmentFile> {
@@ -154,6 +182,10 @@ pub fn read(path: &Path) -> Result<EnvironmentFile> {
             bad(r#"resources must be {"cpu": ..., "memory": ...}, Kubernetes quantities such as "8" and "16Gi""#.into())
         })?,
     };
+    let store = match object.get("store") {
+        None | Some(Value::Null) => None,
+        Some(v) => Some(store(v).ok_or_else(|| bad(STORE.into()))?),
+    };
     Ok(EnvironmentFile {
         path: path.to_path_buf(),
         image,
@@ -165,6 +197,51 @@ pub fn read(path: &Path) -> Result<EnvironmentFile> {
         teardown: text_of("teardown")?,
         review_hosts,
         resources,
+        store,
+    })
+}
+
+/// What store must be.
+const STORE: &str = r#"store must be {"lockfiles": [...], "setup": ..., "keep": ..., "invalidate": [...]}: lockfiles a list of path globs such as "services/*/go.sum", at least one; setup, if given, a command; keep, if given, a whole number of stores of at least 1; invalidate, if given, a list of path globs"#;
+
+/// The store value names, or None unless it is as STORE says.
+fn store(value: &Value) -> Option<StoreRecipe> {
+    let object = value.as_object()?;
+    if !object
+        .keys()
+        .all(|k| ["setup", "lockfiles", "keep", "invalidate"].contains(&k.as_str()))
+    {
+        return None;
+    }
+    let globs = |key: &str| -> Option<Vec<String>> {
+        match object.get(key) {
+            None => Some(vec![]),
+            Some(Value::Array(globs)) => globs
+                .iter()
+                .map(|g| {
+                    g.as_str()
+                        .filter(|g| !g.trim().is_empty())
+                        .map(String::from)
+                })
+                .collect(),
+            Some(_) => None,
+        }
+    };
+    let setup = match object.get("setup") {
+        None => None,
+        Some(Value::String(s)) if !s.trim().is_empty() => Some(s.clone()),
+        Some(_) => return None,
+    };
+    let keep = match object.get("keep") {
+        None => STORE_KEEP,
+        Some(v) => v.as_u64().filter(|&n| n >= 1)? as usize,
+    };
+    let lockfiles = globs("lockfiles").filter(|l| !l.is_empty())?;
+    Some(StoreRecipe {
+        setup,
+        lockfiles,
+        keep,
+        invalidate: globs("invalidate")?,
     })
 }
 
@@ -324,6 +401,51 @@ mod tests {
             assert!(
                 e.message.contains("setup_secrets must list secrets"),
                 "{secrets}: {}",
+                e.message
+            );
+        }
+    }
+
+    #[test]
+    fn a_store_needs_lockfiles_and_defaults_keep_to_2() {
+        assert_eq!(read_text(r#"{"image": "i"}"#).unwrap().store, None);
+        let env = read_text(r#"{"image": "i", "store": {"lockfiles": ["**/go.sum"]}}"#).unwrap();
+        assert_eq!(
+            env.store,
+            Some(StoreRecipe {
+                setup: None,
+                lockfiles: vec!["**/go.sum".into()],
+                keep: 2,
+                invalidate: vec![]
+            })
+        );
+        let env = read_text(
+            r#"{"image": "i", "store": {"setup": "make deps", "lockfiles": ["a.lock"], "keep": 3,
+                "invalidate": ["db/**"]}}"#,
+        )
+        .unwrap();
+        let store = env.store.unwrap();
+        assert_eq!(store.setup.as_deref(), Some("make deps"));
+        assert_eq!(
+            (store.keep, store.invalidate),
+            (3, vec!["db/**".to_string()])
+        );
+        for store in [
+            r#"{}"#,
+            r#"{"lockfiles": []}"#,
+            r#"{"lockfiles": "a.lock"}"#,
+            r#"{"lockfiles": [""]}"#,
+            r#"{"lockfiles": ["a"], "keep": 0}"#,
+            r#"{"lockfiles": ["a"], "keep": "2"}"#,
+            r#"{"lockfiles": ["a"], "setup": ""}"#,
+            r#"{"lockfiles": ["a"], "invalidate": [1]}"#,
+            r#"{"lockfiles": ["a"], "volume": true}"#,
+            r#""a""#,
+        ] {
+            let e = read_text(&format!(r#"{{"image": "i", "store": {store}}}"#)).unwrap_err();
+            assert!(
+                e.message.contains("store must be"),
+                "{store}: {}",
                 e.message
             );
         }

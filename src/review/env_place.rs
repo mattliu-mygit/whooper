@@ -43,6 +43,16 @@
 //! also starts whooper clean --run <id> in a session of its own, which outlives the review and deletes
 //! the run's environments and snapshot within 30 seconds (spawn_reaper).
 //!
+//! A review that a dependency store fits (src/stores.rs) makes no setup environment and no snapshot:
+//! use_store has every environment of the job start from the store's snapshot and first check out
+//! the head and the merge base over the store's checkout (STORE_CHECKOUT), from a pack of the objects
+//! they hold that the store's commit lacks: an agent step's goes in at STORE_PACK_AT with its other
+//! mounts and is checked out by its first before command, a PR-code step's goes in parts at
+//! STORE_PARTS_AT (src/review/env_step.rs). run.json's place records the store as `store`, never as
+//! `snapshot`, so Remove and whooper clean never delete it. A store's build (Job::Store,
+//! build_store) is a setup environment with the head's checkout alone, its whole time limit the
+//! setup's budget, measured before its snapshot.
+//!
 //! The setup, from its create to its snapshot, has a budget of its own within the review's time limit
 //! (SETUP_LIMIT), so one that hangs ends there, naming what it was doing.
 //!
@@ -131,7 +141,7 @@ const PUT_PART: usize = 64 * 1024 * 1024 - 64 * 1024;
 
 /// PUT_PART, or the size WHOOPER_PUT_PART_BYTES gives when smaller: the black-box tests set it, so a
 /// test of a repository in parts puts megabytes, not 65 MiB.
-fn put_part() -> usize {
+pub(crate) fn put_part() -> usize {
     std::env::var("WHOOPER_PUT_PART_BYTES")
         .ok()
         .and_then(|s| s.parse::<usize>().ok())
@@ -346,10 +356,11 @@ for name; do
 done
 rm -f "$patterns""#;
 
-/// The checkouts, run in /workspace as `sh -c CHECKOUTS sh <head> <merge base>`: first unpacks the
+/// The checkouts, run in /workspace as `sh -c CHECKOUTS sh <head> <merge base>`, a store's build
+/// (src/stores.rs) giving no merge base, which it then doesn't check out: first unpacks the
 /// repository's tar, which came in parts under PARTS_AT, in order, as files of this user's (-o), and
 /// removes the parts.
-const CHECKOUTS: &str = r#"cat .whooper-repo/part-* | tar -x -p -o -f - && rm -rf .whooper-repo && git -C head checkout -q -f --detach "$1" && git clone -q --no-checkout head base && git -C base checkout -q --detach "$2""#;
+const CHECKOUTS: &str = r#"cat .whooper-repo/part-* | tar -x -p -o -f - && rm -rf .whooper-repo && git -C head checkout -q -f --detach "$1" && { [ -z "$2" ] || { git clone -q --no-checkout head base && git -C base checkout -q --detach "$2"; }; }"#;
 
 /// The agent's gh and ask-read in a step's environment: send the arguments, with gh's after
 /// `github`, and the pass in WHOOPER_GITHUB_READER, to the broker through the socket beside their
@@ -487,9 +498,52 @@ fn mint(command: &[String]) -> std::result::Result<String, String> {
 #[derive(Clone, Debug)]
 pub enum Job {
     Review,
-    Swarm { angle: String, ask: u64 },
-    Ask { ask: u64 },
+    Swarm {
+        angle: String,
+        ask: u64,
+    },
+    Ask {
+        ask: u64,
+    },
+    /// A dependency store's build (src/stores.rs), whose run is the build's own.
+    Store,
 }
+
+/// What an environment made from a dependency store checks out first (STORE_CHECKOUT): the pack
+/// of the objects the store lacks, on this Mac, and the head and merge base.
+#[derive(Clone, Debug)]
+pub struct StoreCheckout {
+    pub pack: PathBuf,
+    pub head: String,
+    pub base: String,
+}
+
+/// Where an agent step's environment gets the store checkout's pack.
+const STORE_PACK_AT: &str = "/whooper-store/checkout.pack";
+/// Where a step's environment that runs the PR's code gets it, in parts (src/review/env_step.rs).
+pub const STORE_PARTS_AT: &str = "/workspace/.whooper-store-pack";
+
+/// Checks out the head and the merge base in an environment made from a dependency store, whose
+/// /workspace/head holds a shallow repository of the store's commit with its dependencies installed
+/// beside the files, run in /workspace as `sh -c STORE_CHECKOUT sh <pack> <head> <merge base>`:
+/// adds the pack, a file or a folder of parts, to the repository; marks the two commits shallow, as
+/// their history isn't there; checks the head out in place, leaving the files the setup added that
+/// git doesn't track, such as node_modules; and adds the merge base as a worktree at
+/// /workspace/base.
+pub const STORE_CHECKOUT: &str = r#"set -e
+pack=$1 head=$2 base=$3
+if [ -d "$pack" ]; then
+  cat "$pack"/part-* | git -C head index-pack --stdin >/dev/null
+  rm -rf "$pack"
+elif [ -s "$pack" ]; then
+  git -C head index-pack --stdin < "$pack" >/dev/null
+fi
+for c in "$head" "$base"; do
+  grep -qx "$c" head/.git/shallow 2>/dev/null || echo "$c" >> head/.git/shallow
+done
+git -C head checkout -q -f --detach "$head"
+rm -rf base
+git -C head worktree add -q -f --detach ../base "$base""#;
 
 /// A review's or a swarm agent's provider, its environment file, and what it made there.
 pub struct Place {
@@ -513,6 +567,10 @@ pub struct Place {
     setup_deadline: Option<Instant>,
     /// Set once the review's use of the provider ended, which ends the thread that watches for a stop.
     ended: Arc<AtomicBool>,
+    /// What each environment from a dependency store checks out first (use_store).
+    checkout: Option<StoreCheckout>,
+    /// The bytes /workspace took when a store's build snapshotted it.
+    measured: u64,
     /// Whether a stop started whooper clean --run for the run (spawn_reaper).
     reaped: Arc<AtomicBool>,
 }
@@ -541,7 +599,7 @@ fn call_failed(name: &str, doing: &str, e: eevee_sandbox::error::Error) -> Exit 
 }
 
 /// The tar of part n of the repository's tar, part, as the file part-NNNN, which sorts in order.
-fn part_tar(n: usize, part: &[u8]) -> Result<Vec<u8>> {
+pub(crate) fn part_tar(n: usize, part: &[u8]) -> Result<Vec<u8>> {
     let mut header = tar::Header::new_gnu();
     header.set_size(part.len() as u64);
     header.set_mode(0o600);
@@ -747,6 +805,7 @@ impl Place {
                         Job::Review => "[review] timeout_minutes",
                         Job::Swarm { .. } => "the swarm agent's time limit",
                         Job::Ask { .. } => "[ask] timeout_minutes",
+                        Job::Store => "a store build's time limit",
                     }
                 ),
             ));
@@ -769,6 +828,8 @@ impl Place {
             deadline,
             setup_deadline: None,
             ended: Arc::new(AtomicBool::new(false)),
+            checkout: None,
+            measured: 0,
             reaped: Arc::new(AtomicBool::new(false)),
         };
         update_place(run, &place.name, |_| {})?;
@@ -808,7 +869,7 @@ impl Place {
     /// beside the review's.
     fn setup_log(&self) -> &'static str {
         match self.job {
-            Job::Review | Job::Ask { .. } => "setup.log",
+            Job::Review | Job::Ask { .. } | Job::Store => "setup.log",
             Job::Swarm { .. } => SWARM_SETUP_LOG,
         }
     }
@@ -816,7 +877,7 @@ impl Place {
     /// The ask, for a swarm agent's or an ask's place.
     fn ask(&self) -> Option<u64> {
         match self.job {
-            Job::Review => None,
+            Job::Review | Job::Store => None,
             Job::Swarm { ask, .. } | Job::Ask { ask } => Some(ask),
         }
     }
@@ -827,6 +888,9 @@ impl Place {
         let mut labels = phase_labels(&self.owner, &self.run_id, phase);
         match &self.job {
             Job::Review => {}
+            Job::Store => {
+                labels.insert("job".into(), "store".into());
+            }
             Job::Swarm { angle, ask } => {
                 labels.insert("job".into(), "swarm".into());
                 labels.insert("angle".into(), angle.clone());
@@ -844,7 +908,7 @@ impl Place {
     /// own setup as "swarm setup", and so on, beside the review's.
     pub fn note_ran(&self, step: &str, at: &str) {
         match self.job {
-            Job::Review => note_ran(&self.run, &self.name, step, at),
+            Job::Review | Job::Store => note_ran(&self.run, &self.name, step, at),
             Job::Swarm { .. } => note_ran(&self.run, &self.name, &format!("swarm {step}"), at),
             // An ask makes no setup of its own, so it notes nothing.
             Job::Ask { .. } => {}
@@ -864,7 +928,65 @@ impl Place {
         setup: bool,
         noted: &dyn Fn(&str),
     ) -> Result<String> {
-        let deadline = self.deadline.min(Instant::now() + SETUP_LIMIT);
+        self.prepare_in(core, head_sha, Some(merge_base), setup, noted)
+    }
+
+    /// The setup's budget: SETUP_LIMIT, or a store build's whole time limit.
+    fn setup_limit(&self) -> Duration {
+        match self.job {
+            Job::Store => crate::stores::BUILD_LIMIT,
+            _ => SETUP_LIMIT,
+        }
+    }
+
+    /// Builds a dependency store of commit, from core (src/stores.rs): prepare's setup environment
+    /// with the head's checkout alone, whose setup command is the store's, and the size of
+    /// /workspace measured before the snapshot.
+    pub fn build_store(&mut self, core: &Path, commit: &str) -> Result<crate::stores::Built> {
+        let printed = self.prepare_in(core, commit, None, true, &|_| {})?;
+        let Some(snapshot) = &self.snapshot else {
+            crate::fail!("whooper-review: the store's setup made no snapshot")
+        };
+        Ok(crate::stores::Built {
+            snapshot: snapshot.0.clone(),
+            path: self.path.clone(),
+            size_bytes: self.measured,
+            printed,
+        })
+    }
+
+    /// Starts each environment of the job from store's snapshot, with the image's PATH its build saw,
+    /// checking out head and merge base first from pack, the objects they hold that the store's commit
+    /// lacks, which goes in the staging folder.
+    pub fn use_store(
+        &mut self,
+        snapshot: &str,
+        path: &str,
+        pack: &[u8],
+        head: &str,
+        merge_base: &str,
+    ) -> Result<()> {
+        let file = self.staging.join("store-checkout.pack");
+        fs::write(&file, pack)?;
+        self.snapshot = Some(SnapshotId(snapshot.to_string()));
+        self.path = path.to_string();
+        self.checkout = Some(StoreCheckout {
+            pack: file,
+            head: head.to_string(),
+            base: merge_base.to_string(),
+        });
+        Ok(())
+    }
+
+    fn prepare_in(
+        &mut self,
+        core: &Path,
+        head_sha: &str,
+        merge_base: Option<&str>,
+        setup: bool,
+        noted: &dyn Fn(&str),
+    ) -> Result<String> {
+        let deadline = self.deadline.min(Instant::now() + self.setup_limit());
         self.setup_deadline = Some(deadline);
         let repo = self.shallow_repo(core, head_sha, merge_base)?;
         let env = &self.environment;
@@ -886,7 +1008,7 @@ impl Place {
             },
             labels: self.labels("setup"),
             idempotency_key: match self.job {
-                Job::Review => format!("{}-setup-{}", self.run_id, self.owner),
+                Job::Review | Job::Store => format!("{}-setup-{}", self.run_id, self.owner),
                 Job::Swarm { ask, .. } | Job::Ask { ask } => format!(
                     "{}-swarm-{ask}-{}-setup-{}",
                     self.run_id,
@@ -910,7 +1032,13 @@ impl Place {
         add_environment(&self.run, &self.name, &created.0)?;
         self.note_ran("checkouts", "provider");
         let result = self.set_up(
-            &created, &repo, head_sha, merge_base, command, deadline, noted,
+            &created,
+            &repo,
+            head_sha,
+            merge_base.unwrap_or(""),
+            command,
+            deadline,
+            noted,
         );
         if let Some(snapshot) = &self.snapshot {
             keep_snapshot(&self.run, &self.name, snapshot, &self.path)?;
@@ -1041,6 +1169,26 @@ impl Place {
             shown = self.run_setup(id, command, &minted, deadline, noted)?;
             self.check_secrets(id, &minted, deadline)?;
             self.note_ran("setup", "provider");
+        }
+        if matches!(self.job, Job::Store) {
+            let mut out = Vec::new();
+            self.exec(
+                id,
+                vec!["du".into(), "-sk".into(), ".".into()],
+                deadline,
+                "measure /workspace",
+                &mut |stream, data| {
+                    if stream == Stream::Stdout {
+                        out.extend_from_slice(data)
+                    }
+                },
+            )?;
+            self.measured = String::from_utf8_lossy(&out)
+                .split_whitespace()
+                .next()
+                .and_then(|k| k.parse::<u64>().ok())
+                .unwrap_or_default()
+                * 1024;
         }
         let snapshot = self
             .provider
@@ -1310,7 +1458,7 @@ impl Place {
             format!(
                 "whooper-review: the setup environment on provider {} didn't {doing} within the setup's {}-minute budget, so the review stopped",
                 self.name,
-                SETUP_LIMIT.as_secs() / 60
+                self.setup_limit().as_secs() / 60
             )
         } else if deadline != self.deadline {
             format!(
@@ -1319,7 +1467,7 @@ impl Place {
             )
         } else {
             match self.job {
-                Job::Review => format!(
+                Job::Review | Job::Store => format!(
                     "whooper-review: the setup environment passed the review's {} limit before it could {doing}",
                     fsx::limit_text(self.limit.as_secs_f64())
                 ),
@@ -1334,7 +1482,12 @@ impl Place {
 
     /// A tar of a shallow git repository holding head_sha and merge_base, as head/.git, made from
     /// the clone core in the review's work folder.
-    fn shallow_repo(&self, core: &Path, head_sha: &str, merge_base: &str) -> Result<Vec<u8>> {
+    fn shallow_repo(
+        &self,
+        core: &Path,
+        head_sha: &str,
+        merge_base: Option<&str>,
+    ) -> Result<Vec<u8>> {
         let repo = self.staging.join("repo");
         let _ = fs::remove_dir_all(&repo);
         let git = |args: &[&str]| -> Result<()> {
@@ -1354,7 +1507,10 @@ impl Place {
         let repo_text = repo.display().to_string();
         git(&["init", "--quiet", "--template=", &repo_text])?;
         // Protocol v2 fetches a commit by its ID (src/review.rs's fetch says why).
-        git(&[
+        let source = format!("file://{}", core.display());
+        let head_ref = format!("{head_sha}:refs/heads/whooper-head");
+        let base_ref = merge_base.map(|b| format!("{b}:refs/heads/whooper-base"));
+        let mut fetch = vec![
             "-C",
             &repo_text,
             "-c",
@@ -1363,10 +1519,11 @@ impl Place {
             "--quiet",
             "--no-tags",
             "--depth=1",
-            &format!("file://{}", core.display()),
-            &format!("{head_sha}:refs/heads/whooper-head"),
-            &format!("{merge_base}:refs/heads/whooper-base"),
-        ])?;
+            &source,
+            &head_ref,
+        ];
+        fetch.extend(base_ref.as_deref());
+        git(&fetch)?;
         git(&[
             "-C",
             &repo_text,
@@ -1438,6 +1595,7 @@ impl Place {
             skills: skills.to_vec(),
             seen: Mutex::new(Vec::new()),
             carry: None,
+            checkout: self.checkout.clone(),
         }
     }
 
@@ -1461,6 +1619,7 @@ impl Place {
             teardown: self.environment.teardown.clone(),
             head: head.to_path_buf(),
             base: base.to_path_buf(),
+            checkout: self.checkout.clone(),
         };
         (crate::review::env_step::VAR.to_string(), place.to_json())
     }
@@ -1740,6 +1899,8 @@ pub struct Step {
     seen: Mutex<Vec<String>>,
     /// What a conversation's session carries across a pause.
     pub carry: Option<Carry>,
+    /// What the environment checks out first when it starts from a dependency store.
+    checkout: Option<StoreCheckout>,
 }
 
 impl Step {
@@ -1850,6 +2011,11 @@ impl Step {
             at: ASK_IN.into(),
             read_only: true,
         }));
+        mounts.extend(self.checkout.iter().map(|c| eevee::spec::Mount {
+            local: c.pack.clone(),
+            at: STORE_PACK_AT.into(),
+            read_only: true,
+        }));
         mounts
     }
 
@@ -1906,6 +2072,9 @@ impl Step {
     /// folder, as /workspace does where the tests run in a review's environment.
     pub fn before(&self) -> Vec<String> {
         let mut before = Vec::new();
+        if let Some(c) = &self.checkout {
+            before.push(store_checkout(&format!("..{STORE_PACK_AT}"), c));
+        }
         if self.carry.is_some() {
             before.push(BEFORE_ASK.to_string());
         }
@@ -1959,6 +2128,18 @@ impl Step {
         }
         *seen = now;
     }
+}
+
+/// The command that runs STORE_CHECKOUT for checkout in /workspace, from the head's checkout, where
+/// before commands start, with the pack at pack, relative to /workspace.
+pub fn store_checkout(pack: &str, checkout: &StoreCheckout) -> String {
+    let quote = |s: &str| format!("'{}'", s.replace('\'', "'\\''"));
+    format!(
+        "cd .. || exit 1\nset -- {} {} {}\n{STORE_CHECKOUT}",
+        quote(pack),
+        quote(&checkout.head),
+        quote(&checkout.base)
+    )
 }
 
 /// Copies from to to, following links, skipping what is neither a file nor a folder, or what is gone
@@ -2051,6 +2232,20 @@ pub fn ran_where(run: &Path) -> Option<String> {
             .collect()
     };
     let (there, here) = (at("provider"), at("this Mac"));
+    let store = &place["store"];
+    let store = match store["hit"].as_bool() {
+        Some(true) => format!(
+            " The repo's setup didn't run for this review: its environments started from a dependency store of the default branch at {}, built by the store's setup, with the head and the merge base checked out over it.",
+            store["commit"]
+                .as_str()
+                .map_or("", |c| &c[..c.len().min(12)])
+        ),
+        Some(false) => format!(
+            " No dependency store fit this review, so the repo's setup ran: {}.",
+            store["why"].as_str().unwrap_or("")
+        ),
+        None => String::new(),
+    };
     let joined = |list: Vec<String>| {
         let list: Vec<&str> = list.iter().map(String::as_str).collect();
         match list.is_empty() {
@@ -2059,7 +2254,7 @@ pub fn ran_where(run: &Path) -> Option<String> {
         }
     };
     Some(format!(
-        "\n## Where this review ran\n\nWhooper wrote this section. On provider {provider}, in environments made from the repo's environment file: {}. On this Mac: {}.\n",
+        "\n## Where this review ran\n\nWhooper wrote this section. On provider {provider}, in environments made from the repo's environment file: {}. On this Mac: {}.{store}\n",
         joined(there),
         joined(here)
     ))

@@ -3452,7 +3452,9 @@ environment = "widgets-environment.json"
                     "fix": "sign in with mint-token login"}],
  "setup_network": {"mode": "allow", "hosts": ["proxy.golang.org", "github.com"]},
  "start": "make db", "teardown": "make db-stop", "review_network": {"mode": "off"},
- "resources": {"cpu": "8", "memory": "16Gi"}}
+ "resources": {"cpu": "8", "memory": "16Gi"},
+ "store": {"lockfiles": ["package-lock.json", "services/*/go.sum"], "keep": 2,
+           "invalidate": ["db/migrations/**"]}}
 ```
 
 - `image`, required: a registry reference holding the agent's CLI (`claude`, `codex`, or `devin`),
@@ -3513,6 +3515,12 @@ environment = "widgets-environment.json"
   Mac does, those of what the change touches, and a whole suite only when the change reaches across
   it or the suite takes under about 3 minutes: the tests share the review's time limit, and at 4
   CPUs Whooper's own black-box tests took a review about 55 minutes.
+- `store`: makes the repo's reviews start from a dependency store when they can, which
+  [Dependency stores](#dependency-stores) describes: `lockfiles`, required, path globs (`*` and `?`
+  within a name, `**` across folders) of the files whose change on the default branch builds a new
+  store; `setup`, the command that installs the dependencies, the file's `setup` when left out;
+  `keep`, how many stores of the repo stay, 2 when left out; and `invalidate`, path globs of files
+  that rule a store out when a PR changes one, such as migrations the store's setup applied.
 
 A review of a repo on a provider without an environment file fails at once, naming the repo and the
 setting. Each agent step runs in an environment of its own, from the setup's snapshot, holding only
@@ -3612,6 +3620,50 @@ provider_snapshot_days`, or that `run.json` records without `snapshot_at`, and s
 ones it keeps; `whooper clean --yes` deletes them, keeping in `run.json` what it couldn't delete,
 and leaves a run alone while a swarm agent or an ask uses its snapshot. A provider it can't reach
 fails the command once the rest of its summary is printed.
+
+#### Dependency stores
+
+A repo whose environment file names a `store` gets dependency stores: snapshots on the provider of
+its default branch's checkout after the store's setup installed its dependencies there. A review
+whose PR fits one starts every environment from it, with no setup environment, setup command, or
+snapshot of its own, which saves the minutes a full install takes.
+
+- **Building.** `whooper run` runs `whooper store sync` as it starts and every 15 minutes. For each
+  repo with a `store` whose reviews run on a provider, it reads the default branch's newest commit
+  on origin and the git blob IDs of the files `lockfiles` matches there, and, when no store of the
+  same recipe (the image, the setup, and the lockfile globs) has those lockfiles, starts `whooper
+  store build <repo>` in a session of its own, which outlives `whooper run`'s restarts, one per repo
+  at a time. A build makes a setup environment as a review's setup does, with `setup_secrets` and
+  `setup_network`, checks out only the default branch's commit, at `/workspace/head`, with its
+  `.git`, runs the store's setup in `/workspace` with `WHOOPER_STORE=1`, so a setup it shares with
+  reviews can install everything a typical review needs rather than what one PR changes, checks
+  that no secret's value is left there, and snapshots `/workspace`. Stores are built only from
+  merged code on the default branch, never from a PR's, so a PR can't put anything in a store
+  another review starts from. A failed build of the same lockfiles is tried again after 6 hours.
+  `whooper store rebuild <owner/name>` builds now; `<state>/stores/<owner>-<name>/build.log` keeps
+  the last build's output.
+- **Using.** A review takes the newest store of its recipe on its provider when the PR changes no
+  file `invalidate` matches and, for each file the PR changes and each lockfile name, the lockfile
+  of that name nearest above the file (in its folder, else the folder above, up to the top) is the
+  same at the PR's head as in the store; else it sets up as before. Each environment of the
+  review's, the agent's and each step's, and its asks' and swarm agents', is made from the store and
+  first checks out the head over the store's checkout, keeping the files the setup added that git
+  doesn't track, such as `node_modules`, and the merge base as a worktree at `/workspace/base`,
+  from a pack of the objects they hold that the store's commit lacks, made on this Mac from the
+  repo's clone. A PR whose pack would pass 48 MiB sets up as before. The review's log, `run.json`'s
+  `place.store`, `setup.log`, and `log.md`'s "Where this review ran" say which it was, and why a
+  store didn't fit, such as `store: miss, frontends/app/bun.lock changed`; the prompt gets what the
+  store's setup printed.
+- **Evicting.** After each sync and build, Whooper deletes a repo's stores beyond `keep`, least
+  recently used first, and those of an old recipe or of a repo no longer configured; then, while
+  the stores take more than `[review] store_budget_gb` (50 when left out), the least recently used
+  across repos. It never deletes a store a running review, swarm agent, or ask started from, one
+  used in the last 10 minutes, or a repo's newest. `whooper clean` and Remove never delete a store.
+- `whooper store status` lists each repo's stores (commit, provider, size, when built and last
+  used, snapshot), its build, and how many of its reviews in the last 7 days started from a store.
+
+<state>/stores/index.json records the stores. A store is a provider snapshot, so it needs nothing
+but the `snapshots` capability every review on a provider needs already.
 
 #### Swarms on a provider
 

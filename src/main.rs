@@ -59,6 +59,7 @@ mod skill_source;
 mod skills;
 mod stack;
 mod status;
+mod stores;
 mod submit;
 mod swarm;
 mod swarm_place;
@@ -431,6 +432,14 @@ enum Command {
         #[arg(long)]
         quiet: bool,
     },
+    /// Dependency stores, which reviews on a provider start from (src/stores.rs): status lists each
+    /// repo's stores, its builds, and how many recent reviews started from one; sync starts a build
+    /// for each repo whose default branch's lockfiles match no store, and evicts, as whooper run
+    /// does every 15 minutes; rebuild <owner/name> builds the repo's store now.
+    Store {
+        #[arg(trailing_var_arg = true, allow_hyphen_values = true)]
+        args: Vec<String>,
+    },
     /// Writes the user's open GitHub review requests to <state>/poll/github.json.
     #[command(hide = true)]
     Fetch,
@@ -660,6 +669,7 @@ fn run(cli: Cli) -> Result<()> {
             proc::catch_signals();
             return backfill::backfill(quiet);
         }
+        Command::Store { args } => return stores::command(&args),
         Command::Round { user } => return round::round(user),
         Command::Ask { args } => return ask::ask(&args),
         Command::Swarm { args } => return swarm::swarm(&args),

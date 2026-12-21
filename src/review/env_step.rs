@@ -73,6 +73,8 @@ pub struct StepPlace {
     /// This Mac's checkouts of the head and the merge base.
     pub head: PathBuf,
     pub base: PathBuf,
+    /// What the environment checks out first when the snapshot is a dependency store's.
+    pub checkout: Option<env_place::StoreCheckout>,
 }
 
 impl StepPlace {
@@ -84,6 +86,9 @@ impl StepPlace {
             "owner": self.owner, "run_id": self.run_id, "record": self.record,
             "hosts": self.hosts, "start": self.start, "teardown": self.teardown,
             "head": self.head, "base": self.base,
+            "store_pack": self.checkout.as_ref().map(|c| &c.pack),
+            "store_head": self.checkout.as_ref().map(|c| &c.head),
+            "store_base": self.checkout.as_ref().map(|c| &c.base),
         })
         .to_string()
     }
@@ -113,6 +118,14 @@ impl StepPlace {
             teardown: text("teardown"),
             head: text("head")?.into(),
             base: text("base")?.into(),
+            checkout: match (text("store_pack"), text("store_head"), text("store_base")) {
+                (Some(pack), Some(head), Some(base)) => Some(env_place::StoreCheckout {
+                    pack: pack.into(),
+                    head,
+                    base,
+                }),
+                _ => None,
+            },
         })
     }
 }
@@ -266,6 +279,12 @@ impl Remote {
         })?;
         let _ = env_place::add_environment(&place.record, &place.provider, &id.0);
         env_place::note_ran(&place.record, &place.provider, &self.phase, "provider");
+        if let Some(checkout) = &place.checkout
+            && let Err(failure) = self.check_out(&provider, &id, checkout)
+        {
+            self.delete(&provider, &id);
+            return Err(failure);
+        }
         if let Some(start) = &place.start {
             let mut printed = Vec::new();
             let ran = self.exec_in(
@@ -299,6 +318,62 @@ impl Remote {
             }
         }
         Ok((provider, id))
+    }
+
+    /// Checks out the head and the merge base in environment id, made from a dependency store: puts
+    /// the pack in parts, then runs env_place::STORE_CHECKOUT.
+    fn check_out(
+        &self,
+        provider: &Provider,
+        id: &EnvironmentId,
+        checkout: &env_place::StoreCheckout,
+    ) -> std::result::Result<(), String> {
+        let deadline = Instant::now() + eevee::spec::DEFAULT_SETUP_TIMEOUT;
+        let pack = fs::read(&checkout.pack)
+            .map_err(|e| format!("couldn't read the store checkout's pack: {e}"))?;
+        let stopped = || proc::stopping() || Instant::now() >= deadline;
+        for (n, part) in pack.chunks(env_place::put_part()).enumerate() {
+            let tar = env_place::part_tar(n, part).map_err(|e| e.message)?;
+            provider
+                .put_within(
+                    id,
+                    env_place::STORE_PARTS_AT,
+                    &tar,
+                    deadline.saturating_duration_since(Instant::now()),
+                    &stopped,
+                )
+                .map_err(|e| {
+                    format!(
+                        "provider {} couldn't put the store checkout's pack: {e}",
+                        self.place.provider
+                    )
+                })?;
+        }
+        let mut printed = Vec::new();
+        let rel = env_place::STORE_PARTS_AT.trim_start_matches("/workspace/");
+        let ran = self.exec_in(
+            provider,
+            id,
+            vec![
+                "sh".into(),
+                "-c".into(),
+                env_place::store_checkout(rel, checkout),
+            ],
+            HEAD_AT,
+            BTreeMap::new(),
+            deadline,
+            &mut |_, data| printed.extend_from_slice(data),
+        );
+        match ran {
+            Ok(0) => Ok(()),
+            Ok(code) => Err(format!(
+                "the checkout from the dependency store exited {code} in the step's environment: {}",
+                String::from_utf8_lossy(&printed).trim()
+            )),
+            Err(e) => Err(format!(
+                "the checkout from the dependency store didn't end in the step's environment: {e}"
+            )),
+        }
     }
 
     /// Runs argv in folder of environment id until deadline or a stop.
@@ -719,7 +794,17 @@ mod tests {
             teardown: None,
             head: "/head".into(),
             base: "/base".into(),
+            checkout: Some(env_place::StoreCheckout {
+                pack: "/pack".into(),
+                head: "h".into(),
+                base: "b".into(),
+            }),
         };
+        let back = StepPlace::from_json(&place.to_json()).unwrap();
+        assert_eq!(
+            back.checkout.map(|c| (c.pack, c.head, c.base)),
+            Some(("/pack".into(), "h".into(), "b".into()))
+        );
         let mut json: Value = serde_json::from_str(&place.to_json()).unwrap();
         assert_eq!(
             StepPlace::from_json(&json.to_string()).unwrap().resources,

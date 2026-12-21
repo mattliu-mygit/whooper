@@ -172,6 +172,41 @@ fn a_follow_up_reuses_the_live_environment() {
 }
 
 #[test]
+fn an_ask_about_a_review_that_started_from_a_dependency_store_runs_from_the_store() {
+    let p = OnProvider::of(
+        &[("a.txt", "1\n"), ("app/deps.lock", "v1\n")],
+        &[("a.txt", "2\n")],
+        Some(crate::stores::with_store(&[])),
+    );
+    asker(&p.w);
+    let store = crate::stores::build(&p);
+    let run = reviewed(&p.review());
+    assert_eq!(
+        read_json(&run.join("run.json"))["place"]["store"]["hit"],
+        true
+    );
+    let first = answered(&ask(&p, &run, "What does a.txt hold?", None));
+    assert_eq!(
+        first["answer"],
+        "turns 0, agent 1, loaded none, a.txt 2, new.txt no"
+    );
+    assert_eq!(first["place"], "fake", "{first}");
+    let created = ask_creates(&p);
+    assert_eq!(created.len(), 1, "{created:?}");
+    assert_eq!(created[0]["from_snapshot"], store["snapshot"]);
+    stop_host(&p, &run, 1);
+    // The store stays, for later reviews.
+    assert_eq!(
+        p.left(),
+        (
+            vec![],
+            vec![store["snapshot"].as_str().unwrap().to_string()]
+        )
+    );
+    assert_eq!(crate::stores::stores(&p).len(), 1);
+}
+
+#[test]
 fn an_idle_conversation_pauses_and_resumes_with_its_edits() {
     let (p, run) = pausing_review(0.02);
     let first = answered(&ask(&p, &run, "EDIT a.txt, please.", None));

@@ -89,12 +89,12 @@ const OLD_DAYS: u64 = 30;
 /// The run IDs whose reviews run now, by the PR locks under <state>/locks, and whether that is all of
 /// them: false while a review that runs has not yet written its run_id, as for the moments between
 /// making its run folder and writing it.
-struct Live {
-    runs: HashSet<String>,
-    complete: bool,
+pub(crate) struct Live {
+    pub(crate) runs: HashSet<String>,
+    pub(crate) complete: bool,
 }
 
-fn live_runs(state: &Path) -> Live {
+pub(crate) fn live_runs(state: &Path) -> Live {
     // Under the shared flock, so no lock read here is one a command is still making.
     let _reading = lock::reading(state);
     let locks: Vec<(i64, Option<String>)> = fsx::entries(&state.join("locks"))
@@ -587,7 +587,14 @@ fn leftovers_on(
         )
     })?;
     for env in listed {
-        if !env.labels.get("run").is_some_and(|r| live.runs.contains(r))
+        // A dependency store's build that runs keeps its environment (src/stores.rs).
+        let building = env.labels.get("job").is_some_and(|j| j == "store")
+            && env
+                .labels
+                .get("run")
+                .is_some_and(|r| crate::stores::build_runs(state, r));
+        if !building
+            && !env.labels.get("run").is_some_and(|r| live.runs.contains(r))
             && !environments.iter().any(|(id, _)| *id == env.id.0)
         {
             let run = env.labels.get("run").map(|r| state.join("runs").join(r));

@@ -81,7 +81,7 @@ pub fn check(values: &Object) -> Result<()> {
 
 /// A path glob as a regex over a whole path: `**` matches any run of folders, `*` and `?` match
 /// within one folder or file name, and every other character matches itself.
-fn glob(pattern: &str) -> Regex {
+pub(crate) fn glob(pattern: &str) -> Regex {
     let mut re = String::from("^");
     let mut rest = pattern;
     while let Some(c) = rest.chars().next() {

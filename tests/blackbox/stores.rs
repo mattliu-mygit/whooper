@@ -1,0 +1,385 @@
+//! Dependency stores (src/stores.rs): a repo whose environment file names a `store` gets a snapshot of
+//! its default branch after the store's setup, which a review whose lockfiles match starts from
+//! instead of running the repo's setup, checking out the head and the merge base over it.
+//!
+//! The provider is whooper-fake-provider, as in env_reviews.rs; origin's default branch is the PR's
+//! merge base.
+
+use std::fs;
+use std::path::{Path, PathBuf};
+use std::time::{Duration, Instant};
+
+use serde_json::{Value, json};
+
+use crate::common::*;
+use crate::env_reviews::{
+    GO_MOD, OnProvider, PRICES, PRICES_PR, agent, environment, reviewed, rooted,
+};
+
+const REPO: &str = "sample-org/plain-repo";
+
+/// The environment file: the review's own setup leaves deps.txt saying so; the store's setup says it
+/// ran, with WHOOPER_STORE, and installs head/installed.txt, a file git doesn't track.
+pub(crate) fn with_store(invalidate: &[&str]) -> Value {
+    let mut env = environment(
+        "echo by-review > deps.txt; echo 'The review set up.'",
+        "true",
+    );
+    env["store"] = json!({
+        "setup": "echo \"store setup ran with WHOOPER_STORE=$WHOOPER_STORE\"; echo installed > head/installed.txt",
+        "lockfiles": ["**/deps.lock"],
+        "invalidate": invalidate,
+    });
+    env
+}
+
+fn store_pr(head: &[(&str, &str)], invalidate: &[&str]) -> OnProvider {
+    let base = [
+        ("a.txt", "1\n"),
+        ("app/deps.lock", "v1\n"),
+        ("db/1.sql", "x\n"),
+    ];
+    OnProvider::of(&base, head, Some(with_store(invalidate)))
+}
+
+pub(crate) fn stores(p: &OnProvider) -> Vec<Value> {
+    fs::read_to_string(p.w.state.join("stores/index.json"))
+        .ok()
+        .and_then(|t| serde_json::from_str::<Value>(&t).ok())
+        .and_then(|v| v["stores"].as_array().cloned())
+        .unwrap_or_default()
+}
+
+pub(crate) fn build(p: &OnProvider) -> Value {
+    let out = p.whooper(&["store", "build", REPO]).output().unwrap();
+    assert!(
+        out.status.success(),
+        "{}{}",
+        String::from_utf8_lossy(&out.stdout),
+        String::from_utf8_lossy(&out.stderr)
+    );
+    let built = stores(p);
+    assert_eq!(built.len(), 1, "{built:?}");
+    built[0].clone()
+}
+
+/// The agent writes what the environment holds: the store's installed file, the head's and the
+/// merge base's a.txt, and what git says differs between them.
+fn seeing(p: &OnProvider) {
+    let fakes = p.w.fakes.display().to_string();
+    agent(
+        &p.w,
+        &format!(
+            "cat \"$FAKE_PROVIDER_ROOT/workspace/head/installed.txt\" \"$FAKE_PROVIDER_ROOT/workspace/deps.txt\" \"$FAKE_PROVIDER_ROOT$WHOOPER_HEAD/a.txt\" \"$FAKE_PROVIDER_ROOT$WHOOPER_BASE/a.txt\" > '{fakes}/seen' 2>/dev/null; git -C \"$FAKE_PROVIDER_ROOT$WHOOPER_HEAD\" diff --stat HEAD \"$(git -C \"$FAKE_PROVIDER_ROOT$WHOOPER_BASE\" rev-parse HEAD)\" > '{fakes}/seen-diff';"
+        ),
+    );
+}
+
+fn seen(p: &OnProvider) -> String {
+    fs::read_to_string(p.w.fakes.join("seen")).unwrap_or_default()
+}
+
+#[test]
+fn a_review_whose_lockfiles_match_a_store_starts_from_it_without_a_setup() {
+    let p = store_pr(&[("a.txt", "2\n")], &[]);
+    let origin = p.w.root().join("origin");
+    let main = p.w.git(&origin, &["rev-parse", "main"]);
+
+    // The build: one environment of its own, labelled as a store's, from no snapshot, with the
+    // default branch checked out alone, and the store's setup run there with WHOOPER_STORE.
+    let store = build(&p);
+    assert_eq!(store["commit"], main.as_str());
+    assert_eq!(store["repo"], REPO);
+    assert_eq!(store["provider"], "fake");
+    assert_eq!(store["lockfiles"].as_object().unwrap().len(), 1, "{store}");
+    assert!(
+        store["setup_output"]
+            .as_str()
+            .unwrap()
+            .contains("store setup ran with WHOOPER_STORE=1"),
+        "{store}"
+    );
+    let created = p.sent("create");
+    assert_eq!(created.len(), 1);
+    assert_eq!(created[0]["from_snapshot"], Value::Null);
+    assert_eq!(created[0]["labels"]["job"], "store");
+    assert_eq!(
+        created[0]["definition"]["network"],
+        json!({"mode": "allow", "hosts": ["proxy.golang.org"]})
+    );
+    assert_eq!(
+        created[0]["definition"]["secrets"],
+        json!(["GITHUB_READ_TOKEN"])
+    );
+    let snapshot = store["snapshot"].as_str().unwrap().to_string();
+    let kept = p.w.root().join("provider/snapshots").join(&snapshot);
+    assert!(kept.join("head/installed.txt").is_file());
+    assert!(!kept.join("base").exists());
+    assert_eq!(p.left().0, Vec::<String>::new());
+
+    // The review: one environment, the agent's, from the store, with the head and the merge base
+    // checked out over it; no setup and no snapshot of its own.
+    seeing(&p);
+    let out = p.review();
+    let run = reviewed(&out);
+    let err = String::from_utf8_lossy(&out.stderr);
+    assert!(err.contains("store: hit, the store of"), "{err}");
+    assert_eq!(seen(&p), "installed\n2\n1\n");
+    assert!(
+        fs::read_to_string(p.w.fakes.join("seen-diff"))
+            .unwrap()
+            .contains("a.txt | 2 +-")
+    );
+    let created = p.sent("create");
+    assert_eq!(created.len(), 2, "{created:?}");
+    assert_eq!(created[1]["from_snapshot"], snapshot.as_str());
+    assert_eq!(created[1]["labels"]["phase"], "review");
+    assert_eq!(p.sent("snapshot").len(), 1);
+    let place = read_json(&run.join("run.json"))["place"].clone();
+    assert_eq!(place["store"]["hit"], true, "{place}");
+    assert_eq!(place["store"]["snapshot"], snapshot.as_str());
+    assert!(place["snapshot"].is_null(), "{place}");
+    assert_eq!(place["ran"]["setup"], "store", "{place}");
+    let setup = fs::read_to_string(run.join("setup.log")).unwrap();
+    assert!(setup.contains("started from a dependency store"), "{setup}");
+    assert!(
+        setup.contains("store setup ran with WHOOPER_STORE=1"),
+        "{setup}"
+    );
+    let prompt = fs::read_to_string(p.w.fakes.join("prompt-seen")).unwrap();
+    assert!(
+        prompt.contains("store setup ran with WHOOPER_STORE=1"),
+        "{prompt}"
+    );
+    let log = fs::read_to_string(run.join("log.md")).unwrap();
+    assert!(log.contains("started from a dependency store"), "{log}");
+    assert!(stores(&p)[0]["last_used_at"].as_i64() >= store["built_at"].as_i64());
+
+    // whooper clean and the review's end leave the store, which the index keeps.
+    let out = p.whooper(&["clean", "--yes"]).output().unwrap();
+    assert!(
+        out.status.success(),
+        "{}",
+        String::from_utf8_lossy(&out.stderr)
+    );
+    assert_eq!(p.left(), (vec![], vec![snapshot.clone()]));
+    assert_eq!(stores(&p).len(), 1);
+
+    let out = p.whooper(&["store", "status"]).output().unwrap();
+    let status = String::from_utf8_lossy(&out.stdout);
+    assert!(
+        status.contains(&format!("store of {}", &main[..12])),
+        "{status}"
+    );
+    assert!(
+        status.contains("reviews in the last 7 days: 1 of 1 started from a store"),
+        "{status}"
+    );
+}
+
+#[test]
+fn a_pr_that_changes_a_lockfile_or_an_invalidated_file_sets_up_as_before_saying_why() {
+    for (head, why) in [
+        (
+            vec![("a.txt", "2\n"), ("app/deps.lock", "v2\n")],
+            "store: miss, app/deps.lock changed",
+        ),
+        (
+            vec![("a.txt", "2\n"), ("db/1.sql", "y\n")],
+            "store: miss, db/1.sql changed, which the store's invalidate rules out",
+        ),
+    ] {
+        let p = store_pr(&head, &["db/**"]);
+        build(&p);
+        seeing(&p);
+        let out = p.review();
+        let run = reviewed(&out);
+        let err = String::from_utf8_lossy(&out.stderr);
+        assert!(err.contains(why), "{err}");
+        // The review's own setup ran, from no snapshot, and the agent from its snapshot.
+        assert_eq!(seen(&p), "by-review\n2\n1\n");
+        let created = p.sent("create");
+        assert_eq!(created.len(), 3, "{created:?}");
+        assert_eq!(created[1]["from_snapshot"], Value::Null);
+        let place = read_json(&run.join("run.json"))["place"].clone();
+        assert_eq!(place["store"]["hit"], false, "{place}");
+        assert!(place["snapshot"].is_string(), "{place}");
+        let log = fs::read_to_string(run.join("log.md")).unwrap();
+        assert!(log.contains("No dependency store fit this review"), "{log}");
+    }
+}
+
+#[test]
+fn a_review_of_a_repo_without_a_built_store_says_none_is_built_yet() {
+    let p = store_pr(&[("a.txt", "2\n")], &[]);
+    seeing(&p);
+    let out = p.review();
+    reviewed(&out);
+    let err = String::from_utf8_lossy(&out.stderr);
+    assert!(err.contains("store: miss, none is built yet"), "{err}");
+}
+
+#[test]
+fn the_steps_that_run_the_prs_code_check_out_over_the_store_too() {
+    let base = [
+        ("go.mod", GO_MOD),
+        ("go.sum", ""),
+        ("prices/prices.go", PRICES),
+    ];
+    let p = OnProvider::of(
+        &base,
+        &[
+            ("go.mod", GO_MOD),
+            ("go.sum", ""),
+            ("prices/prices.go", PRICES_PR),
+        ],
+        None,
+    );
+    let mut env = environment("echo by-review > deps.txt", "true");
+    env["store"] = json!({"setup": "echo installed > head/installed.txt", "lockfiles": ["go.sum"]});
+    fs::write(
+        p.w.config.parent().unwrap().join("env.json"),
+        env.to_string(),
+    )
+    .unwrap();
+    p.w.set_config(
+        "[repos.\"sample-org/plain-repo\"]\n",
+        "[repos.\"sample-org/plain-repo\"]\nenvironment = \"env.json\"\n",
+    );
+    rooted(&p);
+    build(&p);
+    let root = p.w.root().display().to_string();
+    let request = json!({"package": "prices",
+        "functions": [{"name": "Clamp", "path": "prices/prices.go", "line": 4}],
+        "inputs": [{"function": "Clamp", "input": "150"}]});
+    fs::write(p.w.fakes.join("examples.json"), request.to_string()).unwrap();
+    fs::write(
+        p.w.fakes.join("whooper_examples_test.go"),
+        "package prices\n",
+    )
+    .unwrap();
+    agent(
+        &p.w,
+        "cp \"${0%/*}/examples.json\" \"${0%/*}/whooper_examples_test.go\" \"$run/\";",
+    );
+    // go in the step's environment answers what Clamp returns by the checkout's prices.go, which
+    // tells the head's from the merge base's, and says whether the store's file is beside it.
+    p.w.fake(
+        "go",
+        &format!(
+            r#"case "$*" in
+  'env GOWORK GOVERSION') echo; echo go1.21.0; exit ;;
+  'env GOVERSION') echo go1.21.0; exit ;;
+  'env GOMODCACHE') echo /workspace/go/mod; exit ;;
+esac
+if grep -q 'return 100' prices.go; then r=100; else r=150; fi
+[ -f "$FAKE_PROVIDER_ROOT/workspace/head/installed.txt" ] && echo installed >> '{root}/step-saw'
+echo '{{"Action":"run","Test":"TestWhooperExamples","Package":"example.com/shop/prices"}}'
+printf '{{"Action":"output","Test":"TestWhooperExamples","Package":"example.com/shop/prices","Output":"{{\\"function\\":\\"Clamp\\",\\"input\\":\\"150\\",\\"result\\":%s}}\\n"}}\n' "$r"
+echo '{{"Action":"pass","Test":"TestWhooperExamples","Package":"example.com/shop/prices"}}'"#
+        ),
+    );
+    let out = p.review();
+    let run = reviewed(&out);
+    let examples = read_json(&run.join("examples.json"));
+    assert_eq!(examples["rows"][0]["before"], "150", "{examples}");
+    assert_eq!(examples["rows"][0]["after"], "100", "{examples}");
+    assert!(
+        fs::read_to_string(p.w.root().join("step-saw"))
+            .unwrap_or_default()
+            .contains("installed")
+    );
+    let snapshot = stores(&p)[0]["snapshot"].clone();
+    let created = p.sent("create");
+    for c in &created[1..] {
+        assert_eq!(c["from_snapshot"], snapshot, "{c}");
+    }
+    let puts: Vec<Value> = p
+        .sent("put")
+        .into_iter()
+        .filter(|put| put["path"] == "/workspace/.whooper-store-pack")
+        .collect();
+    assert!(!puts.is_empty());
+    assert_eq!(p.left().0, Vec::<String>::new());
+}
+
+/// Waits up to a minute for the index to hold n stores.
+fn wait_for_stores(p: &OnProvider, n: usize) {
+    let deadline = Instant::now() + Duration::from_secs(60);
+    while stores(p).len() < n || building(p) {
+        assert!(
+            Instant::now() < deadline,
+            "{:?} {}",
+            stores(p),
+            fs::read_to_string(build_log(p)).unwrap_or_default()
+        );
+        std::thread::sleep(Duration::from_millis(200));
+    }
+}
+
+fn build_log(p: &OnProvider) -> PathBuf {
+    p.w.state.join("stores/sample-org-plain-repo/build.log")
+}
+
+fn building(p: &OnProvider) -> bool {
+    let out = p.whooper(&["store", "status"]).output().unwrap();
+    String::from_utf8_lossy(&out.stdout).contains("building")
+}
+
+fn commit_on_main(origin: &Path, p: &OnProvider, file: &str, text: &str) {
+    fs::write(origin.join(file), text).unwrap();
+    p.w.git(origin, &["commit", "--quiet", "-am", "main moves"]);
+}
+
+#[test]
+fn a_sync_builds_a_store_when_the_default_branchs_lockfiles_match_none() {
+    let p = store_pr(&[("a.txt", "2\n")], &[]);
+    let origin = p.w.root().join("origin");
+    let sync = || {
+        let out = p.whooper(&["store", "sync"]).output().unwrap();
+        assert!(
+            out.status.success(),
+            "{}",
+            String::from_utf8_lossy(&out.stderr)
+        );
+        String::from_utf8_lossy(&out.stdout).into_owned()
+    };
+    let said = sync();
+    assert!(
+        said.contains("sample-org/plain-repo: started a build of its store at")
+            && said.contains("as it has none of its recipe"),
+        "{said}"
+    );
+    wait_for_stores(&p, 1);
+    let said = sync();
+    assert!(
+        said.contains("matches the default branch's lockfiles"),
+        "{said}"
+    );
+
+    // A commit that changes no lockfile builds nothing; one that does builds again.
+    commit_on_main(&origin, &p, "a.txt", "3\n");
+    assert!(sync().contains("matches the default branch's lockfiles"));
+    commit_on_main(&origin, &p, "app/deps.lock", "v2\n");
+    let said = sync();
+    assert!(
+        said.contains("as the default branch's lockfiles changed"),
+        "{said}"
+    );
+    wait_for_stores(&p, 2);
+    let main = p.w.git(&origin, &["rev-parse", "main"]);
+    assert!(stores(&p).iter().any(|s| s["commit"] == main.as_str()));
+    // Both stay: each was used within the last minutes, which eviction leaves.
+    assert_eq!(p.left().1.len(), 2);
+}
+
+#[test]
+fn an_environment_file_with_a_bad_store_is_refused_naming_it() {
+    let mut env = environment("true", "true");
+    env["store"] = json!({"lockfiles": []});
+    let p = OnProvider::new(Some(env));
+    let out = p.review();
+    assert!(!out.status.success());
+    let err = String::from_utf8_lossy(&out.stderr);
+    assert!(err.contains("store must be"), "{err}");
+}

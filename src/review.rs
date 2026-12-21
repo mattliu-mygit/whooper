@@ -1714,13 +1714,55 @@ impl Review {
                     watch.output(line);
                 }
             };
-            let prepared = place.prepare(
-                &core,
-                &head_sha,
-                &merge_base,
-                !self.left_out("setup"),
-                &noted,
-            );
+            // A dependency store of the repo's, when one fits the PR (src/stores.rs), stands for the
+            // setup and its snapshot; else the setup runs, and the log says why no store fit.
+            let found = (!self.left_out("setup"))
+                .then(|| {
+                    crate::stores::lookup(
+                        &state,
+                        &place.name,
+                        &repo,
+                        place.environment(),
+                        &core,
+                        &head_sha,
+                        &merge_base,
+                    )
+                })
+                .flatten();
+            if let Some(found) = &found {
+                let record = crate::stores::record(found);
+                env_place::update_place(&run, &place.name, |p| {
+                    p.insert("store".into(), record);
+                })?;
+            }
+            let prepared = match &found {
+                Some(crate::stores::Lookup::Hit(store, pack)) => {
+                    eprintln!(
+                        "whooper-review: {}",
+                        crate::stores::hit_line(store, pack.len())
+                    );
+                    place
+                        .use_store(&store.snapshot, &store.path, pack, &head_sha, &merge_base)
+                        .and_then(|()| {
+                            let text = crate::stores::setup_text(store);
+                            fs::write(run.join("setup.log"), &text)?;
+                            place.note_ran("setup", "store");
+                            Ok(text)
+                        })
+                }
+                miss => {
+                    if let Some(crate::stores::Lookup::Miss(why)) = miss {
+                        eprintln!("whooper-review: store: miss, {why}");
+                    }
+                    place.prepare(
+                        &core,
+                        &head_sha,
+                        &merge_base,
+                        !self.left_out("setup"),
+                        &noted,
+                    )
+                }
+            };
             self.place = Some(place);
             match prepared {
                 Ok(_) if self.left_out("setup") => setup = self.setup_skipped(),

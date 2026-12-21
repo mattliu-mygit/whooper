@@ -62,6 +62,7 @@ mod stalls;
 mod started;
 mod steps;
 mod stops;
+mod stores;
 mod submit;
 mod sync;
 mod sync_start;

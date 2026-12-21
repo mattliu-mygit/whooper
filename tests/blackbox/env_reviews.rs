@@ -321,7 +321,7 @@ pub(crate) fn environment(setup: &str, start: &str) -> Value {
 
 /// Has claude answer the review run, after running review, a line of sh run in the environment;
 /// its overview and log go in the run directory there, as the prompt says.
-fn agent(w: &Whooper, review: &str) {
+pub(crate) fn agent(w: &Whooper, review: &str) {
     w.fake_claude(&format!(
         "run=\"$FAKE_PROVIDER_ROOT$WHOOPER_RUN\"; cat > \"${{0%/*}}/prompt-seen\"; {review}\n    echo '# Log' > \"$run/log.md\";"
     ));
@@ -954,7 +954,7 @@ echo '{"type":"turn.completed","usage":{"input_tokens":1,"output_tokens":1}}'"#,
 }
 
 /// The environment file at environment, with the test's folder for $WHOOPER_TEST_ROOT in its commands.
-fn rooted(p: &OnProvider) {
+pub(crate) fn rooted(p: &OnProvider) {
     let env = p.w.config.parent().unwrap().join("env.json");
     let text = fs::read_to_string(&env)
         .unwrap()
@@ -1552,10 +1552,10 @@ fn a_devin_review_on_a_provider_at_its_default_full_warns_of_the_model_login() {
     );
 }
 
-const GO_MOD: &str = "module example.com/shop\n\ngo 1.21\n";
-const PRICES: &str =
+pub(crate) const GO_MOD: &str = "module example.com/shop\n\ngo 1.21\n";
+pub(crate) const PRICES: &str =
     "package prices\n\n// Clamp keeps n at or under 100.\nfunc Clamp(n int) int {\n\treturn n\n}\n";
-const PRICES_PR: &str = "package prices\n\n// Clamp keeps n at or under 100.\nfunc Clamp(n int) int {\n\tif n > 100 {\n\t\treturn 100\n\t}\n\treturn n\n}\n";
+pub(crate) const PRICES_PR: &str = "package prices\n\n// Clamp keeps n at or under 100.\nfunc Clamp(n int) int {\n\tif n > 100 {\n\t\treturn 100\n\t}\n\treturn n\n}\n";
 
 #[test]
 fn the_steps_and_teardown_run_in_environments_of_their_own_from_the_snapshot_at_its_resources() {

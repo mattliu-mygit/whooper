@@ -676,6 +676,15 @@ pub fn check(values: &Object) -> Result<Limits> {
             config_path().display()
         )
     };
+    if table(values, "review")
+        .get("store_budget_gb")
+        .is_some_and(|v| !v.as_f64().is_some_and(|n| n > 0.0))
+    {
+        fail!(
+            "whooper: [review] store_budget_gb takes a number of GB above 0, how much the dependency stores on providers may take together; see {}",
+            config_path().display()
+        )
+    }
     let history_days = match table(values, "cache").get("history_days") {
         None => Some(HISTORY_DAYS),
         given => whole(given),
@@ -2507,6 +2516,16 @@ mod tests {
             );
         }
         assert!(with(json!({"go_cache": "~/go-build"})).is_ok());
+        assert!(with(json!({"store_budget_gb": 20})).is_ok());
+        for bad in [json!(0), json!(-1), json!("20")] {
+            let e = with(json!({"store_budget_gb": bad}))
+                .err()
+                .expect("refused");
+            assert!(
+                e.message
+                    .contains("[review] store_budget_gb takes a number of GB above 0")
+            );
+        }
     }
 
     #[test]

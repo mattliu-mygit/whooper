@@ -55,7 +55,9 @@
 //! build cache once it holds more than [review] go_cache_gb.
 //!
 //! whooper run also backfills the repos' clones (src/backfill.rs) as it starts and every
-//! BACKFILL_EVERY after, in a whooper backfill process it does not wait for, and logs what it did.
+//! BACKFILL_EVERY after, in a whooper backfill process it does not wait for, and logs what it did;
+//! and runs whooper store sync (src/stores.rs) as it starts and every STORE_SYNC_EVERY after, the
+//! same way, which builds the repos' dependency stores when their default branches' lockfiles change.
 //!
 //! Fetch, poll, each review, and each round run as processes of their own, in sessions of their own, so
 //! a stop of a round or a review stops all it started.
@@ -1469,18 +1471,64 @@ impl Syncs {
 /// How often whooper run starts a backfill (src/backfill.rs): as it starts, then this long after the
 /// last one started. A backfill of a clone that lacks nothing takes about 2 s.
 const BACKFILL_EVERY: Duration = Duration::from_secs(30 * 60);
+/// How often whooper run starts whooper store sync (src/stores.rs), which reads each default
+/// branch on origin and starts a dependency store's build where its lockfiles changed.
+const STORE_SYNC_EVERY: Duration = Duration::from_secs(15 * 60);
 
-/// whooper run's backfills: a whooper backfill --quiet process beside its rounds and syncs, which it
-/// never waits for, so a backfill delays no round, sync, or restart, and whose lines it logs once it
-/// ends. Only one runs at a time.
-#[derive(Default)]
+/// whooper run's work beside its rounds and syncs: a whooper backfill --quiet process, and a whooper
+/// store sync --quiet process, each started every while, which it never waits for, so neither delays
+/// a round, sync, or restart, and whose lines it logs once each ends. Only one of each runs at a
+/// time.
 struct Backfills {
+    jobs: Vec<Beside>,
+}
+
+impl Default for Backfills {
+    fn default() -> Self {
+        Backfills {
+            jobs: vec![
+                Beside::new("backfill", &["backfill", "--quiet"], BACKFILL_EVERY),
+                Beside::new("store", &["store", "sync", "--quiet"], STORE_SYNC_EVERY),
+            ],
+        }
+    }
+}
+
+impl Backfills {
+    fn tick(&mut self) {
+        for job in &mut self.jobs {
+            job.tick();
+        }
+    }
+
+    fn stop(&mut self) {
+        for job in &mut self.jobs {
+            job.stop();
+        }
+    }
+}
+
+/// One process whooper run starts beside its rounds every while.
+struct Beside {
+    name: &'static str,
+    args: &'static [&'static str],
+    every: Duration,
     running: Option<(std::process::Child, fs::File)>,
     started: Option<std::time::Instant>,
 }
 
-impl Backfills {
-    /// Logs the running backfill's lines once it ended, and starts one when none runs and one is due.
+impl Beside {
+    fn new(name: &'static str, args: &'static [&'static str], every: Duration) -> Beside {
+        Beside {
+            name,
+            args,
+            every,
+            running: None,
+            started: None,
+        }
+    }
+
+    /// Logs the running process's lines once it ended, and starts one when none runs and one is due.
     fn tick(&mut self) {
         if let Some((child, _)) = &self.running {
             if !proc::ended(child) {
@@ -1489,10 +1537,10 @@ impl Backfills {
             let (mut child, out) = self.running.take().unwrap();
             proc::wait(&mut child, None);
             for line in printed(&out).lines().filter(|l| !l.is_empty()) {
-                println!("=== {} backfill {line}", local_clock());
+                println!("=== {} {} {line}", local_clock(), self.name);
             }
         }
-        if self.started.is_some_and(|s| s.elapsed() < BACKFILL_EVERY) || proc::stopping() {
+        if self.started.is_some_and(|s| s.elapsed() < self.every) || proc::stopping() {
             return;
         }
         self.started = Some(std::time::Instant::now());
@@ -1500,7 +1548,7 @@ impl Backfills {
             let out = tempfile::tempfile()?;
             let mut command = Command::new(crate::fsx::me()?);
             command
-                .args(["backfill", "--quiet"])
+                .args(self.args)
                 .stdin(Stdio::null())
                 .stdout(out.try_clone()?)
                 .stderr(out.try_clone()?);
@@ -1508,12 +1556,12 @@ impl Backfills {
         })();
         match started {
             Ok(running) => self.running = Some(running),
-            Err(e) => println!("=== {} backfill failed to start: {e}", local_clock()),
+            Err(e) => println!("=== {} {} failed to start: {e}", local_clock(), self.name),
         }
     }
 
-    /// Stops the running backfill, as whooper run does before it stops or restarts in place; the next
-    /// backfill goes on from what it fetched.
+    /// Stops the running process, as whooper run does before it stops or restarts in place; the next
+    /// one goes on from what it did. A store's build runs in a session of its own, which stays.
     fn stop(&mut self) {
         if let Some((mut child, _)) = self.running.take() {
             proc::stop_tree(child.id() as i32);

@@ -93,12 +93,12 @@ pub fn place(
         Err(e) => return away(e.message.trim_start_matches("whooper: ").to_string()),
     };
     let place = &ran["place"];
+    let store = crate::stores::recorded(&whooper.state, place).is_some();
     if place["provider"] != name
-        || !place["snapshot"].is_string()
-        || !place[SNAPSHOT_PATH].is_string()
+        || !(store || place["snapshot"].is_string() && place[SNAPSHOT_PATH].is_string())
     {
         return away(format!(
-            "the review's setup snapshot there is gone, as Remove and whooper clean delete it{}",
+            "the review's setup snapshot there is gone, as Remove and whooper clean delete it, or the dependency store it started from was evicted{}",
             match thread == n {
                 true => "",
                 false => ", so the conversation's earlier edits don't carry here",

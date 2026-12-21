@@ -218,6 +218,10 @@ pub fn start(
         recorded[SNAPSHOT_PATH].as_str(),
         recorded["provider"] == name,
     ) {
+        // A review that started from a dependency store: its agents start from the store too.
+        (None, _, true) if crate::stores::recorded(&whooper.state, &recorded).is_some() => {
+            from_store(whooper, &mut place, run, &recorded)
+        }
         (Some(id), Some(path), true) => {
             place.use_snapshot(SnapshotId(id.to_string()), path.to_string());
             Ok(())
@@ -275,6 +279,28 @@ pub fn start(
     })
 }
 
+/// Starts place's environments from the dependency store the review whose run directory is run
+/// started from, as its run.json's place, recorded, says, checking out its head and merge base.
+fn from_store(whooper: &Whooper, place: &mut Place, run: &Path, recorded: &Value) -> Result<()> {
+    let Some((snapshot, commit, path)) = crate::stores::recorded(&whooper.state, recorded) else {
+        crate::fail!("whooper-swarm: the review's dependency store is gone")
+    };
+    let ran = fsx::read_json(&run.join("run.json")).unwrap_or_default();
+    let text = |key: &str| ran[key].as_str().filter(|t| !t.is_empty());
+    let (Some(repo), Some(head), Some(base)) = (text("repo"), text("head_sha"), text("merge_base"))
+    else {
+        crate::fail!("whooper-swarm: the review's run.json names no repo, head, or merge base")
+    };
+    let clone = whooper.repo(repo)?.clone;
+    let pack = crate::stores::checkout_pack(&clone, &commit, head, base).map_err(|why| {
+        Exit::new(
+            1,
+            format!("whooper-swarm: couldn't make the checkout from the review's dependency store: {why}"),
+        )
+    })?;
+    place.use_store(&snapshot, &path, &pack, head, base)
+}
+
 /// Makes the swarm's snapshot in place, as a review's setup does, of the head and merge base run.json
 /// names from the repo's clone; prepare records it with the image's PATH.
 fn make_snapshot(whooper: &Whooper, place: &mut Place, run: &Path) -> Result<()> {
@@ -310,14 +336,17 @@ pub fn start_ask(
     let start = chosen.environment.start.is_some();
     let held = lock_until(run, deadline)?;
     let recorded = place_of(run);
-    let (Some(id), Some(path), true) = (
+    let store = crate::stores::recorded(&whooper.state, &recorded).is_some();
+    let own = match (
         recorded["snapshot"].as_str(),
         recorded[SNAPSHOT_PATH].as_str(),
         recorded["provider"] == name.as_str(),
-    ) else {
-        crate::fail!(
+    ) {
+        (Some(id), Some(path), true) => Some((id.to_string(), path.to_string())),
+        (None, _, true) if store => None,
+        _ => crate::fail!(
             "whooper-ask: the review's setup snapshot on provider {name} is gone, so the ask can't run there"
-        )
+        ),
     };
     let limit = deadline.saturating_duration_since(Instant::now());
     let mut place = Place::start(
@@ -337,8 +366,19 @@ pub fn start_ask(
             list.push(json!(me));
         }
     })?;
-    place.use_snapshot(SnapshotId(id.to_string()), path.to_string());
+    let used = match own {
+        Some((id, path)) => {
+            place.use_snapshot(SnapshotId(id), path);
+            Ok(())
+        }
+        None => from_store(whooper, &mut place, run, &recorded),
+    };
     drop(held);
+    if let Err(e) = used {
+        place.end_agent();
+        release(run, me);
+        return Err(reworded(e, "whooper-ask"));
+    }
     let skills = crate::skills::of_run(&whooper.values, run);
     let step = place.ask_step(&skills, carry);
     Ok(Agent {
