@@ -6,6 +6,7 @@ import { readPatch, showsLine } from "./patch";
 import {
   CallError,
   callArgsRefusal,
+  fixIncluded,
   MAX_CALLS_IN_FLIGHT,
   PROTOCOL_VERSION,
   readPageMessage,
@@ -1202,13 +1203,14 @@ export function createFakeHost(send: (message: HostMessage) => void, options: Fa
     return started;
   }
 
-  /** A run's fixes as whooper show lists them, each fix included as the drafts choose, else as given. */
+  /** A run's fixes as whooper show lists them, each fix included as fix_included in src/fixes.rs
+   * decides it from the drafts. */
   function fixesShown(runId: string): { fixes?: Fixes } {
     const given = fixes.get(runId) ?? options.shown?.[runId]?.fixes;
     if (!given) return {};
     const shown = structuredClone(given);
-    const choices = drafts.get(runId)?.findings ?? {};
-    for (const [id, fix] of Object.entries(shown.comments)) fix.included = choices[id]?.fix_included ?? fix.included;
+    const choices = (drafts.get(runId) ?? options.shown?.[runId]?.drafts)?.findings ?? {};
+    for (const [id, fix] of Object.entries(shown.comments)) fix.included = fixIncluded(given.comments, choices, id);
     return { fixes: shown };
   }
 

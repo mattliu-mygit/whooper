@@ -2186,15 +2186,15 @@ ul {
 
 /* A comment's fix (review/Fixes.tsx): its status line, Include fix box, and diff under the comment. */
 .w-fix {
-  margin-top: var(--s-space-2);
+  margin-top: var(--s-space-8);
 }
 .w-fix-include {
   display: block;
-  margin-bottom: var(--s-space-1);
+  margin-bottom: var(--s-space-4);
 }
 .w-fixes-line {
   display: flex;
   flex-wrap: wrap;
   align-items: center;
-  gap: var(--s-space-2);
+  gap: var(--s-space-8);
 }

@@ -1639,12 +1639,15 @@ waits on, which `bin/whooper approval <run-id> <id> <option-id>` answers as a re
 newest fix of each, with `status`, `reason`, `commit`, `tests_run`, `patch` (its text),
 `applies_alone`, `depends_on`, `stale` (your comment's text changed since), and `included`: your
 choice (`whooper draft <run-id> include-fix|leave-out-fix <id>`, saved as `fix_included` in
-drafts.json), else whether it is fixed, current, and applies alone.
+drafts.json), else whether it is fixed, current, and either applies alone or depends only on fixes
+that are included, by your choice or this same rule. So a fix that needs another starts included with
+it, and leaving that one out leaves it out too.
 
 **On the page.** The decision bars offer Generate fixes, and say while the agent runs, or that it
 waits on your approval, whose request shows at the top of the review with Approve, Reject, and
 Guide, as a review's does. Under each
-comment with a fix, its status and reason, and for a fixed one its diff with an Include fix box.
+comment with a fix, its status and reason, and for a fixed one its diff with an Include fix box,
+which, with Commit N fixes, follows your drafts the moment each change is saved.
 
 ### Submit with the fixes committed
 

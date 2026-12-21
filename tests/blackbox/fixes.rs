@@ -139,19 +139,23 @@ fn fixes_are_saved_as_patches_under_their_comments() {
     }
     assert!(comments["1"]["patch"].as_str().unwrap().contains("+ONE"));
     assert_eq!(comments["1"]["tests_run"], json!(["make test: passed"]));
-    // 3's patch needs 1's, so it starts left out.
+    // 3's patch needs 1's, which is included, so 3's is too.
     assert_eq!(comments["3"]["applies_alone"], false);
     assert_eq!(comments["3"]["depends_on"], json!(["1"]));
-    assert_eq!(comments["3"]["included"], false);
+    assert_eq!(comments["3"]["included"], true);
     assert_eq!(comments["5"]["status"], "declined");
     assert_eq!(comments["5"]["reason"], "needs a schema change");
     assert_eq!(comments["5"]["patch"], Value::Null);
     assert!(comments.get("4").is_none() && comments.get("9").is_none());
 
-    // The user leaves 2's fix out.
+    // The user leaves 2's fix out, then 1's, which leaves 3's out with it.
     w.ok(&["draft", RUN_ID, "leave-out-fix", "2"]);
     let shown: Value = serde_json::from_str(&w.ok(&["show", RUN_ID])).unwrap();
     assert_eq!(shown["fixes"]["comments"]["2"]["included"], false);
+    assert_eq!(shown["fixes"]["comments"]["3"]["included"], true);
+    w.ok(&["draft", RUN_ID, "leave-out-fix", "1"]);
+    let shown: Value = serde_json::from_str(&w.ok(&["show", RUN_ID])).unwrap();
+    assert_eq!(shown["fixes"]["comments"]["3"]["included"], false);
 }
 
 #[test]
@@ -313,6 +317,7 @@ fn printed(out: &std::process::Output) -> (String, String) {
 #[test]
 fn submit_with_fixes_pushes_one_commit_per_fix_as_the_user_and_posts_at_the_new_head() {
     let (w, run, bare, head) = generated();
+    w.ok(&["draft", RUN_ID, "leave-out-fix", "3"]);
     let clone = w.root().join("cache/whooper/repos/sample-org-plain-repo");
     let branches = w.git(&clone, &["for-each-ref", "refs/heads"]);
     let worktrees = w.git(&clone, &["worktree", "list"]);
@@ -331,7 +336,7 @@ fn submit_with_fixes_pushes_one_commit_per_fix_as_the_user_and_posts_at_the_new_
         String::from_utf8_lossy(&out.stderr)
     );
 
-    // Fix 1, then fix 2, each a commit by the user on top of the head; 3's fix stays out.
+    // Fix 1, then fix 2, each a commit by the user on top of the head; 3's fix, left out, stays out.
     let pushed = w.git(
         &bare,
         &[
@@ -477,7 +482,7 @@ fn a_refused_push_posts_each_fix_as_a_suggestion_on_its_comment() {
     pr["repo"] = json!("fork-owner/plain-repo");
     fs::write(w.fakes.join("pr.json"), pr.to_string()).unwrap();
     let (said, _) = printed(&submit(&w, &["--with-fixes", "--print"]));
-    assert!(said.contains("won't push the 2 fix commits: the PR's branch is in the fork fork-owner/plain-repo, whose author doesn't let maintainers push to it"), "{said}");
+    assert!(said.contains("won't push the 3 fix commits: the PR's branch is in the fork fork-owner/plain-repo, whose author doesn't let maintainers push to it"), "{said}");
     let out = submit(&w, &["--with-fixes"]);
     assert!(
         out.status.success(),
@@ -595,6 +600,21 @@ fn submit_with_fixes_pushes_and_posts_nothing_when_a_fix_does_not_apply() {
     assert!(!w.fakes.join("posted-0.json").exists());
     assert!(!run.join("submit.json").exists());
     assert_eq!(w.git(&clone, &["worktree", "list"]), worktrees);
+}
+
+#[test]
+fn submit_with_fixes_pushes_a_fix_after_the_one_it_depends_on_by_default() {
+    let (w, run, _bare, _head) = generated();
+    let (said, _) = printed(&submit(&w, &["--with-fixes", "--print"]));
+    assert!(said.contains("pushes 3 fix commits"), "{said}");
+    let request = read_json(&run.join("submit-request.json"));
+    let comments: Vec<&Value> = request["fixes"]["commits"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|c| &c["comment"])
+        .collect();
+    assert_eq!(comments, [&json!("1"), &json!("2"), &json!("3")]);
 }
 
 #[test]

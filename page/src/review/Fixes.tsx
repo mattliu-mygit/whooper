@@ -1,7 +1,7 @@
 import { createMemo, createSignal, For, Show } from "solid-js";
 import { Button, Diff, parsePatchFiles } from "solid-ditto";
-import { createFeedback, FeedbackLine } from "../feedback";
-import type { Fix, FixJob } from "../protocol";
+import { createFeedback, FeedbackLine, LineView, message } from "../feedback";
+import { fixIncluded, type Fix, type FixJob } from "../protocol";
 import { wantedFixes, type PageStore } from "../store";
 
 /** How the line under a comment names a fix's status. */
@@ -69,19 +69,32 @@ export function FixesLine(props: { store: PageStore }) {
  */
 export function FixUnder(props: { store: PageStore; findingId: string }) {
   const fix = () => props.store.state.review?.fixes.comments[props.findingId];
-  const feedback = createFeedback();
+  // Included as the drafts say, which a draft write's reply sets at once, rather than as the fixes
+  // were last read, which waits on the page's next read of the review.
+  const included = () => {
+    const review = props.store.state.review;
+    return !!review && fixIncluded(review.fixes.comments, review.drafts.findings, props.findingId);
+  };
+  // The box's choice while its write runs, and why the last one failed. A worked write says nothing,
+  // since the box shows it, so no line comes and goes under it; writing is read at once by a click.
   const [pending, setPending] = createSignal<boolean | null>(null);
+  const [failed, setFailed] = createSignal<string | null>(null);
+  let writing = false;
   const files = createMemo(() => {
     const patch = fix()?.patch;
     return patch ? parsePatchFiles(patch).flatMap((parsed) => parsed.files) : [];
   });
   async function include(next: boolean) {
-    if (feedback.busy()) return;
+    if (writing) return;
+    writing = true;
     setPending(next);
-    await feedback.run(next ? "Including the fix…" : "Leaving the fix out…", async () => {
+    setFailed(null);
+    try {
       await props.store.changeDraft({ op: next ? "include-fix" : "leave-out-fix", finding: props.findingId });
-      return { text: next ? "The fix is included; Commit fixes pushes it." : "The fix stays out." };
-    });
+    } catch (e) {
+      setFailed(message(e));
+    }
+    writing = false;
     setPending(null);
   }
   const notes = () => {
@@ -104,15 +117,15 @@ export function FixUnder(props: { store: PageStore; findingId: string }) {
             <label class="w-fix-include">
               <input
                 type="checkbox"
-                checked={pending() ?? f().included}
-                disabled={feedback.pending() || props.store.locked()}
+                checked={pending() ?? included()}
+                disabled={pending() !== null || props.store.locked()}
                 onChange={(event) => void include(event.currentTarget.checked)}
               />{" "}
               Include fix
             </label>
             <For each={files()}>{(file) => <Diff file={file} layout="unified" />}</For>
           </Show>
-          <FeedbackLine feedback={feedback} held />
+          <LineView line={failed() === null ? null : { failed: failed()! }} held />
         </div>
       )}
     </Show>

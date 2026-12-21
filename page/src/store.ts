@@ -4,6 +4,7 @@ import { applyTheme } from "solid-ditto";
 import {
   askStatus,
   CallError,
+  fixIncluded,
   MAX_CALL_ARGS,
   PROTOCOL_VERSION,
   readHostMessage,
@@ -320,12 +321,12 @@ export function safeToApprove(shown: Pick<Shown, "safe_to_approve"> | null, revi
 }
 
 /** The IDs of the comments whose fixes whooper submit --with-fixes pushes, as fixes::included in
- * src/fixes.rs picks them: fixed, with a patch, the fix included, by the drafts' choice when they
- * have one, which the page reads apart from the fixes, and the comment included too. */
+ * src/fixes.rs picks them: fixed, with a patch, the fix included (fixIncluded) by the drafts, which
+ * the page reads apart from the fixes, and the comment included too. */
 export function includedFixes(review: Review): string[] {
-  const choice = (id: string) => review.drafts.findings[id];
+  const choices = review.drafts.findings;
   return Object.entries(review.fixes.comments)
-    .filter(([id, f]) => f.status === "fixed" && f.patch && (choice(id)?.fix_included ?? f.included) && choice(id)?.included)
+    .filter(([id, f]) => f.status === "fixed" && f.patch && fixIncluded(review.fixes.comments, choices, id) && choices[id]?.included)
     .map(([id]) => id);
 }
 

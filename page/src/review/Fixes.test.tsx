@@ -45,12 +45,22 @@ const findings = (): FindingsResult => ({
   findings: [{ id: "1", path: "src/retry.rs", line: 7, side: "RIGHT", in_diff: true, title: "The delay overflows", draft: "**nit:** `2u64.pow` overflows after 64 attempts.", kind: "nit" }],
 });
 const fixesLine = () => screen.findByRole("group", { name: "Fixes" }, SLOW);
-const card = () =>
+const card = (line = 7) =>
   waitFor(() => {
-    const found = screen.getAllByRole("region", { name: "Draft comment on retry.rs:7" }).find((element) => !element.closest('[data-part="places"]'));
+    const found = screen.getAllByRole("region", { name: `Draft comment on retry.rs:${line}` }).find((element) => !element.closest('[data-part="places"]'));
     if (!found) throw new Error("no card yet");
     return found;
   }, SLOW);
+/** Findings 1 and 2, nits on lines 7 and 9, with a fix each, 2's needing 1's. */
+const twoFixes = () => {
+  const two = findings();
+  two.findings.push({ id: "2", path: "src/retry.rs", line: 9, side: "RIGHT", in_diff: true, title: "The cap is missing", draft: "**nit:** Cap it.", kind: "nit" });
+  const needing: Fix = { ...fixed, comment: "2", reason: "Caps it.", applies_alone: false, depends_on: ["1"] };
+  const fixes: Fixes = { jobs: [{ id: 1, ask: 3, status: "done", problem: null }], comments: { "1": fixed, "2": needing } };
+  return { findings: two, fixes };
+};
+const includeBox = async (line: number) => within(await card(line)).getByRole("checkbox", { name: "Include fix" });
+const fullReads = (host: { calls: (action: string) => string[][] }) => host.calls("show-review").filter((args) => args.length === 1).length;
 
 describe("fixes", () => {
   it("Generate fixes starts the fix agent and says it runs", async () => {
@@ -229,6 +239,54 @@ describe("fixes", () => {
     fireEvent.click(await enabled(() => within(bar()).getByRole("button", { name: "Approve anyway" })));
     await waitFor(() => expect(host.calls("submit")).toEqual([[RUN, "--with-fixes", "--approve-anyway"]]), SLOW);
     expect(shown).toHaveLength(1);
+  }, 30_000);
+
+  it("Include fix checks the box and counts the fix the moment the draft is saved, with no success text", async () => {
+    const shown = twoFixes();
+    shown.fixes.comments["1"] = { ...fixed, included: false };
+    shown.fixes.comments["2"] = { ...shown.fixes.comments["2"], included: false };
+    const drafts = { event: "COMMENT" as const, message: "", findings: { "1": { included: true, fix_included: false }, "2": { included: true } } };
+    const host = openReview(RUN, { ...shown, drafts });
+    await walkthrough();
+    fireEvent.click(screen.getByRole("button", { name: /^Decide / }));
+    expect(await includeBox(7)).not.toBeChecked();
+    // 2's fix needs 1's, which is left out, so it is out too.
+    expect(await includeBox(9)).not.toBeChecked();
+    expect(screen.queryByRole("checkbox", { name: /^Commit / })).toBeNull();
+    const reads = fullReads(host);
+    fireEvent.click(await includeBox(7));
+    await waitFor(() => expect(host.calls("draft")).toContainEqual([RUN, "include-fix", "1"]), SLOW);
+    await waitFor(async () => expect(await includeBox(7)).toBeChecked(), SLOW);
+    expect(await includeBox(9)).toBeChecked();
+    expect(screen.getByRole("checkbox", { name: "Commit 2 fixes" })).toBeInTheDocument();
+    await waitFor(async () => expect(await includeBox(7)).toBeEnabled(), SLOW);
+    expect(fullReads(host)).toBe(reads);
+    expect(await card(7)).not.toHaveTextContent(/is included|stays out/);
+  }, 30_000);
+
+  it("a fix that needs another is included with it by default, and out once that one is left out", async () => {
+    const host = openReview(RUN, twoFixes());
+    await walkthrough();
+    fireEvent.click(screen.getByRole("button", { name: /^Decide / }));
+    expect(await includeBox(9)).toBeChecked();
+    expect(screen.getByRole("checkbox", { name: "Commit 2 fixes" })).toBeInTheDocument();
+    const reads = fullReads(host);
+    fireEvent.click(await includeBox(7));
+    await waitFor(() => expect(host.calls("draft")).toContainEqual([RUN, "leave-out-fix", "1"]), SLOW);
+    await waitFor(async () => expect(await includeBox(9)).not.toBeChecked(), SLOW);
+    expect(await includeBox(7)).not.toBeChecked();
+    expect(screen.queryByRole("checkbox", { name: /^Commit / })).toBeNull();
+    expect(fullReads(host)).toBe(reads);
+    expect(await card(7)).not.toHaveTextContent(/stays out/);
+  }, 30_000);
+
+  it("says why Include fix failed and keeps the box as the drafts have it", async () => {
+    const fixes: Fixes = { jobs: [{ id: 1, ask: 3, status: "done", problem: null }], comments: { "1": fixed } };
+    openReview(RUN, { findings: findings(), fixes }, { refuse: (action) => (action === "draft" ? "whooper-draft: the review was submitted" : null) });
+    await walkthrough();
+    fireEvent.click(await includeBox(7));
+    expect(await within(await card()).findByRole("alert", {}, SLOW)).toHaveTextContent("Failed: whooper-draft: the review was submitted");
+    await waitFor(async () => expect(await includeBox(7)).toBeChecked(), SLOW);
   }, 30_000);
 
   it("leaving the only fix out takes the Commit fixes box away", async () => {

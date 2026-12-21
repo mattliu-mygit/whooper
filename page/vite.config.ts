@@ -60,7 +60,8 @@ export default defineConfig({
   test: {
     environment: "jsdom",
     setupFiles: ["./src/test/setup.ts"],
-    // The page's own CSS reaches a test as text (`?raw`), for the layout checks in src/test/layout.ts.
-    css: { include: [/src\/app\.css/, /src\/review\/review\.css/] },
+    // The page's own CSS reaches a test as text (`?raw`), for the layout checks in src/test/layout.ts,
+    // and solid-ditto's theme, which defines the custom properties it uses, for src/cssVars.test.ts.
+    css: { include: [/src\/app\.css/, /src\/review\/review\.css/, /solid-ditto\/src\/theme\/sigil\.css/] },
   },
 });

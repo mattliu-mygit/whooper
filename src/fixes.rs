@@ -422,8 +422,7 @@ fn applies(folder: &Path, head: &str, patches: &[&Path]) -> bool {
 /// `comments`, by comment ID, the
 /// newest fix of each, with its status, reason, commit, tests_run, patch (the patch's text), whether
 /// it applies alone and what it depends on, whether it is stale, made for a text the comment no longer
-/// has, and whether it is included: the user's choice in drafts.json (fix_included), else whether it
-/// is fixed, current, and applies alone.
+/// has, and whether it is included (fix_included).
 pub fn read_all(run: &Path) -> Value {
     let all: Vec<Value> = crate::ask::ask_files(run)
         .iter()
@@ -479,15 +478,9 @@ pub fn read_all(run: &Path) -> Value {
             let patch = fix["patch"]
                 .as_str()
                 .and_then(|name| fsx::read_text(&into.join(name)));
-            let ready = fix["status"] == "fixed" && fix["applies_alone"] == true && !stale;
             fix["patch"] = json!(patch);
             fix["stale"] = json!(stale);
             fix["generation"] = json!(n);
-            fix["included"] = json!(
-                drafts["findings"][&id]["fix_included"]
-                    .as_bool()
-                    .unwrap_or(ready)
-            );
             if let Some(f) = fix.as_object_mut() {
                 for key in ["commit", "applies_alone", "depends_on"] {
                     f.entry(key).or_insert(Value::Null);
@@ -496,7 +489,47 @@ pub fn read_all(run: &Path) -> Value {
             comments.insert(id, fix);
         }
     }
+    let included: Vec<bool> = comments
+        .keys()
+        .map(|id| fix_included(id, &comments, &drafts))
+        .collect();
+    for (fix, included) in comments.values_mut().zip(included) {
+        fix["included"] = json!(included);
+    }
     json!({"jobs": jobs, "comments": comments})
+}
+
+/// Whether the newest fix of comment id, among fixes by comment ID, is included: the user's choice in
+/// drafts (fix_included), else whether it is fixed, current, and either applies alone or depends only
+/// on fixes included by this same rule. The page's Fixes.tsx (fixIncluded) applies the same rule to
+/// the drafts it holds.
+fn fix_included(id: &str, fixes: &Object, drafts: &Value) -> bool {
+    // through: the fixes whose dependencies are being decided, so a cycle includes none of them.
+    fn by_default(id: &str, fixes: &Object, drafts: &Value, through: &mut Vec<String>) -> bool {
+        if let Some(choice) = drafts["findings"][id]["fix_included"].as_bool() {
+            return choice;
+        }
+        let Some(fix) = fixes.get(id) else {
+            return false;
+        };
+        if fix["status"] != "fixed" || fix["stale"] != false || through.iter().any(|t| t == id) {
+            return false;
+        }
+        if fix["applies_alone"] == true {
+            return true;
+        }
+        let needs: Vec<String> = fix["depends_on"]
+            .as_array()
+            .into_iter()
+            .flatten()
+            .filter_map(|d| d.as_str().map(String::from))
+            .collect();
+        through.push(id.to_string());
+        let all = !needs.is_empty() && needs.iter().all(|d| by_default(d, fixes, drafts, through));
+        through.pop();
+        all
+    }
+    by_default(id, fixes, drafts, &mut Vec::new())
 }
 
 /// Writes OUT/FILE in head, a fix conversation's checkout made afresh, as its agent last wrote it:
@@ -655,5 +688,32 @@ mod tests {
         );
         assert!(first.contains(".whooper-fixes/fixes.json"), "{first}");
         assert!(brief(&comments, true).starts_with("Fixes again:"));
+    }
+
+    #[test]
+    fn a_fix_is_included_by_default_when_the_fixes_it_depends_on_are() {
+        let fix = |alone: bool, needs: &[&str]| json!({"status": "fixed", "stale": false, "applies_alone": alone, "depends_on": needs});
+        let fixes: Object = serde_json::from_value(json!({
+            "1": fix(true, &[]), "3": fix(false, &["1"]), "6": fix(false, &["3"]),
+            "7": fix(false, &[]), "8": fix(false, &["9"]),
+            "2": {"status": "fixed", "stale": true, "applies_alone": true},
+            "4": fix(false, &["2"]), "5": {"status": "declined"}
+        }))
+        .unwrap();
+        let shown = |drafts: Value| {
+            let mut ids: Vec<&String> = fixes
+                .keys()
+                .filter(|id| fix_included(id, &fixes, &drafts))
+                .collect();
+            ids.sort();
+            ids
+        };
+        // 7 applies nowhere, 8 needs a comment with no fix, 4 a stale fix.
+        assert_eq!(shown(json!({})), ["1", "3", "6"]);
+        let choose = |id: &str, include: bool| json!({"findings": {id: {"included": true, "fix_included": include}}});
+        assert_eq!(shown(choose("1", false)), Vec::<&String>::new());
+        assert_eq!(shown(choose("3", false)), ["1"]);
+        assert_eq!(shown(choose("2", true)), ["1", "2", "3", "4", "6"]);
+        assert_eq!(shown(choose("5", true)), ["1", "3", "5", "6"]);
     }
 }
