@@ -463,6 +463,28 @@ pub enum Lookup {
     Miss(String),
 }
 
+/// The stores of repo on provider built by env's recipe, newest first; none when env names no
+/// store.
+fn fitting(state: &Path, provider: &str, repo: &str, env: &EnvironmentFile) -> Vec<Store> {
+    let Some(recipe) = env.store.as_ref() else {
+        return Vec::new();
+    };
+    let key = recipe_key(env, recipe);
+    let mut stores: Vec<Store> = read(state)
+        .into_iter()
+        .filter(|s| s.repo == repo && s.provider == provider && s.recipe == key)
+        .collect();
+    stores.sort_by_key(|s| std::cmp::Reverse(s.built_at));
+    stores
+}
+
+/// The newest store of repo on provider built by env's recipe, which most of its reviews start
+/// from: the review's sandbox is asked for from it before lookup decides
+/// (env_place::Place::ask_sandbox_early).
+pub fn newest(state: &Path, provider: &str, repo: &str, env: &EnvironmentFile) -> Option<Store> {
+    fitting(state, provider, repo, env).into_iter().next()
+}
+
 /// Where a review of repo on provider, whose environment file is env, of head with merge base base,
 /// from clone, starts: None when env names no store, else a store, which the index then records as
 /// used now, or why none.
@@ -476,12 +498,7 @@ pub fn lookup(
     base: &str,
 ) -> Option<Lookup> {
     let recipe = env.store.as_ref()?;
-    let key = recipe_key(env, recipe);
-    let mut stores: Vec<Store> = read(state)
-        .into_iter()
-        .filter(|s| s.repo == repo && s.provider == provider && s.recipe == key)
-        .collect();
-    stores.sort_by_key(|s| std::cmp::Reverse(s.built_at));
+    let stores = fitting(state, provider, repo, env);
     if stores.is_empty() {
         let any = read(state).iter().any(|s| s.repo == repo);
         return Some(Lookup::Miss(match any {

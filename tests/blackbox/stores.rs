@@ -77,6 +77,22 @@ fn seeing(p: &OnProvider) {
     );
 }
 
+/// The creates sent, without the review's sandbox asked for early from the newest store, which
+/// a review that doesn't start from that store deletes: checks there was one, from snapshot.
+fn without_early(created: Vec<Value>, snapshot: &str) -> Vec<Value> {
+    let early = |c: &Value| {
+        c["idempotency_key"]
+            .as_str()
+            .unwrap()
+            .contains("-sandbox-early-")
+    };
+    let asked: Vec<&Value> = created.iter().filter(|c| early(c)).collect();
+    assert_eq!(asked.len(), 1, "{created:?}");
+    assert_eq!(asked[0]["from_snapshot"], snapshot);
+    assert_eq!(asked[0]["labels"]["phase"], "sandbox");
+    created.into_iter().filter(|c| !early(c)).collect()
+}
+
 fn seen(p: &OnProvider) -> String {
     fs::read_to_string(p.w.fakes.join("seen")).unwrap_or_default()
 }
@@ -152,6 +168,14 @@ fn a_review_whose_lockfiles_match_a_store_starts_from_it_without_a_setup() {
     assert_eq!(created.len(), 2, "{created:?}");
     assert_eq!(created[1]["from_snapshot"], snapshot.as_str());
     assert_eq!(created[1]["labels"]["phase"], "sandbox");
+    // It is the one asked for as the review started, before the fetch.
+    assert!(
+        created[1]["idempotency_key"]
+            .as_str()
+            .unwrap()
+            .contains("-sandbox-early-"),
+        "{created:?}"
+    );
     assert_eq!(p.sent("snapshot").len(), 1);
     let place = read_json(&run.join("run.json"))["place"].clone();
     assert_eq!(place["store"]["hit"], true, "{place}");
@@ -231,7 +255,7 @@ fn a_pr_that_changes_a_lockfile_or_an_invalidated_file_tops_up_the_newest_store_
             diff.contains("a.txt ") && diff.contains("2 files changed"),
             "{diff:?}"
         );
-        let created = p.sent("create");
+        let created = without_early(p.sent("create"), &snapshot);
         assert_eq!(created.len(), 3, "{created:?}");
         assert_eq!(created[1]["from_snapshot"], snapshot.as_str());
         assert_eq!(created[1]["labels"]["phase"], "setup");
@@ -280,7 +304,7 @@ fn a_pr_that_changes_a_lockfile_or_an_invalidated_file_tops_up_the_newest_store_
 #[test]
 fn a_setup_that_fails_on_top_of_the_store_runs_again_from_the_image() {
     let p = store_pr(&[("a.txt", "2\n"), ("app/deps.lock", "v2\n")], &[]);
-    build(&p);
+    let snapshot = build(&p)["snapshot"].as_str().unwrap().to_string();
     // The review's setup refuses what the store installed, as one that makes a data folder would.
     let mut env = with_store(&[]);
     env["setup"] = json!(
@@ -300,7 +324,7 @@ fn a_setup_that_fails_on_top_of_the_store_runs_again_from_the_image() {
         "{err}"
     );
     assert_eq!(seen(&p), "by-review\n2\n1\n");
-    let created = p.sent("create");
+    let created = without_early(p.sent("create"), &snapshot);
     assert_eq!(created.len(), 4, "{created:?}");
     assert_eq!(created[2]["from_snapshot"], Value::Null);
     // The top-up's environment has a key of its own, which the setup from the image doesn't reuse.
