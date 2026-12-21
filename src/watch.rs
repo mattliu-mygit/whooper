@@ -409,12 +409,14 @@ fn seconds(text: &str) -> Option<f64> {
     Some(days * 86400.0 + total)
 }
 
-/// Every process, with each one's reaped children's CPU time added to its own (ps -S).
+/// Every process, with each one's reaped children's CPU time added to its own: macOS's ps -S, which
+/// Linux's procps spells as the BSD option S.
 fn processes() -> Vec<Process> {
+    let children = if cfg!(target_os = "macos") { "-S" } else { "S" };
     let Ok(out) = Command::new("/bin/ps")
         .args([
-            "-A", "-S", "-o", "pid=", "-o", "ppid=", "-o", "pgid=", "-o", "time=", "-o", "etime=",
-            "-o", "command=",
+            "-A", children, "-o", "pid=", "-o", "ppid=", "-o", "pgid=", "-o", "time=", "-o",
+            "etime=", "-o", "command=",
         ])
         .output()
     else {

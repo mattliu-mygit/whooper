@@ -1711,8 +1711,9 @@ impl Step {
 
     /// The commands run before the agent, in the head's checkout, where it starts: the reply check's
     /// overview start. eevee stops what a before command leaves running, so the repo's start command
-    /// is a service (services). The test provider's / is a folder on this Mac, where only the paths
-    /// relative to the head's checkout hold.
+    /// is a service (services). The test provider's / is a folder on the machine that runs the tests,
+    /// so paths go relative to the head's checkout: an absolute one could name that machine's own
+    /// folder, as /workspace does where the tests run in a review's environment.
     pub fn before(&self) -> Vec<String> {
         let mut before = Vec::new();
         if self.carry.is_some() {
@@ -1720,7 +1721,7 @@ impl Step {
         }
         if self.staging.join("run").join(OVERVIEW_START).is_file() {
             before.push(format!(
-                "cp {RUN_AT}/{OVERVIEW_START} {RUN_AT}/overview.json 2>/dev/null || cp ../..{RUN_AT}/{OVERVIEW_START} ../..{RUN_AT}/overview.json"
+                "cp ../..{RUN_AT}/{OVERVIEW_START} ../..{RUN_AT}/overview.json"
             ));
         }
         before
@@ -1742,12 +1743,13 @@ impl Step {
     }
 
     /// The services eevee starts after the before commands and keeps running while the agent runs:
-    /// the repo's start command, in /workspace, which returns once what it starts, such as a database
-    /// its tests need, is up in the background.
+    /// the repo's start command, in /workspace, the parent of the head's checkout where it starts
+    /// (relative, as before says why), which returns once what it starts, such as a database its
+    /// tests need, is up in the background.
     pub fn services(&self) -> Vec<String> {
         self.start
             .iter()
-            .map(|start| format!("cd /workspace 2>/dev/null || cd .. || exit 1\n{start}"))
+            .map(|start| format!("cd .. || exit 1\n{start}"))
             .collect()
     }
 
@@ -1769,8 +1771,9 @@ impl Step {
     }
 }
 
-/// Copies from to to, following links, skipping what is neither a file nor a folder, and refusing
-/// a link that leads back to a folder it is copying, which would never end.
+/// Copies from to to, following links, skipping what is neither a file nor a folder, or what is gone
+/// by the time it is copied, as the temporary file of connections.json, which the connections step
+/// writes beside the review, and refusing a link that leads back to a folder it is copying, which would never end.
 fn copy_followed(from: &Path, to: &Path) -> Result<()> {
     copy_within(from, to, &mut Vec::new())
 }
@@ -1799,7 +1802,12 @@ fn copy_within(from: &Path, to: &Path, above: &mut Vec<PathBuf>) -> Result<()> {
         if let Some(parent) = to.parent() {
             fs::create_dir_all(parent)?;
         }
-        fs::copy(from, to)?;
+        match fs::copy(from, to) {
+            Err(e) if e.kind() == std::io::ErrorKind::NotFound && fs::metadata(from).is_err() => {}
+            copied => {
+                copied?;
+            }
+        }
     }
     Ok(())
 }

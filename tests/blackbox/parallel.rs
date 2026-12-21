@@ -133,10 +133,6 @@ fn outcomes(w: &Whooper) -> Vec<(String, String)> {
     all
 }
 
-fn pid_in(path: &Path) -> i32 {
-    fs::read_to_string(path).unwrap().trim().parse().unwrap()
-}
-
 #[test]
 fn a_round_starts_the_next_review_once_a_review_wrote_its_findings_while_its_cleanup_runs() {
     let w = Whooper::new();

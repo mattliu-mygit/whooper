@@ -120,11 +120,21 @@ pub struct Whooper {
 
 /// Writes body as an executable shell script at path. On macOS, /bin/sh only starts bash in its POSIX
 /// mode, so the script starts bash --posix itself, which saves a program start: on a Mac whose security
-/// software checks each program that starts, a call to a fake takes about 9 ms instead of 26.
+/// software checks each program that starts, a call to a fake takes about 9 ms instead of 26. The
+/// script goes in a file of its own that replaces path whole: Linux refuses to start a program whose
+/// file is open for writing, and to open one for writing while it runs ("Text file busy"), as a
+/// test that changes a fake while Whooper runs it would.
 pub fn script(path: &Path, body: &str) {
-    fs::create_dir_all(path.parent().unwrap()).unwrap();
-    fs::write(path, format!("#!/bin/bash --posix\n{body}\n")).unwrap();
-    fs::set_permissions(path, fs::Permissions::from_mode(0o755)).unwrap();
+    let folder = path.parent().unwrap();
+    fs::create_dir_all(folder).unwrap();
+    let file = tempfile::Builder::new()
+        .prefix(".script-")
+        .permissions(fs::Permissions::from_mode(0o755))
+        .tempfile_in(folder)
+        .unwrap()
+        .into_temp_path();
+    fs::write(&file, format!("#!/bin/bash --posix\n{body}\n")).unwrap();
+    file.persist(path).unwrap();
 }
 
 /// What each agent CLI prints for --version, as the real one does, at the oldest version eevee runs,
@@ -199,6 +209,10 @@ impl Whooper {
         let mut command = Command::new(env!("CARGO_BIN_EXE_whooper"));
         command
             .args(args)
+            // In the test's folder, not the repository's: a review's image checks the repository out
+            // at /workspace/head, which the fakes that tell a review's run by its folder would take
+            // for a review's checkout.
+            .current_dir(self.root())
             .env(
                 "PATH",
                 format!(
@@ -608,13 +622,20 @@ impl Drop for Whooper {
 
 /// The processes still running whose command line or environment names folder: a whooper command
 /// the test started has HOME=<folder>/home, and a fake runs as bash <folder>/bin/<name>. ps shows no
-/// environment for macOS's own programs, such as a fake's sleep, so those go unseen; Started's process
-/// group stops them.
+/// environment for macOS's own programs, such as a fake's sleep, so those go unseen there; Started's
+/// process group stops them. The BSD form `axeww` shows the environment on both macOS and Linux, whose
+/// procps refuses macOS's `-E`.
 fn running_in(folder: &Path) -> Vec<i32> {
     let out = Command::new("ps")
-        .args(["-Eww", "-ax", "-o", "pid=,command="])
+        .args(["axeww", "-o", "pid=,command="])
         .output()
         .unwrap();
+    // A ps that refuses its flags would print nothing and so pass every test.
+    assert!(
+        out.status.success(),
+        "ps: {}",
+        String::from_utf8_lossy(&out.stderr)
+    );
     let mark = format!("{}/", folder.display());
     String::from_utf8_lossy(&out.stdout)
         .lines()
@@ -710,36 +731,146 @@ impl Drop for Holder {
 }
 
 /// The user's Go build cache, which every test shares so go builds the standard library once, not
-/// once a test; a throwaway folder when there is no go.
+/// once a test; a throwaway folder when there is no go. The first call fills it with what the tests'
+/// Go code imports, test and coverage builds included, so a test that times a real go test, such as
+/// a step's time limit, doesn't time building the standard library too: a review's environment
+/// starts with none of the cache, which lies outside the /workspace its snapshot keeps.
 pub fn go_cache() -> PathBuf {
     static CACHE: std::sync::OnceLock<PathBuf> = std::sync::OnceLock::new();
     CACHE
         .get_or_init(|| {
-            Command::new("go")
+            let cache = Command::new("go")
                 .args(["env", "GOCACHE"])
                 .output()
                 .ok()
                 .map(|o| String::from_utf8_lossy(&o.stdout).trim().to_string())
                 .filter(|p| !p.is_empty())
-                .map(PathBuf::from)
-                .unwrap_or_else(|| std::env::temp_dir().join("whooper-test-go-cache"))
+                .map(PathBuf::from);
+            let Some(cache) = cache else {
+                return std::env::temp_dir().join("whooper-test-go-cache");
+            };
+            let module = tempfile::tempdir().unwrap();
+            fs::write(module.path().join("go.mod"), "module warm\n\ngo 1.21\n").unwrap();
+            fs::write(
+                module.path().join("warm_test.go"),
+                "package warm\n\nimport (\n\t\"encoding/json\"\n\t\"fmt\"\n\t\"os\"\n\t\"strconv\"\n\t\"testing\"\n\t\"time\"\n)\n\nfunc TestWarm(t *testing.T) {\n\t_, _ = json.Marshal(fmt.Sprint(os.Getpid(), strconv.Itoa(1), time.Second))\n}\n",
+            )
+            .unwrap();
+            for cover in [&["-cover"][..], &[]] {
+                let _ = Command::new("go")
+                    .args(["test", "-count=1"])
+                    .args(cover)
+                    .arg(".")
+                    .current_dir(module.path())
+                    .env("GOCACHE", &cache)
+                    .env("GOTOOLCHAIN", "local")
+                    .env("GOTELEMETRY", "off")
+                    .stdout(std::process::Stdio::null())
+                    .stderr(std::process::Stdio::null())
+                    .status();
+            }
+            cache
         })
         .clone()
 }
 
-/// PATH without the folders that hold an executable named any of names.
+/// A folder of this test process's own under Cargo's temporary folder for tests, for what tests
+/// share, such as path_without's folders; it removes the folders of test processes that have ended.
+fn shared_scratch() -> &'static Path {
+    static FOLDER: std::sync::OnceLock<PathBuf> = std::sync::OnceLock::new();
+    FOLDER.get_or_init(|| {
+        let top = Path::new(env!("CARGO_TARGET_TMPDIR"));
+        for entry in fs::read_dir(top).into_iter().flatten().flatten() {
+            let name = entry.file_name().to_string_lossy().into_owned();
+            if let Some(pid) = name.strip_prefix("blackbox-").and_then(|p| p.parse().ok())
+                && !alive(pid)
+            {
+                let _ = fs::remove_dir_all(entry.path());
+            }
+        }
+        let folder = top.join(format!("blackbox-{}", std::process::id()));
+        let _ = fs::remove_dir_all(&folder);
+        fs::create_dir_all(&folder).unwrap();
+        folder
+    })
+}
+
+/// PATH without an executable named any of names. A folder that holds one gives way to a folder of
+/// links to its other programs, since it may hold the tools a test still needs: Homebrew's bin on the
+/// Mac, or /usr/local/bin with git, go, and cargo in a review's image on Linux.
 pub fn path_without(names: &[&str]) -> String {
+    static MAKING: std::sync::Mutex<()> = std::sync::Mutex::new(());
+    let runs = |path: &Path| {
+        fs::metadata(path).is_ok_and(|m| m.is_file() && m.permissions().mode() & 0o111 != 0)
+    };
     std::env::var("PATH")
         .unwrap()
         .split(':')
-        .filter(|folder| {
-            !names.iter().any(|name| {
-                fs::metadata(Path::new(folder).join(name))
-                    .is_ok_and(|m| m.is_file() && m.permissions().mode() & 0o111 != 0)
-            })
+        .map(|folder| {
+            let folder = Path::new(folder);
+            if !names.iter().any(|name| runs(&folder.join(name))) {
+                return folder.display().to_string();
+            }
+            let name = format!("without-{}-{}", names.join("-"), folder.display());
+            let shadow = shared_scratch().join(name.replace('/', "%"));
+            let _making = MAKING.lock().unwrap_or_else(|e| e.into_inner());
+            if !shadow.exists() {
+                fs::create_dir(&shadow).unwrap();
+                for entry in fs::read_dir(folder).unwrap().flatten() {
+                    let name = entry.file_name();
+                    if !names.iter().any(|n| name.to_str() == Some(*n)) {
+                        std::os::unix::fs::symlink(entry.path(), shadow.join(&name)).unwrap();
+                    }
+                }
+            }
+            shadow.display().to_string()
         })
         .collect::<Vec<_>>()
         .join(":")
+}
+
+/// A folder that holds only a link to the git on PATH, for a test that keeps the rest of PATH's
+/// folders out: /usr/bin's git can be too old for Whooper, as Debian bookworm's 2.39 is in a review's
+/// image, where the git Whooper needs is in /usr/local/bin.
+pub fn git_alone() -> &'static Path {
+    static FOLDER: std::sync::OnceLock<PathBuf> = std::sync::OnceLock::new();
+    FOLDER.get_or_init(|| {
+        let folder = shared_scratch().join("git-alone");
+        fs::create_dir(&folder).unwrap();
+        let git = std::env::var("PATH")
+            .unwrap()
+            .split(':')
+            .map(|f| Path::new(f).join("git"))
+            .find(|g| g.is_file())
+            .expect("git on PATH");
+        std::os::unix::fs::symlink(git, folder.join("git")).unwrap();
+        folder
+    })
+}
+
+/// Whether the tests run as root, as a review's tests do in a provider's environment, where a
+/// folder's missing write permission stops no write.
+pub fn as_root() -> bool {
+    unsafe { libc::geteuid() == 0 }
+}
+
+/// The process ID a test's program wrote to path. It waits up to 10 seconds for one: a shell's
+/// `echo $$ > path` makes the file empty before it writes, so a test that waited for the file alone
+/// can read it between the two.
+pub fn pid_in(path: &Path) -> i32 {
+    let deadline = Instant::now() + Duration::from_secs(10);
+    loop {
+        let read = fs::read_to_string(path);
+        if let Some(pid) = read.as_ref().ok().and_then(|t| t.trim().parse().ok()) {
+            return pid;
+        }
+        assert!(
+            Instant::now() < deadline,
+            "no process ID in {}: {read:?}",
+            path.display()
+        );
+        std::thread::sleep(Duration::from_millis(20));
+    }
 }
 
 /// Whether process pid is still running (or not yet reaped).

@@ -14,10 +14,6 @@ use serde_json::{Value, json};
 /// than one (4 s) on a loaded Mac.
 pub(crate) const STOP_TOOK: Duration = Duration::from_secs(7);
 
-fn pid_in(path: &Path) -> i32 {
-    fs::read_to_string(path).unwrap().trim().parse().unwrap()
-}
-
 fn kill_groups(pids: &[i32]) {
     for &pid in pids {
         unsafe {
@@ -258,9 +254,23 @@ fn stop_review(waits: &str) -> StoppedReview {
         .collect();
     started.push(id);
     kill_groups(&started);
-    let left = fs::read_dir(&tmp)
-        .unwrap()
-        .map(|e| e.unwrap().file_name().to_string_lossy().into_owned())
+    // The GitHub reader's folder of sockets outlives each review in the user's temporary folder, which
+    // is TMPDIR on Linux and another folder on macOS, so only what it holds counts.
+    let names = |folder: &Path| -> Vec<String> {
+        fs::read_dir(folder)
+            .unwrap()
+            .map(|e| e.unwrap().file_name().to_string_lossy().into_owned())
+            .collect()
+    };
+    let left = names(&tmp)
+        .into_iter()
+        .flat_map(|name| match name.as_str() {
+            "whooper-readers" => names(&tmp.join(&name))
+                .into_iter()
+                .map(|socket| format!("{name}/{socket}"))
+                .collect(),
+            _ => vec![name],
+        })
         .collect();
     StoppedReview {
         lock: w.state.join("locks/sample-org-plain-repo-12"),
