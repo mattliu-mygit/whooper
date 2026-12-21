@@ -35,6 +35,7 @@ mod fsx;
 mod gaps;
 mod gh;
 mod gh_reads;
+mod importers;
 mod intent;
 mod local;
 mod lock;

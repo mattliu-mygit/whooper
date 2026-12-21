@@ -16,6 +16,7 @@ const CHECKED: &str =
     "A line that ran is not always checked: a test can run a line without checking what it does.";
 const OWN_TESTS: &str = "Only the tests of the changed packages ran, so a test in another package that runs these lines does not count.";
 const RELATED_TESTS: &str = "Only the tests that import the changed files, directly or through other files, ran, so a test that runs these lines without importing them does not count.";
+const IMPORTING_TESTS: &str = "Only the tests that import the changed files, directly or through other files, ran, as their import lines and the package's tsconfig.json or jsconfig.json paths say, so a test that runs these lines without importing them, or imports them through a bundler's alias alone, does not count.";
 const LEFT_OUT: &str = "The build on this Mac leaves out 2 changed Go files, so Whooper did not measure them: calc/calc_windows.go, win/win_windows.go.";
 const OTHER_LANGUAGE: &str = "Whooper measures only Go, JavaScript, and TypeScript code so far, so it left out 1 changed file in another language: tools/report.py.";
 const GO_TOOL: &str =
@@ -357,7 +358,7 @@ fn a_pr_that_changes_no_go_code_has_no_test_gaps() {
 
 const NODE_LINES: &str = "Vitest and Jest count a line as run when a statement that starts on it ran: in `a && b`, the line counts as run even when b never ran, and the other lines of a statement that spans several lines do not count.";
 const NO_RUNNER: &str = "Whooper did not measure 1 changed file in other, since its package.json names neither Vitest nor Jest: other/index.js.";
-const WEB_TOOL: &str = "(cd web && CI=true npm_config_offline=true node_modules/.bin/vitest related src/calc.ts 'src/routes/[id]/page.ts' src/untested.ts --run --coverage --coverage.reporter=lcov --coverage.include=src/calc.ts '--coverage.include=src/routes/\\[id\\]/page.ts' --coverage.include=src/untested.ts)";
+const WEB_TOOL: &str = "(cd web && CI=true npm_config_offline=true node_modules/.bin/vitest run src/calc.test.ts --passWithNoTests --coverage --coverage.reporter=lcov --coverage.include=src/calc.ts '--coverage.include=src/routes/\\[id\\]/page.ts' --coverage.include=src/untested.ts)";
 
 // PR 7 of a repository with two Node packages: web's tests run with Vitest, whose test calls clamp
 // with 50 only, so of clamp's new lines its cap is the one no test ran; untested.ts, which no test
@@ -474,7 +475,7 @@ fn lists_the_changed_lines_no_vitest_test_ran_in_each_package_whose_tests_run_wi
             "tool": WEB_TOOL,
             "lines": lines,
             "summary": {"changed_lines": 5, "run": 1, "not_run": 4},
-            "limits": [NODE_LINES, CHECKED, RELATED_TESTS, NO_RUNNER, OTHER_LANGUAGE],
+            "limits": [NODE_LINES, CHECKED, IMPORTING_TESTS, NO_RUNNER, OTHER_LANGUAGE],
         })
     );
     // Vitest wrote nothing in the worktree but its cache in node_modules.
@@ -1082,13 +1083,34 @@ fn gremlins_runs_once_a_module_and_with_gowork_off_in_a_module_the_root_go_work_
 }
 
 #[test]
-fn vitest_runs_only_the_tests_related_to_the_changed_files_and_a_slow_run_is_not_measured() {
+fn vitest_runs_only_the_tests_that_import_the_changed_files_and_a_slow_run_is_not_measured() {
     let w = Whooper::new();
     // A Vitest package, web, whose fake vitest saves its arguments and writes an LCov report in which
-    // calc.ts's cap (line 3) did not run.
+    // calc.ts's cap (line 3) did not run. calc.test.ts imports calc.ts, alias.test.ts imports the page
+    // through tsconfig.json's paths, sum.test.ts imports calc.ts through sum.ts, and other.test.ts
+    // imports neither.
     let base = [
         ("web/package.json", get(WEB, "web/package.json")),
+        (
+            "web/tsconfig.json",
+            "{\n  // As TypeScript reads it, with comments and trailing commas.\n  \"compilerOptions\": {\"paths\": {\"@/*\": [\"./src/*\"],},},\n}\n",
+        ),
         ("web/src/calc.ts", get(WEB, "web/src/calc.ts")),
+        ("web/src/calc.test.ts", get(WEB, "web/src/calc.test.ts")),
+        (
+            "web/src/sum.ts",
+            "import { clamp } from './calc.js';\nexport const sum = (a: number) => clamp(a);\n",
+        ),
+        (
+            "web/src/sum.test.ts",
+            "import {\n  sum,\n} from \"./sum\";\ntest(\"sum\", () => sum(1));\n",
+        ),
+        (
+            "web/src/alias.test.ts",
+            "const page = await import(\"@/routes/[id]/page\");\n",
+        ),
+        ("web/src/other.test.ts", "import { x } from \"./other\";\n"),
+        ("web/src/other.ts", "export const x = 1;\n"),
         (
             "web/src/routes/[id]/page.ts",
             get(WEB, "web/src/routes/[id]/page.ts"),
@@ -1125,21 +1147,25 @@ fn vitest_runs_only_the_tests_related_to_the_changed_files_and_a_slow_run_is_not
     assert_eq!(
         pick(&gaps, &["measured", "tool", "lines", "summary"]),
         json!({"measured": true,
-               "tool": "(cd web && CI=true npm_config_offline=true node_modules/.bin/vitest related src/calc.ts 'src/routes/[id]/page.ts' --run --coverage --coverage.reporter=lcov --coverage.include=src/calc.ts '--coverage.include=src/routes/\\[id\\]/page.ts')",
+               "tool": "(cd web && CI=true npm_config_offline=true node_modules/.bin/vitest run src/alias.test.ts src/calc.test.ts src/sum.test.ts --passWithNoTests --coverage --coverage.reporter=lcov --coverage.include=src/calc.ts '--coverage.include=src/routes/\\[id\\]/page.ts')",
                "lines": [{"path": "web/src/calc.ts", "line": 3, "status": "not_run"}],
                "summary": {"changed_lines": 3, "run": 2, "not_run": 1}})
     );
-    assert_eq!(gaps["limits"], json!([NODE_LINES, CHECKED, RELATED_TESTS]));
-    // vitest related takes the files as paths and coverage.include as globs.
+    assert_eq!(
+        gaps["limits"],
+        json!([NODE_LINES, CHECKED, IMPORTING_TESTS])
+    );
+    // vitest run takes the tests as paths and coverage.include as globs.
     let recorded = fs::read_to_string(&args).unwrap();
     let lines: Vec<&str> = recorded.lines().collect();
     assert_eq!(
-        [&lines[..8], &lines[9..]].concat(),
+        [&lines[..9], &lines[10..]].concat(),
         [
-            "related",
-            "src/calc.ts",
-            "src/routes/[id]/page.ts",
-            "--run",
+            "run",
+            "src/alias.test.ts",
+            "src/calc.test.ts",
+            "src/sum.test.ts",
+            "--passWithNoTests",
             "--coverage",
             "--coverage.reporter=lcov",
             "--coverage.include=src/calc.ts",
@@ -1148,9 +1174,9 @@ fn vitest_runs_only_the_tests_related_to_the_changed_files_and_a_slow_run_is_not
         ]
     );
     assert!(
-        lines[8].starts_with("--coverage.reportsDirectory="),
+        lines[9].starts_with("--coverage.reportsDirectory="),
         "{}",
-        lines[8]
+        lines[9]
     );
     // A run past the step's limit leaves the package not measured, and says why.
     vitest("sleep 30");
@@ -1161,5 +1187,40 @@ fn vitest_runs_only_the_tests_related_to_the_changed_files_and_a_slow_run_is_not
         pick(&slow, &["measured", "reason"]),
         json!({"measured": false,
                "reason": "Whooper did not measure 2 changed files in web, since its tests ran past Whooper's 2-second limit: web/src/calc.ts, web/src/routes/[id]/page.ts."})
+    );
+}
+
+#[test]
+fn vitest_runs_no_test_when_none_imports_the_changed_files_and_still_reports_their_lines() {
+    let w = Whooper::new();
+    // No test imports calc.ts, so Vitest gets calc.ts itself as its filter, which names no test file,
+    // and --passWithNoTests, so it runs nothing and reports calc.ts's lines as not run.
+    let base = [
+        ("web/package.json", get(WEB, "web/package.json")),
+        ("web/src/calc.ts", get(WEB, "web/src/calc.ts")),
+    ];
+    let head = over(&base, &[("web/src/calc.ts", CLAMP_PR)]);
+    let run = w.run_dir(&base, &head);
+    let web = fs::canonicalize(&run).unwrap().join("head/web");
+    let args = w.root().join("vitest-args");
+    script(
+        &web.join("node_modules/.bin/vitest"),
+        &[
+            format!("printf \"%s\\n\" \"$@\" > \"{}\"", args.display()),
+            "for arg; do case \"$arg\" in --coverage.reportsDirectory=*) out=\"${arg#*=}\" ;; esac; done".into(),
+            "printf \"TN:\\nSF:src/calc.ts\\nDA:2,0\\nDA:3,0\\nDA:6,0\\nend_of_record\\n\" > \"$out/lcov.info\"".into(),
+        ]
+        .join("\n"),
+    );
+    w.fake("node", "exit 0");
+    let gaps = gaps(&w, &run, None, &[]).unwrap();
+    assert_eq!(
+        gaps["summary"],
+        json!({"changed_lines": 2, "run": 0, "not_run": 2})
+    );
+    let recorded = fs::read_to_string(&args).unwrap();
+    assert_eq!(
+        recorded.lines().take(3).collect::<Vec<_>>(),
+        ["run", "src/calc.ts", "--passWithNoTests"]
     );
 }

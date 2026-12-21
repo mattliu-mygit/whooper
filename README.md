@@ -3153,11 +3153,20 @@ within the same 3 minutes, runs the tests related to the changed files of each p
 `package.json`, once: when its `package.json` names Vitest or Jest, in its test script first and then in
 its dependencies, and the setup script installed its dependencies, so that `node_modules/.bin` there or in
 a folder above it holds the runner. It runs that runner from the package's folder on the tests that import the package's changed files,
-directly or through other files, with coverage of those files as an LCov report (Vitest: `vitest related
-<file> --run --coverage --coverage.reporter=lcov --coverage.include=<file>`; Jest: `jest --coverage
+directly or through other files, with coverage of those files as an LCov report (Vitest: `vitest run
+<test> --passWithNoTests --coverage --coverage.reporter=lcov --coverage.include=<file>`; Jest: `jest --coverage
 --coverageReporters=lcov --collectCoverageFrom=<file> --findRelatedTests <file> --passWithNoTests`), so a
-test that runs a changed line without importing its file does not count, as `limits` says,
-which also covers a changed file no test loads, with `CI=true`, which keeps both from asking questions or
+test that runs a changed line without importing its file does not count, as `limits` says.
+Jest finds those tests itself. For Vitest, whose `vitest related` first puts every test file and all
+it imports through the package's Vite plugins, which took past 7 minutes for a 2,100-test app,
+Whooper finds them (`src/importers.rs`): it reads the import lines of the package's files in the
+head's commit with one `git grep`, resolves each path relative to its file or through the `paths` and
+`baseUrl` of the package's `tsconfig.json` or `jsconfig.json`, but not a bundler's own aliases, and
+takes all the test files (`.test.` or `.spec.` names) that import a changed file directly, then those
+one file further, and so on while there are at most 20 in all, as one change in a large app can reach
+most of its tests through other files; `limits` says how many it left out. When none imports them,
+Vitest gets the changed files themselves, which name no test, so it runs none and reports their lines
+as not run. Each report also lists a changed file no test loads, with every line not run. Both run with `CI=true`, which keeps them from asking questions or
 writing new snapshots, and `npm_config_offline=true`, so nothing installs. A changed line counts when the
 report lists it for its file, as run when its count is above 0; Vitest and Jest list a statement on the
 line it starts on. Test files (`.test.` or `.spec.` names, `__tests__` and `__mocks__` folders) and

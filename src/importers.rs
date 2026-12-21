@@ -1,0 +1,399 @@
+//! Which test files of a JavaScript or TypeScript package import some of its files, directly or
+//! through other files, read from a commit with git alone, for the test-gaps step's Vitest run
+//! (src/gaps.rs). Vitest's own `vitest related` finds them by putting every test file of the
+//! package, and all it imports, through the package's Vite plugins first, which took past 7 minutes
+//! for example-org/example-monorepo's frontends/app (2,100 test files, each module compiled by the React Compiler)
+//! before it ran a test; this reads the import lines with one `git grep`, in about a second.
+//!
+//! An import counts when its line names its path in quotes after `from`, `import`, `import(`,
+//! `require(`, or a test's `mock(`, as Prettier writes them, and the path leads to a file of the
+//! package: relative to the importing file, or through the `paths` and `baseUrl` of the package's
+//! tsconfig.json or jsconfig.json and the configs it extends by a relative path, trying the
+//! extensions TypeScript tries and `index` files. A bundler's own aliases, such as Vite's
+//! `resolve.alias`, aren't read, so an import only through one doesn't count.
+
+use std::collections::{BTreeSet, HashMap, HashSet};
+use std::path::Path;
+use std::process::{Command, Stdio};
+
+use regex::Regex;
+use serde_json::Value;
+
+use crate::connections::committed;
+use crate::gaps::normalize;
+
+/// The tests that import a changed file through other files run only while the tests to run number at
+/// most this many, nearest first, as one change in a large app can reach most of its tests that way:
+/// about 1,300 of 2,100 for each of 40 of example-org/example-monorepo's frontend PRs, against a median of 15 that
+/// import a changed file directly, which always run. 32 of that app's test files took 160 s at 8 CPUs.
+pub const NEAR_TESTS: usize = 20;
+
+/// The files TypeScript and Vite resolve an import to, in the order TypeScript tries them.
+const EXTENSIONS: [&str; 8] = [".ts", ".tsx", ".mts", ".cts", ".js", ".jsx", ".mjs", ".cjs"];
+
+/// The tests to run, by path in the repository, nearest first, and how many more import the files
+/// through other files.
+pub struct Importers {
+    pub tests: Vec<String>,
+    pub farther: usize,
+}
+
+/// The test files of the package at folder ("" for the repository's top) in commit, as tree's git
+/// reads it, that import files, by path in the repository: those that import one directly, then
+/// those one file further, and so on, while they number at most NEAR_TESTS, but always those
+/// that import one directly.
+/// A test file's name has `.test.` or `.spec.` before its extension, as Vitest's default `include`
+/// has it.
+pub fn importers(
+    tree: &Path,
+    commit: &str,
+    folder: &str,
+    files: &[String],
+) -> std::result::Result<Importers, String> {
+    let known = sources(tree, commit, folder)?;
+    let aliases = Aliases::read(tree, commit, folder);
+    let mut by: HashMap<String, BTreeSet<String>> = HashMap::new();
+    for (file, spec) in imports(tree, commit, folder)? {
+        if let Some(target) = aliases.resolve(&spec, &file, &known)
+            && target != file
+        {
+            by.entry(target).or_default().insert(file);
+        }
+    }
+    Ok(nearest(&by, files))
+}
+
+/// The test files that import files, with by the files that import each file, nearest first, as
+/// importers counts them.
+fn nearest(by: &HashMap<String, BTreeSet<String>>, files: &[String]) -> Importers {
+    let test = Regex::new(r"\.(?:test|spec)\.[cm]?[jt]sx?$").unwrap();
+    let mut seen: HashSet<&str> = files.iter().map(String::as_str).collect();
+    let mut level: Vec<&str> = files.iter().map(String::as_str).collect();
+    let (mut tests, mut farther, mut stopped, mut direct) = (vec![], 0, false, true);
+    while !level.is_empty() {
+        let (mut found, mut next) = (vec![], vec![]);
+        for file in level {
+            for importer in by.get(file).into_iter().flatten() {
+                if seen.insert(importer) {
+                    if test.is_match(importer) {
+                        found.push(importer.clone());
+                    } else {
+                        next.push(importer.as_str());
+                    }
+                }
+            }
+        }
+        found.sort();
+        if stopped || (!direct && tests.len() + found.len() > NEAR_TESTS) {
+            stopped = true;
+            farther += found.len();
+        } else {
+            tests.extend(found);
+        }
+        direct = false;
+        level = next;
+    }
+    Importers { tests, farther }
+}
+
+/// The JavaScript and TypeScript files of folder in commit.
+fn sources(
+    tree: &Path,
+    commit: &str,
+    folder: &str,
+) -> std::result::Result<HashSet<String>, String> {
+    let mut args = vec!["ls-tree", "-r", "-z", "--name-only", commit];
+    if !folder.is_empty() {
+        args.extend(["--", folder]);
+    }
+    let listed = git(tree, &args, false)?;
+    Ok(listed
+        .split('\0')
+        .filter(|p| EXTENSIONS.iter().any(|e| p.ends_with(e)))
+        .map(String::from)
+        .collect())
+}
+
+/// Each import in folder's files in commit, as (the importing file, the path it names).
+fn imports(
+    tree: &Path,
+    commit: &str,
+    folder: &str,
+) -> std::result::Result<Vec<(String, String)>, String> {
+    let named = Regex::new(r#"\b(?:from|import|require|mock)\s*\(?\s*['"]([^'"\n]+)['"]"#).unwrap();
+    let mut args: Vec<String> = [
+        "--no-lazy-fetch",
+        "grep",
+        "-z",
+        "-I",
+        "--no-color",
+        "-E",
+        "-e",
+        r#"(from|import|require|mock)[[:space:]]*\(?[[:space:]]*['"]"#,
+        commit,
+        "--",
+    ]
+    .map(String::from)
+    .into();
+    let under = if folder.is_empty() {
+        String::new()
+    } else {
+        format!("{folder}/")
+    };
+    args.extend(EXTENSIONS.iter().map(|e| format!("{under}*{e}")));
+    let args: Vec<&str> = args.iter().map(String::as_str).collect();
+    let out = git(tree, &args, true)?;
+    let prefix = format!("{commit}:");
+    let mut found = vec![];
+    for record in out.split('\n') {
+        let Some((at, text)) = record.split_once('\0') else {
+            continue;
+        };
+        let file = at.strip_prefix(&prefix).unwrap_or(at);
+        for m in named.captures_iter(text) {
+            found.push((file.to_string(), m[1].to_string()));
+        }
+    }
+    Ok(found)
+}
+
+/// git in tree; what it printed, or its error output. A search, as git grep, that finds nothing
+/// prints nothing.
+fn git(tree: &Path, args: &[&str], search: bool) -> std::result::Result<String, String> {
+    let out = Command::new("git")
+        .arg("-C")
+        .arg(tree)
+        .args(args)
+        .stdin(Stdio::null())
+        .output()
+        .map_err(|e| e.to_string())?;
+    match out.status.code() {
+        Some(0) => Ok(String::from_utf8_lossy(&out.stdout).into_owned()),
+        Some(1) if search => Ok(String::new()),
+        _ => Err(format!(
+            "git {} failed: {}",
+            args.iter().find(|a| !a.starts_with('-')).unwrap_or(&""),
+            String::from_utf8_lossy(&out.stderr).trim()
+        )),
+    }
+}
+
+/// The package config's `paths`, each pattern with its targets, which resolve from `from`, and the
+/// folder its `baseUrl` names, all relative to the repository.
+#[derive(Default)]
+struct Aliases {
+    paths: Vec<(String, Vec<String>)>,
+    from: String,
+    base: Option<String>,
+}
+
+impl Aliases {
+    /// The aliases of folder's tsconfig.json, or else jsconfig.json, in commit, with what the configs
+    /// it extends by a relative path give where it doesn't; none when it has neither or can't be read.
+    fn read(tree: &Path, commit: &str, folder: &str) -> Aliases {
+        let at = |name: &str| normalize(&format!("{folder}/{name}"));
+        let mut aliases = Aliases::default();
+        let (mut paths, mut base) = (None, None);
+        let mut config = [at("tsconfig.json"), at("jsconfig.json")]
+            .into_iter()
+            .find(|c| committed(tree, commit, c).is_some());
+        for _ in 0..5 {
+            let Some(path) = config.take() else { break };
+            let Some(json) = committed(tree, commit, &path).and_then(|t| jsonc(&t)) else {
+                break;
+            };
+            let dir = path.rsplit_once('/').map_or("", |(d, _)| d).to_string();
+            let options = &json["compilerOptions"];
+            if paths.is_none()
+                && let Some(p) = options["paths"].as_object()
+            {
+                paths = Some((p.clone(), dir.clone()));
+            }
+            if base.is_none()
+                && let Some(b) = options["baseUrl"].as_str()
+            {
+                base = Some(normalize(&format!("{dir}/{b}")));
+            }
+            config = json["extends"]
+                .as_str()
+                .filter(|e| e.starts_with('.'))
+                .map(|e| {
+                    let e = normalize(&format!("{dir}/{e}"));
+                    if e.ends_with(".json") {
+                        e
+                    } else {
+                        format!("{e}.json")
+                    }
+                });
+        }
+        if let Some((p, dir)) = paths {
+            aliases.from = base.clone().unwrap_or(dir);
+            aliases.paths = p
+                .into_iter()
+                .map(|(k, v)| {
+                    let targets = v.as_array().into_iter().flatten();
+                    (
+                        k,
+                        targets
+                            .filter_map(|t| t.as_str().map(String::from))
+                            .collect(),
+                    )
+                })
+                .collect();
+        }
+        aliases.base = base;
+        aliases
+    }
+
+    /// The file of known that spec, imported in from, leads to.
+    fn resolve(&self, spec: &str, from: &str, known: &HashSet<String>) -> Option<String> {
+        if spec.starts_with('.') {
+            let dir = from.rsplit_once('/').map_or("", |(d, _)| d);
+            return file_of(&format!("{dir}/{spec}"), known);
+        }
+        for (pattern, targets) in &self.paths {
+            let middle = match pattern.split_once('*') {
+                Some((before, after)) => spec
+                    .strip_prefix(before)
+                    .and_then(|s| s.strip_suffix(after)),
+                None => (spec == pattern).then_some(""),
+            };
+            if let Some(middle) = middle {
+                let found = targets.iter().find_map(|t| {
+                    file_of(
+                        &format!("{}/{}", self.from, t.replacen('*', middle, 1)),
+                        known,
+                    )
+                });
+                if found.is_some() {
+                    return found;
+                }
+            }
+        }
+        let base = self.base.as_ref()?;
+        file_of(&format!("{base}/{spec}"), known)
+    }
+}
+
+/// The file of known that path names, as TypeScript resolves it: the path itself, with an extension,
+/// its folder's index, or, for a .js path, the TypeScript file it is compiled from.
+fn file_of(path: &str, known: &HashSet<String>) -> Option<String> {
+    let path = normalize(path);
+    let stem = [".js", ".jsx", ".mjs", ".cjs"]
+        .iter()
+        .find_map(|e| path.strip_suffix(e));
+    std::iter::once(path.clone())
+        .chain(EXTENSIONS.iter().map(|e| format!("{path}{e}")))
+        .chain(EXTENSIONS.iter().map(|e| format!("{path}/index{e}")))
+        .chain(
+            stem.into_iter()
+                .flat_map(|s| [".ts", ".tsx", ".mts", ".cts"].map(|e| format!("{s}{e}"))),
+        )
+        .find(|c| known.contains(c))
+}
+
+/// JSON with comments and trailing commas, as tsconfig.json may have them.
+fn jsonc(text: &str) -> Option<Value> {
+    let mut out = String::with_capacity(text.len());
+    let mut chars = text.chars().peekable();
+    let mut string = false;
+    while let Some(c) = chars.next() {
+        if string {
+            out.push(c);
+            match c {
+                '\\' => out.extend(chars.next()),
+                '"' => string = false,
+                _ => {}
+            }
+            continue;
+        }
+        match (c, chars.peek()) {
+            ('"', _) => {
+                string = true;
+                out.push(c);
+            }
+            ('/', Some('/')) => while chars.next_if(|&c| c != '\n').is_some() {},
+            ('/', Some('*')) => {
+                chars.next();
+                let mut last = ' ';
+                for c in chars.by_ref() {
+                    if last == '*' && c == '/' {
+                        break;
+                    }
+                    last = c;
+                }
+            }
+            (',', _) => {
+                let rest: String = chars.clone().collect();
+                let next = rest.trim_start().chars().next();
+                if !matches!(next, Some('}' | ']')) {
+                    out.push(c);
+                }
+            }
+            _ => out.push(c),
+        }
+    }
+    serde_json::from_str(&out).ok()
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_config_may_have_comments_and_trailing_commas() {
+        let v = jsonc("{\n // a\n \"a\": [1, 2,], /* b, */ \"s\": \"x // y, }\",\n}").unwrap();
+        assert_eq!(v, serde_json::json!({"a": [1, 2], "s": "x // y, }"}));
+    }
+
+    #[test]
+    fn an_import_resolves_relative_to_its_file_or_through_the_configs_paths() {
+        let known: HashSet<String> = [
+            "web/src/a.ts",
+            "web/src/b/index.tsx",
+            "web/src/weave/c.ts",
+            "web/lib/d.ts",
+        ]
+        .map(String::from)
+        .into();
+        let aliases = Aliases {
+            paths: vec![("@weave/*".into(), vec!["./src/weave/*".into()])],
+            from: "web".into(),
+            base: Some("web/src".into()),
+        };
+        let r = |spec: &str| aliases.resolve(spec, "web/src/x/y.ts", &known);
+        assert_eq!(r("../a").as_deref(), Some("web/src/a.ts"));
+        assert_eq!(r("../a.js").as_deref(), Some("web/src/a.ts"));
+        assert_eq!(r("../b").as_deref(), Some("web/src/b/index.tsx"));
+        assert_eq!(r("@weave/c").as_deref(), Some("web/src/weave/c.ts"));
+        assert_eq!(r("a").as_deref(), Some("web/src/a.ts"));
+        assert_eq!(r("react"), None);
+    }
+
+    #[test]
+    fn the_direct_tests_always_run_and_farther_ones_while_they_fit() {
+        let mut by: HashMap<String, BTreeSet<String>> = HashMap::new();
+        let mut add = |file: &str, importer: String| {
+            by.entry(file.into()).or_default().insert(importer);
+        };
+        // a.ts is imported by its test and by hub.ts, which NEAR_TESTS tests import; b.ts by
+        // NEAR_TESTS + 1 tests directly.
+        add("a.ts", "a.test.ts".into());
+        add("a.ts", "hub.ts".into());
+        for n in 0..NEAR_TESTS {
+            add("hub.ts", format!("t{n:02}.test.ts"));
+        }
+        for n in 0..=NEAR_TESTS {
+            add("b.ts", format!("b{n:02}.spec.tsx"));
+        }
+        let a = nearest(&by, &["a.ts".into()]);
+        assert_eq!(
+            (a.tests, a.farther),
+            (vec!["a.test.ts".to_string()], NEAR_TESTS)
+        );
+        let b = nearest(&by, &["b.ts".into()]);
+        assert_eq!((b.tests.len(), b.farther), (NEAR_TESTS + 1, 0));
+        let small = nearest(&by, &["hub.ts".into()]);
+        assert_eq!((small.tests.len(), small.farther), (NEAR_TESTS, 0));
+    }
+}

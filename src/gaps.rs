@@ -34,6 +34,7 @@ const CHECKED: &str =
     "A line that ran is not always checked: a test can run a line without checking what it does.";
 const OWN_TESTS: &str = "Only the tests of the changed packages ran, so a test in another package that runs these lines does not count.";
 const RELATED_TESTS: &str = "Only the tests that import the changed files, directly or through other files, ran, so a test that runs these lines without importing them does not count.";
+const IMPORTING_TESTS: &str = "Only the tests that import the changed files, directly or through other files, ran, as their import lines and the package's tsconfig.json or jsconfig.json paths say, so a test that runs these lines without importing them, or imports them through a bundler's alias alone, does not count.";
 
 /// The step's limit passed.
 pub struct TimeLimit;
@@ -224,20 +225,23 @@ pub fn glob_escape(path: &str) -> String {
 
 /// The arguments that run once, with runner, the package's tests related to files, which import them
 /// directly or through other files, with coverage of globs, the same files as globs, all relative to the
-/// package, as an LCov report in folder: those a person reads in the tool, and the rest. Each also adds
-/// a file no test loads, with every line not run. Vitest writes no report when a test fails unless told
-/// to; Jest runs without watchman, which would stay running after it, and passes when no test is related.
+/// package, as an LCov report in folder: those a person reads in the tool, and the rest. Vitest runs the
+/// test files tests, which src/importers.rs found, by their paths, or, when no test imports files, files
+/// themselves, which name no test file; Jest finds the related tests itself. Each also adds a file no
+/// test loads, with every line not run, and passes when no test runs. Vitest writes no report when a
+/// test fails unless told to; Jest runs without watchman, which would stay running after it.
 fn node_arguments(
     runner: &str,
     files: &[String],
+    tests: &[String],
     globs: &[String],
     folder: &Path,
 ) -> (Vec<String>, Vec<String>) {
     if runner == "vitest" {
-        let mut shown = vec!["related".into()];
-        shown.extend(files.iter().cloned());
+        let mut shown = vec!["run".into()];
+        shown.extend(if tests.is_empty() { files } else { tests }.iter().cloned());
         shown.extend([
-            "--run".into(),
+            "--passWithNoTests".into(),
             "--coverage".into(),
             "--coverage.reporter=lcov".into(),
         ]);
@@ -968,7 +972,13 @@ fn relpath(path: &Path, base: &Path) -> String {
 /// package.json names Vitest or Jest, in its test script first and then in its dependencies, and its
 /// dependencies are installed, which in the head's worktree only the repo's setup script does, with
 /// coverage of the package's changed files as an LCov report.
-fn node_coverage(head: &Path, changed: &Changed, limit: &Limit, seconds: f64) -> Vec<Part> {
+fn node_coverage(
+    head: &Path,
+    commit: &str,
+    changed: &Changed,
+    limit: &Limit,
+    seconds: f64,
+) -> Vec<Part> {
     let mut packages: Vec<(Option<String>, Vec<String>)> = vec![];
     for (path, _) in changed {
         let mut folder = Some(dirname(path).to_string());
@@ -1088,7 +1098,24 @@ fn node_coverage(head: &Path, changed: &Changed, limit: &Limit, seconds: f64) ->
             })
             .collect();
         let globs: Vec<String> = files.iter().map(|f| glob_escape(f)).collect();
-        let (shown, rest) = node_arguments(runner, &files, &globs, scratch.path());
+        let (mut tests, mut farther) = (vec![], 0);
+        if *runner == "vitest" {
+            match crate::importers::importers(head, commit, &folder_name, &paths) {
+                Ok(found) => {
+                    let of_package = |p: &String| p.strip_prefix(&prefix).unwrap_or(p).to_string();
+                    tests = found.tests.iter().map(of_package).collect();
+                    farther = found.farther;
+                }
+                Err(e) => {
+                    parts.push(missed(
+                        &tools,
+                        &format!("Whooper could not find the tests that import {them}: {e}"),
+                    ));
+                    continue;
+                }
+            }
+        }
+        let (shown, rest) = node_arguments(runner, &files, &tests, &globs, scratch.path());
         let mut words = vec![relpath(&program, &top)];
         words.extend(shown.iter().cloned());
         tools.push(shown_command(
@@ -1161,8 +1188,14 @@ fn node_coverage(head: &Path, changed: &Changed, limit: &Limit, seconds: f64) ->
         let mut limits = vec![
             "Vitest and Jest count a line as run when a statement that starts on it ran: in `a && b`, the line counts as run even when b never ran, and the other lines of a statement that spans several lines do not count.".to_string(),
             CHECKED.into(),
-            RELATED_TESTS.into(),
+            if *runner == "vitest" { IMPORTING_TESTS } else { RELATED_TESTS }.into(),
         ];
+        if farther > 0 {
+            limits.push(format!(
+                "Whooper ran the {} in {where_} nearest the changed files and left out {farther} more that import them only through more files, as one change can reach most of a large package's tests that way.",
+                plural(tests.len(), "test file", "test files"),
+            ));
+        }
         if code != 0 {
             limits.push(format!("{name} exited with code {code} in {where_}, as it does when a test fails; the lines the tests ran count as run."));
         }
@@ -1211,7 +1244,8 @@ pub fn test_gaps_within(run: &Path, seconds: f64) -> Result<()> {
     if !go.is_empty() {
         parts.push(go_coverage(&head, &go, &limit, seconds));
     }
-    parts.extend(node_coverage(&head, &node, &limit, seconds));
+    let commit = fsx::str_of(&item, "head_sha").unwrap_or("");
+    parts.extend(node_coverage(&head, commit, &node, &limit, seconds));
     let measured: Vec<&Part> = parts.iter().filter(|p| p.reason.is_none()).collect();
     let missed: Vec<&Part> = parts.iter().filter(|p| p.reason.is_some()).collect();
     let order = order_of(&patch);
