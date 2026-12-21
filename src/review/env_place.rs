@@ -518,6 +518,22 @@ pub struct StoreCheckout {
     pub base: String,
 }
 
+/// Keeps each folder it is given, under /workspace, where it runs, as one tar in .whooper-store,
+/// beside a file naming the folder, and removes the folder, after a store's setup: a provider restores
+/// a snapshot file by file, so wandb-sized node_modules folders of 300,000 files took CoreWeave
+/// minutes, where one archive of the same bytes took seconds (STORE_CHECKOUT unpacks them).
+const STORE_ARCHIVE: &str = r#"set -e
+rm -rf .whooper-store
+mkdir .whooper-store
+n=0
+for p; do
+  n=$((n + 1))
+  [ -e "$p" ] || continue
+  tar -cf ".whooper-store/$n.tar" -C "$(dirname "$p")" "$(basename "$p")"
+  rm -rf "$p"
+  printf '%s\n' "$p" > ".whooper-store/$n.path"
+done"#;
+
 /// Where an agent step's environment gets the store checkout's pack.
 const STORE_PACK_AT: &str = "/whooper-store/checkout.pack";
 /// Where a step's environment that runs the PR's code gets it, in parts (src/review/env_step.rs).
@@ -525,25 +541,60 @@ pub const STORE_PARTS_AT: &str = "/workspace/.whooper-store-pack";
 
 /// Checks out the head and the merge base in an environment made from a dependency store, whose
 /// /workspace/head holds a shallow repository of the store's commit with its dependencies installed
-/// beside the files, run in /workspace as `sh -c STORE_CHECKOUT sh <pack> <head> <merge base>`:
+/// beside the files, run in /workspace as `sh -c STORE_CHECKOUT sh <pack> <head> <merge base>`. It
 /// adds the pack, a file or a folder of parts, to the repository; marks the two commits shallow, as
-/// their history isn't there; checks the head out in place, leaving the files the setup added that
-/// git doesn't track, such as node_modules; and adds the merge base as a worktree at
-/// /workspace/base.
+/// their history isn't there; and checks the head out in place, leaving the files the setup added
+/// that git doesn't track, such as node_modules, while it adds the merge base as a worktree at
+/// /workspace/base. Meanwhile it unpacks the folders the store keeps as archives (STORE_ARCHIVE),
+/// all at once, into a folder of its own in /dev/shm, which is in memory, linked from where they
+/// were, when it has room for them with a quarter to spare, else in place, and has git ignore those
+/// in the head's checkout.
 pub const STORE_CHECKOUT: &str = r#"set -e
 pack=$1 head=$2 base=$3
-if [ -d "$pack" ]; then
-  cat "$pack"/part-* | git -C head index-pack --stdin >/dev/null
-  rm -rf "$pack"
-elif [ -s "$pack" ]; then
-  git -C head index-pack --stdin < "$pack" >/dev/null
+(
+  if [ -d "$pack" ]; then
+    cat "$pack"/part-* | git -C head index-pack --stdin >/dev/null
+    rm -rf "$pack"
+  elif [ -s "$pack" ]; then
+    git -C head index-pack --stdin < "$pack" >/dev/null
+  fi
+  for c in "$head" "$base"; do
+    grep -qx "$c" head/.git/shallow 2>/dev/null || echo "$c" >> head/.git/shallow
+  done
+  rm -rf base
+  git -C head checkout -q -f --detach "$head" & checkout=$!
+  git -C head worktree add -q -f --detach ../base "$base" & worktree=$!
+  wait "$checkout" && wait "$worktree"
+) & checkouts=$!
+if [ -d .whooper-store ]; then
+  need=$(du -sk .whooper-store | cut -f1)
+  free=$(df -Pk /dev/shm 2>/dev/null | awk 'NR == 2 {print $4}')
+  to=
+  if [ -n "$free" ] && [ "$free" -gt $((need + need / 4)) ]; then
+    to=$(mktemp -d /dev/shm/whooper-store.XXXXXX 2>/dev/null) || to=
+  fi
+  unpacks=
+  for t in .whooper-store/*.tar; do
+    [ -f "$t" ] || continue
+    n=${t%.tar}; p=$(cat "$n.path")
+    rm -rf "$p"
+    if [ -n "$to" ]; then
+      d="$to/${n##*/}"; mkdir -p "$d"
+      { tar -xf "$t" -C "$d" && ln -s "$d/${p##*/}" "$p"; } &
+    else
+      tar -xf "$t" -C "$(dirname "$p")" &
+    fi
+    unpacks="$unpacks $!"
+    case $p in head/*) mkdir -p head/.git/info; echo "/${p#head/}" >> head/.git/info/exclude ;; esac
+  done
+  for u in $unpacks; do wait "$u" || { echo "couldn't unpack the store's archives" >&2; exit 1; }; done
+  for t in .whooper-store/*.path; do
+    [ -f "$t" ] || continue
+    p=$(cat "$t")
+    [ -e "$p" ] || { echo "couldn't unpack the store's $p" >&2; exit 1; }
+  done
 fi
-for c in "$head" "$base"; do
-  grep -qx "$c" head/.git/shallow 2>/dev/null || echo "$c" >> head/.git/shallow
-done
-git -C head checkout -q -f --detach "$head"
-rm -rf base
-git -C head worktree add -q -f --detach ../base "$base""#;
+wait "$checkouts" || { echo "couldn't check out the head and the merge base over the store" >&2; exit 1; }"#;
 
 /// A review's or a swarm agent's provider, its environment file, and what it made there.
 pub struct Place {
@@ -571,6 +622,8 @@ pub struct Place {
     checkout: Option<StoreCheckout>,
     /// The bytes /workspace took when a store's build snapshotted it.
     measured: u64,
+    /// The folders a store's build keeps as archives (STORE_ARCHIVE).
+    archive: Vec<String>,
     /// Whether a stop started whooper clean --run for the run (spawn_reaper).
     reaped: Arc<AtomicBool>,
 }
@@ -830,6 +883,7 @@ impl Place {
             ended: Arc::new(AtomicBool::new(false)),
             checkout: None,
             measured: 0,
+            archive: Vec::new(),
             reaped: Arc::new(AtomicBool::new(false)),
         };
         update_place(run, &place.name, |_| {})?;
@@ -942,7 +996,13 @@ impl Place {
     /// Builds a dependency store of commit, from core (src/stores.rs): prepare's setup environment
     /// with the head's checkout alone, whose setup command is the store's, and the size of
     /// /workspace measured before the snapshot.
-    pub fn build_store(&mut self, core: &Path, commit: &str) -> Result<crate::stores::Built> {
+    pub fn build_store(
+        &mut self,
+        core: &Path,
+        commit: &str,
+        archive: &[String],
+    ) -> Result<crate::stores::Built> {
+        self.archive = archive.to_vec();
         // The setup's newest line, each time it changes, goes to the build's log.
         let last = Mutex::new(String::new());
         let noted = |line: &str| {
@@ -1178,6 +1238,29 @@ impl Place {
             shown = self.run_setup(id, command, &minted, deadline, noted)?;
             self.check_secrets(id, &minted, deadline)?;
             self.note_ran("setup", "provider");
+        }
+        if matches!(self.job, Job::Store) && !self.archive.is_empty() {
+            let mut argv = vec![
+                "sh".to_string(),
+                "-c".to_string(),
+                STORE_ARCHIVE.to_string(),
+                "sh".to_string(),
+            ];
+            argv.extend(self.archive.iter().cloned());
+            let mut printed = Vec::new();
+            let code = self.exec(
+                id,
+                argv,
+                deadline,
+                "archive the store's folders",
+                &mut |_, data| printed.extend_from_slice(data),
+            )?;
+            if code != 0 {
+                crate::fail!(
+                    "whooper-review: archiving the store's folders exited {code}: {}",
+                    String::from_utf8_lossy(&printed).trim()
+                )
+            }
         }
         if matches!(self.job, Job::Store) {
             let mut out = Vec::new();
@@ -1605,7 +1688,6 @@ impl Place {
             seen: Mutex::new(Vec::new()),
             carry: None,
             checkout: self.checkout.clone(),
-            agent_started: AtomicBool::new(false),
         }
     }
 
@@ -1911,8 +1993,6 @@ pub struct Step {
     pub carry: Option<Carry>,
     /// What the environment checks out first when it starts from a dependency store.
     checkout: Option<StoreCheckout>,
-    /// Whether note_agent_started noted the agent's start.
-    agent_started: AtomicBool,
 }
 
 impl Step {
@@ -2124,19 +2204,6 @@ impl Step {
             .collect()
     }
 
-    /// Records in run.json's place, once, when a review's agent sent its first event, which is
-    /// when its CLI ran in the environment, after the create, the restore, the checkouts, and the
-    /// start command, as agent_started_at, in Unix milliseconds.
-    pub fn note_agent_started(&self) {
-        if self.kind != StepKind::Review || self.agent_started.swap(true, Ordering::SeqCst) {
-            return;
-        }
-        let now = jiff::Timestamp::now().as_millisecond();
-        let _ = update_place(&self.record, &self.name, |place| {
-            place.insert("agent_started_at".into(), json!(now));
-        });
-    }
-
     /// Records in run.json each environment of the step's that the provider lists now, and drops
     /// those it recorded that the provider no longer lists.
     pub fn record_listed(&self) {
@@ -2271,15 +2338,6 @@ pub fn ran_where(run: &Path) -> Option<String> {
         ),
         None => String::new(),
     };
-    let started = ran
-        .get("run_id")
-        .and_then(Value::as_str)
-        .and_then(crate::status::parse_run_id)
-        .zip(place["agent_started_at"].as_i64())
-        .map(|((at, _), agent)| (agent - at.as_millisecond()) / 1000)
-        .filter(|&s| s >= 0)
-        .map(|s| format!(" The agent started {s} s after the review did."))
-        .unwrap_or_default();
     let joined = |list: Vec<String>| {
         let list: Vec<&str> = list.iter().map(String::as_str).collect();
         match list.is_empty() {
@@ -2288,7 +2346,7 @@ pub fn ran_where(run: &Path) -> Option<String> {
         }
     };
     Some(format!(
-        "\n## Where this review ran\n\nWhooper wrote this section. On provider {provider}, in environments made from the repo's environment file: {}. On this Mac: {}.{store}{started}\n",
+        "\n## Where this review ran\n\nWhooper wrote this section. On provider {provider}, in environments made from the repo's environment file: {}. On this Mac: {}.{store}\n",
         joined(there),
         joined(here)
     ))

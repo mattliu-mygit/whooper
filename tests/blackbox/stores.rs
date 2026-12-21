@@ -19,16 +19,18 @@ use crate::env_reviews::{
 const REPO: &str = "sample-org/plain-repo";
 
 /// The environment file: the review's own setup leaves deps.txt saying so; the store's setup says it
-/// ran, with WHOOPER_STORE, and installs head/installed.txt, a file git doesn't track.
+/// ran, with WHOOPER_STORE, and installs head/installed.txt, a file git doesn't track, and
+/// head/app/deps/one.txt, in a folder the store keeps as an archive.
 pub(crate) fn with_store(invalidate: &[&str]) -> Value {
     let mut env = environment(
         "echo by-review > deps.txt; echo 'The review set up.'",
         "true",
     );
     env["store"] = json!({
-        "setup": "echo \"store setup ran with WHOOPER_STORE=$WHOOPER_STORE\"; echo installed > head/installed.txt",
+        "setup": "echo \"store setup ran with WHOOPER_STORE=$WHOOPER_STORE\"; echo installed > head/installed.txt; mkdir -p head/app/deps && echo packed > head/app/deps/one.txt",
         "lockfiles": ["**/deps.lock"],
         "invalidate": invalidate,
+        "archive": ["head/app/deps", "missing"],
     });
     env
 }
@@ -70,7 +72,7 @@ fn seeing(p: &OnProvider) {
     agent(
         &p.w,
         &format!(
-            "cat \"$FAKE_PROVIDER_ROOT/workspace/head/installed.txt\" \"$FAKE_PROVIDER_ROOT/workspace/deps.txt\" \"$FAKE_PROVIDER_ROOT$WHOOPER_HEAD/a.txt\" \"$FAKE_PROVIDER_ROOT$WHOOPER_BASE/a.txt\" > '{fakes}/seen' 2>/dev/null; git -C \"$FAKE_PROVIDER_ROOT$WHOOPER_HEAD\" diff --stat HEAD \"$(git -C \"$FAKE_PROVIDER_ROOT$WHOOPER_BASE\" rev-parse HEAD)\" > '{fakes}/seen-diff';"
+            "cat \"$FAKE_PROVIDER_ROOT/workspace/head/app/deps/one.txt\" > '{fakes}/seen-packed' 2>/dev/null; git -C \"$FAKE_PROVIDER_ROOT$WHOOPER_HEAD\" status --porcelain --untracked-files=all > '{fakes}/seen-status'; cat \"$FAKE_PROVIDER_ROOT/workspace/head/installed.txt\" \"$FAKE_PROVIDER_ROOT/workspace/deps.txt\" \"$FAKE_PROVIDER_ROOT$WHOOPER_HEAD/a.txt\" \"$FAKE_PROVIDER_ROOT$WHOOPER_BASE/a.txt\" > '{fakes}/seen' 2>/dev/null; git -C \"$FAKE_PROVIDER_ROOT$WHOOPER_HEAD\" diff --stat HEAD \"$(git -C \"$FAKE_PROVIDER_ROOT$WHOOPER_BASE\" rev-parse HEAD)\" > '{fakes}/seen-diff';"
         ),
     );
 }
@@ -115,6 +117,15 @@ fn a_review_whose_lockfiles_match_a_store_starts_from_it_without_a_setup() {
     let kept = p.w.root().join("provider/snapshots").join(&snapshot);
     assert!(kept.join("head/installed.txt").is_file());
     assert!(!kept.join("base").exists());
+    // The archived folder is one tar, which each environment unpacks; a folder the setup didn't
+    // make is left out.
+    assert!(!kept.join("head/app/deps").exists());
+    assert!(kept.join(".whooper-store/1.tar").is_file());
+    assert_eq!(
+        fs::read_to_string(kept.join(".whooper-store/1.path")).unwrap(),
+        "head/app/deps\n"
+    );
+    assert!(!kept.join(".whooper-store/2.tar").exists());
     assert_eq!(p.left().0, Vec::<String>::new());
 
     // The review: one environment, the agent's, from the store, with the head and the merge base
@@ -125,6 +136,13 @@ fn a_review_whose_lockfiles_match_a_store_starts_from_it_without_a_setup() {
     let err = String::from_utf8_lossy(&out.stderr);
     assert!(err.contains("store: hit, the store of"), "{err}");
     assert_eq!(seen(&p), "installed\n2\n1\n");
+    assert_eq!(
+        fs::read_to_string(p.w.fakes.join("seen-packed")).unwrap(),
+        "packed\n"
+    );
+    // git sees neither the unpacked folder nor the setup's file as the PR's.
+    let status = fs::read_to_string(p.w.fakes.join("seen-status")).unwrap();
+    assert!(!status.contains("deps"), "{status}");
     assert!(
         fs::read_to_string(p.w.fakes.join("seen-diff"))
             .unwrap()
@@ -153,8 +171,6 @@ fn a_review_whose_lockfiles_match_a_store_starts_from_it_without_a_setup() {
     );
     let log = fs::read_to_string(run.join("log.md")).unwrap();
     assert!(log.contains("started from a dependency store"), "{log}");
-    assert!(place["agent_started_at"].is_i64(), "{place}");
-    assert!(log.contains(" s after the review did."), "{log}");
     assert!(stores(&p)[0]["last_used_at"].as_i64() >= store["built_at"].as_i64());
 
     // whooper clean and the review's end leave the store, which the index keeps.

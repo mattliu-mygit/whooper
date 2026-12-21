@@ -3468,7 +3468,7 @@ environment = "widgets-environment.json"
  "start": "make db", "teardown": "make db-stop", "review_network": {"mode": "off"},
  "resources": {"cpu": "8", "memory": "16Gi"},
  "store": {"lockfiles": ["package-lock.json", "services/*/go.sum"], "keep": 2,
-           "invalidate": ["db/migrations/**"]}}
+           "invalidate": ["db/migrations/**"], "archive": ["head/node_modules", ".go"]}}
 ```
 
 - `image`, required: a registry reference holding the agent's CLI (`claude`, `codex`, or `devin`),
@@ -3533,9 +3533,10 @@ environment = "widgets-environment.json"
   [Dependency stores](#dependency-stores) describes: `lockfiles`, required, path globs (`*` and `?`
   within a name, `**` across folders) of the files whose change on the default branch builds a new
   store; `setup`, the command that installs the dependencies, the file's `setup` when left out;
-  `keep`, how many stores of the repo stay, 2 when left out; and `invalidate`, path globs of files
+  `keep`, how many stores of the repo stay, 2 when left out; `invalidate`, path globs of files
   that rule a store out when they differ from the store's, such as migrations the store's setup
-  applied.
+  applied; and `archive`, folders under `/workspace` the setup fills with many small files, such
+  as `head/app/node_modules` or a Go module cache, which the store keeps as one archive each.
 
 A review of a repo on a provider without an environment file fails at once, naming the repo and the
 setting. Each agent step runs in an environment of its own, from the setup's snapshot, holding only
@@ -3681,6 +3682,15 @@ snapshot of its own, which saves the minutes a full install takes.
   used in the last 10 minutes, or a repo's newest. `whooper clean` and Remove never delete a store.
 - `whooper store status` lists each repo's stores (commit, provider, size, when built and last
   used, snapshot), its build, and how many of its reviews in the last 7 days started from a store.
+
+A provider restores a snapshot file by file: on CoreWeave a 4.5 GB store whose `node_modules` and
+Go module cache held 540,000 files took 3.5 to 7 minutes to restore, where one file of the same
+size took 32 seconds, and a review makes several environments from it. So the store's build keeps
+each folder `archive` names as one tar, and each environment unpacks them first, into a folder of
+its own in `/dev/shm`, which is in memory, linked from where they were, when it has room for them
+with a quarter to spare: 3.7 GB took 4 seconds there, and 192 seconds unpacked in place. Without
+that room it unpacks them in place. git in the head's checkout ignores the links. The unpacked
+folders take that much of the environment's memory, so size `resources` for it.
 
 <state>/stores/index.json records the stores. A store is a provider snapshot, so it needs nothing
 but the `snapshots` capability every review on a provider needs already.

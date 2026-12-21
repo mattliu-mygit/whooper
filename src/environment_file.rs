@@ -27,7 +27,8 @@
 //! and 16 GiB. A setup secret is the name of one the provider holds, or an object whose command Whooper
 //! runs on this Mac, without a shell, before each setup command, its output trimmed being the value
 //! (src/review/env_place.rs's mint), with `fix`, if given, saying how to mend a command that fails.
-//! `store` makes the repo's reviews start from a dependency store when they can (src/stores.rs): a
+//! `store` makes the repo's reviews start from a dependency store when they can (src/stores.rs), with
+//! `archive` naming folders kept as one archive each and unpacked as each environment starts: a
 //! snapshot of the default branch's checkout after `store.setup` (the file's `setup` when left out)
 //! ran there, rebuilt when a file `lockfiles` matches changes on the default branch, at most `keep` of
 //! them (2 when left out) kept; a file `invalidate` matches, such as a migration the store's setup
@@ -119,6 +120,9 @@ pub struct StoreRecipe {
     /// Path globs of files that rule a store out when they differ from its own, such as migrations
     /// the setup applied.
     pub invalidate: Vec<String>,
+    /// Folders under /workspace the setup fills with many small files, such as node_modules, which
+    /// the store keeps as one archive each, since a provider restores a snapshot file by file.
+    pub archive: Vec<String>,
 }
 
 /// How many stores of a repo stay when its environment file's store names no keep.
@@ -203,14 +207,14 @@ pub fn read(path: &Path) -> Result<EnvironmentFile> {
 }
 
 /// What store must be.
-const STORE: &str = r#"store must be {"lockfiles": [...], "setup": ..., "keep": ..., "invalidate": [...]}: lockfiles a list of path globs such as "services/*/go.sum", at least one; setup, if given, a command; keep, if given, a whole number of stores of at least 1; invalidate, if given, a list of path globs"#;
+const STORE: &str = r#"store must be {"lockfiles": [...], "setup": ..., "keep": ..., "invalidate": [...], "archive": [...]}: lockfiles a list of path globs such as "services/*/go.sum", at least one; setup, if given, a command; keep, if given, a whole number of stores of at least 1; invalidate, if given, a list of path globs; archive, if given, a list of folders under /workspace, such as "head/app/node_modules", each a plain relative path, never head or its .git"#;
 
 /// The store value names, or None unless it is as STORE says.
 fn store(value: &Value) -> Option<StoreRecipe> {
     let object = value.as_object()?;
     if !object
         .keys()
-        .all(|k| ["setup", "lockfiles", "keep", "invalidate"].contains(&k.as_str()))
+        .all(|k| ["setup", "lockfiles", "keep", "invalidate", "archive"].contains(&k.as_str()))
     {
         return None;
     }
@@ -238,11 +242,26 @@ fn store(value: &Value) -> Option<StoreRecipe> {
         Some(v) => v.as_u64().filter(|&n| n >= 1)? as usize,
     };
     let lockfiles = globs("lockfiles").filter(|l| !l.is_empty())?;
+    let archive = globs("archive")?;
+    let plain = |p: &String| {
+        !p.starts_with('/')
+            && !p.ends_with('/')
+            && p.split('/')
+                .all(|part| !part.is_empty() && part != "." && part != "..")
+            && p != "head"
+            && p != "head/.git"
+            && !p.starts_with("head/.git/")
+            && !p.starts_with(".whooper")
+    };
+    if !archive.iter().all(plain) {
+        return None;
+    }
     Some(StoreRecipe {
         setup,
         lockfiles,
         keep,
         invalidate: globs("invalidate")?,
+        archive,
     })
 }
 
@@ -417,7 +436,8 @@ mod tests {
                 setup: None,
                 lockfiles: vec!["**/go.sum".into()],
                 keep: 2,
-                invalidate: vec![]
+                invalidate: vec![],
+                archive: vec![]
             })
         );
         let env = read_text(
@@ -441,6 +461,10 @@ mod tests {
             r#"{"lockfiles": ["a"], "setup": ""}"#,
             r#"{"lockfiles": ["a"], "invalidate": [1]}"#,
             r#"{"lockfiles": ["a"], "volume": true}"#,
+            r#"{"lockfiles": ["a"], "archive": ["/abs"]}"#,
+            r#"{"lockfiles": ["a"], "archive": ["head/../x"]}"#,
+            r#"{"lockfiles": ["a"], "archive": ["head"]}"#,
+            r#"{"lockfiles": ["a"], "archive": ["head/.git"]}"#,
             r#""a""#,
         ] {
             let e = read_text(&format!(r#"{{"image": "i", "store": {store}}}"#)).unwrap_err();

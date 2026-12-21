@@ -254,9 +254,6 @@ pub(super) fn run(
                 }
                 match events.recv_timeout(Duration::from_millis(20)) {
                     Ok(_) => {
-                        if let Some(step) = place {
-                            step.note_agent_started();
-                        }
                         if let Some(clock) = clock {
                             clock.store(jiff::Timestamp::now().as_millisecond(), Ordering::SeqCst);
                         }
