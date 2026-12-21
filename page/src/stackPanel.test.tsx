@@ -28,6 +28,17 @@ async function openList() {
 }
 
 describe("a stack's panel", () => {
+  it("says a re-review's drafts that still apply beside its new findings", async () => {
+    const status = ownStack();
+    const review = status.reviews.find((r) => r.pr === 107)!;
+    review.findings = 0;
+    review.carried_drafts = 8;
+    renderWithFakeHost({ openOnReady: "/", status });
+    await screen.findByRole("list", { name: "Ready to approve" });
+    click(header("look"));
+    expect(members()[1].querySelector(".stack-member-meta")).toHaveTextContent(/^Needs a look · @jordan · \+78 −1 · 2 files · 0 new findings · 8 drafts still apply · widgets#107$/);
+  });
+
   it("opens from a stack's header with the whole stack, bottom first, and Esc closes it", async () => {
     await openList();
     click(header("look"));

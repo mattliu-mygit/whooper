@@ -548,6 +548,27 @@ pub fn comments(run: &Path) -> Vec<Value> {
         .unwrap_or_default()
 }
 
+/// How many drafts carried in from earlier reviews still apply in run, as whooper status counts them
+/// beside its new findings: each comment of the run's drafts as whooper draft prints them
+/// (submit::read_drafts) that carried.json carried in and that they include. One Whooper started left
+/// out, as fixed, doesn't hold, or line gone, counts once the user includes it, and one the user left
+/// out or removed doesn't. 0 for a run that carried none or whose drafts can't be read.
+pub fn still_apply(run: &Path) -> usize {
+    if !run.join(FILE).exists() {
+        return 0;
+    }
+    let Ok(drafts) = crate::submit::read_drafts(run) else {
+        return 0;
+    };
+    drafts["comments"]
+        .as_array()
+        .into_iter()
+        .flatten()
+        .filter(|c| c["carried"].is_object())
+        .filter(|c| drafts["findings"][c["id"].as_str().unwrap_or_default()]["included"] == true)
+        .count()
+}
+
 /// The entries of findings.json's carried that finish could not use, as whooper show lists them.
 pub fn problems(run: &Path) -> Vec<Value> {
     read_object(&run.join(FILE))

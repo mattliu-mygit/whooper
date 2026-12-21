@@ -755,7 +755,12 @@ fn a_setup_that_goes_quiet_shows_no_progress_with_its_last_line_if_it_printed_on
         assert!(words.starts_with("No progress since "), "{words}");
         match last {
             Some(line) => assert!(words.ends_with(&format!(" · setup: {line}")), "{words}"),
-            None => assert!(!words.contains("setup:"), "{words}"),
+            // Without a line, the step says its name and the provider rather than the provider's
+            // process, which every step on it would say.
+            None => {
+                assert!(words.ends_with(" · setup on fake"), "{words}");
+                assert_eq!(shown["provider"], "fake", "{shown}");
+            }
         }
         unsafe { libc::kill(-(review.id() as i32), libc::SIGTERM) };
         assert_eq!(ends(&mut review, 30), Some(130));

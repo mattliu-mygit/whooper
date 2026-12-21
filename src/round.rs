@@ -1280,11 +1280,17 @@ pub fn round(user: bool) -> Result<()> {
                         Some(None) => (format!("Whooper followed up on {pr}"), String::new()),
                         None => (format!("Whooper reviewed {pr}"), String::new()),
                     };
+                    // A re-review that found nothing new may still carry earlier drafts that
+                    // apply, which the message says beside its findings.
+                    let carried = match crate::carried::still_apply(run) {
+                        0 => String::new(),
+                        n => format!(", {}", status::drafts_apply(n)),
+                    };
                     notify(
                         &whooper,
                         &title,
                         &format!(
-                            "{addressed}{}, {} finding(s). {reason}",
+                            "{addressed}{}, {} finding(s){carried}. {reason}",
                             findings["approval"]["verdict"]
                                 .as_str()
                                 .unwrap_or("")

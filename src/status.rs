@@ -372,6 +372,7 @@ fn summarize(run: &Path, schema: &Value) -> Value {
         "not_reviewed_reason": f.filter(|f| f["status"] == "skipped").map(|f| f["skip_reason"].clone()),
         "nothing_to_review": nothing_to_review(run),
         "findings": f.map(|f| f["findings"].as_array().map_or(0, Vec::len)).unwrap_or(0),
+        "carried_drafts": crate::carried::still_apply(run),
         "safe": review.safe,
         "posted": review.posted.as_ref().map(|s| json!({"event": crate::review_decision::decision(s), "at": modified_unix(&run.join("submit.json"))})),
         "cause": review.cause,
@@ -780,6 +781,22 @@ fn run_folders(state: &Path, summaries: &mut cache::Index, schema: &Value) -> Ve
         run.repo = repo;
     }
     runs
+}
+
+/// For run_id, a PR's run that stopped before it wrote run.json, the repo of the run of the same PR
+/// number nearest in time whose run.json names one, as run_folders claims it; None without one.
+fn nearest_repo(state: &Path, run_id: &str, pr: i64) -> Option<String> {
+    let (started, _) = parse_run_id(run_id)?;
+    fsx::entries(&state.join("runs"))
+        .into_iter()
+        .filter_map(|path| {
+            let (at, number) = parse_run_id(&fsx::name_of(&path))?;
+            let repo = read_object(&path.join("run.json"))
+                .and_then(|r| str_of(&r, "repo").map(String::from))?;
+            (number == pr).then(|| ((at.as_second() - started.as_second()).abs(), repo))
+        })
+        .min_by_key(|(distance, _)| *distance)
+        .map(|(_, repo)| repo)
 }
 
 /// The local reviews' run folders under runs/ (whooper review-local), newest first, each with its
@@ -1677,6 +1694,8 @@ impl<'a> Reader<'a> {
             "skipped": !not_reviewed.is_null(),
             "not_reviewed_reason": not_reviewed,
             "findings": ended_review("findings").as_u64().unwrap_or(0),
+            // The drafts carried from earlier reviews that still apply, beside the new findings.
+            "carried_drafts": ended_review("carried_drafts").as_u64().unwrap_or(0),
             "safe_to_approve": !running && summary["safe"] == true,
             "submitted": posted.map(|p| json!({"event": p["event"], "at": local(&p["at"])})),
             "needs_you": needs_you,
@@ -2344,11 +2363,13 @@ fn review_item(review: &Object, group: &str, now: &Zoned) -> Value {
     } else if review["needs_you"] == false {
         "not submitted".into()
     } else {
-        match review["findings"].as_i64().unwrap_or(0) {
-            0 => "no findings".into(),
-            1 => "1 finding".into(),
-            n => format!("{n} findings"),
-        }
+        findings_words(
+            review["findings"].as_u64().unwrap_or(0) as usize,
+            review
+                .get("carried_drafts")
+                .and_then(Value::as_u64)
+                .unwrap_or(0) as usize,
+        )
     };
     let stalled = outcome == "running"
         && review
@@ -2502,6 +2523,32 @@ fn review_item(review: &Object, group: &str, now: &Zoned) -> Value {
         item["progress_words"] = json!(words);
     }
     item
+}
+
+/// What a review's row says of its comments: "no findings", "1 finding", "3 findings"; or, for a
+/// review that carried drafts from earlier reviews that still apply, those beside the new findings,
+/// "0 new findings · 8 drafts still apply", so a re-review that found nothing new doesn't read as one
+/// with nothing to post.
+pub fn findings_words(findings: usize, carried: usize) -> String {
+    if carried == 0 {
+        return match findings {
+            0 => "no findings".into(),
+            n => fsx::plural(n, "finding", "findings"),
+        };
+    }
+    format!(
+        "{} · {}",
+        fsx::plural(findings, "new finding", "new findings"),
+        drafts_apply(carried)
+    )
+}
+
+/// "1 draft still applies", "8 drafts still apply".
+pub fn drafts_apply(carried: usize) -> String {
+    match carried {
+        1 => "1 draft still applies".into(),
+        n => format!("{n} drafts still apply"),
+    }
 }
 
 /// A local review's row in the group of local work: its branch, its repo and checkout, and how it went,
@@ -3181,8 +3228,17 @@ pub fn show_review(state: &Path, run_id: &str) -> Result<Value> {
     let local = item
         .as_ref()
         .is_some_and(|i| i.get("local").is_some_and(|l| !l.is_null()));
-    let hold = match (&repo, &head) {
-        (Some(r), Some(h)) if !local => crate::decide::hold_at(state, r, pr, h),
+    // A run that stopped before it wrote run.json names no repo or head: as whooper status reads its
+    // hold, its repo is that of the PR's run nearest in time that names one (run_folders), and its
+    // head the PR's newest known head, or "" (crate::work::ended_head).
+    let hold = match repo.clone().or_else(|| nearest_repo(state, run_id, pr)) {
+        Some(r) if !local => {
+            let at = head
+                .clone()
+                .or_else(|| known_head(state, &r, pr))
+                .unwrap_or_default();
+            crate::decide::hold_at(state, &r, pr, &at)
+        }
         _ => crate::decide::Hold::None,
     };
     let removed = hold == crate::decide::Hold::Removed || local && run.join(LOCAL_REMOVED).exists();

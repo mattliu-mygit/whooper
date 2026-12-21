@@ -1337,6 +1337,9 @@ impl Review {
                 "review",
             )?;
             let limit = Duration::from_secs_f64(self.whooper.limits.review * 60.0);
+            if let (Some(watch), Some(program)) = (&self.watch, chosen.provider.command.first()) {
+                watch.on_provider(&chosen.provider.name, program);
+            }
             self.place = Some(env_place::Place::start(
                 chosen,
                 env_place::Job::Review,

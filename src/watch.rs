@@ -127,6 +127,12 @@ struct State {
     /// The newest line the step printed, for a step whose output Whooper reads as it runs, as a
     /// setup's on a provider (Watch::output).
     last_output: Option<String>,
+    /// The provider the review's steps run on, by its name in eevee's config and the program it
+    /// runs as (Watch::on_provider), whose process says nothing of the step it serves.
+    provider: Option<(String, String)>,
+    /// Whether the command the step waits on is the provider's process, which the step's name
+    /// replaces in what the step says.
+    on_provider: bool,
     last_activity: Timestamp,
     stalled_since: Option<Timestamp>,
     offline: bool,
@@ -149,6 +155,14 @@ struct State {
 }
 
 impl State {
+    /// The name of the provider the step waits on, when it waits on the provider's process.
+    fn provider_waited(&self) -> Option<&str> {
+        self.provider
+            .as_ref()
+            .filter(|_| self.on_provider)
+            .map(|(name, _)| name.as_str())
+    }
+
     /// Says the step showed activity at now, which ends a stall and its warnings.
     fn active(&mut self, now: Timestamp) {
         self.last_activity = now;
@@ -207,6 +221,8 @@ impl Watch {
                 recoverable: false,
                 command: None,
                 last_output: None,
+                provider: None,
+                on_provider: false,
                 last_activity: now,
                 stalled_since: None,
                 offline: false,
@@ -250,6 +266,7 @@ impl Watch {
         s.recoverable = recoverable;
         s.command = None;
         s.last_output = None;
+        s.on_provider = false;
         s.last_activity = now;
         s.stalled_since = None;
         s.offline = false;
@@ -271,6 +288,14 @@ impl Watch {
             });
         }
         s.active(Timestamp::now());
+    }
+
+    /// Says the review's steps run on provider name, whose process runs as program, such as
+    /// /opt/coreweave/coreweave-provider: a step that waits on it says its own name and the provider
+    /// rather than "waiting on coreweave-provider serve", which every step on it would say.
+    pub fn on_provider(&self, name: &str, program: &str) {
+        let program = program.rsplit('/').next().unwrap_or(program).to_string();
+        self.inner.lock().provider = Some((name.to_string(), program));
     }
 
     /// Says the step's process started, as pid, the head of its process group.
@@ -646,7 +671,11 @@ impl Inner {
                 .as_ref()
                 .is_some_and(|f| fs::remove_file(f).is_ok());
             let mut s = self.lock();
-            s.command = command;
+            // The provider's process says nothing of the step it serves, which says its own name.
+            let provider = s.provider.as_ref().map(|(_, program)| program.as_str());
+            s.on_provider = provider.is_some()
+                && command.as_deref().and_then(|c| c.split_whitespace().next()) == provider;
+            s.command = if s.on_provider { None } else { command };
             let now = Timestamp::now();
             let progress_at = Timestamp::from_millisecond(progressed).ok();
             if busy || changed || progress_at.is_some_and(|p| p > s.last_activity) {
@@ -675,7 +704,12 @@ impl Inner {
                     "{} · no progress for {} min{}",
                     self.notice.name,
                     minutes(self.settings.stall),
-                    waiting(&s.phase, s.last_output.as_deref(), s.command.as_deref())
+                    waiting(
+                        &s.phase,
+                        s.last_output.as_deref(),
+                        s.command.as_deref(),
+                        s.provider_waited()
+                    )
                 );
                 if let Some(script) = &self.notify
                     && !crate::round::run_notify(script, &self.notice.title, &message)
@@ -747,6 +781,7 @@ impl Inner {
             "phase_started_at": stamp(s.phase_started),
             "command": s.command,
             "last_output": s.last_output,
+            "provider": s.provider_waited(),
             "stall_minutes": self.settings.stall.as_secs_f64() / 60.0,
             "stalled_since": s.stalled_since.map(stamp),
             "offline": s.offline && s.stalled_since.is_some(),
@@ -769,14 +804,21 @@ impl Inner {
 }
 
 /// What a stalled step last did, after "no progress": the step's last line of output when Whooper
-/// read one, " · setup: Go: downloaded the modules.", else the command it waits on, " · waiting on
-/// git fetch", else nothing. The line goes first: for a setup on a provider, the command this Mac
-/// runs is the provider's own process, which says nothing of the setup.
-fn waiting(phase: &str, last_output: Option<&str>, command: Option<&str>) -> String {
-    match (last_output, command) {
-        (Some(line), _) => format!(" · {phase}: {line}"),
-        (None, Some(command)) => format!(" · waiting on {command}"),
-        (None, None) => String::new(),
+/// read one, " · setup: Go: downloaded the modules.", else, for a step that waits on the provider's
+/// process (provider), the step and the provider, " · test-gaps on coreweave", else the command it
+/// waits on, " · waiting on git fetch", else nothing. The command this Mac runs for a step on a
+/// provider is the provider's own process, which says nothing of the step.
+fn waiting(
+    phase: &str,
+    last_output: Option<&str>,
+    command: Option<&str>,
+    provider: Option<&str>,
+) -> String {
+    match (last_output, provider, command) {
+        (Some(line), _, _) => format!(" · {phase}: {line}"),
+        (None, Some(provider), _) => format!(" · {phase} on {provider}"),
+        (None, None, Some(command)) => format!(" · waiting on {command}"),
+        (None, None, None) => String::new(),
     }
 }
 
@@ -789,7 +831,7 @@ pub fn read(file: &Path) -> Value {
 
 /// What a step's progress says in words that do not change by the minute, for Prompting Time's
 /// sidebar, which reads the status only now and then: "Agent since 3:42", "No progress since 3:42 ·
-/// waiting on git fetch" or "· setup: <its last line>" (waiting), "Offline · will retry when back", or, while the agent waits on an approval
+/// waiting on git fetch", "· setup: <its last line>", or "· test-gaps on coreweave" (waiting), "Offline · will retry when back", or, while the agent waits on an approval
 /// the status added (src/approvals.rs), "Waiting on your approval since 3:42 · Run make test".
 pub fn words(progress: &Value, now: &jiff::Zoned) -> Option<String> {
     if let Some(approval) = progress["approvals"].as_array().and_then(|a| a.first()) {
@@ -807,6 +849,7 @@ pub fn words(progress: &Value, now: &jiff::Zoned) -> Option<String> {
         progress["phase"].as_str().unwrap_or_default(),
         progress["last_output"].as_str(),
         progress["command"].as_str(),
+        progress["provider"].as_str(),
     );
     let at = |key: &str| {
         progress[key]
@@ -878,5 +921,28 @@ mod tests {
                 .count(),
             COMMAND_CHARS + 1
         );
+    }
+
+    #[test]
+    fn a_step_on_a_provider_says_its_name_and_the_provider_not_the_providers_process() {
+        assert_eq!(
+            waiting("test-gaps", None, None, Some("coreweave")),
+            " · test-gaps on coreweave"
+        );
+        assert_eq!(
+            waiting("setup", Some("bun install"), None, Some("coreweave")),
+            " · setup: bun install"
+        );
+        assert_eq!(
+            waiting("agent", None, Some("git fetch"), None),
+            " · waiting on git fetch"
+        );
+        let progress = json!({"phase": "agent", "label": "Agent", "command": null,
+            "provider": "coreweave", "stalled_since": "2026-12-20T23:42:00Z"});
+        let now = Timestamp::from_second(1_798_000_000)
+            .unwrap()
+            .to_zoned(jiff::tz::TimeZone::UTC);
+        let words = words(&progress, &now).unwrap();
+        assert!(words.ends_with(" · agent on coreweave"), "{words}");
     }
 }

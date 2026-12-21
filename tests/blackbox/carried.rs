@@ -154,6 +154,68 @@ fn the_review_places_each_draft_and_whooper_copies_the_users_text_and_choice() {
     );
 }
 
+/// The run's review as whooper status lists it.
+fn listed(r: &Rebases, run: &Path) -> (Value, Value) {
+    let status = r.w.status();
+    let id = run.file_name().unwrap().to_string_lossy().to_string();
+    let review = status["reviews"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|v| v["run_id"] == id)
+        .unwrap_or_else(|| panic!("no review {id}: {status}"))
+        .clone();
+    let item = status["items"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|i| i["id"] == id)
+        .cloned()
+        .unwrap_or_else(|| panic!("no item {id}: {}", status["items"]));
+    (review, item)
+}
+
+#[test]
+fn status_counts_a_rereviews_carried_drafts_that_still_apply_beside_its_new_findings() {
+    let (r, earlier, second) = pr_with_drafts(two_on_top);
+    // The review found nothing new, kept the user's comment, and called the question fixed.
+    let entries = json!({"approval": {"verdict": "look_first", "reason": "No new findings."},
+        "carried": [
+        {"from": "1", "status": "fixed", "path": "a.txt", "side": "RIGHT", "line": 18, "reason": "Fixed in a1b2c3d: gone"},
+        {"from": "you-1", "status": "still_applies", "path": "a.txt", "side": "RIGHT", "line": 17}]});
+    let run = review(&r, &second, entries, "");
+    let id = run.file_name().unwrap().to_string_lossy().to_string();
+    // The earlier run's ID is from 2031, so it would be the PR's newest; the new run carries what it
+    // needs, so without the earlier one the list shows the new one's row.
+    fs::remove_dir_all(&earlier).unwrap();
+    let (listed_review, item) = listed(&r, &run);
+    assert_eq!(
+        (&listed_review["findings"], &listed_review["carried_drafts"]),
+        (&json!(0), &json!(1))
+    );
+    let detail = item["detail"].as_str().unwrap();
+    assert!(
+        detail.ends_with("0 new findings · 1 draft still applies"),
+        "{detail}"
+    );
+
+    // Including the question Whooper left out counts it too, and leaving both out counts none.
+    r.w.ok(&["draft", &id, "include", "carried-1"]);
+    let (listed_review, item) = listed(&r, &run);
+    assert_eq!(listed_review["carried_drafts"], 2);
+    let detail = item["detail"].as_str().unwrap();
+    assert!(
+        detail.ends_with("0 new findings · 2 drafts still apply"),
+        "{detail}"
+    );
+    r.w.ok(&["draft", &id, "leave-out", "carried-1"]);
+    r.w.ok(&["draft", &id, "leave-out", "carried-2"]);
+    let (listed_review, item) = listed(&r, &run);
+    assert_eq!(listed_review["carried_drafts"], 0);
+    let detail = item["detail"].as_str().unwrap();
+    assert!(detail.ends_with("· no findings"), "{detail}");
+}
+
 #[test]
 fn a_draft_the_review_calls_fixed_starts_left_out_with_why() {
     let (r, _, second) = pr_with_drafts(two_on_top);

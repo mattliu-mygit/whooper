@@ -8,7 +8,7 @@ import { ResizeHandle } from "./review/Ask";
 import { askWidth, fitAskWidth } from "./review/askWidth";
 import type { Outcome, PageStore } from "./store";
 import { githubWords, inList, prUrl, wholeStack, type StackList, type StackPr } from "./stacks";
-import { plural, sizeWords, startedText, type Started } from "./text";
+import { commentsWords, plural, sizeWords, startedText, type Started } from "./text";
 
 export type { StackList };
 
@@ -79,7 +79,8 @@ interface Member {
   /** What the review says in one sentence: why its verdict is what it is, why the agent didn't
    * review the PR, what stopped it, or how a queued review starts. */
   reason: string | null;
-  /** "2 draft comments", for a review with findings. */
+  /** "2 draft comments", for a review with findings, or "0 new findings · 8 drafts still apply" for a
+   * re-review that carried drafts in that still apply. */
   drafts: string | null;
   /** Whether an action fits it, so the list can select it. */
   selectable: boolean;
@@ -110,7 +111,7 @@ function reviewMember(review: ListedReview, own: boolean, list: StackList, posit
     dot: item?.dot ?? "idle",
     size_words: sizeWords(review),
     reason: review.not_reviewed_reason || review.verdict_reason || review.cause?.summary || null,
-    drafts: reviewed ? plural(review.findings, "draft comment") : null,
+    drafts: reviewed ? commentsWords(review.findings, review.carried_drafts ?? 0) : null,
     selectable: own && (list === "past" || actions.length > 0 || review.hold === "parked"),
     rerun: own && actions.includes("retry"),
     running: review.outcome === "running",

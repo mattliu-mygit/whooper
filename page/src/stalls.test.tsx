@@ -78,6 +78,14 @@ describe("a running review's progress", () => {
     expect(detail()).toBe("widgets#133 · @ana · No progress for 12 min · setup: Frontend: bun install");
   }, 30_000);
 
+  it("names a stalled step on a provider and the provider rather than the provider's process", async () => {
+    vi.useFakeTimers({ toFake: ["Date"], now: NOW });
+    const stalled = progress({ phase: "test-gaps", label: "Test gaps", command: null, provider: "coreweave", stalled_since: ago(12 * 60_000), last_activity_at: ago(12 * 60_000) });
+    renderWithFakeHost({ openOnReady: "/", status: runningStatus(stalled, "No progress since 11:58 AM · test-gaps on coreweave") });
+    await waitFor(() => expect(row()).toBeTruthy(), SLOW);
+    expect(detail()).toBe("widgets#133 · @ana · No progress for 12 min · test-gaps on coreweave");
+  }, 30_000);
+
   it("warns on the row of a review that stalled, with the command it waits on, and its menu stops it", async () => {
     vi.useFakeTimers({ toFake: ["Date"], now: NOW });
     const stalled = progress({ phase: "setup", label: "Setup", command: "git fetch --quiet origin", stalled_since: ago(12 * 60_000), last_activity_at: ago(12 * 60_000) });
