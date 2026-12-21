@@ -185,6 +185,28 @@ fn an_ask_about_a_review_that_started_from_a_dependency_store_runs_from_the_stor
         read_json(&run.join("run.json"))["place"]["store"]["hit"],
         true
     );
+    // The clone dropped its file contents since, as a backfill over [cache] clone_gb does: a
+    // blob-less clone of origin in its place.
+    let origin = p.w.root().join("origin");
+    let clone = p.w.root().join("cache/whooper/repos/sample-org-plain-repo");
+    p.w.git(&origin, &["config", "uploadpack.allowFilter", "true"]);
+    p.w.git(
+        &origin,
+        &["config", "uploadpack.allowAnySHA1InWant", "true"],
+    );
+    fs::remove_dir_all(&clone).unwrap();
+    p.w.git(
+        &p.w.root(),
+        &[
+            "clone",
+            "--quiet",
+            "--no-checkout",
+            "--filter=blob:none",
+            &format!("file://{}", origin.display()),
+            clone.to_str().unwrap(),
+        ],
+    );
+    p.w.git(&clone, &["fetch", "--quiet", "origin", "pr-12"]);
     let first = answered(&ask(&p, &run, "What does a.txt hold?", None));
     assert_eq!(
         first["answer"],

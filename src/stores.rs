@@ -362,7 +362,8 @@ pub fn decide(
     Ok(())
 }
 
-/// The object IDs commits hold, their folders and files, without their history.
+/// The object IDs commits hold, their folders and files, without their history, listing a file
+/// whose contents the clone lacks without fetching it.
 fn objects(clone: &Path, commits: &[&str]) -> std::result::Result<BTreeSet<String>, String> {
     let mut args = vec!["rev-list", "--objects", "--no-walk", "--missing=allow-any"];
     args.extend(commits.iter().copied());
@@ -384,6 +385,10 @@ pub fn checkout_pack(
     head: &str,
     base: &str,
 ) -> std::result::Result<Vec<u8>, String> {
+    // The head's and the merge base's file contents a blob-less clone dropped since (src/backfill.rs)
+    // come back first, in one fetch each; the store's commit's are only listed.
+    fetch_contents(clone, head)?;
+    fetch_contents(clone, base)?;
     let have = objects(clone, &[commit])?;
     let wanted: Vec<String> = objects(clone, &[head, base])?
         .into_iter()
