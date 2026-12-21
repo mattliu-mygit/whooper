@@ -279,6 +279,12 @@ function draftArgs(id: string, change: DraftChange): string[] {
   return args;
 }
 
+/** How many drafts the review carried in from the PR's earlier reviews still apply: each carried
+ * comment the drafts include, as whooper status counts them in carried_drafts (src/carried.rs). */
+export function carriedApply(review: Review): number {
+  return (review.drafts.comments ?? []).filter((c) => c.carried && review.drafts.findings[c.id]?.included).length;
+}
+
 /** The draft comments beyond the review's findings that count as findings against approving once
  * included, each as a finding of the kind its text, as it would post, is labeled: the candidates the
  * review left out, a follow-up's replies in the user's threads but a retraction, which post as an

@@ -585,6 +585,16 @@ the last 30 days, newest first: each one's PR, the PR's title and author, its si
 them, null before the run fetched it), and times, how it went, its verdict and number of findings,
 whether it is safe to approve, what whooper-submit posted, and whether it needs you.
 
+`findings` counts only the findings the review itself drafted. A re-review also carries the drafts
+of the PR's earlier review that you did not submit ([Drafts carried into the next
+review](#drafts-carried-into-the-next-review)), and `carried_drafts` counts those that still apply:
+each comment that `bin/whooper draft <run-id>` lists as carried in from an earlier review and
+includes. A carried draft Whooper left out, because the review said it is fixed or doesn't hold, or
+its line is gone, counts once you include it, and one you leave out or remove doesn't. So a
+re-review that found nothing new but carried 8 drafts has `findings` 0 and `carried_drafts` 8, and
+its row says `0 new findings · 8 drafts still apply` where another review's says `no findings`; the
+review's page and its notification say the same.
+
 Beside those fields, whooper-status prints the same status in Prompting Time's status format 2,
 which `schemas/prompting-time-status.json` describes, a copy of Prompting Time's
 `docs/plugin-status-v2.schema.json`: `agent`, Whooper's row in Prompting Time, such as `Running ·
@@ -1109,7 +1119,10 @@ activity 20 s ago · Go: downloaded head's modules.`
 
 A step with no activity for `[review] stall_minutes` (10) is stalled: its row says `No progress
 since 3:42 PM · waiting on git fetch --quiet origin`, or for a setup on a provider that printed a
-line, `No progress since 3:42 PM · setup: Frontend: bun install`, with the dot of something to look at, Stop,
+line, `No progress since 3:42 PM · setup: Frontend: bun install`. A step on a provider that waits
+on the provider's own process, which every step there would name, says its step and the provider
+instead, `No progress since 3:42 PM · test-gaps on coreweave`, and `progress.json` gives the
+provider's name as `provider`. Each comes with the dot of something to look at, Stop,
 and Rerun review, and [schedule] notify runs once. The watchdog checks GitHub and the agent's
 service with a HEAD request each, every 2 minutes once activity stops. When the agent runs, the Mac
 is online, and the connection dropped meanwhile or the agent runs no command of its own, it stops
@@ -1229,7 +1242,8 @@ to end on its own, so asks about the review run on this Mac from then on, even a
 A review that stopped before it wrote `run.json`, which names its head, is removed at the PR's
 newest head Whooper knows, its `pr_head_sha`, and whooper-status reads that review's hold at the same
 head; when Whooper knows none, at the head `""`, which holds only such reviews. `bin/whooper done`
-marks such a review the same way.
+marks such a review the same way. whooper-show reads such a review's hold as whooper-status does,
+from the repo of the PR's run nearest in time that names one.
 
 `bin/whooper remove owner/repo#12` takes the PR off at the head of its review that waits to start, as
 whooper-status lists it under `queued`, such as a review you requested that has no run yet, or else at

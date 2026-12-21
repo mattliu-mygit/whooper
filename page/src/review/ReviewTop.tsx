@@ -1,11 +1,11 @@
 import { createSignal, For, Show, untrack } from "solid-js";
 import { Button, ChevronDownIcon, ChevronRightIcon, CloseIcon, IconButton, StatusDot, type Status } from "solid-ditto";
 import type { CommitSinceReview, Review, Shown, StatusReview } from "../protocol";
-import { countedDrafts, safeToApprove, type PageStore } from "../store";
+import { carriedApply, countedDrafts, safeToApprove, type PageStore } from "../store";
 import { createFeedback, FeedbackLine } from "../feedback";
 import { rerunnable } from "../ReviewHeader";
 import { SinceImpactLine, type SinceTarget } from "../SinceImpact";
-import { plural, shortDate, shortSha, startedText, startOf, submittedText, unsafeReasons, verdictText, whenText } from "../text";
+import { commentsWords, plural, shortDate, shortSha, startedText, startOf, submittedText, unsafeReasons, verdictText, whenText } from "../text";
 import type { LastLook, ReviewMemory } from "./memory";
 import { viewHasData, viewName, type ReviewViews } from "./views";
 import { SessionSwitch } from "./SessionSwitch";
@@ -43,7 +43,8 @@ export function VerdictBanner(props: { review: Review; shown: Shown; entry: Stat
     [
       `Review ${props.number}`,
       shortSha(props.shown.head_sha),
-      plural(findings().findings.length, "draft comment"),
+      // A re-review's drafts carried in that still apply, beside its new findings.
+      commentsWords(findings().findings.length, carriedApply(props.review)),
       props.entry?.submitted ? submittedText(props.entry.submitted) : null,
     ]
       .filter(Boolean)

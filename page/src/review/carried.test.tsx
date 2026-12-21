@@ -95,8 +95,11 @@ describe("a draft carried in from the previous review", () => {
     const host = renderReview();
     await walkthrough();
     expect(screen.getByRole("region", { name: "Verdict" })).toHaveTextContent("Approve once CI passes · has a question");
+    // The banner counts the carried drafts that still apply beside the review's new findings.
+    expect(screen.getByRole("region", { name: "Verdict" }).querySelector(".verdict-banner-meta")).toHaveTextContent(/· 1 new finding · 2 drafts still apply$/);
     host.changeFromElsewhere(RUN, "leave-out", "carried-1");
     await waitFor(() => expect(screen.queryByText("has a question", { exact: false })).not.toBeInTheDocument(), SLOW);
+    expect(screen.getByRole("region", { name: "Verdict" }).querySelector(".verdict-banner-meta")).toHaveTextContent(/· 1 new finding · 1 draft still applies$/);
   }, 30_000);
 
   it("posts one from a finding as the finding would, with the vetted line and its label, and the user's own as written", async () => {

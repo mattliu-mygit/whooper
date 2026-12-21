@@ -197,7 +197,11 @@ export interface WhooperStatus {
      * else findings.json's; null without findings. An older Whooper leaves it out. */
     verdict_reason?: string | null;
     skipped: boolean;
+    /** The findings the review itself drafted; a re-review's carried drafts are carried_drafts. */
     findings: number;
+    /** The drafts carried in from the PR's earlier reviews that still apply: each carried comment the
+     * drafts include, as whooper draft lists them. An older Whooper leaves it out. */
+    carried_drafts?: number;
     safe_to_approve: boolean;
     /** A running review's progress, else null; an older Whooper leaves it out. */
     progress?: Progress | null;
@@ -335,6 +339,9 @@ export interface Progress {
   command: string | null;
   /** An older Whooper leaves it out. */
   last_output?: string | null;
+  /** The provider's name, as "coreweave", while the step waits on the provider's own process, whose
+   * command says nothing of the step; else null. An older Whooper leaves it out. */
+  provider?: string | null;
   last_activity_at: string;
   stall_minutes: number;
   stalled_since: string | null;

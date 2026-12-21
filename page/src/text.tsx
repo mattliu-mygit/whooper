@@ -80,7 +80,9 @@ export function spanWords(ms: number): string {
 /** What a running review's or ask's progress says now (Progress): "Agent · 12 min · last activity
  * 20 s ago", and the step's last line of output when Whooper reads one, as a setup's on a provider;
  * once it stalled, "No progress for 12 min · waiting on git fetch --quiet origin", or with that line,
- * "No progress for 12 min · setup: Frontend: bun install", as src/watch.rs's words say it; while the
+ * "No progress for 12 min · setup: Frontend: bun install", or for a step that waits on the provider's
+ * own process, its step and the provider, "No progress for 12 min · test-gaps on coreweave", as
+ * src/watch.rs's words say it; while the
  * Mac is offline meanwhile, "Offline · will retry when back". */
 export function progressWords(progress: Progress, now: number): string {
   const approval = progress.approvals?.[0];
@@ -91,9 +93,11 @@ export function progressWords(progress: Progress, now: number): string {
     const minutes = Math.max(Math.floor(quiet / 60_000), Math.floor(progress.stall_minutes));
     const last = progress.last_output
       ? ` · ${progress.phase}: ${progress.last_output}`
-      : progress.command
-        ? ` · waiting on ${progress.command}`
-        : "";
+      : progress.provider
+        ? ` · ${progress.phase} on ${progress.provider}`
+        : progress.command
+          ? ` · waiting on ${progress.command}`
+          : "";
     return `No progress for ${minutes} min${last}`;
   }
   const output = progress.last_output ? ` · ${progress.last_output}` : "";
@@ -128,6 +132,17 @@ export function sizeWords(pr: { additions?: number | null; deletions?: number | 
 
 /** "1 file" or "2 files". */
 export const plural = (count: number, word: string) => `${count} ${word}${count === 1 ? "" : "s"}`;
+
+/** "1 draft still applies", "8 drafts still apply": the drafts a re-review carried in from the PR's
+ * earlier reviews that still apply, as whooper status counts them in carried_drafts. */
+export const draftsApply = (carried: number) => (carried === 1 ? "1 draft still applies" : `${carried} drafts still apply`);
+
+/** A review's comments in words, as src/status.rs's findings_words says them in its row: the draft
+ * comments it found, "2 draft comments"; or, with drafts carried in from earlier reviews that still
+ * apply, those beside the new findings, "0 new findings · 8 drafts still apply", so a re-review that
+ * found nothing new doesn't read as one with nothing to post. */
+export const commentsWords = (findings: number, carried: number) =>
+  carried > 0 ? `${plural(findings, "new finding")} · ${draftsApply(carried)}` : plural(findings, "draft comment");
 
 /** How a row words a review the user queued, from how it starts, as Whooper's status does
  * (start_words): "Rerun starting…", "Rerun queued · starts next", "Rerun queued · 2 ahead", "Rerun

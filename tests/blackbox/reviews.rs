@@ -211,7 +211,7 @@ impl Reviews {
             "pr": pr, "title": TITLE, "author": "alice", "additions": 1, "deletions": 1, "changed_files": 1,
             "url": format!("https://github.com/example-org/example-repo/pull/{pr}"), "started_at": local(start),
             "ended_at": local(start + 20 * MIN), "outcome": "reviewed", "verdict": "look_first", "skipped": false,
-            "findings": 0, "safe_to_approve": false, "submitted": null, "needs_you": true, "cause": null,
+            "findings": 0, "carried_drafts": 0, "safe_to_approve": false, "submitted": null, "needs_you": true, "cause": null,
             "head_sha": "h1", "pr_head_sha": null, "hold": null,
             "removed_by_user": false, "pr_state": null, "new_commits": null, "rebased": null, "follow_up": null, "old_places": false,
             "rerun_queued_at": null, "rerun_runs_now": false, "rerun_requested": false, "rerun_forced": false,
@@ -1925,6 +1925,14 @@ fn removing_a_review_that_stopped_before_it_wrote_run_json_takes_it_off_the_list
             .unwrap();
         assert_eq!(
             (&review["hold"], &review["removed_by_user"]),
+            (&json!("removed"), &json!(true)),
+            "{}",
+            Reviews::name(run)
+        );
+        // whooper show reads its hold the same way, so the review's page offers no Remove.
+        let shown: Value = serde_json::from_str(&r.w.ok(&["show", &Reviews::name(run)])).unwrap();
+        assert_eq!(
+            (&shown["hold"], &shown["removed_by_user"]),
             (&json!("removed"), &json!(true)),
             "{}",
             Reviews::name(run)
