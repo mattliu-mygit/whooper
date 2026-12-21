@@ -502,7 +502,9 @@ pub fn read_all(run: &Path) -> Value {
 /// Writes OUT/FILE in head, a fix conversation's checkout made afresh, as its agent last wrote it: the
 /// newest generation's entries, each fixed one's commit the one restored, (patch, commit) pairs, made
 /// again from its patch (ask_workspace::Workspace::restore_fixes), so the conversation's next ask
-/// collects its fixes as before rather than finding no FILE.
+/// collects its fixes as before rather than finding no FILE. A fix whose patch was not restored is
+/// left out: its old commit is not in the checkout, though the clone still has it, and collect would
+/// save it as fixed again.
 pub fn restore_list(run: &Path, head: &Path, restored: &[(PathBuf, String)]) {
     let Some(n) = generations(run).last().copied() else {
         return;
@@ -514,9 +516,10 @@ pub fn restore_list(run: &Path, head: &Path, restored: &[(PathBuf, String)]) {
     };
     let list: Vec<Value> = fixes
         .into_iter()
-        .map(|mut fix| {
-            let patch = fix["patch"].as_str().map(|name| folder(run, n).join(name));
-            if let Some((_, commit)) = restored.iter().find(|(p, _)| Some(p) == patch.as_ref()) {
+        .filter_map(|mut fix| {
+            if let Some(name) = fix["patch"].as_str() {
+                let patch = folder(run, n).join(name);
+                let (_, commit) = restored.iter().find(|(p, _)| *p == patch)?;
                 fix["commit"] = json!(commit);
             }
             // What collect added to the agent's entry.
@@ -525,7 +528,7 @@ pub fn restore_list(run: &Path, head: &Path, restored: &[(PathBuf, String)]) {
                     f.remove(key);
                 }
             }
-            fix
+            Some(fix)
         })
         .collect();
     let _ = fs::create_dir_all(head.join(OUT));

@@ -990,4 +990,15 @@ printf '{{"type": "result", "subtype": "success", "result": "%s"}}\n' "Checked."
         prompt.contains("Fix: eight") && prompt.contains("Fix: two"),
         "{prompt}"
     );
+    // git am says why.
+    assert!(prompt.contains("git am: "), "{prompt}");
+    // The agent made neither again, so only 1's fix counts, and only it would be pushed: submit pushes
+    // the fixes show lists as fixed and included (fixes::included).
+    let shown: Value = serde_json::from_str(&w.ok(&["show", RUN_ID])).unwrap();
+    let comments = &shown["fixes"]["comments"];
+    assert_eq!(comments["1"]["status"], "fixed", "{comments}");
+    assert_eq!(comments["1"]["included"], true, "{comments}");
+    for id in ["2", "3"] {
+        assert!(comments.get(id).is_none(), "{id}: {comments}");
+    }
 }

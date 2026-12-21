@@ -97,6 +97,8 @@ pub struct Workspace {
     fresh: bool,
     /// The fixes restore_fixes could not commit again, each a patch's subject and file.
     unrestored: Vec<String>,
+    /// What git am said of the first of them.
+    why_unrestored: String,
 }
 
 impl Workspace {
@@ -169,13 +171,14 @@ impl Workspace {
     /// the conversation let its folder go, or another conversation took it, finds its commits on top of
     /// the review's head as before, and its agent's fixes.json naming them (fixes::restore_list). The
     /// first patch that fails stops it; that one and the rest are unrestored, which the prompt names
-    /// (prompt_section).
+    /// with why (prompt_section), and fixes.json leaves out, so they no longer count as fixed.
     pub fn restore_fixes(&mut self, run: &Path) {
         if !self.fresh {
             return;
         }
         let head = self.head();
-        let git = |args: &[&std::ffi::OsStr]| {
+        // What git printed, or the first line of its error output.
+        let git = |args: &[&std::ffi::OsStr]| -> std::result::Result<String, String> {
             let out = Command::new("git")
                 .arg("-C")
                 .arg(&head)
@@ -188,10 +191,17 @@ impl Workspace {
                 .env_remove("GIT_INDEX_FILE")
                 .stdin(Stdio::null())
                 .output()
-                .ok()?;
-            out.status
-                .success()
-                .then(|| String::from_utf8_lossy(&out.stdout).trim().to_string())
+                .map_err(|e| e.to_string())?;
+            if out.status.success() {
+                Ok(String::from_utf8_lossy(&out.stdout).trim().to_string())
+            } else {
+                let err = String::from_utf8_lossy(&out.stderr);
+                let line = err
+                    .lines()
+                    .find(|l| !l.trim().is_empty())
+                    .unwrap_or("failed");
+                Err(line.trim().to_string())
+            }
         };
         let patches = crate::fixes::patches_in_order(run);
         // Each patch committed again, with its new commit.
@@ -199,9 +209,15 @@ impl Workspace {
         for patch in &patches {
             let am = ["am".as_ref(), "--keep-cr".as_ref(), patch.as_os_str()];
             match git(&am).and_then(|_| git(&["rev-parse".as_ref(), "HEAD".as_ref()])) {
-                Some(commit) => restored.push((patch.clone(), commit)),
-                None => {
-                    git(&["am".as_ref(), "--abort".as_ref()]);
+                Ok(commit) => restored.push((patch.clone(), commit)),
+                Err(why) => {
+                    if let Err(abort) = git(&["am".as_ref(), "--abort".as_ref()]) {
+                        eprintln!(
+                            "whooper-ask: git am --abort failed in {}: {abort}",
+                            head.display()
+                        );
+                    }
+                    self.why_unrestored = why;
                     break;
                 }
             }
@@ -303,6 +319,7 @@ pub fn take(
                     _flock: flock,
                     fresh: false,
                     unrestored: Vec::new(),
+                    why_unrestored: String::new(),
                 });
             }
         } else if let Some(folder) = folders.iter().find(|f| reserved_for(f, run_id, fixes)) {
@@ -329,6 +346,7 @@ pub fn take(
                     _flock: flock,
                     fresh: false,
                     unrestored: Vec::new(),
+                    why_unrestored: String::new(),
                 });
             }
         } else {
@@ -339,6 +357,7 @@ pub fn take(
                         _flock: flock,
                         fresh: true,
                         unrestored: Vec::new(),
+                        why_unrestored: String::new(),
                     };
                     prepare(whooper, &workspace, repo, run, &owner, head, merge_base)?;
                     return Ok(workspace);
@@ -759,7 +778,8 @@ pub fn prompt_section(taken: &std::result::Result<Workspace, String>, has_setup:
             if !workspace.unrestored.is_empty() {
                 lines.push(String::new());
                 lines.push(format!(
-                    "Whooper checked the PR out afresh for this conversation and committed its fixes again on the head, but these fixes did not apply, so their commits are missing; make them again: {}.",
+                    "Whooper checked the PR out afresh for this conversation and committed its fixes again on the head, but these fixes did not apply (git am: {}), so their commits are missing and Whooper left them out of your fixes.json; make them again: {}.",
+                    workspace.why_unrestored,
                     workspace.unrestored.join("; ")
                 ));
             }
