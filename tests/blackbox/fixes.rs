@@ -851,8 +851,25 @@ fn a_handed_over_folder_runs_teardown_when_let_go() {
             .unwrap()
             .contains("DB_URL='postgres://x'")
     );
+    // The agent's ask-setup finds the review's setup ran, its head now the folder's.
+    w.fake(
+        "claude",
+        r#"fakes="${0%/*}"
+ask-setup > "$fakes/setup" 2>&1
+printf '{"type": "result", "subtype": "success", "result": "%s"}\n' "Checked.""#,
+    );
     let started: Value = serde_json::from_str(&w.ok(&["fixes", RUN_ID, "--json"])).unwrap();
     answered(&run, started["ask"].as_u64().unwrap());
+    let setup = fs::read_to_string(w.fakes.join("setup")).unwrap();
+    assert!(
+        setup.starts_with("The setup script already ran in this workspace")
+            && setup.contains("DB_URL='postgres://x'"),
+        "{setup}"
+    );
+    assert_eq!(
+        read_json(&folder.join("ask.json"))["setup"]["env"]["WHOOPER_HEAD"],
+        json!(folder.join("head"))
+    );
     assert!(!log.exists());
     // The next ask finds the conversation idle and lets its folder go.
     age(&folder);
@@ -889,4 +906,22 @@ fn an_unclaimed_reservation_is_let_go_once_idle() {
         )
     );
     assert!(!folder.join("ask.json").exists());
+}
+
+#[test]
+fn a_folder_reserved_for_another_run_is_not_claimed() {
+    let (w, run) = review();
+    let folder = handed_over(&w, &[]);
+    let path = folder.join("ask.json");
+    let mut record = read_json(&path);
+    record["reserved"]["run_id"] = json!("20310727T010246Z-13");
+    fs::write(&path, record.to_string()).unwrap();
+    let started: Value = serde_json::from_str(&w.ok(&["fixes", RUN_ID, "--json"])).unwrap();
+    answered(&run, started["ask"].as_u64().unwrap());
+    let cwd = fs::read_to_string(w.fakes.join("cwds")).unwrap();
+    assert_ne!(cwd.trim(), folder.join("head").display().to_string());
+    assert_eq!(
+        read_json(&path)["reserved"]["run_id"],
+        "20310727T010246Z-13"
+    );
 }

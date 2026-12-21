@@ -229,12 +229,6 @@ pub fn take(
             fsx::read_json(&folder.join(RECORD))
                 .and_then(|r| r["conversation"].as_str().map(str::to_string))
         };
-        let reserved = |folder: &Path| {
-            fixes.is_some_and(|n| {
-                fsx::read_json(&folder.join(RECORD))
-                    .is_some_and(|r| r["reserved"] == json!({"run_id": run_id, "fixes": n}))
-            })
-        };
         if let Some(folder) = folders
             .iter()
             .find(|f| owned_by(f).as_deref() == Some(&owner))
@@ -247,9 +241,14 @@ pub fn take(
                     _flock: flock,
                 });
             }
-        } else if let Some(folder) = folders.iter().find(|f| reserved(f)) {
+        } else if let Some(folder) = folders.iter().find(|f| reserved_for(f, run_id, fixes)) {
             // The review's checkout, with its packages and services, becomes the conversation's.
             if let Some(flock) = lock::try_exclusive(folder)? {
+                // free_idle or another run's hand_over may have taken it before the flock; then the
+                // loop looks again, and takes a folder as any conversation does.
+                if !reserved_for(folder, run_id, fixes) {
+                    continue;
+                }
                 let path = folder.join(RECORD);
                 let mut record = fsx::read_json(&path).unwrap_or_default();
                 if let Some(object) = record.as_object_mut() {
@@ -281,6 +280,14 @@ pub fn take(
         proc::check()?;
         std::thread::sleep(Duration::from_millis(200));
     }
+}
+
+/// Whether hand_over reserved folder for fix generation fixes of run run_id.
+fn reserved_for(folder: &Path, run_id: &str, fixes: Option<u64>) -> bool {
+    fixes.is_some_and(|n| {
+        fsx::read_json(&folder.join(RECORD))
+            .is_some_and(|r| r["reserved"] == json!({"run_id": run_id, "fixes": n}))
+    })
 }
 
 /// The folders, one no conversation holds first, then the one whose conversation used it least recently.
@@ -335,6 +342,8 @@ pub fn hand_over(
         fs::create_dir_all(folder)?;
     }
     let mut taken = None;
+    // With every other folder held, this may take one reserved for another run, whose fix ask then
+    // prepares a folder of its own (take).
     for folder in by_last_use(&folders) {
         if let Some(flock) = lock::try_exclusive(folder)? {
             taken = Some((fs::canonicalize(folder)?, flock));
@@ -685,4 +694,22 @@ pub fn prompt_section(taken: &std::result::Result<Workspace, String>, has_setup:
         )),
     }
     lines.join("\n") + "\n"
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_reservation_is_only_its_runs_generations() {
+        let folder = tempfile::tempdir().unwrap();
+        let record = json!({"reserved": {"run_id": "r1", "fixes": 1}});
+        fs::write(folder.path().join(RECORD), record.to_string()).unwrap();
+        assert!(reserved_for(folder.path(), "r1", Some(1)));
+        assert!(!reserved_for(folder.path(), "r2", Some(1)));
+        assert!(!reserved_for(folder.path(), "r1", Some(2)));
+        assert!(!reserved_for(folder.path(), "r1", None));
+        fs::remove_file(folder.path().join(RECORD)).unwrap();
+        assert!(!reserved_for(folder.path(), "r1", Some(1)));
+    }
 }
