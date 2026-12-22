@@ -3518,8 +3518,16 @@ impl Review {
         // From now on a signal stops only the teardown script, so it cannot cut the cleanup short.
         proc::clear();
         // The snapshot, and any environment of the review's a provider still has, go first.
+        // The review's sandbox's teardown shows as the teardown step, with the sandbox's peak memory.
         if let Some(place) = self.place.take() {
-            place.end();
+            let sandbox = place.sandbox().is_some() && !proc::stopping();
+            if sandbox {
+                self.act(|a| a.start("teardown"));
+            }
+            let peak = place.end();
+            if sandbox {
+                self.act(|a| a.end("teardown", peak));
+            }
         }
         // Each session whose setup script got its environment, the first's in the run directory, with
         // its number and checkout folder; but the first's when the review handed its checkout to the

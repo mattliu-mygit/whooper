@@ -3684,7 +3684,12 @@ and under test fixtures, test data, and examples: a folder whose name holds `fix
   setup's, a step's of its own, and its asks' and swarm agents', as Kubernetes quantities (`"8"` or
   `"500m"` CPUs, `"16Gi"` of memory); 8 CPUs and 16 GiB when left out.
 - `work_resources`: the CPUs and memory of the review's sandbox, which the agent and every step
-  share (below), whose Go commands get a quarter of its memory as `GOMEMLIMIT`; when left out, 16 CPUs and 32 GiB, or `resources`' CPUs or memory where more. The prompt tells the agent the size, the network
+  share (below), whose Go commands get a quarter of its memory as `GOMEMLIMIT`; when left out, 16 CPUs and 32 GiB, or `resources`' CPUs or memory where more.
+  To size it for a repo, each review's teardown reads the sandbox's peak memory and out-of-memory
+  kills from its cgroup (`memory.peak` and `memory.events`, or cgroup v1's files) before the sandbox
+  goes, and records them as `run.json`'s `place.peak_memory_bytes` and `place.oom_kills` and as the
+  teardown step's summary in the activity ("sandbox peak 21.3 GiB of 32 GiB"); a sandbox that
+  doesn't say records nothing. The prompt tells the agent the size, the network
   it reaches, and that what the setup built is in place. It runs tests as a review on this Mac does,
   those of what the change touches, and a whole suite only when the change reaches across it or the
   suite takes under about 3 minutes: the tests share the review's time limit, and at 4 CPUs
