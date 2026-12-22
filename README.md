@@ -3194,7 +3194,10 @@ a paragraph for the prompt. Then, when the diff adds lines to Go, JavaScript, or
 `go` finds a `go.work`, with no downloads (`GOPROXY=off`) and with the Go the code asks for (`GOTOOLCHAIN`, see
 [Which Go the steps run](#which-go-the-steps-run)), two packages at a time (`-p 2`: go's default, one per
 CPU, built 7 large coverage-instrumented test binaries at once and ran a 32 GiB provider environment out of
-memory, so a big change takes longer instead), and takes for each block of
+memory, so a big change takes longer instead), leaving out a package with more than 4 MB of Go source
+in its non-test files (one of 9.5 MB, mostly generated, took 16 GB of memory to compile with coverage and
+20 GB with its tests, and ran that environment out of memory again), whose changed lines are not
+measured, as `limits` says, or `reason` when every changed package is that large, and takes for each block of
 statements the highest count any test package gave it, since `go test` writes a block once for each test
 package that covers it. A line counts when such a block covers it, and blank and comment lines, test
 files, generated files, files in `testdata`, and files the build on this Mac leaves out, such as files

@@ -277,6 +277,58 @@ fn the_go_tests_stop_at_the_steps_time_limit_and_leave_no_test_running() {
     assert_stopped(&pid);
 }
 
+/// big/big.go with 4.5 MB of comment lines above Big, which returns n.
+fn big_go(n: u32) -> String {
+    let comment = format!("// {}\n", "x".repeat(86)).repeat(50_000);
+    format!(
+        "package big\n\n{comment}\n// Big returns a number.\nfunc Big() int {{\n\treturn {n}\n}}\n"
+    )
+}
+
+const BIG: &str = "Whooper did not measure big: it has 4.5 MB of Go source, and compiling that much with coverage can take about 20 GB of memory.";
+
+#[test]
+fn a_changed_package_with_over_4_mb_of_go_source_is_left_out_and_the_others_still_measure() {
+    let w = Whooper::new();
+    let (base_big, head_big) = (big_go(1), big_go(2));
+    let mut base = GAPS.to_vec();
+    base.push(("big/big.go", &base_big));
+    let mut head = gaps_pr();
+    head.push(("big/big.go", &head_big));
+    let run = w.run_dir(&base, &head);
+    assert_eq!(
+        gaps(&w, &run, None, &[]).unwrap(),
+        json!({
+            "measured": true,
+            "reason": null,
+            "tool": GO_TOOL,
+            "lines": [{"path": "calc/calc.go", "line": 7, "status": "not_run"}],
+            "summary": {"changed_lines": 8, "run": 7, "not_run": 1},
+            "limits": [AND_LINES, CHECKED, OWN_TESTS, BIG, LEFT_OUT, OTHER_LANGUAGE],
+        })
+    );
+}
+
+#[test]
+fn nothing_is_measured_and_no_test_runs_when_every_changed_package_is_over_4_mb() {
+    let w = Whooper::new();
+    let calls = w.fake_go("1.99.1", &[]);
+    let (base_big, head_big) = (big_go(1), big_go(2));
+    let mut base = GAPS.to_vec();
+    base.push(("big/big.go", &base_big));
+    let mut head = GAPS.to_vec();
+    head.push(("big/big.go", &head_big));
+    let run = w.run_dir(&base, &head);
+    assert_eq!(
+        gaps(&w, &run, None, &[]).unwrap(),
+        json!({"measured": false, "reason": BIG, "tool": "go test", "lines": [],
+               "summary": {"changed_lines": 0, "run": 0, "not_run": 0}, "limits": []})
+    );
+    let calls = fs::read_to_string(calls).unwrap();
+    assert!(calls.contains(" list "), "{calls}");
+    assert!(!calls.contains(" test "), "{calls}");
+}
+
 /// GAPS' go.mod with a toolchain line that names Go 1.21.5.
 const GO_MOD_1_21_5: &str = "module example.com/gaps\n\ngo 1.21\n\ntoolchain go1.21.5\n";
 

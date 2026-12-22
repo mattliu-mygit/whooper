@@ -17,15 +17,21 @@ use crate::diff::{diff_files, json_lines};
 use crate::fsx::{self, Result, limit_text, listed, plural, read_object};
 use crate::proc;
 
-/// go downloads nothing and runs the Go installed on this Mac, for the questions Whooper asks go about a
-/// folder. Tests run with the Go their module asks for instead (GoRoot::env), which a download never
-/// fetches, so no step reaches the network.
 /// How many packages go test builds and runs at once in the test-gaps step, as -p. go's default, one
 /// per CPU, built and linked the coverage-instrumented test binaries of 7 large packages of a monorepo's
 /// services at once, and the 16-CPU, 32 GiB provider sandbox, which MySQL and ClickHouse share,
 /// died in that step three times in a row. Two at a time costs a big change wall time, not memory; on
 /// this Mac, where other reviews and the user's own work run beside it, too.
 const GO_TEST_PARALLEL: &str = "2";
+/// The most Go source, in bytes of a package's non-test files, that the test-gaps step compiles with
+/// coverage. A monorepo's GraphQL resolver package, 9.5 MB of mostly generated source in 399 files, took
+/// 16 GB of memory to compile with coverage and 20 GB to compile again with its tests, which ran the
+/// 32 GiB provider sandbox out of memory and restarted it, ending the review; nothing else in that run
+/// took above 5 GB. A package past this is left out of go test, and limits says so.
+const GO_COVER_MAX_BYTES: u64 = 4_000_000;
+/// go downloads nothing and runs the Go installed on this Mac, for the questions Whooper asks go about a
+/// folder. Tests run with the Go their module asks for instead (GoRoot::env), which a download never
+/// fetches, so no step reaches the network.
 const GO_OFFLINE: [(&str, &str); 2] = [("GOPROXY", "off"), ("GOTOOLCHAIN", "local")];
 /// CI=true keeps Vitest and Jest from asking questions or writing new snapshots in the head's worktree,
 /// and npm's offline setting keeps a package manager the tests start from installing anything.
@@ -647,12 +653,26 @@ pub fn go_env_in(
     })
 }
 
+/// The bytes of Go source of a package go list described: its GoFiles and CgoFiles, which leave out
+/// test files and files its build leaves out.
+fn go_source_bytes(package: &Value) -> u64 {
+    let dir = Path::new(package["Dir"].as_str().unwrap_or(""));
+    ["GoFiles", "CgoFiles"]
+        .iter()
+        .flat_map(|k| package[k].as_array().into_iter().flatten())
+        .filter_map(Value::as_str)
+        .filter_map(|f| fs::metadata(dir.join(f)).ok())
+        .map(|m| m.len())
+        .sum()
+}
+
 /// What the test-gaps step measures of the changed Go lines: go test runs the changed packages' own
 /// tests with coverage of all of them, from their GoRoot, so a block counts as run when the tests of any
 /// of those packages ran it. A changed file the build on this Mac leaves out is not measured, and limits
 /// says so. Nothing is measured, and reason says why, without the go command, when the head does not
 /// build, when a test binary ends without recording what it ran, as when a test panics, and at the time
-/// limit; a test that fails still measures, and limits names it.
+/// limit; a test that fails still measures, and limits names it. A package with more Go source than
+/// GO_COVER_MAX_BYTES is left out of go test, and limits, or reason when no other is left, says so.
 fn go_coverage(head: &Path, changed: &Changed, limit: &Limit, seconds: f64) -> Part {
     let mut tools: Vec<String> = vec![];
     let missed = |tools: &Vec<String>, reason: String| {
@@ -672,6 +692,7 @@ fn go_coverage(head: &Path, changed: &Changed, limit: &Limit, seconds: f64) -> P
         .collect();
     let mut roots: Vec<(GoRoot, Vec<PathBuf>)> = vec![];
     let (mut unreachable, mut left_out, mut failed) = (vec![], vec![], vec![]);
+    let mut huge: Vec<String> = vec![];
     let mut keys: HashMap<String, String> = HashMap::new();
     let mut counts: HashMap<Block, i64> = HashMap::new();
     let body = (|| -> std::result::Result<Option<Part>, TimeLimit> {
@@ -741,7 +762,20 @@ fn go_coverage(head: &Path, changed: &Changed, limit: &Limit, seconds: f64) -> P
                     .flat_map(|k| package[k].as_array().into_iter().flatten())
                     .filter_map(Value::as_str)
                     .collect();
-                if files.contains(&name) {
+                let bytes = go_source_bytes(&package);
+                if files.contains(&name) && bytes > GO_COVER_MAX_BYTES {
+                    let text = format!(
+                        "Whooper did not measure {}: it has {:.1} MB of Go source, and compiling that much with coverage can take about 20 GB of memory.",
+                        match relative(folder, head).as_str() {
+                            "." => "the package at the repository's root".to_string(),
+                            folder => folder.to_string(),
+                        },
+                        bytes as f64 / 1e6
+                    );
+                    if !huge.contains(&text) {
+                        huge.push(text);
+                    }
+                } else if files.contains(&name) {
                     keys.insert(
                         path.clone(),
                         format!("{}/{name}", package["ImportPath"].as_str().unwrap_or("")),
@@ -860,6 +894,9 @@ fn go_coverage(head: &Path, changed: &Changed, limit: &Limit, seconds: f64) -> P
         Ok(Some(part)) => return part,
         Ok(None) => {}
     }
+    if tools.is_empty() && !huge.is_empty() {
+        return missed(&tools, huge.join(" "));
+    }
     if tools.is_empty() {
         let all: Vec<String> = left_out.iter().chain(unreachable.iter()).cloned().collect();
         return missed(
@@ -912,6 +949,7 @@ fn go_coverage(head: &Path, changed: &Changed, limit: &Limit, seconds: f64) -> P
             listed(&failed, 5)
         ));
     }
+    limits.extend(huge);
     if !left_out.is_empty() {
         limits.push(format!(
             "The build {} leaves out {}, so Whooper did not measure {}: {}.",
@@ -1812,6 +1850,17 @@ pub fn normalize(path: &str) -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn go_source_bytes_counts_the_files_go_list_names_and_not_the_tests() {
+        let dir = tempfile::tempdir().unwrap();
+        fs::write(dir.path().join("a.go"), "x".repeat(300)).unwrap();
+        fs::write(dir.path().join("c.go"), "x".repeat(20)).unwrap();
+        fs::write(dir.path().join("a_test.go"), "x".repeat(5000)).unwrap();
+        let package = json!({"Dir": dir.path(), "GoFiles": ["a.go"], "CgoFiles": ["c.go"],
+                             "TestGoFiles": ["a_test.go"]});
+        assert_eq!(go_source_bytes(&package), 320);
+    }
 
     #[test]
     fn coverage_and_lcov_keep_the_highest_count() {
