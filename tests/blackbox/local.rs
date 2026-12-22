@@ -786,3 +786,38 @@ fn two_local_reviews_started_at_once_each_get_a_run_of_their_own() {
         assert_eq!(shown["run"]["local"]["branch"], branch);
     }
 }
+
+#[test]
+fn a_local_review_starts_no_fix_agent_with_fixes_auto_on() {
+    // The fix agent would edit the review's checkout of the work under review, which the agent that
+    // ran review-local is still changing, so a local review never starts one on its own.
+    let w = Whooper::new();
+    w.set_config("[fixes]\nauto = false\n", "[fixes]\nauto = true\n");
+    let top = checkout(&w);
+    reviewing_claude(&w);
+    // A nit, which a PR review's fix agent would take (tests/blackbox/auto_fixes.rs).
+    let result = json!({"type": "result", "subtype": "success", "total_cost_usd": 0, "duration_ms": 0,
+        "num_turns": 1, "structured_output": {"status": "reviewed", "skip_reason": "",
+        "findings": [{"id": "1", "path": "b.txt", "line": 2, "side": "RIGHT", "kind": "nit",
+                      "title": "sting is unhandled", "draft": "Nothing reads sting."}],
+        "approval": {"verdict": "look_first", "reason": "A nit."}}});
+    fs::write(w.fakes.join("result.json"), result.to_string()).unwrap();
+    let out = w.run(&["review-local", top.to_str().unwrap(), "--wait", "--json"]);
+    let stderr = String::from_utf8_lossy(&out.stderr);
+    assert!(out.status.success(), "{stderr}");
+    let result: Value = serde_json::from_slice(&out.stdout).unwrap();
+    assert_eq!(result["findings"][0]["title"], "sting is unhandled");
+    let run = w
+        .state
+        .join("runs")
+        .join(result["run_id"].as_str().unwrap());
+    assert!(!run.join("fixes").exists());
+    assert!(
+        !w.state.join("fixing").exists()
+            || fs::read_dir(w.state.join("fixing"))
+                .unwrap()
+                .next()
+                .is_none()
+    );
+    assert!(!stderr.contains("fixes"), "{stderr}");
+}
