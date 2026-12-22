@@ -2377,6 +2377,38 @@ notes = "notes.md"
         }
     }
 
+    /// A review once said look first with no findings only because its sandbox had no browser to
+    /// run a check, so the approval section tells the run that a check a missing tool stops is a note
+    /// in `not_checked`, and that the verdict follows the findings about the code.
+    #[test]
+    fn the_review_prompt_keeps_a_check_a_missing_tool_stops_out_of_the_verdict() {
+        let dir = tempfile::tempdir().unwrap();
+        let w = whooper(dir.path());
+        let text = review(
+            &w,
+            "example-org/example-repo",
+            "claude",
+            &default_skills(&w),
+            Path::new(SKILLS),
+            None,
+        )
+        .unwrap();
+        let words = text.split_whitespace().collect::<Vec<_>>().join(" ");
+        let approval =
+            &words[words.find("## Approval").unwrap()..words.find("## The overview").unwrap()];
+        for wanted in [
+            "When a check can't run because this environment lacks a tool, such as a browser, a CLI, \
+             or a service, say so as a note in `not_checked`, but don't base the verdict on it.",
+            "The verdict follows the findings about the code.",
+        ] {
+            assert!(approval.contains(wanted), "{wanted}\n\n{approval}");
+        }
+        assert!(
+            !approval.contains("database path you could not exercise"),
+            "{approval}"
+        );
+    }
+
     #[test]
     fn the_review_prompt_names_each_agents_tools() {
         let dir = tempfile::tempdir().unwrap();

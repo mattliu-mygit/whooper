@@ -3223,7 +3223,9 @@ directly, then those one file further, and so on while there are at most 20, or,
 it directly, the first 20 by path of the nearest that do through other files, as one change in a
 large app can reach most of its tests that way; then, of all the changed files' tests, at most 60
 a package, the nearest first, taking in turns from each file's at one distance so each file keeps
-its nearest, as 20 a file adds up past the step's time limit for a PR that changes many files; `limits` says how many it left out, such as
+its nearest, as 20 a file adds up past the step's time limit for a PR that changes many files; and
+at most 120 across the PR's packages, the nearest first, taking in turns from every package's files
+at one distance, as 60 a package adds up past it for a PR that changes many packages; `limits` says how many it left out, such as
 "Whooper ran 60 of the 240 test files in web that import the changed files". When none imports them,
 Vitest gets the changed files themselves, which name no test, so it runs none and reports their lines
 as not run. Each report also lists a changed file no test loads, with every line not run. Both run with `CI=true`, which keeps them from asking questions or
@@ -3477,7 +3479,10 @@ example to language package caches.
 
 Each run also returns `approval`: `approve_once_ci_passes` when the run found nothing that needs the
 author and checked enough to trust the change, otherwise `look_first`, with a reason that says what
-the run did and did not check. The run cannot see CI, so no verdict covers it. It is the run's judgment: Whooper approves on GitHub only when
+the run did and did not check. The run cannot see CI, so no verdict covers it. A check the run
+could not run because its environment lacks a tool, such as a browser, a CLI, or a service, is a note
+in the overview's `not_checked`, not grounds for `look_first`: the verdict follows the findings about
+the code. It is the run's judgment: Whooper approves on GitHub only when
 the user chooses to, through whooper-submit.
 
 ### Several sessions of the agent

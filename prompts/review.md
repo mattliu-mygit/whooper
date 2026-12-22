@@ -101,8 +101,12 @@ Say whether {{user_name}} can approve the PR with confidence once CI passes. CI 
 available in this run, so no verdict covers them.
 - `approve_once_ci_passes`: no finding needs the author's answer or a change before merge, and you
   read and ran enough of the change to trust that.
-- `look_first`: a finding needs an answer or a change, or you could not read
-  or run enough to trust the change, such as a database path you could not exercise.
+- `look_first`: a finding needs an answer or a change, or you could not read or run enough of the
+  code to trust the change.
+
+When a check can't run because this environment lacks a tool, such as a browser, a CLI, or a
+service, say so as a note in `not_checked`, but don't base the verdict on it. The verdict follows
+the findings about the code.
 
 `reason`: at most two short sentences for {{user_name}}: the check the verdict rests on most, and the
 main thing you could not check. The full lists go in the overview's `checked` and `not_checked`.
