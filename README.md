@@ -3669,7 +3669,7 @@ and under test fixtures, test data, and examples: a folder whose name holds `fix
   setup's, a step's of its own, and its asks' and swarm agents', as Kubernetes quantities (`"8"` or
   `"500m"` CPUs, `"16Gi"` of memory); 8 CPUs and 16 GiB when left out.
 - `work_resources`: the CPUs and memory of the review's sandbox, which the agent and every step
-  share (below); when left out, 16 CPUs and 32 GiB, or `resources`' CPUs or memory where more. The prompt tells the agent the size, the network
+  share (below), whose Go commands get a quarter of its memory as `GOMEMLIMIT`; when left out, 16 CPUs and 32 GiB, or `resources`' CPUs or memory where more. The prompt tells the agent the size, the network
   it reaches, and that what the setup built is in place. It runs tests as a review on this Mac does,
   those of what the change touches, and a whole suite only when the change reaches across it or the
   suite takes under about 3 minutes: the tests share the review's time limit, and at 4 CPUs
@@ -3783,6 +3783,23 @@ steps don't reuse a build cache the setup or the agent filled under `/workspace`
 `node_modules` folder's caches (`.vite`, `.vitest`, `.cache`) aren't linked into a copy. The
 steps' output still comes back without eevee's redaction. A review at `full` already runs the
 PR's code beside the login, through the agent.
+
+Since they share its memory, the sandbox runs one heavy Go command at a time (`src/review/go_lock.rs`):
+compiling one large generated package took 14 to 20 GB, so test-gaps' `go test` beside the agent's own
+`go test -race` of a package that imports it ran a 32 GiB sandbox out of memory. As the sandbox opens,
+root replaces the `go` on its `PATH` with Whooper's, which every caller reaches whatever its `PATH`:
+the agent, each step's user, and a command run through the image's `flox activate -- CMD`, which runs
+CMD with the image's tools. The `go` it replaced, such as the image's version picker, runs as before
+from `/usr/local/libexec/whooper-go/go`. `go build`, `test`, `vet`, `install`, and `list -export`
+each hold an exclusive `flock` on `/usr/local/libexec/whooper-go/lock` while they run, and one that
+waits for it says `whooper: waiting for another go build in this sandbox` on stderr; a Go command
+such a command starts, such as a test that builds a helper, doesn't wait, nor does `go run`, which
+holds whatever it runs, such as a server left running. A wait counts against the waiting command's
+own limits only: the agent's command takes longer, and test-gaps' time limit includes it. Every Go
+command there gets `GOMEMLIMIT`, a quarter of `work_resources`' memory (8 GiB of 32 GiB), unless its
+caller set one, the tests it runs included: at 8 GiB that package's compile peaked near 11 GB rather
+than 18, in about twice the time. A sandbox without `flock`, or whose commands don't run as root,
+keeps its `go`, with neither.
 
 The agent runs at the `review_level` its table says, as here (`full` on Devin when left out). At
 `auto`, Claude Code's and Codex's default, it starts in

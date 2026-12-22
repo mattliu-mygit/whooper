@@ -1094,6 +1094,12 @@ impl Place {
                 crate::review::env_step::ASK_LIMIT,
             ),
         };
+        // One heavy go command at a time in the sandbox, which the agent and the steps share.
+        let memory = &self.environment.file.work_resources.memory;
+        let checkout = (
+            crate::review::go_lock::first(checkout.0, memory),
+            checkout.1,
+        );
         let open = runner::Open {
             request,
             puts,
@@ -1990,14 +1996,19 @@ exit 0"#;
 /// (`uid:gid`) gets the run directory `$2`, if any (a review's, RUN_AT, relative to /workspace): it
 /// is in Whooper's mount, which eevee leaves root's, as a mount at a folder root's steps run
 /// programs from would otherwise become the agent's, so the agent could write none of its files
-/// there (Whooper's own bin and schemas, beside it, stay root's). Then, for each pair of a step's
+/// there (Whooper's own bin and schemas, beside it, stay root's); root notes the time in
+/// `.put/agent-started` beside it, a folder of root's, for GATHER_FINDINGS. Then, for each pair of a step's
 /// name and its user (`uid:gid`) after `$3` (env_step::step_owners), that step's user gets back its
 /// copies of the checkouts, git's folders of them that STEP_COPY noted in `.admin`, and its scratch
 /// folder, each folder after what is in it, as STEP_COPY gave them, for a step that runs beside the
 /// agent, as the connections and test-gaps steps do. The owners come from Whooper, never from a
 /// file the agent's user could have written. Never follows a link.
 const GIVE_BACK: &str = r#"if [ "$1" = all ]; then chown -R -h 0:0 . || exit 1; fi
-if [ "$1" != all ] && [ -n "$2" ] && [ -d "$2" ] && [ ! -L "$2" ]; then chown -R -h "$3" "$2" || exit 1; fi
+if [ "$1" != all ] && [ -n "$2" ] && [ -d "$2" ] && [ ! -L "$2" ]; then
+  chown -R -h "$3" "$2" || exit 1
+  m=${2%/*}/.put
+  mkdir -p "$m" && chmod 700 "$m" && : > "$m/agent-started" || exit 1
+fi
 shift 3
 s=.whooper-steps
 [ -d "$s" ] || exit 0
@@ -2409,14 +2420,17 @@ const HAS_FINDINGS: &str = "[ -d whooper/run ] || exit 3\n[ -s whooper/run/findi
 /// The command Step::gather_findings runs in the review's sandbox as root from `/`, with patterns
 /// of the places an agent wrote its findings in instead of its run directory as its arguments,
 /// relative to `/`, which the shell expands:
-/// moves the first findings.json found there that is a file and not empty into the run directory,
+/// moves the first findings.json found there that is a file, not empty, and no older than the
+/// agent's start (GIVE_BACK's `.put/agent-started`; a shell's test may compare whole seconds), so
+/// never one the PR committed, which was checked out before, into the run directory,
 /// through a folder of root's, as RUN_PUT does, and prints where it was; exits 4 when none is
 /// there, and 3 when the run directory isn't.
 const GATHER_FINDINGS: &str = r#"cd whooper 2>/dev/null && [ -d run ] && [ ! -L run ] || exit 3
+[ -f .put/agent-started ] || exit 4
 cd ..
 umask 022
 for p; do for f in $p; do
-  if [ -f "$f" ] && [ ! -L "$f" ] && [ -s "$f" ]; then
+  if [ -f "$f" ] && [ ! -L "$f" ] && [ -s "$f" ] && [ ! "$f" -ot whooper/.put/agent-started ]; then
     mkdir -p whooper/.put && chmod 700 whooper/.put && cp "$f" whooper/.put/findings.json && mv -f whooper/.put/findings.json whooper/run/findings.json || exit 1
     echo "/$f"
     exit 0
@@ -2769,6 +2783,7 @@ mod tests {
         assert_eq!(owner("worktrees/test-gaps"), ["10003:10003"], "{chowned}");
         assert_eq!(owner("worktrees/connections"), ["10002:10002"], "{chowned}");
         assert_eq!(owner("whooper/run"), ["10001:10001"], "{chowned}");
+        assert!(dir.path().join("whooper/.put/agent-started").is_file());
     }
 
     #[test]

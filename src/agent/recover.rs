@@ -7,6 +7,7 @@
 
 use std::fs;
 use std::path::{Path, PathBuf};
+use std::time::SystemTime;
 
 use serde_json::Value;
 
@@ -51,9 +52,13 @@ pub(super) fn from_message(text: &str) -> Option<Value> {
 }
 
 /// A findings.json the agent wrote somewhere else on this Mac, a folder of run or `.whooper-run` of
-/// the head's checkout, or that checkout itself, that fits the schema: where it is, and the findings.
-/// Never follows a link.
-pub(super) fn stray(run: &Path, head: Option<&Path>) -> Option<(PathBuf, Value)> {
+/// the head's checkout, or that checkout itself, since the agent started at since, so never one the
+/// PR committed, that fits the schema: where it is, and the findings. Never follows a link.
+pub(super) fn stray(
+    run: &Path,
+    head: Option<&Path>,
+    since: SystemTime,
+) -> Option<(PathBuf, Value)> {
     let mut places = Vec::new();
     let folders_of = |dir: &Path| -> Vec<PathBuf> {
         let mut found: Vec<PathBuf> = fs::read_dir(dir)
@@ -74,7 +79,7 @@ pub(super) fn stray(run: &Path, head: Option<&Path>) -> Option<(PathBuf, Value)>
     }
     places.into_iter().find_map(|at| {
         let meta = fs::symlink_metadata(&at).ok()?;
-        if !meta.is_file() || meta.len() == 0 {
+        if !meta.is_file() || meta.len() == 0 || meta.modified().ok()? < since {
             return None;
         }
         let value = crate::fsx::read_json(&at)?;
@@ -127,6 +132,17 @@ mod tests {
         let dir = tempfile::tempdir().unwrap();
         let (run, head) = (dir.path().join("run"), dir.path().join("head"));
         fs::create_dir_all(head.join(".whooper-run")).unwrap();
+        // One the PR committed, there before the agent started, is never taken.
+        fs::write(head.join("findings.json"), findings().to_string()).unwrap();
+        let old = SystemTime::now() - std::time::Duration::from_secs(60);
+        fs::File::options()
+            .write(true)
+            .open(head.join("findings.json"))
+            .unwrap()
+            .set_modified(old)
+            .unwrap();
+        let since = SystemTime::now() - std::time::Duration::from_secs(30);
+        let stray = |run: &Path, head: Option<&Path>| stray(run, head, since);
         fs::create_dir_all(run.join("tmp")).unwrap();
         assert!(stray(&run, Some(&head)).is_none());
         // Not findings: left where they are.

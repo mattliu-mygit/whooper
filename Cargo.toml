@@ -46,4 +46,3 @@ assert_cmd = "2"
 
 [profile.release]
 strip = true
-
