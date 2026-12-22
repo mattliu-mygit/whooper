@@ -21,8 +21,8 @@ use crate::proc;
 /// folder. Tests run with the Go their module asks for instead (GoRoot::env), which a download never
 /// fetches, so no step reaches the network.
 /// How many packages go test builds and runs at once in the test-gaps step, as -p. go's default, one
-/// per CPU, built and linked the coverage-instrumented test binaries of 7 large packages of example-org/example-monorepo's
-/// services/gorilla at once, and the 16-CPU, 32 GiB provider sandbox, which MySQL and ClickHouse share,
+/// per CPU, built and linked the coverage-instrumented test binaries of 7 large packages of a monorepo's
+/// services at once, and the 16-CPU, 32 GiB provider sandbox, which MySQL and ClickHouse share,
 /// died in that step three times in a row. Two at a time costs a big change wall time, not memory; on
 /// this Mac, where other reviews and the user's own work run beside it, too.
 const GO_TEST_PARALLEL: &str = "2";
