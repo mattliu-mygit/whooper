@@ -33,15 +33,25 @@ pub const NEAR_TESTS: usize = 20;
 /// limit, as 36 Vitest files took 187 s at 16 CPUs.
 pub const MOST_TESTS: usize = 60;
 
+/// The most tests all of a PR's packages take together, nearest first: MOST_TESTS a package has no
+/// total, so a PR that changes many frontend packages can reach hundreds, and the step's time limit
+/// covers all their runs.
+pub const MOST_IN_ALL: usize = 120;
+
 /// The files TypeScript and Vite resolve an import to, in the order TypeScript tries them.
 const EXTENSIONS: [&str; 8] = [".ts", ".tsx", ".mts", ".cts", ".js", ".jsx", ".mjs", ".cjs"];
 
 /// The tests to run, by path in the repository, nearest first, how many more import the files
-/// through other files, and how many of those MOST_TESTS left out.
+/// through other files, how many of those MOST_TESTS left out, and how many MOST_IN_ALL left out
+/// (cap_in_all).
 pub struct Importers {
     pub tests: Vec<String>,
     pub farther: usize,
     pub capped: usize,
+    pub cut: usize,
+    /// Each test's place in the caps' order: its distance, its turn among its file's tests at that
+    /// distance, and its file's, the least of the files that take it.
+    order: HashMap<String, (usize, usize, usize)>,
 }
 
 /// The test files of the package at folder ("" for the repository's top) in commit, as tree's git
@@ -74,8 +84,6 @@ pub fn importers(
 /// The tests importers runs for files, with by the files that import each file.
 fn choose(by: &HashMap<String, BTreeSet<String>>, files: &[String]) -> Importers {
     let (mut tests, mut farther) = (vec![], BTreeSet::new());
-    // Each test's place in the cap's order: its distance, its turn among its file's tests at that
-    // distance, and its file's, the least of the files that take it.
     let mut order: HashMap<String, (usize, usize, usize)> = HashMap::new();
     for (n, file) in files.iter().enumerate() {
         let (near, far) = nearest(by, file);
@@ -110,6 +118,34 @@ fn choose(by: &HashMap<String, BTreeSet<String>>, files: &[String]) -> Importers
         tests,
         farther,
         capped,
+        cut: 0,
+        order,
+    }
+}
+
+/// Cuts the tests of found, each package's importers in the order the step runs them, to MOST_IN_ALL
+/// in all, the nearest first, taking in turns from every package's files at one distance, as choose
+/// does within a package; ties go to the earlier package.
+pub fn cap_in_all(found: &mut [&mut Importers]) {
+    if found.iter().map(|f| f.tests.len()).sum::<usize>() <= MOST_IN_ALL {
+        return;
+    }
+    let mut ranked: Vec<((usize, usize, usize), usize, &String)> = found
+        .iter()
+        .enumerate()
+        .flat_map(|(p, f)| f.tests.iter().map(move |t| (f.order[t], p, t)))
+        .collect();
+    ranked.sort();
+    let kept: HashSet<(usize, String)> = ranked
+        .into_iter()
+        .take(MOST_IN_ALL)
+        .map(|(_, p, t)| (p, t.clone()))
+        .collect();
+    for (p, f) in found.iter_mut().enumerate() {
+        let before = f.tests.len();
+        f.tests.retain(|t| kept.contains(&(p, t.clone())));
+        f.cut = before - f.tests.len();
+        f.farther += f.cut;
     }
 }
 
@@ -500,5 +536,43 @@ mod tests {
         // At most MOST_TESTS, all run: c.ts's own and those through hub.ts.
         let few = choose(&by, &["c.ts".to_string()]);
         assert_eq!((few.tests.len(), few.capped, few.farther), (6, 0, 0));
+    }
+
+    #[test]
+    fn a_prs_packages_run_at_most_most_in_all_tests_the_nearest_first_in_turns() {
+        // Each package's importers of its one changed file, x.ts: `direct` tests import it
+        // directly and `through` more through hub.ts.
+        let package = |direct: usize, through: usize| {
+            let mut by: HashMap<String, BTreeSet<String>> = HashMap::new();
+            let mut add = |file: &str, importer: String| {
+                by.entry(file.into()).or_default().insert(importer);
+            };
+            for n in 0..direct {
+                add("x.ts", format!("d{n:02}.test.ts"));
+            }
+            add("x.ts", "hub.ts".into());
+            for n in 0..through {
+                add("hub.ts", format!("h{n:02}.test.ts"));
+            }
+            choose(&by, &["x.ts".to_string()])
+        };
+        let mut found = [package(60, 0), package(60, 0), package(5, 15)];
+        assert_eq!(found.each_ref().map(|f| f.tests.len()), [60, 60, 20]);
+        cap_in_all(&mut found.iter_mut().collect::<Vec<_>>());
+        // The 125 that import x.ts directly come before the 15 through hub.ts, and each turn takes
+        // one from every package that still has one: the third package's 5 direct ones, then the
+        // other two in turns, the first package taking the last odd one.
+        assert_eq!(found.each_ref().map(|f| f.tests.len()), [58, 57, 5]);
+        assert_eq!(found.each_ref().map(|f| f.cut), [2, 3, 15]);
+        assert_eq!(found.each_ref().map(|f| f.farther), [2, 3, 15]);
+        assert!(found[2].tests.iter().all(|t| t.starts_with('d')));
+        assert_eq!(found[0].tests[..2], ["d00.test.ts", "d01.test.ts"]);
+        // At most MOST_IN_ALL in all, none is cut.
+        let mut few = [package(60, 0), package(60, 0)];
+        cap_in_all(&mut few.iter_mut().collect::<Vec<_>>());
+        assert_eq!(
+            few.each_ref().map(|f| (f.tests.len(), f.cut)),
+            [(60, 0), (60, 0)]
+        );
     }
 }

@@ -1307,6 +1307,102 @@ fn vitest_runs_at_most_60_tests_a_package_and_says_how_many_import_the_changed_f
 }
 
 #[test]
+fn vitest_runs_at_most_120_tests_across_a_prs_packages_the_nearest_first_in_turns() {
+    let w = Whooper::new();
+    // web1 and web2 each have 60 tests that import calc.ts directly; web3 has 5, and 15 more that
+    // import it through sum.ts. That's 140, past the 120 a PR's packages run in all.
+    let mut owned: Vec<(String, String)> = vec![];
+    for (web, direct, through) in [("web1", 60, 0), ("web2", 60, 0), ("web3", 5, 15)] {
+        owned.push((
+            format!("{web}/package.json"),
+            get(WEB, "web/package.json").into(),
+        ));
+        owned.push((
+            format!("{web}/src/calc.ts"),
+            get(WEB, "web/src/calc.ts").into(),
+        ));
+        owned.push((
+            format!("{web}/src/sum.ts"),
+            "import { clamp } from './calc';\nexport const sum = (a: number) => clamp(a);\n".into(),
+        ));
+        for n in 0..direct {
+            owned.push((
+                format!("{web}/src/t{n:02}.test.ts"),
+                "import { clamp } from './calc';\ntest('clamp', () => clamp(1));\n".into(),
+            ));
+        }
+        for n in 0..through {
+            owned.push((
+                format!("{web}/src/s{n:02}.test.ts"),
+                "import { sum } from './sum';\ntest('sum', () => sum(1));\n".into(),
+            ));
+        }
+    }
+    let base: Vec<(&str, &str)> = owned
+        .iter()
+        .map(|(p, t)| (p.as_str(), t.as_str()))
+        .collect();
+    let head = over(
+        &base,
+        &[
+            ("web1/src/calc.ts", CLAMP_PR),
+            ("web2/src/calc.ts", CLAMP_PR),
+            ("web3/src/calc.ts", CLAMP_PR),
+        ],
+    );
+    let run = w.run_dir(&base, &head);
+    let webs = ["web1", "web2", "web3"];
+    for web in webs {
+        script(
+            &fs::canonicalize(&run).unwrap().join("head").join(web).join("node_modules/.bin/vitest"),
+            &[
+                format!("printf \"%s\\n\" \"$@\" > \"{}\"", w.root().join(web).display()),
+                "for arg; do case \"$arg\" in --coverage.reportsDirectory=*) out=\"${arg#*=}\" ;; esac; done".into(),
+                "printf \"TN:\\nSF:src/calc.ts\\nDA:2,1\\nDA:3,0\\nDA:6,1\\nend_of_record\\n\" > \"$out/lcov.info\"".into(),
+            ]
+            .join("\n"),
+        );
+    }
+    w.fake("node", "exit 0");
+    let gaps = gaps(&w, &run, None, &[]).unwrap();
+    assert_eq!(gaps["measured"], true, "{gaps}");
+    // The 125 direct tests come first, a turn from each package at a time: web3's 5, then web1 and
+    // web2 in turns, web1 taking the last odd one; web3's tests through sum.ts are left out.
+    let ran = |web: &str| {
+        fs::read_to_string(w.root().join(web))
+            .unwrap()
+            .lines()
+            .filter(|l| l.ends_with(".test.ts"))
+            .map(String::from)
+            .collect::<Vec<_>>()
+    };
+    assert_eq!(webs.map(|web| ran(web).len()), [58, 57, 5]);
+    assert!(ran("web3").iter().all(|t| t.starts_with("src/t")));
+    let most = "as it runs at most 60 a package and 120 across the PR's packages so one change's tests fit the step's time limit.";
+    let limits: Vec<&str> = gaps["limits"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .filter_map(Value::as_str)
+        .filter(|l| l.starts_with("Whooper ran "))
+        .collect();
+    assert_eq!(
+        limits,
+        [
+            format!(
+                "Whooper ran 58 of the 60 test files in web1 that import the changed files, directly or through other files, the nearest first, {most}"
+            ),
+            format!(
+                "Whooper ran 57 of the 60 test files in web2 that import the changed files, directly or through other files, the nearest first, {most}"
+            ),
+            format!(
+                "Whooper ran 5 of the 20 test files in web3 that import the changed files, directly or through other files, the nearest first, {most}"
+            ),
+        ]
+    );
+}
+
+#[test]
 fn vitest_runs_no_test_when_none_imports_the_changed_files_and_still_reports_their_lines() {
     let w = Whooper::new();
     // No test imports calc.ts, so Vitest gets calc.ts itself as its filter, which names no test file,

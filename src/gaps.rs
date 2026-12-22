@@ -1049,26 +1049,14 @@ fn node_coverage(
     }
     let ansi = Regex::new(r"\x1b\[[0-9;]*m").unwrap();
     let lines_of: HashMap<&String, &Vec<i64>> = changed.iter().map(|(p, l)| (p, l)).collect();
-    let mut parts = vec![];
+    // Each package's part when its tests can't run, or what its run takes. Every package is ready
+    // before any runs, so the tests Vitest runs can be capped across all of them.
+    let mut ready: Vec<std::result::Result<Ready, Part>> = vec![];
     for (folder, paths) in packages {
-        let files = listed(&paths, 5);
-        let count = plural(paths.len(), "changed file", "changed files");
         let them = if paths.len() == 1 { "it" } else { "them" };
-        let mut tools: Vec<String> = vec![];
-        let missed = |tools: &Vec<String>, why: &str| {
-            let text = match &folder {
-                None => format!(
-                    "Whooper did not measure {count}, since no package.json is above {them}: {files}."
-                ),
-                Some(f) => format!(
-                    "Whooper did not measure {count} in {}, since {why}: {files}.",
-                    if f.is_empty() { "the root package" } else { f }
-                ),
-            };
-            missed_part(tools.clone(), text.clone(), text)
-        };
+        let missed = |why: &str| node_missed(folder.as_deref(), &paths, vec![], why);
         let Some(folder_name) = folder.clone() else {
-            parts.push(missed(&tools, ""));
+            ready.push(Err(missed("")));
             continue;
         };
         let top = head.join(&folder_name);
@@ -1076,18 +1064,16 @@ fn node_coverage(
             Ok(text) => match serde_json::from_str::<Value>(&text) {
                 Ok(v) => v,
                 Err(e) => {
-                    parts.push(missed(
-                        &tools,
-                        &format!("its package.json cannot be read: {e}"),
-                    ));
+                    ready.push(Err(missed(&format!(
+                        "its package.json cannot be read: {e}"
+                    ))));
                     continue;
                 }
             },
             Err(e) => {
-                parts.push(missed(
-                    &tools,
-                    &format!("its package.json cannot be read: {e}"),
-                ));
+                ready.push(Err(missed(&format!(
+                    "its package.json cannot be read: {e}"
+                ))));
                 continue;
             }
         };
@@ -1106,10 +1092,9 @@ fn node_coverage(
             })
             .or_else(|| NODE_RUNNERS.iter().find(|(name, _)| depends.contains(name)));
         let Some((runner, name)) = runner else {
-            parts.push(missed(
-                &tools,
+            ready.push(Err(missed(
                 "its package.json names neither Vitest nor Jest",
-            ));
+            )));
             continue;
         };
         let program = top
@@ -1125,15 +1110,15 @@ fn node_coverage(
                 .then_some(bin)
             });
         let Some(program) = program else {
-            parts.push(missed(&tools, &format!("its dependencies are not installed: Whooper found no node_modules/.bin/{runner} there or in a folder above it, which the repo's setup script would install")));
+            ready.push(Err(missed(&format!("its dependencies are not installed: Whooper found no node_modules/.bin/{runner} there or in a folder above it, which the repo's setup script would install"))));
             continue;
         };
         if let Err(not) = find("node") {
-            parts.push(missed(&tools, &not.or("the node command is not on PATH")));
+            ready.push(Err(missed(&not.or("the node command is not on PATH"))));
             continue;
         }
         let Ok(scratch) = tempfile::tempdir() else {
-            parts.push(missed(&tools, "Whooper could not make a temporary folder"));
+            ready.push(Err(missed("Whooper could not make a temporary folder")));
             continue;
         };
         let prefix = format!("{folder_name}/");
@@ -1148,24 +1133,73 @@ fn node_coverage(
             })
             .collect();
         let globs: Vec<String> = files.iter().map(|f| glob_escape(f)).collect();
-        let (mut tests, mut farther, mut capped) = (vec![], 0, 0);
-        if *runner == "vitest" {
+        let found = if *runner == "vitest" {
             match crate::importers::importers(head, commit, &folder_name, &paths) {
-                Ok(found) => {
-                    let of_package = |p: &String| p.strip_prefix(&prefix).unwrap_or(p).to_string();
-                    tests = found.tests.iter().map(of_package).collect();
-                    farther = found.farther;
-                    capped = found.capped;
-                }
+                Ok(found) => Some(found),
                 Err(e) => {
-                    parts.push(missed(
-                        &tools,
-                        &format!("Whooper could not find the tests that import {them}: {e}"),
-                    ));
+                    ready.push(Err(missed(&format!(
+                        "Whooper could not find the tests that import {them}: {e}"
+                    ))));
                     continue;
                 }
             }
-        }
+        } else {
+            None
+        };
+        ready.push(Ok(Ready {
+            folder: folder_name,
+            paths,
+            top,
+            runner,
+            name,
+            program,
+            scratch,
+            files,
+            globs,
+            found,
+        }));
+    }
+    let mut found: Vec<&mut crate::importers::Importers> = ready
+        .iter_mut()
+        .filter_map(|r| r.as_mut().ok()?.found.as_mut())
+        .collect();
+    crate::importers::cap_in_all(&mut found);
+    let mut parts = vec![];
+    for r in ready {
+        let Ready {
+            folder: folder_name,
+            paths,
+            top,
+            runner,
+            name,
+            program,
+            scratch,
+            files,
+            globs,
+            found,
+        } = match r {
+            Ok(r) => r,
+            Err(part) => {
+                parts.push(part);
+                continue;
+            }
+        };
+        let them = if paths.len() == 1 { "it" } else { "them" };
+        let mut tools = vec![];
+        let missed = |tools: &Vec<String>, why: &str| {
+            node_missed(Some(&folder_name), &paths, tools.clone(), why)
+        };
+        let prefix = format!("{folder_name}/");
+        let of_package = |p: &String| p.strip_prefix(&prefix).unwrap_or(p).to_string();
+        let (tests, farther, capped, cut) = match &found {
+            Some(f) => (
+                f.tests.iter().map(of_package).collect(),
+                f.farther,
+                f.capped,
+                f.cut,
+            ),
+            None => (vec![], 0, 0, 0),
+        };
         let (shown, rest) = node_arguments(runner, &files, &tests, &globs, scratch.path());
         let mut words = vec![relpath(&program, &top)];
         words.extend(shown.iter().cloned());
@@ -1239,14 +1273,21 @@ fn node_coverage(
         let mut limits = vec![
             "Vitest and Jest count a line as run when a statement that starts on it ran: in `a && b`, the line counts as run even when b never ran, and the other lines of a statement that spans several lines do not count.".to_string(),
             CHECKED.into(),
-            if *runner == "vitest" { IMPORTING_TESTS } else { RELATED_TESTS }.into(),
+            if runner == "vitest" { IMPORTING_TESTS } else { RELATED_TESTS }.into(),
         ];
-        if capped > 0 {
+        if capped > 0 || cut > 0 {
+            let most = match cut {
+                0 => format!("at most {} a package", crate::importers::MOST_TESTS),
+                _ => format!(
+                    "at most {} a package and {} across the PR's packages",
+                    crate::importers::MOST_TESTS,
+                    crate::importers::MOST_IN_ALL
+                ),
+            };
             limits.push(format!(
-                "Whooper ran {} of the {} test files in {where_} that import the changed files, directly or through other files, the nearest first, as it runs at most {} a package so one change's tests fit the step's time limit.",
+                "Whooper ran {} of the {} test files in {where_} that import the changed files, directly or through other files, the nearest first, as it runs {most} so one change's tests fit the step's time limit.",
                 tests.len(),
                 tests.len() + farther,
-                crate::importers::MOST_TESTS,
             ));
         } else if farther > 0 {
             limits.push(format!(
@@ -1275,6 +1316,38 @@ fn node_coverage(
         });
     }
     parts
+}
+
+/// A package whose tests can run, and what its run takes, as node_coverage finds it.
+struct Ready {
+    folder: String,
+    paths: Vec<String>,
+    top: PathBuf,
+    runner: &'static str,
+    name: &'static str,
+    program: PathBuf,
+    scratch: tempfile::TempDir,
+    files: Vec<String>,
+    globs: Vec<String>,
+    found: Option<crate::importers::Importers>,
+}
+
+/// The part of the package at folder, None when no package.json is above its changed paths, that
+/// Whooper did not measure, since why.
+fn node_missed(folder: Option<&str>, paths: &[String], tools: Vec<String>, why: &str) -> Part {
+    let files = listed(paths, 5);
+    let count = plural(paths.len(), "changed file", "changed files");
+    let them = if paths.len() == 1 { "it" } else { "them" };
+    let text = match folder {
+        None => format!(
+            "Whooper did not measure {count}, since no package.json is above {them}: {files}."
+        ),
+        Some(f) => format!(
+            "Whooper did not measure {count} in {}, since {why}: {files}.",
+            if f.is_empty() { "the root package" } else { f }
+        ),
+    };
+    missed_part(tools, text.clone(), text)
 }
 
 fn order_of(patch: &str) -> HashMap<String, usize> {
