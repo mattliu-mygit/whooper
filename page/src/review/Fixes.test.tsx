@@ -75,6 +75,22 @@ describe("fixes", () => {
     expect(within(await fixesLine()).queryByRole("button", { name: /Generate/ })).toBeNull();
   }, 30_000);
 
+  it("says a fix agent is starting in the status line's own text, with no notice box", async () => {
+    let go!: () => void;
+    const started = new Promise<void>((resolve) => (go = resolve));
+    openReview(RUN, { findings: findings() }, { wait: (action) => (action === "fixes" ? started : undefined) });
+    await walkthrough();
+    fireEvent.click(screen.getByRole("button", { name: /^Decide / }));
+    fireEvent.click(within(await fixesLine()).getByRole("button", { name: "Generate fixes" }));
+    const line = await fixesLine();
+    await waitFor(() => expect(within(line).getByRole("status")).toHaveTextContent("Starting a fix agent…"));
+    expect(within(line).getByRole("status")).toHaveClass("w-hint");
+    expect(line.querySelector(".w-notice")).toBeNull();
+    go();
+    await waitFor(async () => expect(await fixesLine()).toHaveTextContent("Fixing the included comments…"), SLOW);
+    expect((await fixesLine()).querySelector(".w-notice")).toBeNull();
+  }, 30_000);
+
   it("offers Generate fixes only when an included comment isn't a question", async () => {
     const asks = findings();
     asks.findings[0] = { ...asks.findings[0], draft: "**question:** Why no cap?", kind: "question" };
