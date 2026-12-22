@@ -1154,7 +1154,7 @@ export interface Finding {
   draft: string;
   /** comment for a comment the user added (Drafts' comments), and dropped for a candidate the review
    * left out (FindingsResult's dropped), which findings.json's findings never hold. */
-  kind: "caller_visible_bug" | "ci_failure" | "nit" | "question" | "other" | "comment" | "dropped";
+  kind: "caller_visible_bug" | "ci_failure" | "nit" | "question" | "evidence" | "other" | "comment" | "dropped";
 }
 
 /** A candidate comment the review considered and left out, from findings.json's dropped as

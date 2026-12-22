@@ -588,6 +588,7 @@ fn kind_label(kind: &Value) -> &'static str {
         Some("caller_visible_bug" | "ci_failure") => "issue",
         Some("nit") => "nit",
         Some("question") => "question",
+        Some("evidence") => "evidence",
         Some("thread_reply") => "issue",
         _ => "suggestion",
     }

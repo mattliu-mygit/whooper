@@ -196,6 +196,16 @@ mod tests {
         check(&result(), &schema("findings.json"), "findings.json").unwrap();
     }
 
+    /// A request for evidence is a kind of its own, and findings written before it still fit.
+    #[test]
+    fn a_finding_may_ask_for_evidence() {
+        let mut r = result();
+        r["findings"][0]["kind"] = json!("evidence");
+        check(&r, &schema("findings.json"), "findings.json").unwrap();
+        r["findings"][0]["kind"] = json!("proof");
+        assert!(check(&r, &schema("findings.json"), "findings.json").is_err());
+    }
+
     #[test]
     fn the_findings_hold_no_overview() {
         // The overview is a file of its own, overview.json, which cannot fail the review.

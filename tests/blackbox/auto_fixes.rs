@@ -120,11 +120,16 @@ fn checkouts(w: &Whooper) -> PathBuf {
 #[test]
 fn a_review_starts_fixes_for_its_included_comments() {
     let w = Whooper::new();
-    let (out, run, log) = reviewed(&w, true, nit_and_question());
+    let mut findings = nit_and_question();
+    findings
+        .as_array_mut()
+        .unwrap()
+        .push(finding("3", 4, "evidence"));
+    let (out, run, log) = reviewed(&w, true, findings);
     assert!(out.status.success(), "{}", err(&out));
     assert!(!err(&out).contains("no automatic fixes"), "{}", err(&out));
     assert_eq!(record(&w, &run)["status"], "done");
-    // The question has no fix to make.
+    // The question and the request for evidence have no fix to make.
     let sent = read_json(&run.join("fixes/1/comments.json"));
     assert_eq!(sent.as_array().unwrap().len(), 1, "{sent}");
     assert_eq!(sent[0]["id"], "1");
@@ -182,7 +187,11 @@ fn no_automatic_fixes_when_off_or_nothing_to_fix() {
     assert!(checkouts(&w).join("0/head").is_dir());
 
     let w = Whooper::new();
-    let (out, run, _) = reviewed(&w, true, json!([finding("2", 3, "question")]));
+    let (out, run, _) = reviewed(
+        &w,
+        true,
+        json!([finding("2", 3, "question"), finding("3", 4, "evidence")]),
+    );
     assert!(out.status.success(), "{}", err(&out));
     assert!(!err(&out).contains("no automatic fixes"), "{}", err(&out));
     assert_eq!(record(&w, &run)["status"], "done");

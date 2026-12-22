@@ -233,6 +233,7 @@ const LABELS: Record<string, string> = {
   ci_failure: "**issue:**",
   nit: "**nit:**",
   question: "**question:**",
+  evidence: "**evidence:**",
   other: "**suggestion:**",
   dropped: "**suggestion:**",
 };

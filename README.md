@@ -1652,9 +1652,13 @@ ends and returns its frames ([Review your local work](#review-your-local-work)).
 ## Fix the comments (fixes)
 
 `bin/whooper fixes <run-id> [--json]` starts an agent that makes a fix for each draft comment you
-included that has no fix yet, so a comment with one clear answer can carry its change. A question has
-no fix and is never sent. It is an ask, `bin/whooper ask <run-id> --fixes <n>`, on the swarm's AI and
-model, in a swarm checkout of its own at the review's head with the merge base beside it, at
+included that has no fix yet, so a comment with one clear answer can carry its change. A question,
+or a request for evidence (kind `evidence`: run this on main and the branch and link the results,
+attach screenshots, give benchmark numbers), has no fix and is never sent. It is an ask,
+`bin/whooper ask <run-id> --fixes <n>`, on the swarm's AI and on `[agents.<ai>] fixes_model`, else
+the swarm's model (`swarm_model`, else the model for Ask), its follow-ups too (**Model for the fix
+agent** in Prompting Time), in a swarm checkout of its own at the review's head with the merge base
+beside it, at
 `[agents.<ai>] fixes_level` ([Choosing the AI](#choosing-the-ai)): by default `"full"` on Devin and
 Claude Code, where it runs `npm ci`, tests, and `git commit` without asking but what [the deny
 list](#what-reviews-and-fixes-may-not-do) refuses, and `"auto"` on Codex, whose sandbox runs them in

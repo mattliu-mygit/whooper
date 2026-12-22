@@ -25,7 +25,8 @@ function jobText(job: FixJob, fixes: Fix[]): string {
  * comments with no fix yet, one commit per comment; while it runs, that it does; then what it made, or
  * why it failed, with Generate fixes again. Its conversation is in the Ask panel as "Swarm · Fixes",
  * where a follow-up changes a fix. A review that takes no more changes, or has no included comment
- * that isn't a question and has no current fix (wantedFixes), offers no start.
+ * that isn't a question or a request for evidence and has no current fix (wantedFixes), offers no
+ * start.
  */
 export function FixesLine(props: { store: PageStore }) {
   const feedback = createFeedback();

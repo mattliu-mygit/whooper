@@ -262,11 +262,11 @@ export function droppedComment(review: Review, id: string): DroppedComment | und
   return droppedComments(review).find((d) => d.id === id);
 }
 
-/** The kind of finding a comment's text posts as, from its label: issue, question, or nit, and for any
- * other label, or none, which whooper-submit posts as a suggestion, other. */
+/** The kind of finding a comment's text posts as, from its label: issue, question, evidence, or nit,
+ * and for any other label, or none, which whooper-submit posts as a suggestion, other. */
 export function labelKind(text: string): Finding["kind"] {
   const label = commentLabel(text);
-  return label === "issue" ? "caller_visible_bug" : label === "question" || label === "nit" ? label : "other";
+  return label === "issue" ? "caller_visible_bug" : label === "question" || label === "evidence" || label === "nit" ? label : "other";
 }
 
 /** whooper draft's arguments for change on run `id`. */
@@ -332,8 +332,8 @@ export function includedFixes(review: Review): string[] {
 }
 
 /** The IDs of the comments whooper fixes would fix, as fixes::wanted in src/fixes.rs picks them from
- * draft_comments in src/submit.rs: included, not a question by its text's label, else its kind's, and
- * with no fix, or one that isn't fixed or is stale. */
+ * draft_comments in src/submit.rs: included, not a question or a request for evidence by its text's
+ * label, else its kind's, and with no fix, or one that isn't fixed or is stale. */
 export function wantedFixes(review: Review): string[] {
   const choice = (id: string) => review.drafts.findings[id];
   const drafts = [
@@ -344,7 +344,8 @@ export function wantedFixes(review: Review): string[] {
   return drafts
     .filter(({ id, text, kind }) => {
       const fix = review.fixes.comments[id];
-      return choice(id)?.included && (commentLabel(choice(id)?.text ?? text) ?? kind) !== "question" && !(fix?.status === "fixed" && fix.stale === false);
+      const label = commentLabel(choice(id)?.text ?? text) ?? kind;
+      return choice(id)?.included && label !== "question" && label !== "evidence" && !(fix?.status === "fixed" && fix.stale === false);
     })
     .map(({ id }) => id);
 }

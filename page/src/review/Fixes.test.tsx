@@ -101,6 +101,17 @@ describe("fixes", () => {
     expect(screen.queryByRole("button", { name: /Generate fixes/ })).toBeNull();
   }, 30_000);
 
+  it("offers no Generate fixes when the included comments are a question and a request for evidence", async () => {
+    const asks = findings();
+    asks.findings[0] = { ...asks.findings[0], draft: "**question:** Why no cap?", kind: "question" };
+    asks.findings.push({ id: "2", path: "src/retry.rs", line: 9, side: "RIGHT", in_diff: true, title: "Show the retries", draft: "Could you run the flaky test 50 times on main and here and link both?", kind: "evidence" });
+    openReview(RUN, { findings: asks });
+    await walkthrough();
+    fireEvent.click(screen.getByRole("button", { name: /^Decide / }));
+    expect(await screen.findByRole("group", { name: "Your decision" }, SLOW)).toBeInTheDocument();
+    expect(screen.queryByRole("button", { name: /Generate fixes/ })).toBeNull();
+  }, 30_000);
+
   it("offers Generate fixes when a question and a comment that isn't one are included", async () => {
     const mixed = findings();
     mixed.findings.push({ id: "2", path: "src/retry.rs", line: 9, side: "RIGHT", in_diff: true, title: "Why retry forever?", draft: "**question:** Why no cap?", kind: "question" });

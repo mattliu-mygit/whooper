@@ -7,7 +7,7 @@ export const TITLE = manifest.title;
 
 /** The Conventional Comments word for a finding's kind, as whooper-submit labels a comment without one. */
 export function kindLabel(kind: Finding["kind"]): string {
-  return { caller_visible_bug: "issue", ci_failure: "issue", nit: "nit", question: "question", other: "suggestion", comment: "comment", dropped: "suggestion" }[kind];
+  return { caller_visible_bug: "issue", ci_failure: "issue", nit: "nit", question: "question", evidence: "evidence", other: "suggestion", comment: "comment", dropped: "suggestion" }[kind];
 }
 
 /** The Conventional Comments label that opens a comment, such as question for "**question:** Why?",
@@ -367,6 +367,7 @@ const CONCERNS: ReadonlyArray<readonly [kind: Finding["kind"], one: string, seve
   ["caller_visible_bug", "a bug", "bugs"],
   ["ci_failure", "a CI failure", "CI failures"],
   ["question", "a question", "questions"],
+  ["evidence", "a request for evidence", "requests for evidence"],
   ["other", "a suggestion", "suggestions"],
 ];
 

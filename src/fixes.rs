@@ -329,8 +329,9 @@ pub fn launch(run: &Path, run_id: &str, n: u64) -> Result<u64> {
     })
 }
 
-/// The comments a new generation fixes: each draft comment the user included, but a question, which
-/// has no fix, and one whose fix is current (fixed, for the comment's text as it is now).
+/// The comments a new generation fixes: each draft comment the user included, but a question or a
+/// request for evidence, which have no fix, and one whose fix is current (fixed, for the comment's
+/// text as it is now).
 pub fn wanted(run: &Path) -> Vec<Value> {
     let fixed = read_all(run)["comments"].clone();
     let Some(Value::Object(drafts)) = crate::prompt::draft_comments(run) else {
@@ -341,6 +342,7 @@ pub fn wanted(run: &Path) -> Vec<Value> {
         .filter(|(id, c)| {
             c["included"] == true
                 && c["label"] != "question"
+                && c["label"] != "evidence"
                 && !(fixed[id]["status"] == "fixed" && fixed[id]["stale"] == false)
         })
         .map(|(id, c)| json!({"id": id, "at": c["at"], "label": c["label"], "text": c["text"]}))

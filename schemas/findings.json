@@ -30,7 +30,7 @@
           "in_diff": { "type": "boolean", "description": "Not used: Whooper reads it from the diff; leave it out." },
           "title": { "type": "string" },
           "draft": { "type": "string", "description": "The comment as the user would post it, with no marker or support label." },
-          "kind": { "enum": ["caller_visible_bug", "ci_failure", "nit", "question", "other"] },
+          "kind": { "enum": ["caller_visible_bug", "ci_failure", "nit", "question", "evidence", "other"], "description": "evidence: the comment asks the author for evidence that the change works, such as results of a run on the merge base and the head, screenshots, or benchmark numbers, rather than a change to the code." },
           "nit_kind": {
             "enum": [
               "codeowners_no_effect", "docstring_contradicts_code", "public_doc_contradicts_code", "redundant_code", "wording", "other"

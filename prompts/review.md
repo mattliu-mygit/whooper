@@ -81,7 +81,12 @@ For each finding:
   in the log.
 - `kind`: `caller_visible_bug` (a caller gets a different response, status, or message than at the
   merge base, a panic, or a request that runs twice), `ci_failure` (a test or check fails in CI),
-  `nit`, `question`, or `other`. A nit also gets a `nit_kind`.
+  `nit`, `question`, `evidence`, or `other`. A nit also gets a `nit_kind`. Use `evidence` for a
+  comment that asks the author to show the change works rather than to change the code: when a claim
+  of the PR, such as a speedup, a fixed flake, or a UI change, rests on a run or a look you could not
+  do here, ask for the results, such as the command run on the merge base and on the branch with
+  both results linked, screenshots before and after, or benchmark numbers. Use `question` for a
+  comment the author answers in words.
 
 For each candidate in `dropped`:
 - `id`: d1, d2, ..., as the log numbers it.
