@@ -924,7 +924,8 @@ pub fn request(
                 pr_notes.push(format!("{} on GitHub, so not queued", pr.state));
                 queueable = false;
             }
-            if !takes.includes(&pr.repo) {
+            // A request is the user's own ask, which sets up a repo without a table (Reviewed).
+            if !takes.includes(&pr.repo, true) {
                 pr_notes.push(format!(
                     "the config has no [repos.\"{}\"] table, so Whooper can't review it",
                     pr.repo

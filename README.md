@@ -3530,7 +3530,10 @@ environment = "widgets-environment.json"
 eevee-env reads the file (eevee's README, "Environments (eevee-env)", says what each key takes), with
 `review_network` and `review_resources` as its work network and resources. `whooper env init
 <owner/name>` writes a starter file for a repo from the lockfiles in Whooper's clone of it, naming
-`[review] default_image`, or a placeholder without it; and a review writes one itself (below).
+`[review] default_image`, or a placeholder without it; and a review writes one itself (below). It
+leaves out lockfiles, and the `node_modules` and `.venv` folders they fill, under vendored folders
+and under test fixtures, test data, and examples: a folder whose name holds `fixture`, or is
+`testdata`, `test-data`, `test_data`, `example`, `examples`, `sample`, or `samples`.
 
 - `setup`: a command, or built-in steps (`{"steps": [...]}`, eevee's README, "Setup steps"), run once a
   review, in `/workspace`, after the checkouts, in a setup
@@ -3631,7 +3634,11 @@ left it, and a file already at that path is named as it is. While the file holds
 whose setup fails says so, naming the file, and fails as any setup does; it never moves to this Mac.
 Delete the key once you checked the file. So that such a repo's PRs are reviewed at all, a round,
 `whooper request`, and the queue take a PR of a repo without a table while reviews run on a provider
-and `default_image` is set; else, and on this Mac, they drop it as before. Without `default_image` a
+and `default_image` is set, for the reviews `[review] auto_environment` names: `"asked"`, the
+default, takes only a review someone asked for, by `whooper request` (the page's Request a review),
+a rerun, or a Slack ask, and drops a plain GitHub review request as before, so a repo is set up on
+the first review you ask for and its requests are reviewed from then on; `"all"` takes every review
+request too. Without `default_image`, and on this Mac, they drop it as before. Without `default_image` a
 review of a repo without an environment file fails at once, naming the repo and the setting. As soon as the snapshot its environments start from is known, the dependency store's
 on a hit, else its own once the setup has taken it, the review opens its sandbox: one
 environment from that snapshot, made on a thread of its own while this Mac writes the prompt and

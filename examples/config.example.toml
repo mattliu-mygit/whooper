@@ -102,6 +102,10 @@ skills = ["multi-angle-review", "code-shape-and-runtime-review"]
 # table names none, or that has none, which also adds its table (README.md, Reviews on a provider).
 # Without it, such a review fails, naming the setting, and a repo without a table isn't reviewed.
 # default_image = "registry.example.com/example-org/review-image:1"
+# Which reviews take a repo without a table while default_image is set: "asked", the default, only
+# those someone asked for (whooper request, a rerun, a Slack ask), so a plain GitHub review request
+# of an unknown repo is dropped; "all", every review request too.
+# auto_environment = "asked"
 # Steps a review of a PR leaves out, from setup, gaps (untested lines), connections, examples, and
 # mutation. Left out, it is gaps and mutation, which take minutes and rarely change a review.
 skip = ["gaps", "mutation"]

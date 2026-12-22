@@ -22,7 +22,8 @@ pub struct Selection {
 
 /// Splits the poll's items and the recheck list's into work to start and items already handled.
 ///
-/// An item is dropped when Whooper doesn't review its repo (crate::config::Reviewed), or its record is done, has
+/// An item is dropped when Whooper doesn't review its repo for it (crate::config::Reviewed, asked), or
+/// its record is done, has
 /// failed MAX_FAILURES times, or is running while a live whooper review holds the PR's lock. A record
 /// that says running while none does is that of a review that ended without writing how, as after a
 /// SIGKILL: it becomes failed, with one more failure. A record that says retry, which whooper rerun
@@ -130,7 +131,7 @@ pub fn select_work(
             if from_list {
                 finished.push(item.clone());
             }
-        } else if !repos.includes(repo) {
+        } else if !repos.includes(repo, asked(item, status)) {
             reason = Some(format!("the config has no [repos.\"{repo}\"] table"));
         } else if status == Some("running") {
             reason = Some("running at this head".into());
@@ -172,6 +173,13 @@ pub fn select_work(
 /// status is status, says retry, as whooper rerun, Review anyway, and a request write it.
 pub fn asked_by_user(item: &Object, status: Option<&str>) -> bool {
     str_of(item, "source") == Some("request") || status == Some("retry")
+}
+
+/// Whether someone asked for item's review, rather than its PR only requesting the user's review on
+/// GitHub: the user (asked_by_user) or a colleague in a Slack ask. While [review] auto_environment
+/// is "asked", only such a review sets up a repo without a [repos] table (crate::config::Reviewed).
+pub fn asked(item: &Object, status: Option<&str>) -> bool {
+    asked_by_user(item, status) || str_of(item, "source") == Some("slack_ask")
 }
 
 /// Where an item goes in the order a round starts its work: 0 for what the user asked for, a whooper
@@ -403,7 +411,7 @@ mod tests {
                 .as_object()
                 .unwrap()
                 .clone(),
-            any: false,
+            unlisted: None,
         }
     }
 
@@ -536,7 +544,7 @@ mod tests {
         let unlisted = with(&item(), json!({"repo": "example-org/unlisted-repo"}));
         let state = State::new();
         let repos = crate::config::Reviewed {
-            any: true,
+            unlisted: Some(crate::config::AutoEnvironment::All),
             ..repos()
         };
         let s = select_work(
@@ -549,6 +557,55 @@ mod tests {
         )
         .unwrap();
         assert_eq!(got(s), (vec![unlisted], vec![], vec![]));
+    }
+
+    #[test]
+    fn a_repo_the_config_does_not_list_is_work_only_when_asked_for_by_default() {
+        let unlisted = |source: &str, pr: i64| {
+            with(
+                &item(),
+                json!({"repo": "example-org/unlisted-repo", "pr": pr, "source": source}),
+            )
+        };
+        let (plain, slack, request) = (
+            unlisted("github_request", 1),
+            unlisted("slack_ask", 2),
+            unlisted("request", 3),
+        );
+        let state = State::new();
+        let repos = crate::config::Reviewed {
+            unlisted: Some(crate::config::AutoEnvironment::Asked),
+            ..repos()
+        };
+        let s = select_work(
+            state.path(),
+            &[plain.clone(), slack.clone(), request.clone()],
+            &[],
+            &repos,
+            &HashMap::new(),
+            true,
+        )
+        .unwrap();
+        assert_eq!(
+            s.drops,
+            vec![(
+                plain.clone(),
+                "the config has no [repos.\"example-org/unlisted-repo\"] table".to_string()
+            )]
+        );
+        assert_eq!(s.work, vec![request, slack]);
+        // A rerun the user asked for, whose record says retry, is asked for too.
+        crate::work::write_record(state.path(), &plain, "retry").unwrap();
+        let s = select_work(
+            state.path(),
+            std::slice::from_ref(&plain),
+            &[],
+            &repos,
+            &HashMap::new(),
+            true,
+        )
+        .unwrap();
+        assert_eq!(s.work, vec![plain]);
     }
 
     #[test]

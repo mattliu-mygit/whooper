@@ -8,6 +8,8 @@
 //! setup step installing the projects a PR changes, its public registry hosts in setup_network
 //! (Tool::hosts), and the store: lockfile globs of each name found (go.sum for Go), the steps'
 //! caches and each JavaScript project's node_modules and Python project's .venv as archives, pruned.
+//! Lockfiles under vendored or generated folders, and under test fixtures, test data, and examples
+//! (sample), are left out.
 //! The image is [review] default_image, else a placeholder the user replaces. Its `generated` key
 //! says Whooper wrote it, and that a private registry's host and token are for the user to add
 //! (eevee's README, "Setup secrets"), which no lockfile shows.
@@ -35,6 +37,19 @@ const SKIPPED: [&str; 6] = [
     "vendor",
     "testdata",
 ];
+
+/// Whether a folder holds test fixtures, test data, or examples, whose lockfiles and virtualenvs
+/// are samples rather than the repo's own projects, such as a skill's evals/fixtures/<case>/.venv: a
+/// name with "fixture" in it (fixtures, __fixtures__, test-fixtures), or test-data, test_data,
+/// example, examples, or samples, in any case.
+fn sample(folder: &str) -> bool {
+    let name = folder.to_ascii_lowercase();
+    name.contains("fixture")
+        || matches!(
+            name.replace(['-', '_'], "").as_str(),
+            "testdata" | "example" | "examples" | "sample" | "samples"
+        )
+}
 
 /// whooper env init <owner/name>.
 pub fn command(args: &[String]) -> Result<()> {
@@ -295,7 +310,10 @@ fn starter(files: &[String], image: &str, repo: &str) -> Value {
             Some((dir, name)) => (dir, name),
             None => ("", file.as_str()),
         };
-        if dir.split('/').any(|part| SKIPPED.contains(&part)) {
+        if dir
+            .split('/')
+            .any(|part| SKIPPED.contains(&part) || sample(part))
+        {
             continue;
         }
         let Some(tool) = Tool::for_lockfile(name) else {
@@ -374,6 +392,11 @@ mod tests {
                 "tools/py/uv.lock",
                 "vendor/x/package-lock.json",
                 "web/node_modules/y/yarn.lock",
+                "skills/review/evals/fixtures/case-1/uv.lock",
+                "web/__fixtures__/app/package-lock.json",
+                "pkg/test-data/go.sum",
+                "examples/demo/Cargo.lock",
+                "docs/Sample/pnpm-lock.yaml",
                 "README.md",
             ]),
             "registry.example.com/tools:2",

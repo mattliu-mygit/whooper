@@ -793,6 +793,15 @@ pub fn check(values: &Object) -> Result<Limits> {
             config_path().display()
         )
     }
+    if table(values, "review")
+        .get("auto_environment")
+        .is_some_and(|v| !matches!(v.as_str(), Some("asked" | "all")))
+    {
+        fail!(
+            "whooper: [review] auto_environment takes \"asked\", which sets up a repo without a table for the reviews you ask for, or \"all\", for every review request too; see {}",
+            config_path().display()
+        )
+    }
     let mut warnings = Vec::new();
     if review_table.contains_key("parallel") {
         warnings.push(format!(
@@ -892,25 +901,57 @@ pub fn default_image(values: &Object) -> Option<&str> {
         .filter(|s| !s.trim().is_empty())
 }
 
+/// [review] auto_environment: which PRs of a repo without a [repos] table Whooper takes while it
+/// writes environments (generates_environments), whose first review writes the repo's environment
+/// file and table (src/env_init.rs).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum AutoEnvironment {
+    /// "asked", the default: only a review the user or a colleague asked for, a whooper request,
+    /// a rerun, or a Slack ask (crate::select::asked), not a plain GitHub review request.
+    Asked,
+    /// "all": any, a GitHub review request too.
+    All,
+}
+
+impl AutoEnvironment {
+    pub fn of(values: &Object) -> AutoEnvironment {
+        match table(values, "review")
+            .get("auto_environment")
+            .and_then(Value::as_str)
+        {
+            Some("all") => AutoEnvironment::All,
+            _ => AutoEnvironment::Asked,
+        }
+    }
+}
+
 /// The repos Whooper reviews: each one the config's [repos] names, and, while eevee's config runs
-/// reviews on a provider and [review] default_image names an image, any other, whose first review
-/// writes its environment file and its [repos] table (src/env_init.rs).
+/// reviews on a provider and [review] default_image names an image, any other for the reviews
+/// [review] auto_environment takes, whose first review writes its environment file and its [repos]
+/// table (src/env_init.rs).
 #[derive(Clone)]
 pub struct Reviewed {
     pub table: Object,
-    pub any: bool,
+    /// Which reviews of a repo without a table it takes, None for none.
+    pub unlisted: Option<AutoEnvironment>,
 }
 
 impl Reviewed {
     pub fn of(values: &Object) -> Reviewed {
         Reviewed {
             table: table(values, "repos").clone(),
-            any: generates_environments(values),
+            unlisted: generates_environments(values).then(|| AutoEnvironment::of(values)),
         }
     }
 
-    pub fn includes(&self, repo: &str) -> bool {
-        self.any || self.table.contains_key(repo)
+    /// Whether Whooper reviews a PR of repo, asked says whether someone asked for its review.
+    pub fn includes(&self, repo: &str, asked: bool) -> bool {
+        self.table.contains_key(repo)
+            || match self.unlisted {
+                Some(AutoEnvironment::All) => true,
+                Some(AutoEnvironment::Asked) => asked,
+                None => false,
+            }
     }
 }
 
@@ -2697,6 +2738,20 @@ mod tests {
             assert!(
                 e.message
                     .contains("[review] default_image takes a registry reference"),
+                "{}",
+                e.message
+            );
+        }
+        for good in ["asked", "all"] {
+            assert!(with(json!({"auto_environment": good})).is_ok());
+        }
+        for bad in [json!("some"), json!(""), json!(true)] {
+            let e = with(json!({"auto_environment": bad}))
+                .err()
+                .expect("refused");
+            assert!(
+                e.message
+                    .contains("[review] auto_environment takes \"asked\""),
                 "{}",
                 e.message
             );

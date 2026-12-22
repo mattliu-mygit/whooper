@@ -295,3 +295,71 @@ fn a_review_that_waited_while_another_wrote_the_repos_file_sets_up_by_it() {
     assert_eq!(ran["place"]["provider"], "fake", "{ran}");
     assert!(!environment_file(&p.w).exists());
 }
+
+/// The PRs whooper select picks, in order, as a round with p's provider would.
+fn selected(p: &OnProvider) -> Vec<i64> {
+    let out = p.whooper(&["select"]).output().unwrap();
+    assert!(out.status.success(), "{}", err(&out));
+    String::from_utf8_lossy(&out.stdout)
+        .lines()
+        .map(|line| {
+            serde_json::from_str::<Value>(line).unwrap()["pr"]
+                .as_i64()
+                .unwrap()
+        })
+        .collect()
+}
+
+/// new_repo, with the newest poll listing a GitHub review request of PR 13 and a Slack ask about
+/// PR 12, and the recheck list a whooper request of PR 14, all of the repo without a table.
+fn polled_new_repo() -> OnProvider {
+    let p = new_repo();
+    let mut asked = read_json(&p.item);
+    asked["source"] = "slack_ask".into();
+    asked["slack"] = serde_json::json!({"ts": "1.1", "tagged_user": true, "permalink": "p"});
+    fs::write(&p.item, asked.to_string()).unwrap();
+    let plain = work_item(REPO, 13, &"d".repeat(40));
+    fs::create_dir_all(p.w.state.join("poll")).unwrap();
+    fs::write(
+        p.w.state.join("poll/20310727T020000Z.json"),
+        serde_json::json!({"items": [plain, asked]}).to_string(),
+    )
+    .unwrap();
+    let mut request = work_item(REPO, 14, &"e".repeat(40));
+    request["source"] = "request".into();
+    request["rereview"] = false.into();
+    fs::create_dir_all(p.w.state.join("rechecks")).unwrap();
+    fs::write(
+        p.w.state.join("rechecks/sample-org-plain-repo-14.json"),
+        request.to_string(),
+    )
+    .unwrap();
+    p
+}
+
+#[test]
+fn a_repo_without_a_table_is_set_up_for_a_review_someone_asked_for_not_a_plain_request() {
+    let p = polled_new_repo();
+    // The whooper request and the Slack ask are taken; the GitHub review request is dropped.
+    assert_eq!(selected(&p), [14, 12]);
+
+    // The Slack ask's review sets the repo up, and the repo's PRs are reviewed from then on.
+    reviewed(&p.review());
+    let config = fs::read_to_string(&p.w.config).unwrap();
+    assert!(
+        config.contains(&format!("[repos.\"{REPO}\"]\n")),
+        "{config}"
+    );
+    assert!(environment_file(&p.w).exists());
+    assert_eq!(selected(&p), [14, 13]);
+}
+
+#[test]
+fn with_auto_environment_all_a_plain_request_takes_a_repo_without_a_table_too() {
+    let p = polled_new_repo();
+    p.w.set_config(
+        &format!("default_image = \"{IMAGE}\"\n"),
+        &format!("default_image = \"{IMAGE}\"\nauto_environment = \"all\"\n"),
+    );
+    assert_eq!(selected(&p), [14, 13, 12]);
+}
