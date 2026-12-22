@@ -961,10 +961,7 @@ fn a_review_of_a_repo_on_a_provider_without_an_environment_file_is_refused_namin
         .collect();
     let failure = fs::read_to_string(runs[0].join("failure.txt")).unwrap();
     assert!(failure.contains(REPO), "{failure}");
-    assert!(
-        failure.contains("has no environment file at"),
-        "{failure}"
-    );
+    assert!(failure.contains("has no environment file at"), "{failure}");
     assert!(failure.contains("fake"), "{failure}");
     assert!(p.sent("create").is_empty());
 }
@@ -2637,10 +2634,7 @@ fn a_swarm_of_a_repo_on_a_provider_without_an_environment_file_is_refused_at_onc
         .unwrap();
     assert_eq!(out.status.code(), Some(1));
     let err = String::from_utf8_lossy(&out.stderr);
-    assert!(
-        err.contains("has no environment file at"),
-        "{err}"
-    );
+    assert!(err.contains("has no environment file at"), "{err}");
     assert!(err.contains("provider fake"), "{err}");
     assert!(!run.join("asks").exists() || fs::read_dir(run.join("asks")).unwrap().count() == 0);
     assert!(p.sent("create").is_empty());
