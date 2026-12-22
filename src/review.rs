@@ -2430,6 +2430,12 @@ impl Review {
             None => std::time::Instant::now() + Duration::from_secs_f64(minutes * 60.0),
         };
         let approvals = self.approvals();
+        // A step that ran into the review's sandbox stopped before the agent starts, such as the
+        // connections step, has said so (LOST_FILE): the agent then starts in a new one rather
+        // than in the stopped one, where it would fail at once.
+        if self.place.is_some() {
+            self.sandbox_stopped("connections", false);
+        }
         let step = self.place.as_ref().map(|p| {
             p.note_ran("agent", "provider");
             p.note_since_start("agent_asked");

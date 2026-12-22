@@ -3759,7 +3759,11 @@ activity, deletes it, opens a new one from the same snapshot, with the `start` c
 and starts the agent again there, once, with the step's file, and the steps after it run there too.
 That happens once a review: a second stop during the agent fails the review saying "the provider's
 sandbox stopped during the agent step" (or the step that ran into it), with `work_resources` to
-raise, and one after it leaves the steps after it each an environment of its own. The steps share the
+raise, and one after it leaves the steps after it each an environment of its own. Once the sandbox
+opens, Whooper runs `true` there before any step or the agent uses it, so one the provider stopped
+as it opened is replaced the same way ("the provider's sandbox stopped as it opened; starting a new
+one") rather than found only after test-gaps' minutes there; and a stop a step beside the prompt's
+writing ran into, such as connections, is replaced before the agent starts. The steps share the
 sandbox's CPUs, memory, and databases with the agent and each other, and the agent, which works
 in `/workspace/head`, could reach the steps' copies of the checkouts, which it isn't told about.
 The steps' commands run the PR's code beside the agent's login, so each step's commands run as a
@@ -3889,9 +3893,11 @@ Reviews run all on this Mac or all on the provider, never mixed, so a round on a
 size it to your team's quota there, as each review holds a setup environment, then the agent's
 and one for each step that runs the PR's code, each at its environment file's `resources` (8 CPUs
 and 16 GiB unless it says otherwise). A create the provider
-answers `no_response`, as CoreWeave does when a sandbox didn't reach running within 9 minutes of
-its creation or its API was briefly unavailable, is tried twice more, after 5 and then 15 seconds, with the same
-idempotency key, so the provider hands back and waits on the environment the first create made:
+answers `no_response`, as CoreWeave's provider does when neither a sandbox nor the second one it
+starts beside it after 90 seconds reached running within 3 minutes, deleting both, or when its API
+was briefly unavailable, is tried twice more, after 5 and then 15 seconds, with the same
+idempotency key, so a provider that left the first create's environment starting hands it back and
+waits on it, and CoreWeave's, which deleted it, starts over:
 Whooper does this for the setup environment, within the setup's 20 minutes, and each step's,
 within 10 minutes of its first try, and eevee for an agent step's (three retries). Reviews never move to this Mac when the provider fails. A provider that answers `quota`, to Whooper's create of the
 setup environment or, after eevee's three retries, to an agent step's, has no room: the review

@@ -3692,13 +3692,18 @@ fn stop_sandbox(once: Option<&str>) -> String {
 /// `gaps-ran` beside it, and whose agent runs agent_runs first, each a line of sh, and whose start
 /// command notes each sandbox it runs in, in the test's `starts`.
 fn sandbox_review(go_test: &str, agent_runs: &str) -> OnProvider {
+    sandbox_review_starting(go_test, agent_runs, "")
+}
+
+/// sandbox_review, whose start command then runs start, a line of sh.
+fn sandbox_review_starting(go_test: &str, agent_runs: &str, start: &str) -> OnProvider {
     let base = [("go.mod", GO_MOD), ("prices/prices.go", PRICES)];
     let p = OnProvider::of(
         &base,
         &over(&base, &[("prices/prices.go", PRICES_PR)]),
         Some(environment(
             "true",
-            "pwd -P >> \"$WHOOPER_TEST_ROOT/starts\"",
+            &format!("pwd -P >> \"$WHOOPER_TEST_ROOT/starts\"\n{start}"),
         )),
     );
     rooted(&p);
@@ -3733,6 +3738,31 @@ fn said(out: &Output, run: Option<&Path>) -> String {
         fs::read_to_string(run.join("activity.jsonl")).unwrap_or_default()
     });
     format!("{}\n{activity}", String::from_utf8_lossy(&out.stderr))
+}
+
+#[test]
+#[cfg_attr(
+    target_os = "linux",
+    ignore = "eevee's check of the steps' user reads /proc, where the fake provider's commands all run as this test's user"
+)]
+fn a_sandbox_stopped_as_it_opens_is_replaced_before_test_gaps_and_the_agent_use_it() {
+    // The first sandbox's start command stops it, once, as it opens.
+    let stop = r#"[ -e "$WHOOPER_TEST_ROOT/stopped" ] || { touch "$WHOOPER_TEST_ROOT/stopped"; rm -f "$FAKE_PROVIDER_ROOT/../meta.json"; }"#;
+    let p = sandbox_review_starting("true", "", stop);
+    let out = p.review();
+    let run = reviewed(&out);
+    let said = said(&out, Some(&run));
+    assert!(
+        said.contains("the provider's sandbox stopped as it opened; starting a new one"),
+        "{said}"
+    );
+    assert_eq!(phases(&p), ["setup", "sandbox", "sandbox"]);
+    // test-gaps, which ran only in the new sandbox, measured, and nothing ran into the stopped one.
+    let gaps = read_json(&run.join("test_gaps.json"));
+    assert_eq!(gaps["measured"], true, "{gaps}");
+    assert!(!said.contains("stopped during"), "{said}");
+    assert!(run.join("findings.json").is_file());
+    left_nothing(&p, &run);
 }
 
 #[test]

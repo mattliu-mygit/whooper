@@ -47,7 +47,9 @@
 //! mutation, examples), and the connections step, whose gopls and TypeScript load it, run in the
 //! sandbox, each in copies of the checkouts of its own (src/review/env_step.rs). A sandbox the
 //! provider stops meanwhile (gone), which the step that ran into it notes (LOST_FILE) or a command
-//! there finds once the agent ended without findings, is replaced once a review (Place::recover).
+//! there finds once the agent ended without findings, is replaced once a review (Place::recover);
+//! so is one stopped as it opened, which a command run there first finds before any step or the
+//! agent uses it (Place::sandbox).
 //!
 //! Every environment carries the labels owner (a hash of Whooper's state folder), product=whooper,
 //! run, phase (setup, sandbox, review, or the step's name), and job=review. run.json's place records the
@@ -90,7 +92,7 @@ use std::fs;
 use std::os::unix::fs::PermissionsExt;
 use std::path::{Path, PathBuf};
 use std::process::{Command, Stdio};
-use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicU32, Ordering};
 use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
 
@@ -377,18 +379,26 @@ pub struct Place {
     /// threads deleting those discarded, which end waits for.
     early: Option<Asked>,
     discards: Vec<std::thread::JoinHandle<()>>,
-    /// How many times the provider stopped the review's sandbox (recover): the first opens a new
-    /// one, the second leaves the steps after it to environments of their own.
-    losses: Mutex<u32>,
+    /// How many times the provider stopped the review's sandbox (recover, sandbox): the first
+    /// opens a new one, the second leaves the steps after it to environments of their own.
+    losses: AtomicU32,
     /// When the place was made, near the review's start, which `seconds` counts from too.
     started: Instant,
 }
 
-/// The review's sandbox: opening, on a thread of its own, which gives the sandbox or why it
-/// didn't open, then open, with its id, or not.
+/// The review's sandbox: opening, on a thread of its own, which gives what came of it, then
+/// open, with its id, or not.
 enum Sandbox {
-    Opening(std::thread::JoinHandle<std::result::Result<runner::Sandbox, String>>),
+    Opening(std::thread::JoinHandle<Opened>),
     Open(Option<String>),
+}
+
+/// What came of opening the review's sandbox: open, and a command there ran; open, but the
+/// provider stopped it before anything used it (gone), with its error; or why it didn't open.
+enum Opened {
+    Open(runner::Sandbox),
+    Lost(runner::Sandbox, String),
+    Not(String),
 }
 
 /// What a place's runner (eevee-env's Runner) tells Whooper, through its Hooks: run.json's
@@ -860,7 +870,7 @@ impl Place {
             held: Mutex::new(None),
             early: None,
             discards: Vec::new(),
-            losses: Mutex::new(0),
+            losses: AtomicU32::new(0),
             started,
         };
         update_place(run, &place.name, |_| {})?;
@@ -1101,6 +1111,22 @@ impl Place {
         key: &str,
         early: Option<Asked>,
     ) -> std::result::Result<(), Option<Asked>> {
+        let handle = self.opening(agent, snapshot, key, early)?;
+        *self.sandbox.lock().unwrap_or_else(|e| e.into_inner()) = Some(Sandbox::Opening(handle));
+        Ok(())
+    }
+
+    /// open_from's thread opening the sandbox. Once it opened, a command runs there first, so a
+    /// sandbox the provider stopped as it opened (gone), which every step and the agent would run
+    /// into only after their minutes there, is found before any of them uses it: the file a step
+    /// waits for then stays unwritten, and sandbox opens a new one in its place.
+    fn opening(
+        &self,
+        agent: &str,
+        snapshot: SnapshotId,
+        key: &str,
+        early: Option<Asked>,
+    ) -> std::result::Result<std::thread::JoinHandle<Opened>, Option<Asked>> {
         let Some((cli, request)) = self.sandbox_request(agent, snapshot, key) else {
             return Err(early);
         };
@@ -1161,21 +1187,36 @@ impl Place {
         let file = self.staging.join(SANDBOX_FILE);
         let _ = fs::remove_file(&file);
         let opening = self.runner.open(open, early);
+        let provider = self.provider.clone();
         // The file a step started meanwhile waits for says the sandbox's id, or why there is none.
-        let handle = std::thread::spawn(move || {
-            let opened = opening.wait();
+        Ok(std::thread::spawn(move || {
+            let opened = match opening.wait() {
+                Ok(sandbox) => match crate::review::env_step::exec_at(
+                    &provider,
+                    &sandbox.id,
+                    vec!["true".into()],
+                    "/",
+                    Instant::now() + crate::review::env_step::ASK_LIMIT,
+                    &mut |_, _| {},
+                ) {
+                    Err(e) if gone(e.kind, &e.message) => {
+                        return Opened::Lost(sandbox, e.to_string());
+                    }
+                    _ => Opened::Open(sandbox),
+                },
+                Err(why) => Opened::Not(why),
+            };
             let _ = fsx::write_file(
                 &file,
                 &match &opened {
-                    Ok(sandbox) => sandbox.id.0.clone(),
-                    Err(why) => format!("none {why}"),
+                    Opened::Open(sandbox) => sandbox.id.0.clone(),
+                    Opened::Lost(..) => unreachable!("a lost sandbox returned above"),
+                    Opened::Not(why) => format!("none {why}"),
                 },
                 false,
             );
             opened
-        });
-        *self.sandbox.lock().unwrap_or_else(|e| e.into_inner()) = Some(Sandbox::Opening(handle));
-        Ok(())
+        }))
     }
 
     /// Once step ran in the review's sandbox, whether the provider stopped it: when a step said so
@@ -1185,7 +1226,6 @@ impl Place {
     /// (true); after that, the steps after it make environments of their own (false); with the
     /// step that said so. None while the sandbox lives, or when there is none.
     pub fn recover(&self, agent: &str, probe: bool) -> Option<(bool, Option<String>)> {
-        let mut losses = self.losses.lock().unwrap_or_else(|e| e.into_inner());
         let id = self.sandbox().filter(|_| !proc::stopping())?;
         let lost = self.staging.join(LOST_FILE);
         let said = fs::read_to_string(&lost).ok().and_then(|text| {
@@ -1209,13 +1249,13 @@ impl Place {
         if said.is_none() && !(probe && probed()) {
             return None;
         }
-        *losses += 1;
+        let losses = self.losses.fetch_add(1, Ordering::SeqCst) + 1;
         if let Some(mut sandbox) = self.held.lock().unwrap_or_else(|e| e.into_inner()).take() {
             sandbox.release();
         }
         self.runner.delete(&EnvironmentId(id));
         let _ = fs::remove_file(&lost);
-        let snapshot = self.snapshot.clone().filter(|_| *losses == 1);
+        let snapshot = self.snapshot.clone().filter(|_| losses == 1);
         let opened = snapshot.is_some_and(|snapshot| {
             self.open_from(agent, snapshot, "sandbox-again", None)
                 .is_ok()
@@ -1244,26 +1284,60 @@ impl Place {
             .is_some()
     }
 
-    /// The review's sandbox's id once it opened, waiting for it, or None when there is none.
+    /// The review's sandbox's id once it opened, waiting for it, or None when there is none. One
+    /// the provider stopped as it opened (opening) is deleted and, as recover does, the first
+    /// time replaced by a new one from the same snapshot, which this then waits for; after that,
+    /// each step makes an environment of its own.
     pub fn sandbox(&self) -> Option<String> {
         let mut slot = self.sandbox.lock().unwrap_or_else(|e| e.into_inner());
-        let id = match slot.take() {
-            Some(Sandbox::Opening(handle)) => match handle.join() {
-                Ok(Ok(sandbox)) => {
-                    let id = sandbox.id.0.clone();
-                    *self.held.lock().unwrap_or_else(|e| e.into_inner()) = Some(sandbox);
-                    Some(id)
-                }
-                Ok(Err(why)) => {
-                    eprintln!(
-                        "whooper-review: the review's sandbox didn't open, so each step makes an environment of its own: {why}"
-                    );
-                    None
-                }
-                Err(_) => None,
-            },
-            Some(Sandbox::Open(id)) => id,
-            None => return None,
+        let id = loop {
+            match slot.take() {
+                Some(Sandbox::Opening(handle)) => match handle.join() {
+                    Ok(Opened::Open(sandbox)) => {
+                        let id = sandbox.id.0.clone();
+                        *self.held.lock().unwrap_or_else(|e| e.into_inner()) = Some(sandbox);
+                        break Some(id);
+                    }
+                    Ok(Opened::Lost(mut sandbox, why)) => {
+                        let losses = self.losses.fetch_add(1, Ordering::SeqCst) + 1;
+                        sandbox.release();
+                        self.runner.delete(&sandbox.id);
+                        let again = (self.snapshot.clone())
+                            .filter(|_| losses == 1 && !proc::stopping())
+                            .and_then(|snapshot| {
+                                self.opening(&self.agent, snapshot, "sandbox-again", None)
+                                    .ok()
+                            });
+                        eprintln!(
+                            "whooper-review: the provider's sandbox stopped as it opened; {}: {why}",
+                            match again {
+                                Some(_) => "starting a new one",
+                                None => "each step makes an environment of its own",
+                            }
+                        );
+                        match again {
+                            Some(handle) => *slot = Some(Sandbox::Opening(handle)),
+                            None => {
+                                let _ = fsx::write_file(
+                                    &self.staging.join(SANDBOX_FILE),
+                                    &format!("none {STOPPED}"),
+                                    false,
+                                );
+                                break None;
+                            }
+                        }
+                    }
+                    Ok(Opened::Not(why)) => {
+                        eprintln!(
+                            "whooper-review: the review's sandbox didn't open, so each step makes an environment of its own: {why}"
+                        );
+                        break None;
+                    }
+                    Err(_) => break None,
+                },
+                Some(Sandbox::Open(id)) => break id,
+                None => return None,
+            }
         };
         *slot = Some(Sandbox::Open(id.clone()));
         id
