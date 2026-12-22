@@ -158,14 +158,15 @@ impl Drop for Agent {
     }
 }
 
-/// Starts swarm agent ask n of the run whose run directory is run, at angle, on chosen, within
-/// deadline: adds this process to the users of the run's snapshot, makes the snapshot when there is
-/// none, as a review's setup does, and returns the agent's step from it, carrying carry, with the
-/// staging in work.
+/// Starts swarm agent ask n of the run whose run directory is run, at angle, on chosen, its agent on
+/// the AI agent, within deadline: adds this process to the users of the run's snapshot, makes the
+/// snapshot when there is none, as a review's setup does, and returns the agent's step from it,
+/// carrying carry, with the staging in work.
 #[allow(clippy::too_many_arguments)]
 pub fn start(
     whooper: &Whooper,
     chosen: ReviewPlace,
+    agent: &str,
     run: &Path,
     n: u64,
     angle: &str,
@@ -206,6 +207,7 @@ pub fn start(
             angle: angle.to_string(),
             ask: n,
         },
+        agent,
         &whooper.state,
         &run_id,
         run,
@@ -410,15 +412,17 @@ fn used_now(run: &Path, name: &str) {
     });
 }
 
-/// Starts ask n, of the run whose run directory is run, on chosen (src/ask_place.rs), within
-/// deadline: adds this process to the snapshot's users, so whooper clean and eviction leave it
-/// alone, and returns the ask's step, carrying carry, with the staging in work. It starts from the
-/// snapshot run.json records with the image's PATH, else the dependency store the review started
-/// from, else sets the review's environment up again (set_up_again), saying so to progress.
+/// Starts ask n, of the run whose run directory is run, on chosen (src/ask_place.rs), its agent on the
+/// AI agent, within deadline: adds this process to the snapshot's users, so whooper clean and
+/// eviction leave it alone, and returns the ask's step, carrying carry, with the staging in work.
+/// It starts from the snapshot run.json records with the image's PATH, else the dependency store
+/// the review started from, else sets the review's environment up again (set_up_again), saying so
+/// to progress.
 #[allow(clippy::too_many_arguments)]
 pub fn start_ask(
     whooper: &Whooper,
     chosen: ReviewPlace,
+    agent: &str,
     run: &Path,
     n: u64,
     work: &Path,
@@ -448,6 +452,7 @@ pub fn start_ask(
     let mut place = Place::start(
         chosen,
         Job::Ask { ask: n },
+        agent,
         &whooper.state,
         &fsx::name_of(run),
         run,

@@ -151,6 +151,10 @@ pub(super) fn run(
             if let Some(step) = place {
                 step.give_back(true);
             }
+            // An environment without the agent's CLI would fail run_once too (env_place::cli_check).
+            if let Some(why) = place.and_then(|step| step.missing_cli(&e)) {
+                return Err(crate::fsx::Exit::new(1, why));
+            }
             if let Some(step) = place.filter(|_| !ended) {
                 eprintln!(
                     "{}: the {name} agent's session didn't start in the {}'s environment, so it runs once, showing its tool calls only as it ends: {e}",

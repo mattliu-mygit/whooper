@@ -3601,7 +3601,10 @@ this Mac at `environments/<owner>/<name>.json` beside its config, such as
   to build and push it. `sandbox/review-work.Dockerfile` builds the one the author's work repos
   (`example-org/example-monorepo`, `example-org/example-app`) share, `ghcr.io/mattliu-mygit/whooper-review-work`, with only
   public tools: Devin, Go, Bun, Node, uv with Python, gopls, gremlins, and MySQL and ClickHouse
-  servers, which each repo's environment file fills and starts.
+  servers, which each repo's environment file fills and starts. Neither holds Claude or Codex, so
+  run reviews, swarms, and asks there on Devin. A job whose image lacks its AI's CLI ends with
+  that said, such as "Claude Code isn't in the review image `<image>`": the setup environment
+  checks before its checkouts and setup, and each agent's environment before its CLI starts.
 eevee-env reads the file (eevee's README, "Environments (eevee-env)", says what each key takes).
 Before eevee kept them, the file was the one `[repos."<owner>/<name>"] environment` names, relative
 to Whooper's config folder, with `review_network` and `review_resources` for `work_network` and

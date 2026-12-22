@@ -332,6 +332,8 @@ pub struct Place {
     /// The provider's name in eevee's config.
     pub name: String,
     job: Job,
+    /// The AI whose CLI the job's agent runs, which each environment checks it has (cli_check).
+    agent: String,
     provider: Arc<Provider>,
     /// The provider's environments for the job (eevee-env's Runner), which tells records of them.
     runner: Arc<Runner>,
@@ -595,6 +597,43 @@ fn cli_of(agent: &str) -> Option<eevee::registry::Cli> {
     }
 }
 
+/// The exit of the check for the agent's CLI (cli_check) when the environment's PATH lacks it.
+pub const CLI_MISSING: i32 = 86;
+
+/// Why job's agent, agent, can't run in an environment of image: its CLI isn't there, as in a
+/// review image built with Devin alone. Says what to do: run the job on Devin, or on another AI
+/// when it is Devin that is missing, or add the CLI to the image.
+pub fn cli_missing(agent: &str, image: &str, job: &Job) -> String {
+    let label = crate::agent::Agent::from_name(agent).map_or(agent, |a| a.label());
+    let jobs = match job {
+        Job::Review => "reviews",
+        Job::Swarm { .. } => "swarms",
+        Job::Ask { .. } => "asks",
+    };
+    let binary = cli_of(agent).map_or(agent, |cli| cli.binary());
+    let instead = match agent {
+        "devin" => format!("use an AI whose CLI the image holds for {jobs} on a provider"),
+        _ => format!("use Devin for {jobs} on a provider"),
+    };
+    format!(
+        "{label} isn't in the review image `{image}` (no `{binary}` on its PATH); {instead}, or add {label} to the image"
+    )
+}
+
+/// A line of sh that exits CLI_MISSING, printing cli_missing's words, when the agent's CLI isn't
+/// on the environment's PATH, and does nothing when it is: the setup environment runs it before
+/// the checkouts and the setup, so a review whose image lacks the CLI ends at once rather than
+/// after the setup, and each agent step before its CLI, for a job that starts from a snapshot
+/// with no setup of its own. Nothing for an agent eevee has no CLI for.
+fn cli_check(agent: &str, image: &str, job: &Job) -> Option<String> {
+    let cli = cli_of(agent)?;
+    Some(format!(
+        "command -v {} >/dev/null 2>&1 || {{ echo {}; exit {CLI_MISSING}; }}\n",
+        cli.binary(),
+        crate::gaps::quote(&cli_missing(agent, image, job))
+    ))
+}
+
 /// The owner label of the environments of Whooper's with state as its state folder: a hash of the
 /// folder's canonical path, so every path to it, such as through a link, gives one owner.
 pub fn owner(state: &Path) -> String {
@@ -722,11 +761,14 @@ pub fn delete_snapshot_later(run_id: &str, run: &Path) {
 }
 
 impl Place {
-    /// Starts the provider place names, in a session of its own, for job of the run run_id, whose run
-    /// directory is run and work folder work, with the job's time limit, which runs from now.
+    /// Starts the provider place names, in a session of its own, for job of the run run_id, whose
+    /// agent runs on the AI agent, whose run directory is run and work folder work, with the job's
+    /// time limit, which runs from now.
+    #[allow(clippy::too_many_arguments)]
     pub fn start(
         place: ReviewPlace,
         job: Job,
+        agent: &str,
         state: &Path,
         run_id: &str,
         run: &Path,
@@ -793,6 +835,7 @@ impl Place {
         let place = Place {
             name,
             job,
+            agent: agent.to_string(),
             provider,
             runner: Arc::new(runner),
             records,
@@ -1276,6 +1319,11 @@ impl Place {
         Ok((printed, took))
     }
 
+    /// The job's check for its agent's CLI in an environment of the image (cli_check).
+    fn cli_check(&self) -> Option<String> {
+        cli_check(&self.agent, &self.environment.file.image, &self.job)
+    }
+
     fn prepare_in(
         &mut self,
         core: &Path,
@@ -1295,6 +1343,8 @@ impl Place {
             None => None,
         };
         let base = merge_base.unwrap_or("");
+        // The image's lack of the agent's CLI ends the setup before its checkouts (cli_check).
+        let check = self.cli_check().unwrap_or_default();
         // A near miss's checkouts go over the store's, from the pack of what it lacks, which also
         // unpacks the store's archives; else a shallow repository of the head and the merge base
         // goes in, in parts (one put carries at most 64 MiB, and example-org/example-monorepo's is 109 MB), which
@@ -1308,7 +1358,7 @@ impl Place {
                 },
                 Checkout {
                     command: EnvCommand::sh(
-                        &(adopt_store() + &store_layout().checkout()),
+                        &(check.clone() + &adopt_store() + &store_layout().checkout()),
                         [
                             match near.pack.is_empty() {
                                 true => "",
@@ -1329,7 +1379,7 @@ impl Place {
                     doing: "put the repository".into(),
                 },
                 Checkout {
-                    command: EnvCommand::sh(&checkouts(), [head_sha, base]),
+                    command: EnvCommand::sh(&(check + &checkouts()), [head_sha, base]),
                     doing: "check out the head and the merge base".into(),
                     limit: CHECKOUT_LIMIT,
                 },
@@ -1402,6 +1452,17 @@ impl Place {
             Failure::Stopped => proc::stopped(),
             Failure::Time { doing, deadline } => self.ended_by_time(deadline, &doing),
             Failure::Provider { doing, error } => call_failed(&self.name, &doing, error),
+            Failure::Exited {
+                stage: Stage::Checkout,
+                code: CLI_MISSING,
+                ..
+            } => Exit::new(
+                1,
+                format!(
+                    "whooper-review: {}",
+                    cli_missing(&self.agent, &self.environment.file.image, &self.job)
+                ),
+            ),
             Failure::Exited {
                 stage: Stage::Checkout,
                 code,
@@ -1646,6 +1707,12 @@ impl Place {
                 StepKind::Review => self.sandbox(),
                 StepKind::Swarm | StepKind::Ask => None,
             },
+            cli_check: self.cli_check().map(|check| {
+                (
+                    check,
+                    cli_missing(&self.agent, &self.environment.file.image, &self.job),
+                )
+            }),
         }
     }
 
@@ -2061,6 +2128,9 @@ pub struct Step {
     /// The review's sandbox (Place::open_sandbox), ready with the checkouts and the start command
     /// run, which the agent uses instead of an environment of its own.
     pub sandbox: Option<String>,
+    /// The check that the environment holds the agent's CLI (cli_check), the first before command,
+    /// and the words for when it doesn't (cli_missing).
+    cli_check: Option<(String, String)>,
 }
 
 impl Step {
@@ -2229,13 +2299,14 @@ impl Step {
         format!("{pass}@{SOCKET_AT}")
     }
 
-    /// The commands run before the agent, in the head's checkout, where it starts: the reply check's
-    /// overview start. eevee stops what a before command leaves running, so the repo's start command
+    /// The commands run before the agent, in the head's checkout, where it starts: the check that
+    /// the environment holds the agent's CLI (cli_check), first, and the reply check's overview
+    /// start. eevee stops what a before command leaves running, so the repo's start command
     /// is a service (services). The test provider's / is a folder on the machine that runs the tests,
     /// so paths go relative to the head's checkout: an absolute one could name that machine's own
     /// folder, as /workspace does where the tests run in a review's environment.
     pub fn before(&self) -> Vec<String> {
-        let mut before = Vec::new();
+        let mut before: Vec<String> = self.cli_check.iter().map(|(c, _)| c.clone()).collect();
         if let Some(c) = self.checkout.as_ref().filter(|_| self.sandbox.is_none()) {
             before.push(store_checkout(&format!("..{STORE_PACK_AT}"), c, false));
         }
@@ -2248,6 +2319,20 @@ impl Step {
             ));
         }
         before
+    }
+
+    /// Why the step's agent didn't start, when e, eevee's error, is its first before command's
+    /// failure for the environment's lack of the agent's CLI (cli_check), in the step's command's
+    /// words: the CLI would otherwise have failed with no more than `exec: claude: not found`.
+    pub fn missing_cli(&self, e: &eevee::error::Error) -> Option<String> {
+        let (_, why) = self.cli_check.as_ref()?;
+        let failed = format!(
+            "before command 1 of {} exited {CLI_MISSING}",
+            self.before().len()
+        );
+        e.message
+            .contains(&failed)
+            .then(|| format!("{}: {why}", self.command()))
     }
 
     /// The commands eevee runs before each save of a conversation's session, in the head's checkout:

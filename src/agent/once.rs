@@ -297,6 +297,11 @@ pub(super) fn run(
         }
         _ => None,
     };
+    // An environment without the agent's CLI ends the job saying so (env_place::cli_check).
+    let missing_cli = match (&result, place) {
+        (Err(e), Some(step)) => step.missing_cli(e),
+        _ => None,
+    };
     // A provider with no room for the agent's environment, past eevee's retries, ends the review as
     // no failure (env_place::QUOTA).
     let no_room = match (&result, place) {
@@ -345,7 +350,7 @@ pub(super) fn run(
     if let Some(step) = place {
         brought_back(step, &once, &outputs, &bridges_failed)?;
     }
-    if let Some(why) = setup_timed_out {
+    if let Some(why) = setup_timed_out.or(missing_cli) {
         return Err(fsx::Exit::new(1, why));
     }
     if let Some(why) = no_room {

@@ -1658,6 +1658,57 @@ fn a_devin_review_at_auto_on_a_provider_is_refused_at_start_saying_what_to_set()
     assert!(p.sent("create").is_empty());
 }
 
+/// The words a job on the fake provider fails with when the review image lacks Claude's CLI.
+pub(crate) const NO_CLAUDE: &str = "Claude Code isn't in the review image `registry.example.com/whooper-review:1` (no `claude` on its PATH)";
+
+#[test]
+fn a_review_whose_image_lacks_its_cli_is_refused_before_the_setup_runs() {
+    let p = OnProvider::new(Some(environment(
+        "touch '$WHOOPER_TEST_ROOT/setup-ran'",
+        "true",
+    )));
+    rooted(&p);
+    fs::remove_file(p.w.fakes.join("claude")).unwrap();
+    let out = p.review();
+    assert_eq!(out.status.code(), Some(1));
+    let run = only_run(&p);
+    let failure = fs::read_to_string(run.join("failure.txt")).unwrap();
+    for words in [
+        NO_CLAUDE,
+        "use Devin for reviews on a provider, or add Claude Code to the image",
+    ] {
+        assert!(failure.contains(words), "{words}: {failure}");
+    }
+    assert!(!p.w.root().join("setup-ran").exists());
+    assert!(p.sent("snapshot").is_empty());
+    left_nothing(&p, &run);
+}
+
+#[test]
+fn an_agent_step_whose_environment_lacks_its_cli_says_so() {
+    // The setup takes Claude away after the setup environment's check, as an image without it
+    // would for a review that starts from a snapshot with no setup of its own: the agent step's
+    // own check says why, rather than its CLI exiting 127.
+    let p = OnProvider::new(Some(environment(
+        "rm -f '$WHOOPER_TEST_ROOT/bin/claude'",
+        "true",
+    )));
+    rooted(&p);
+    agent(&p.w, "");
+    let out = p.review();
+    assert_eq!(
+        out.status.code(),
+        Some(1),
+        "{}",
+        String::from_utf8_lossy(&out.stderr)
+    );
+    let run = only_run(&p);
+    let failure = fs::read_to_string(run.join("failure.txt")).unwrap();
+    assert!(failure.contains(NO_CLAUDE), "{failure}");
+    assert!(!failure.contains("exited 127"), "{failure}");
+    left_nothing(&p, &run);
+}
+
 #[test]
 fn a_review_at_full_on_a_provider_warns_that_an_allowed_host_could_receive_the_model_login() {
     let p = OnProvider::new(Some(environment("true", "true")));

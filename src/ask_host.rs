@@ -682,6 +682,7 @@ impl Served<'_> {
                 true => crate::swarm_place::start(
                     whooper,
                     chosen,
+                    &agent,
                     self.run,
                     self.thread,
                     record["swarm"]["angle"].as_str().unwrap_or_default(),
@@ -693,6 +694,7 @@ impl Served<'_> {
                 false => crate::swarm_place::start_ask(
                     whooper,
                     chosen,
+                    &agent,
                     self.run,
                     self.thread,
                     &staging,
@@ -737,6 +739,8 @@ impl Served<'_> {
             let (session, resumed) = match opened {
                 Ok(Ok(opened)) => opened,
                 Ok(Err(e)) => {
+                    let missing_cli =
+                        (conversation.place.as_ref()).and_then(|place| place.step.missing_cli(&e));
                     conversation.close();
                     // A provider with no room ends the message as a review's agent step does
                     // (env_place::QUOTA), so it can be sent again later.
@@ -749,6 +753,10 @@ impl Served<'_> {
                                 place_name, e.message
                             ),
                         ));
+                    }
+                    // An environment without the agent's CLI says so (env_place::cli_check).
+                    if let Some(why) = missing_cli {
+                        return Err(Exit::new(1, why));
                     }
                     crate::fail!(
                         "whooper-ask: the conversation's session on the provider didn't open: {e}"

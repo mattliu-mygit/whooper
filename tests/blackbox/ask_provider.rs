@@ -604,6 +604,26 @@ fn fixes_on_a_provider_is_refused() {
 }
 
 #[test]
+fn an_ask_whose_environment_lacks_its_cli_says_so() {
+    // From the snapshot the first ask kept, so no setup runs: the agent's own check says why.
+    let (p, run) = asked_review();
+    p.w.set_config("ask = \"devin\"", "ask = \"claude\"");
+    fs::remove_file(p.w.fakes.join("claude")).unwrap();
+    let out = ask(&p, &run, "Claude?", None);
+    assert!(!out.status.success());
+    let said =
+        String::from_utf8_lossy(&out.stdout).to_string() + &String::from_utf8_lossy(&out.stderr);
+    for words in [
+        crate::env_reviews::NO_CLAUDE,
+        "use Devin for asks on a provider",
+    ] {
+        assert!(said.contains(words), "{words}: {said}");
+    }
+    assert!(!said.contains("didn't open"), "{said}");
+    stop_host(&p, &run, 2);
+}
+
+#[test]
 fn a_review_on_the_mac_asks_on_the_mac() {
     let p = OnProvider::new(Some(environment("true", "true")));
     asker(&p.w);
