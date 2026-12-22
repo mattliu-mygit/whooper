@@ -2683,12 +2683,21 @@ impl Review {
         }
         let schema_path = config::root().join("schemas/findings.json");
         let written = fsx::read_json(&findings);
+        // Every place, so the log says all a fix needs; a review's session asked its agent to fix
+        // them already (agent::recover::fix_up), and a run without one never drops a finding.
         let fits = match &written {
-            Some(value) => crate::status::check_findings(
-                value,
-                &crate::status::findings_schema()?,
-                "the value",
-            ),
+            Some(value) => {
+                let problems = crate::status::findings_problems(
+                    value,
+                    &crate::status::findings_schema()?,
+                    "the value",
+                );
+                if problems.is_empty() {
+                    Ok(())
+                } else {
+                    Err(problems.join("; "))
+                }
+            }
             None => Err("it is not JSON".to_string()),
         };
         if let Err(e) = fits {

@@ -51,6 +51,16 @@ fn mark_integers(schema: &mut Value) {
 /// Ok when value fits schema, and otherwise the first place it breaks it, in words, starting with
 /// where, the name of the value, such as findings.json.
 pub fn check(value: &Value, schema: &Value, place: &str) -> Result<(), String> {
+    match problems(value, schema, place).into_iter().next() {
+        None => Ok(()),
+        Some(first) => Err(first),
+    }
+}
+
+/// Every place value breaks schema, in check's words, the shallowest first, as a reader fixes the
+/// outer object before its parts, and of those a missing property first; empty when it fits. One
+/// line names every required property missing at a place.
+pub fn problems(value: &Value, schema: &Value, place: &str) -> Vec<String> {
     let mut schema = schema.clone();
     mark_integers(&mut schema);
     let validator = match jsonschema::options()
@@ -58,12 +68,10 @@ pub fn check(value: &Value, schema: &Value, place: &str) -> Result<(), String> {
         .build(&schema)
     {
         Ok(validator) => validator,
-        Err(e) => return Err(format!("the schema is not valid: {e}")),
+        Err(e) => return vec![format!("the schema is not valid: {e}")],
     };
-    let errors: Vec<_> = validator.iter_errors(value).collect();
-    // The shallowest error first, as a reader fixes the outer object before its parts, and of those a
-    // missing property first.
-    let first = errors.iter().min_by_key(|e| {
+    let mut errors: Vec<_> = validator.iter_errors(value).collect();
+    errors.sort_by_key(|e| {
         let depth = e.instance_path().into_iter().count();
         let rank = match e.kind() {
             ValidationErrorKind::Type { .. } | ValidationErrorKind::Custom { .. } => 0,
@@ -72,7 +80,23 @@ pub fn check(value: &Value, schema: &Value, place: &str) -> Result<(), String> {
         };
         (depth, rank)
     });
-    let Some(error) = first else { return Ok(()) };
+    let mut said: Vec<String> = Vec::new();
+    for error in &errors {
+        let words = words(error, &errors, value, place);
+        if !said.contains(&words) {
+            said.push(words);
+        }
+    }
+    said
+}
+
+/// error, one of errors value has against a schema, in words.
+fn words(
+    error: &jsonschema::ValidationError<'_>,
+    errors: &[jsonschema::ValidationError<'_>],
+    value: &Value,
+    place: &str,
+) -> String {
     let mut at = place.to_string();
     let mut instance = value;
     for segment in error.instance_path().into_iter() {
@@ -87,7 +111,7 @@ pub fn check(value: &Value, schema: &Value, place: &str) -> Result<(), String> {
         at.push_str(&format!(".{key}"));
         instance = &instance[key.as_str()];
     }
-    let words = match error.kind() {
+    match error.kind() {
         ValidationErrorKind::Required { .. } => {
             // Every required property missing at this place, in the schema's order.
             let missing: Vec<String> = errors
@@ -142,8 +166,7 @@ pub fn check(value: &Value, schema: &Value, place: &str) -> Result<(), String> {
         ValidationErrorKind::MaxItems { limit } => format!("{at} has more than {limit} items"),
         ValidationErrorKind::UniqueItems => format!("{at} holds an item twice"),
         _ => format!("{at}: {error}"),
-    };
-    Err(words)
+    }
 }
 
 #[cfg(test)]

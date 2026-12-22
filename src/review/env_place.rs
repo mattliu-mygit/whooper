@@ -2589,6 +2589,16 @@ impl Step {
         }
     }
 
+    /// The findings.json in the agent's run directory in the review's sandbox, as the agent wrote it,
+    /// to check against the schema before the session ends: None when the step doesn't run there,
+    /// the file isn't there or is a link, or the provider couldn't say.
+    pub fn read_findings(&self) -> Option<String> {
+        match self.in_sandbox(READ_FINDINGS, &[])? {
+            Ok((0, text)) => Some(text),
+            _ => None,
+        }
+    }
+
     /// Moves a findings.json the agent wrote somewhere else of the review's sandbox, in a folder of
     /// its run directory or in `.whooper-run` of the head's checkout, into its run directory, where
     /// it comes back from as the session finishes: where it was, if it found one.
@@ -2662,6 +2672,11 @@ const RUN_PUT: &str = "cd whooper 2>/dev/null && [ -d run ] && [ ! -L run ] || e
 /// agent's run directory holds a findings.json that isn't empty, 1 when it doesn't, and 3 when the
 /// run directory isn't there. Paths go relative to `/`, as RUN_PUT's do.
 const HAS_FINDINGS: &str = "[ -d whooper/run ] || exit 3\n[ -s whooper/run/findings.json ]";
+
+/// The command Step::read_findings runs in the review's sandbox as root from `/`: prints the agent's
+/// findings.json in its run directory, at most 4 MB of it, when it is a file and not a link, and
+/// exits 1 when it isn't, and 3 when the run directory isn't there.
+const READ_FINDINGS: &str = "[ -d whooper/run ] && [ ! -L whooper/run ] || exit 3\nf=whooper/run/findings.json\n[ -f \"$f\" ] && [ ! -L \"$f\" ] || exit 1\nhead -c 4000000 \"$f\"";
 
 /// The command Step::gather_findings runs in the review's sandbox as root from `/`, with patterns
 /// of the places an agent wrote its findings in instead of its run directory as its arguments,

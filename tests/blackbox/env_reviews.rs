@@ -3656,6 +3656,111 @@ fn a_provider_review_without_findings_asks_its_agent_once_to_write_them() {
     assert_eq!(prompts(&p), "2\n");
 }
 
+/// Findings that don't fit the schema, as a review on CoreWeave wrote: a finding without its kind,
+/// and one whose line is 0.
+fn unfit_findings() -> String {
+    json!({"status": "reviewed", "skip_reason": "", "approval": {"verdict": "look_first", "reason": "r"},
+        "findings": [
+            {"id": "f1", "path": "a.go", "line": 3, "side": "RIGHT", "title": "t", "draft": "d"},
+            {"id": "f2", "path": "b.go", "line": 0, "side": "RIGHT", "title": "t", "draft": "d", "kind": "nit"}]})
+    .to_string()
+}
+
+/// An act for devin_review_recovering whose agent writes unfit_findings in its run directory for its
+/// prompts up to bad, and the findings that fit after, keeping each prompt in <fakes>/prompt<n>.
+fn unfit_until(bad: u32) -> String {
+    format!(
+        r#"printf '%s\n' "$line" > "$fakes/prompt$n"; if [ "$n" -le {bad} ]; then agent_may_write "$run" && printf '%s' '{}' > "$run/findings.json"; skip=1; fi"#,
+        unfit_findings()
+    )
+}
+
+/// A Devin review on a provider whose agent wrote findings.json that doesn't fit the schema is asked
+/// once, in the same session, to fix it, with every place it breaks the schema, and the review takes
+/// the findings it fixed.
+#[test]
+fn a_provider_reviews_unfit_findings_are_fixed_once_its_agent_is_asked() {
+    let (p, out) = devin_review_recovering(&unfit_until(1));
+    let err = String::from_utf8_lossy(&out.stderr);
+    let run = reviewed(&out);
+    assert_eq!(
+        read_json(&run.join("findings.json"))["approval"]["verdict"],
+        "approve_once_ci_passes",
+        "{err}"
+    );
+    assert_eq!(prompts(&p), "2\n");
+    let asked = fs::read_to_string(p.w.fakes.join("prompt2")).unwrap();
+    assert!(
+        asked.contains("findings.json.findings[0] lacks kind"),
+        "{asked}"
+    );
+    assert!(
+        asked.contains("findings.json.findings[1].line is below 1"),
+        "{asked}"
+    );
+    assert!(asked.contains("Fix /whooper/run/findings.json"), "{asked}");
+    assert!(
+        err.contains("the devin agent's findings.json doesn't fit the schema, so Whooper asks it once to fix it: findings.json.findings[0]; findings.json.findings[1].line"),
+        "{err}"
+    );
+    assert!(
+        err.contains("the devin agent fixed its findings once asked"),
+        "{err}"
+    );
+    assert!(!err.contains("asks it once to write them"), "{err}");
+}
+
+/// One whose findings still don't fit once asked fails, as before, naming every place they break
+/// the schema, without asking again.
+#[test]
+fn a_provider_reviews_findings_still_unfit_once_asked_fail_the_review() {
+    let (p, out) = devin_review_recovering(&unfit_until(2));
+    let err = String::from_utf8_lossy(&out.stderr);
+    assert!(!out.status.success(), "{err}");
+    assert_eq!(prompts(&p), "2\n");
+    assert!(
+        err.contains("the devin agent's findings.json still doesn't fit the schema once asked to fix it: findings.json.findings[0]; findings.json.findings[1].line"),
+        "{err}"
+    );
+    assert!(
+        err.contains("the value.findings[0] lacks kind; the value.findings[1].line is below 1"),
+        "{err}"
+    );
+    assert!(
+        err.contains("the review run's findings.json does not fit the schema"),
+        "{err}"
+    );
+}
+
+/// A review without a session, here `devin -p` as Devin's ACP server offers no bypass mode, can't
+/// ask its agent, so its unfit findings fail the review as before, naming every place, and none is
+/// dropped to make them fit.
+#[test]
+fn a_review_without_a_session_fails_on_unfit_findings_naming_every_place() {
+    let p = OnProvider::new(Some(environment("true", "true")));
+    devin_review(&p.w, r#""smart""#);
+    fs::write(p.w.fakes.join("findings.json"), unfit_findings()).unwrap();
+    let out = p.review();
+    let err = String::from_utf8_lossy(&out.stderr);
+    assert!(!out.status.success(), "{err}");
+    assert!(p.w.fakes.join("devin-once").exists(), "{err}");
+    assert!(!err.contains("asks it once to fix it"), "{err}");
+    assert!(
+        err.contains("the value.findings[0] lacks kind; the value.findings[1].line is below 1"),
+        "{err}"
+    );
+    assert!(
+        err.contains("the review run's findings.json does not fit the schema"),
+        "{err}"
+    );
+    let kept: Vec<_> = fs::read_dir(p.w.state.join("runs"))
+        .unwrap()
+        .flatten()
+        .filter(|e| e.path().join("findings.invalid.json").is_file())
+        .collect();
+    assert_eq!(kept.len(), 1, "{err}");
+}
+
 /// A session Devin's ACP server can't run there, as one that offers no bypass mode, leaves the
 /// review to `devin -p`, as before sessions, saying so.
 #[test]

@@ -282,13 +282,24 @@ pub fn check_findings(
     schema: &Value,
     place: &str,
 ) -> std::result::Result<(), String> {
+    crate::schema::check(&checked_part(value), schema, place)
+}
+
+/// Every place a review's findings.json, value, breaks schema, as check_findings words its first,
+/// with the same lists left out; empty when it fits.
+pub fn findings_problems(value: &Value, schema: &Value, place: &str) -> Vec<String> {
+    crate::schema::problems(&checked_part(value), schema, place)
+}
+
+/// value without the lists check_findings leaves out.
+fn checked_part(value: &Value) -> Value {
     let mut value = value.clone();
     if let Some(result) = value.as_object_mut() {
         result.remove("dropped");
         result.remove("thread_replies");
         result.remove("carried");
     }
-    crate::schema::check(&value, schema, place)
+    value
 }
 
 /// How the review in run went, as whooper-status and whooper-show report it.

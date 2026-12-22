@@ -255,7 +255,10 @@ pub(super) fn run(
 /// last message, which it returns to write once the session's files came back, or from where else
 /// it wrote them since since, so never a file the PR committed (recover::stray,
 /// Step::gather_findings); without either it asks the agent once,
-/// in the same session, to write them, and looks again. Each says so in the review's log.
+/// in the same session, to write them, and looks again. Findings.json that doesn't fit the schema,
+/// wherever it came from, it asks the agent once, in the same session, to fix, naming every place
+/// it breaks it (recover::fix_up), and leaves one that still doesn't to fail the review. Each says
+/// so in the review's log.
 #[allow(clippy::too_many_arguments)]
 fn recover(
     session: &Session,
@@ -292,47 +295,77 @@ fn recover(
         }
         Some(findings)
     };
-    let mut asked = false;
+    // What the agent's last turn was asked: to write its findings, or to fix them.
+    let (mut asked, mut fix_asked, mut last) = (false, false, None);
     loop {
-        if there() {
-            if asked {
+        let mut written = there();
+        if written {
+            if last == Some(Asked::Write) {
                 eprintln!("{command}: the {name} agent wrote its findings once asked");
             }
-            return None;
-        }
-        if let Some(findings) = from_message(&ran.answer) {
+        } else if let Some(findings) = from_message(&ran.answer) {
             eprintln!(
                 "{command}: the {name} agent wrote no findings.json in its run directory, so its findings are the JSON of its last message"
             );
             return place.map(|_| findings);
-        }
-        if let Some(at) = elsewhere() {
+        } else if let Some(at) = elsewhere() {
             eprintln!(
                 "{command}: the {name} agent wrote its findings in {at} rather than its run directory, so Whooper took them from there"
             );
-            return None;
+            written = true;
         }
-        if asked {
-            eprintln!("{command}: the {name} agent wrote no findings even once asked");
-            return None;
-        }
-        asked = true;
         let at = match place {
             Some(_) => crate::review::env_place::RUN_AT.to_string(),
             None => run.display().to_string(),
         };
-        eprintln!(
-            "{command}: the {name} agent ended without findings in {at}, so Whooper asks it once to write them"
-        );
-        let (ended, answer, _) = turn(
-            session,
-            &recover::follow_up(&at),
-            approvals,
-            cancel,
-            active,
-            name,
-            deadline,
-        );
+        let prompt = if written {
+            // Findings Whooper can't read or check stay for the review's own check, as before.
+            let text = match place {
+                Some(step) => step.read_findings(),
+                None => std::fs::read_to_string(run.join("findings.json")).ok(),
+            };
+            let problems = text
+                .as_deref()
+                .and_then(recover::problems)
+                .unwrap_or_default();
+            // On a provider the log names only where, as the file didn't come through eevee's
+            // redaction; the agent, whose file it is, gets the whole of each.
+            let said = match place {
+                Some(_) => recover::places(&problems),
+                None => problems.clone(),
+            }
+            .join("; ");
+            if problems.is_empty() {
+                if last == Some(Asked::Fix) {
+                    eprintln!("{command}: the {name} agent fixed its findings once asked");
+                }
+                return None;
+            }
+            if fix_asked {
+                eprintln!(
+                    "{command}: the {name} agent's findings.json still doesn't fit the schema once asked to fix it: {said}"
+                );
+                return None;
+            }
+            fix_asked = true;
+            last = Some(Asked::Fix);
+            eprintln!(
+                "{command}: the {name} agent's findings.json doesn't fit the schema, so Whooper asks it once to fix it: {said}"
+            );
+            recover::fix_up(&at, &problems)
+        } else {
+            if asked {
+                eprintln!("{command}: the {name} agent wrote no findings even once asked");
+                return None;
+            }
+            asked = true;
+            last = Some(Asked::Write);
+            eprintln!(
+                "{command}: the {name} agent ended without findings in {at}, so Whooper asks it once to write them"
+            );
+            recover::follow_up(&at)
+        };
+        let (ended, answer, _) = turn(session, &prompt, approvals, cancel, active, name, deadline);
         ran.ended = ended;
         if !answer.is_empty() {
             ran.answer = answer;
@@ -341,6 +374,13 @@ fn recover(
             return None;
         }
     }
+}
+
+/// What recover last asked a review's agent for.
+#[derive(Clone, Copy, PartialEq)]
+enum Asked {
+    Write,
+    Fix,
 }
 
 /// Runs a turn of the session with prompt, and those steered after it, answering its approvals from

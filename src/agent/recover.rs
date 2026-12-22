@@ -3,7 +3,11 @@
 //! folder of its own instead, such as `.whooper-run` in the head's checkout, or printed them as its
 //! last message. A review's session (session.rs) takes them from there, saying so in the review's
 //! log, and only when there are none asks the agent once more, in the same session, to write them
-//! (follow_up).
+//! (follow_up). Findings it wrote that don't fit the schema, as ones a review on CoreWeave wrote
+//! without a finding's kind, it is asked once, in the same session, to fix, with every place they
+//! break it (problems, fix_up); the review fails only if they still don't fit. A run without a
+//! session, run_once's, can't be asked, and its review fails as before, naming every place: Whooper
+//! never drops a finding that doesn't fit, since that would hide what the review found.
 
 use std::fs;
 use std::path::{Path, PathBuf};
@@ -87,6 +91,43 @@ pub(super) fn stray(
     })
 }
 
+/// Every place the findings.json text breaks the findings schema, in words that start with
+/// findings.json, as the review checks it, or that it is not JSON: empty when it fits, and None when
+/// the schema can't be read, so Whooper can't tell.
+pub(super) fn problems(text: &str) -> Option<Vec<String>> {
+    let value = match serde_json::from_str::<Value>(text) {
+        Ok(value) => value,
+        Err(e) => return Some(vec![format!("findings.json is not JSON: {e}")]),
+    };
+    let schema = crate::status::findings_schema().ok()?;
+    Some(crate::status::findings_problems(
+        &value,
+        &schema,
+        "findings.json",
+    ))
+}
+
+/// The places problems names, without what the value there is, for the log of a review whose
+/// findings come from a provider's sandbox other than through eevee's redaction.
+pub(super) fn places(problems: &[String]) -> Vec<String> {
+    problems
+        .iter()
+        .map(|p| {
+            let place = p.split(' ').next().unwrap_or_default();
+            place.trim_end_matches(':').to_string()
+        })
+        .collect()
+}
+
+/// The message that asks the agent, once, to fix the findings.json it wrote in the run directory
+/// `at`, as the agent names it, which breaks the schema at each of problems.
+pub(super) fn fix_up(at: &str, problems: &[String]) -> String {
+    let list: String = problems.iter().map(|p| format!("\n- {p}")).collect();
+    format!(
+        "Your findings.json in {at} doesn't fit the findings schema the prompt names, so Whooper can't read your findings. Where it breaks the schema:{list}\n\nFix {at}/findings.json so it fits that schema, keeping every finding you meant to give, with the fields each one needs, then end your turn. Don't review again, and don't drop a finding to make the file fit."
+    )
+}
+
 /// Writes value as run's findings.json.
 pub(super) fn take(run: &Path, value: &Value) -> crate::fsx::Result<()> {
     fs::write(
@@ -125,6 +166,58 @@ mod tests {
         assert_eq!(from_message("No findings: I ran out of time."), None);
         // JSON that isn't findings isn't taken.
         assert_eq!(from_message("{\"status\": \"done\"}"), None);
+    }
+
+    #[test]
+    fn problems_name_every_place_findings_break_the_schema_and_fix_up_lists_them() {
+        assert_eq!(problems(&findings().to_string()), Some(vec![]));
+        let mut broken = findings();
+        broken["findings"] = serde_json::json!([
+            {"id": "f1", "path": "a.go", "line": 3, "side": "RIGHT", "title": "t", "draft": "d"},
+            {"id": "f2", "path": "b.go", "line": 0, "side": "RIGHT", "title": "t", "draft": "d", "kind": "bug"}
+        ]);
+        let found = problems(&broken.to_string()).unwrap();
+        assert!(
+            found.contains(&"findings.json.findings[0] lacks kind".to_string()),
+            "{found:?}"
+        );
+        assert!(
+            found.contains(&"findings.json.findings[1].line is below 1".to_string()),
+            "{found:?}"
+        );
+        assert!(
+            found
+                .iter()
+                .any(|p| p.starts_with("findings.json.findings[1].kind is \"bug\"")),
+            "{found:?}"
+        );
+        assert_eq!(found.len(), 3, "{found:?}");
+        let mut at = places(&found);
+        at.sort();
+        assert_eq!(
+            at,
+            [
+                "findings.json.findings[0]",
+                "findings.json.findings[1].kind",
+                "findings.json.findings[1].line"
+            ]
+        );
+        assert!(!places(&found).iter().any(|p| p.contains("bug")));
+        let not_json = problems("{\"status\": ").unwrap();
+        assert_eq!(not_json.len(), 1);
+        assert!(
+            not_json[0].starts_with("findings.json is not JSON: "),
+            "{not_json:?}"
+        );
+        let message = fix_up("/whooper/run", &found);
+        assert!(
+            message.contains("\n- findings.json.findings[0] lacks kind"),
+            "{message}"
+        );
+        assert!(
+            message.contains("Fix /whooper/run/findings.json"),
+            "{message}"
+        );
     }
 
     #[test]
