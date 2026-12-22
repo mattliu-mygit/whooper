@@ -3146,19 +3146,13 @@ statements the highest count any test package gave it, since `go test` writes a 
 package that covers it. A line counts when such a block covers it, and blank and comment lines, test
 files, generated files, files in `testdata`, and files the build on this Mac leaves out, such as files
 for Windows, do not. A test that fails still measures, but nothing is measured, and `reason` says why,
-without the `go` command, when the head does not build, when the step passes its time limit, and when a test
+without the `go` command, when the head does not build, when the step passes its time limit (below), and when a test
 binary ends without recording what it ran, as one does when a test panics, since the lines only its tests
 ran would read as not run, and when this Mac lacks the Go the code asks for. When the diff adds lines to JavaScript or TypeScript code, the same step,
 within the same limit, runs the tests related to the changed files of each package such a file is in, the folder of the nearest
 `package.json`, once: when its `package.json` names Vitest or Jest, in its test script first and then in
 its dependencies, and the setup script installed its dependencies, so that `node_modules/.bin` there or in
-a folder above it holds the runner. The limit is `[review] test_gaps_minutes`, 10 minutes when left
-out, any number above 0 up to 15, the mutation step's limit, which a step's own environment on a
-provider lives for: Go's tests rarely took past 77 s, but a large frontend PR's related tests take
-minutes, such as 36 Vitest files that took 187 s at 16 CPUs. The step runs before the agent; on
-this Mac the agent's time limit starts after it, and on a provider what it takes comes out of
-`[review] timeout_minutes`, which the setup and the agent share, and the review's sandbox lives
-past the review's deadline by the step's limit too, as the step may start just before it. It runs that runner from the package's folder on the tests that import the package's changed files,
+a folder above it holds the runner. It runs that runner from the package's folder on the tests that import the package's changed files,
 directly or through other files, with coverage of those files as an LCov report (Vitest: `vitest run
 <test> --passWithNoTests --coverage --coverage.reporter=lcov --coverage.include=<file>`; Jest: `jest --coverage
 --coverageReporters=lcov --collectCoverageFrom=<file> --findRelatedTests <file> --passWithNoTests`), so a
@@ -3179,7 +3173,14 @@ report lists it for its file, as run when its count is above 0; Vitest and Jest 
 line it starts on. Test files (`.test.` or `.spec.` names, `__tests__` and `__mocks__` folders) and
 declaration files do not count. Without a `package.json`, a runner, its installed dependencies, or `node`,
 when the runner writes no report, or at the time limit, that package's files are not measured, and
-`limits` says why; `measured` is false only when nothing was. The facts at the end of the prompt name the file. The run may change it, so
+`limits` says why; `measured` is false only when nothing was.
+The step's time limit is `[review] test_gaps_minutes`, 10 minutes when left
+out, any number above 0 up to 15, the mutation step's limit, which a step's own environment on a
+provider lives for: Go's tests rarely took past 77 s, but a large frontend PR's related tests take
+minutes, such as 36 Vitest files that took 187 s at 16 CPUs. The step runs before the agent; on
+this Mac the agent's time limit starts after it, and on a provider what it takes comes out of
+`[review] timeout_minutes`, which the setup and the agent share, and the review's sandbox lives
+past the review's deadline by the step's limit too, as the step may start just before it. The facts at the end of the prompt name the file. The run may change it, so
 the copy from before the run replaces it once the run ends. Then the reviews' AI runs from the head worktree
 through its adapter in `src/agent/` (`claude.rs`, `devin.rs`, or `codex.rs`). The run follows `prompts/review.md`, filled in from
 the config with that agent's tool names and saved as `prompt.md` in the run directory. Like the
