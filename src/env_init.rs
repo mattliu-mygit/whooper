@@ -8,8 +8,8 @@
 //! setup step installing the projects a PR changes, its public registry hosts in setup_network
 //! (Tool::hosts), and the store: lockfile globs of each name found (go.sum for Go), the steps'
 //! caches and each JavaScript project's node_modules and Python project's .venv as archives, pruned.
-//! Lockfiles under vendored or generated folders, and under test fixtures, test data, and examples
-//! (sample), are left out.
+//! Lockfiles under vendored or generated folders, and under test fixtures, test data, and examples,
+//! are left out, by eevee-env's rule (skipped_folder), which its steps and store builds share.
 //! The image is [review] default_image, else a placeholder the user replaces. Its `generated` key
 //! says Whooper wrote it, and that a private registry's host and token are for the user to add
 //! (eevee's README, "Setup secrets"), which no lockfile shows.
@@ -26,30 +26,6 @@ use crate::fsx::{self, Result};
 
 /// The image a starter file names when the config's [review] default_image names none.
 const IMAGE: &str = "registry.example.com/example-org/review-image:1";
-
-/// The folders whose lockfiles belong to something vendored or generated, which eevee-env's steps
-/// skip as well.
-const SKIPPED: [&str; 6] = [
-    ".git",
-    "node_modules",
-    ".venv",
-    "target",
-    "vendor",
-    "testdata",
-];
-
-/// Whether a folder holds test fixtures, test data, or examples, whose lockfiles and virtualenvs
-/// are samples rather than the repo's own projects, such as a skill's evals/fixtures/<case>/.venv: a
-/// name with "fixture" in it (fixtures, __fixtures__, test-fixtures), or test-data, test_data,
-/// example, examples, or samples, in any case.
-fn sample(folder: &str) -> bool {
-    let name = folder.to_ascii_lowercase();
-    name.contains("fixture")
-        || matches!(
-            name.replace(['-', '_'], "").as_str(),
-            "testdata" | "example" | "examples" | "sample" | "samples"
-        )
-}
 
 /// whooper env init <owner/name>.
 pub fn command(args: &[String]) -> Result<()> {
@@ -310,10 +286,8 @@ fn starter(files: &[String], image: &str, repo: &str) -> Value {
             Some((dir, name)) => (dir, name),
             None => ("", file.as_str()),
         };
-        if dir
-            .split('/')
-            .any(|part| SKIPPED.contains(&part) || sample(part))
-        {
+        // eevee-env's rule, which its steps and store builds share.
+        if eevee_env::in_skipped_folder(file) {
             continue;
         }
         let Some(tool) = Tool::for_lockfile(name) else {
