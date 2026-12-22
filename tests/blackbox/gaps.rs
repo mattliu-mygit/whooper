@@ -20,7 +20,7 @@ const IMPORTING_TESTS: &str = "Only the tests that import the changed files, dir
 const LEFT_OUT: &str = "The build on this Mac leaves out 2 changed Go files, so Whooper did not measure them: calc/calc_windows.go, win/win_windows.go.";
 const OTHER_LANGUAGE: &str = "Whooper measures only Go, JavaScript, and TypeScript code so far, so it left out 1 changed file in another language: tools/report.py.";
 const GO_TOOL: &str =
-    "GOPROXY=off GOTOOLCHAIN=local go test -count=1 -coverpkg=./app,./calc ./app ./calc";
+    "GOPROXY=off GOTOOLCHAIN=local go test -count=1 -p 2 -coverpkg=./app,./calc ./app ./calc";
 
 // PR 7 of a Go module: in calc, Clamp gains a cap its test never reaches, Allowed gains `&& quota > 0`,
 // and Untested is new, which only app's test runs, through app's Shout. calc's test sleeps a second,
@@ -298,7 +298,7 @@ fn the_go_tests_run_with_the_go_the_module_names_when_go_has_it_without_a_downlo
     let calls = fs::read_to_string(calls).unwrap();
     assert!(calls.contains("go1.21.5 env GOVERSION\n"), "{calls}");
     assert!(
-        calls.contains("go1.21.5 test -json -count=1 -coverpkg=./app,./calc -coverprofile="),
+        calls.contains("go1.21.5 test -json -count=1 -p 2 -coverpkg=./app,./calc -coverprofile="),
         "{calls}"
     );
     assert!(!calls.contains("local test"), "{calls}");
@@ -543,7 +543,7 @@ fn a_jest_package_and_go_merge_into_one_file_with_each_runs_command() {
     let gaps = gaps(&w, &run, None, &[]).unwrap();
     assert_eq!(
         gaps["tool"],
-        "GOPROXY=off GOTOOLCHAIN=local go test -count=1 -coverpkg=./calc ./calc; (cd app && CI=true npm_config_offline=true node_modules/.bin/jest --coverage --coverageReporters=lcov --collectCoverageFrom=src/calc.js --findRelatedTests src/calc.js)"
+        "GOPROXY=off GOTOOLCHAIN=local go test -count=1 -p 2 -coverpkg=./calc ./calc; (cd app && CI=true npm_config_offline=true node_modules/.bin/jest --coverage --coverageReporters=lcov --collectCoverageFrom=src/calc.js --findRelatedTests src/calc.js)"
     );
     // calc.js's cap (3) and calc.go's cap (7) no test ran, in the diff's order.
     assert_eq!(
@@ -711,7 +711,7 @@ fn a_module_the_root_go_work_leaves_out_runs_from_its_own_folder_with_gowork_off
         json!({
             "measured": true,
             "reason": null,
-            "tool": "GOPROXY=off GOTOOLCHAIN=local go test -count=1 -coverpkg=./svc/a ./svc/a; (cd svc/evals && GOPROXY=off GOTOOLCHAIN=local GOWORK=off go test -count=1 -coverpkg=./calc ./calc)",
+            "tool": "GOPROXY=off GOTOOLCHAIN=local go test -count=1 -p 2 -coverpkg=./svc/a ./svc/a; (cd svc/evals && GOPROXY=off GOTOOLCHAIN=local GOWORK=off go test -count=1 -p 2 -coverpkg=./calc ./calc)",
             "lines": [{"path": "svc/a/a.go", "line": 5, "status": "not_run"},
                       {"path": "svc/evals/calc/calc.go", "line": 5, "status": "not_run"}],
             "summary": {"changed_lines": 4, "run": 2, "not_run": 2},

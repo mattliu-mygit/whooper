@@ -3192,7 +3192,9 @@ a paragraph for the prompt. Then, when the diff adds lines to Go, JavaScript, or
 `[review] skip` leaves the step in, a step saves `test_gaps.json`: which of those lines no test ran ([See reviews](#see-reviews)). For Go, it runs
 `go test` once with coverage of the packages the PR changes, their own tests only, from their module's folder, or their workspace's when
 `go` finds a `go.work`, with no downloads (`GOPROXY=off`) and with the Go the code asks for (`GOTOOLCHAIN`, see
-[Which Go the steps run](#which-go-the-steps-run)), and takes for each block of
+[Which Go the steps run](#which-go-the-steps-run)), two packages at a time (`-p 2`: go's default, one per
+CPU, built 7 large coverage-instrumented test binaries at once and ran a 32 GiB provider environment out of
+memory, so a big change takes longer instead), and takes for each block of
 statements the highest count any test package gave it, since `go test` writes a block once for each test
 package that covers it. A line counts when such a block covers it, and blank and comment lines, test
 files, generated files, files in `testdata`, and files the build on this Mac leaves out, such as files

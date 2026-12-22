@@ -20,6 +20,12 @@ use crate::proc;
 /// go downloads nothing and runs the Go installed on this Mac, for the questions Whooper asks go about a
 /// folder. Tests run with the Go their module asks for instead (GoRoot::env), which a download never
 /// fetches, so no step reaches the network.
+/// How many packages go test builds and runs at once in the test-gaps step, as -p. go's default, one
+/// per CPU, built and linked the coverage-instrumented test binaries of 7 large packages of example-org/example-monorepo's
+/// services/gorilla at once, and the 16-CPU, 32 GiB provider sandbox, which MySQL and ClickHouse share,
+/// died in that step three times in a row. Two at a time costs a big change wall time, not memory; on
+/// this Mac, where other reviews and the user's own work run beside it, too.
+const GO_TEST_PARALLEL: &str = "2";
 const GO_OFFLINE: [(&str, &str); 2] = [("GOPROXY", "off"), ("GOTOOLCHAIN", "local")];
 /// CI=true keeps Vitest and Jest from asking questions or writing new snapshots in the head's worktree,
 /// and npm's offline setting keeps a package manager the tests start from installing anything.
@@ -754,6 +760,8 @@ fn go_coverage(head: &Path, changed: &Changed, limit: &Limit, seconds: f64) -> P
                 "go".to_string(),
                 "test".into(),
                 "-count=1".into(),
+                "-p".into(),
+                GO_TEST_PARALLEL.into(),
                 coverpkg.clone(),
             ];
             shown.extend(tested.iter().cloned());
@@ -763,8 +771,14 @@ fn go_coverage(head: &Path, changed: &Changed, limit: &Limit, seconds: f64) -> P
             ));
             let scratch = tempfile::tempdir().map_err(|_| TimeLimit)?;
             let profile_path = scratch.path().join("coverage.out");
-            let mut args: Vec<String> =
-                vec!["test".into(), "-json".into(), "-count=1".into(), coverpkg];
+            let mut args: Vec<String> = vec![
+                "test".into(),
+                "-json".into(),
+                "-count=1".into(),
+                "-p".into(),
+                GO_TEST_PARALLEL.into(),
+                coverpkg,
+            ];
             args.push(format!("-coverprofile={}", profile_path.display()));
             args.extend(tested.iter().cloned());
             let (code, out, err) = limit.run(&go, &args, &root.folder, &pairs(&root.env()))?;
