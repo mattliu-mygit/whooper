@@ -87,9 +87,11 @@ pub fn pairs<'a>(env: &'a [(&'a str, String)]) -> Vec<(&'a str, &'a str)> {
     env.iter().map(|(k, v)| (*k, v.as_str())).collect()
 }
 
-/// A runner of commands within what is left of a step's limit.
+/// A runner of commands within what is left of a step's limit, which notes how long each took
+/// (Limit::timings).
 pub struct Limit {
     deadline: Instant,
+    times: std::sync::Mutex<Vec<String>>,
 }
 
 impl Limit {
@@ -102,7 +104,24 @@ impl Limit {
         }
         Limit {
             deadline: Instant::now() + Duration::from_secs_f64(seconds),
+            times: Default::default(),
         }
+    }
+
+    /// Notes a line for Limit::timings, such as what a command's output says of its own time.
+    pub fn note(&self, line: String) {
+        if let Ok(mut times) = self.times.lock() {
+            times.push(line);
+        }
+    }
+
+    /// One line a command this limit ran, with how many seconds it took and its exit code, and the
+    /// lines noted, in order, for test-gaps.log: what a slow step spent its time on.
+    pub fn timings(&self) -> String {
+        self.times
+            .lock()
+            .map(|t| t.iter().map(|l| format!("{l}\n")).collect())
+            .unwrap_or_default()
     }
 
     pub fn left(&self) -> Duration {
@@ -113,6 +132,29 @@ impl Limit {
     /// code, output, and error output, or TimeLimit once the step's limit passed, before it starts the
     /// command if none of it is left.
     pub fn run(
+        &self,
+        program: &Path,
+        args: &[String],
+        folder: &Path,
+        env: &[(&str, &str)],
+    ) -> std::result::Result<(i32, String, String), TimeLimit> {
+        let started = Instant::now();
+        let ran = self.run_untimed(program, args, folder, env);
+        let name = program.file_name().unwrap_or_default().to_string_lossy();
+        let words: Vec<&str> = args.iter().take(2).map(String::as_str).collect();
+        self.note(format!(
+            "{:.1}s {name} {}: {}",
+            started.elapsed().as_secs_f64(),
+            words.join(" "),
+            match &ran {
+                Ok((code, _, _)) => format!("exit {code}"),
+                Err(TimeLimit) => "the step's time limit".into(),
+            }
+        ));
+        ran
+    }
+
+    fn run_untimed(
         &self,
         program: &Path,
         args: &[String],
@@ -666,6 +708,173 @@ fn go_source_bytes(package: &Value) -> u64 {
         .sum()
 }
 
+/// How many packages the test-gaps step's warm-up (warm_go_build) compiles at once in the review's
+/// sandbox, whose 16 CPUs go test's -p 2 leaves mostly idle while it compiles a cold build cache.
+const GO_WARM_PARALLEL: &str = "8";
+/// The most Go source, in bytes of its non-test files, of a package outside Go's standard library that
+/// the warm-up compiles, eight at a time: compiling a 7.7 MB generated package took 14 to 20 GB, about
+/// 2 GB a MB, so 8 at once stay within the sandbox's 32 GiB. Larger ones, and all that
+/// import them, are left to go test, two at a time.
+const GO_WARM_MAX_BYTES: u64 = 1_000_000;
+/// The script that lists, for the warm-up, every package the go test of its arguments ($2 on) builds,
+/// as `P<tab>ImportPath<tab>Standard<tab>Dir<tab>Imports`, or `E<tab>ImportPath` for one go can't
+/// load, and then the bytes of each such folder's non-test Go files, `S<tab>bytes<tab>Dir`. go ($1)
+/// lists them in one go list, into a file in the step's temporary folder, so the sizes, read with
+/// wc -c, are those in the environment, where the module cache is.
+const GO_WARM_LIST: &str = r#"go=$1; shift
+f=$(mktemp) || exit 1
+trap 'rm -f "$f"' EXIT
+"$go" list -e -deps -test -f '{{if not .ForTest}}{{if or .Error .DepsErrors}}E	{{.ImportPath}}{{else}}P	{{.ImportPath}}	{{.Standard}}	{{.Dir}}	{{join .Imports " "}}{{end}}
+{{range .GoFiles}}F	{{$.Dir}}/{{.}}
+{{end}}{{range .CgoFiles}}F	{{$.Dir}}/{{.}}
+{{end}}{{end}}' "$@" > "$f" || exit 1
+grep '^[PE]	' "$f"
+grep '^F	' "$f" | cut -f2- | sort -u | tr '\n' '\000' | xargs -0 wc -c 2>/dev/null |
+  awk '{ n = $1; p = $0; sub(/^ *[0-9]+ /, "", p); if (p == "total") next; sub(/\/[^\/]*$/, "", p); s[p] += n }
+    END { for (d in s) printf "S\t%d\t%s\n", s[d], d }'
+"#;
+
+/// Before the test-gaps step's go test in a review's sandbox, whose Go build cache starts empty,
+/// compiles at GO_WARM_PARALLEL at once the packages its build needs that go test compiles just as
+/// go build does, into the same cache, so go test, two at a time, compiles only what is left: the
+/// changed packages, with coverage, those that import them, the packages past GO_WARM_MAX_BYTES and
+/// those that import one, and its test binaries. It measures nothing: a package it can't list or
+/// build is left to go test, which says why, and it runs only within the step's limit. go's own
+/// packages that a coverage build adds (runtime/coverage) come with it.
+fn warm_go_build(
+    go: &Path,
+    root: &GoRoot,
+    tested: &[String],
+    imports: &HashSet<String>,
+    limit: &Limit,
+) -> std::result::Result<(), TimeLimit> {
+    let Ok(sh) = find("sh") else { return Ok(()) };
+    let mut args = vec![
+        "-c".to_string(),
+        GO_WARM_LIST.to_string(),
+        "sh".into(),
+        go.display().to_string(),
+        "runtime/coverage".into(),
+    ];
+    args.extend(tested.iter().cloned());
+    let (code, out, _) = limit.run(&sh, &args, &root.folder, &pairs(&root.env()))?;
+    if code != 0 {
+        return Ok(());
+    }
+    let top = warm_packages(&out, imports);
+    limit.note(format!("go build warms {} packages", top.len()));
+    if top.is_empty() {
+        return Ok(());
+    }
+    let mut args = vec!["build".to_string(), "-p".into(), GO_WARM_PARALLEL.into()];
+    args.extend(top);
+    limit.run(go, &args, &root.folder, &pairs(&root.env()))?;
+    Ok(())
+}
+
+/// The packages warm_go_build hands go build, from GO_WARM_LIST's output: of those go can load that
+/// neither are one of the changed packages (imports), nor outside Go's standard library and past
+/// GO_WARM_MAX_BYTES, nor import such a one or one go can't load, directly or through others, those
+/// no other of them imports, since go build builds what each imports.
+fn warm_packages(listed: &str, changed: &HashSet<String>) -> Vec<String> {
+    let mut sizes: HashMap<&str, u64> = HashMap::new();
+    let mut packages: Vec<(&str, bool, &str, Vec<&str>)> = vec![];
+    let mut blocked: HashSet<&str> = changed.iter().map(String::as_str).collect();
+    for line in listed.lines() {
+        let fields: Vec<&str> = line.split('\t').collect();
+        match fields.as_slice() {
+            ["S", bytes, dir] => {
+                sizes.insert(dir, bytes.parse().unwrap_or(0));
+            }
+            ["E", path, ..] => {
+                blocked.insert(path);
+            }
+            ["P", path, standard, dir, imports] => packages.push((
+                path,
+                *standard == "true",
+                dir,
+                imports.split(' ').filter(|i| !i.is_empty()).collect(),
+            )),
+            _ => {}
+        }
+    }
+    for (path, standard, dir, _) in &packages {
+        if !standard && sizes.get(dir).copied().unwrap_or(0) > GO_WARM_MAX_BYTES {
+            blocked.insert(path);
+        }
+    }
+    let graph: HashMap<&str, &Vec<&str>> = packages.iter().map(|(p, _, _, i)| (*p, i)).collect();
+    // Whether a package can be built ahead, each package's answer kept, its imports first.
+    let mut ok: HashMap<&str, bool> = HashMap::new();
+    for (path, ..) in &packages {
+        let mut stack = vec![(*path, false)];
+        while let Some((at, done)) = stack.pop() {
+            if ok.contains_key(at) {
+                continue;
+            }
+            let imports = graph.get(at).map(|i| i.as_slice()).unwrap_or_default();
+            if done {
+                let fine = !blocked.contains(at)
+                    && imports
+                        .iter()
+                        .all(|i| !blocked.contains(i) && ok.get(i).copied().unwrap_or(true));
+                ok.insert(at, fine);
+            } else {
+                stack.push((at, true));
+                stack.extend(
+                    imports
+                        .iter()
+                        .filter(|i| graph.contains_key(*i) && !ok.contains_key(*i))
+                        .map(|i| (*i, false)),
+                );
+            }
+        }
+    }
+    let imported: HashSet<&str> = packages
+        .iter()
+        .filter(|(p, ..)| ok[p])
+        .flat_map(|(_, _, _, i)| i.iter().copied())
+        .collect();
+    let mut top: Vec<String> = packages
+        .iter()
+        .filter(|(p, ..)| ok[p] && !imported.contains(p) && *p != "unsafe")
+        .map(|(p, ..)| p.to_string())
+        .collect();
+    top.sort();
+    top.dedup();
+    top
+}
+
+/// Notes in limit how long go test's test binaries ran, from its events: what is left of its time
+/// went to building them.
+fn note_test_times(limit: &Limit, events: &[Value]) {
+    let ends: Vec<(&str, f64)> = events
+        .iter()
+        .filter(|e| {
+            matches!(e["Action"].as_str(), Some("pass" | "fail" | "skip"))
+                && e["Test"].as_str().is_none_or(str::is_empty)
+        })
+        .map(|e| {
+            (
+                e["Package"].as_str().unwrap_or(""),
+                e["Elapsed"].as_f64().unwrap_or(0.0),
+            )
+        })
+        .collect();
+    let longest = ends
+        .iter()
+        .copied()
+        .max_by(|a, b| a.1.total_cmp(&b.1))
+        .unwrap_or_default();
+    limit.note(format!(
+        "go test ran {} for {:.1}s in all, the longest {:.1}s ({})",
+        plural(ends.len(), "test binary", "test binaries"),
+        ends.iter().map(|e| e.1).sum::<f64>(),
+        longest.1,
+        longest.0
+    ));
+}
+
 /// What the test-gaps step measures of the changed Go lines: go test runs the changed packages' own
 /// tests with coverage of all of them, from their GoRoot, so a block counts as run when the tests of any
 /// of those packages ran it. A changed file the build on this Mac leaves out is not measured, and limits
@@ -751,6 +960,7 @@ fn go_coverage(head: &Path, changed: &Changed, limit: &Limit, seconds: f64) -> P
                 packages.insert(fs::canonicalize(&dir).unwrap_or(dir), package);
             }
             let mut tested = std::collections::BTreeSet::new();
+            let mut imports = HashSet::new();
             for (path, folder) in &folders {
                 if !members.contains(folder) {
                     continue;
@@ -782,6 +992,7 @@ fn go_coverage(head: &Path, changed: &Changed, limit: &Limit, seconds: f64) -> P
                         format!("{}/{name}", package["ImportPath"].as_str().unwrap_or("")),
                     );
                     tested.insert(pattern(folder));
+                    imports.insert(package["ImportPath"].as_str().unwrap_or("").to_string());
                 } else {
                     left_out.push(path.clone());
                 }
@@ -804,6 +1015,9 @@ fn go_coverage(head: &Path, changed: &Changed, limit: &Limit, seconds: f64) -> P
                 &relative(&root.folder, head),
                 &format!("{} {}", shown_env(&root.env()), shell_join(&shown)),
             ));
+            if on_provider() {
+                warm_go_build(&go, root, &tested, &imports, limit)?;
+            }
             let scratch = tempfile::tempdir().map_err(|_| TimeLimit)?;
             let profile_path = scratch.path().join("coverage.out");
             let mut args: Vec<String> = vec![
@@ -819,6 +1033,7 @@ fn go_coverage(head: &Path, changed: &Changed, limit: &Limit, seconds: f64) -> P
             let (code, out, err) = limit.run(&go, &args, &root.folder, &pairs(&root.env()))?;
             let profile = fsx::read_text(&profile_path).unwrap_or_default();
             let events = json_lines(&out);
+            note_test_times(limit, &events);
             if events.is_empty() && code != 0 {
                 return Ok(Some(missed(
                     &tools,
@@ -1440,6 +1655,8 @@ pub fn test_gaps_within(run: &Path, seconds: f64) -> Result<()> {
         "limits": unique,
     });
     fsx::write_file(&run.join("test_gaps.json"), &fsx::pretty(&gaps), false)?;
+    // How long each command took, for a step that takes long; nothing reads it but a person.
+    let _ = fsx::write_file(&run.join("test-gaps.log"), &limit.timings(), false);
     Ok(())
 }
 
@@ -1984,6 +2201,37 @@ pub fn normalize(path: &str) -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn the_warm_up_builds_the_packages_go_test_compiles_as_go_build_does_and_no_large_one() {
+        // app is changed; lib imports nothing but fmt; gen is large, and api imports it; util imports
+        // app; broken go can't load, and uses imports it; runtime is large, but Go's own.
+        let listed = [
+            "P\tfmt\ttrue\t/go/src/fmt\tio runtime",
+            "P\tio\ttrue\t/go/src/io\t",
+            "P\truntime\ttrue\t/go/src/runtime\tunsafe",
+            "P\tunsafe\ttrue\t/go/src/unsafe\t",
+            "P\truntime/coverage\ttrue\t/go/src/runtime/coverage\tio",
+            "P\tex/lib\tfalse\t/m/lib\tfmt",
+            "P\tex/gen\tfalse\t/m/gen\tfmt",
+            "P\tex/api\tfalse\t/m/api\tex/gen ex/lib",
+            "P\tex/app\tfalse\t/m/app\tex/lib",
+            "P\tex/util\tfalse\t/m/util\tex/app",
+            "E\tex/broken",
+            "P\tex/uses\tfalse\t/m/uses\tex/broken io",
+            "S\t3000000\t/go/src/runtime",
+            "S\t1000001\t/m/gen",
+            "S\t1000000\t/m/lib",
+            "S\t10\t/m/app",
+        ]
+        .join("\n");
+        let changed = HashSet::from(["ex/app".to_string()]);
+        assert_eq!(
+            warm_packages(&listed, &changed),
+            ["ex/lib", "runtime/coverage"]
+        );
+        assert!(warm_packages("", &changed).is_empty());
+    }
 
     #[test]
     fn go_source_bytes_counts_the_files_go_list_names_and_not_the_tests() {

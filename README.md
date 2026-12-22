@@ -3231,7 +3231,19 @@ files, generated files, files in `testdata`, and files the build on this Mac lea
 for Windows, do not. A test that fails still measures, but nothing is measured, and `reason` says why,
 without the `go` command, when the head does not build, when the step passes its time limit (below), and when a test
 binary ends without recording what it ran, as one does when a test panics, since the lines only its tests
-ran would read as not run, and when this Mac lacks the Go the code asks for. When the diff adds lines to JavaScript or TypeScript code, the same step,
+ran would read as not run, and when this Mac lacks the Go the code asks for. In a review's sandbox
+on a provider, whose Go build cache starts empty for each review, the step first compiles 8 at a
+time (`go build -p 8`, into the same cache) the packages go test would compile just as `go build`
+does: every package its build needs but the changed packages, those that import one, the packages
+outside Go's standard library with more than 1 MB of Go source in their non-test files (the 9.5 MB
+package above took about 2 GB a MB), those that import one, and those go can't load, which go test
+still compiles two at a time, along with its test binaries; then the same `go test` compiles only
+what is left. With `-p 2` alone go compiles all of it two at a time, even on 16 CPUs: the 6 packages
+of one PR in a large Go monorepo's main service needed 2,931 packages, 214 MB of Go source, of which
+the warm-up takes 2,216 (105 MB). It changes nothing go test runs or measures; a package it can't
+build is left to go test, which says why. On this Mac, whose build cache the user's own builds keep
+warm, go test builds alone. `test-gaps.log` in the run directory says how long each command the step
+ran took, and how long go test's test binaries ran, the rest of go test's time being its build. When the diff adds lines to JavaScript or TypeScript code, the same step,
 within the same limit, runs the tests related to the changed files of each package such a file is in, the folder of the nearest
 `package.json`, once: when its `package.json` names Vitest or Jest, in its test script first and then in
 its dependencies, and the setup script installed its dependencies, so that `node_modules/.bin` there or in

@@ -354,6 +354,12 @@ fn the_go_tests_run_with_the_go_the_module_names_when_go_has_it_without_a_downlo
         "{calls}"
     );
     assert!(!calls.contains("local test"), "{calls}");
+    // On this Mac, whose build cache the user's builds keep, go test builds what it needs itself.
+    assert!(!calls.contains(" build "), "{calls}");
+    // test-gaps.log says how long each command took.
+    let log = fs::read_to_string(run.join("test-gaps.log")).unwrap();
+    assert!(log.contains("s go test -json: exit 0\n"), "{log}");
+    assert!(log.contains("go test ran 2 test binaries for "), "{log}");
 }
 
 #[test]

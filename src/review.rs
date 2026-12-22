@@ -1517,6 +1517,10 @@ impl Review {
                 return;
             }
             let saved = fsx::read_text(&folder.join("test_gaps.json"));
+            // How long the step's commands took goes in the run too, for a person to read.
+            if let Some(log) = fsx::read_text(&folder.join("test-gaps.log")) {
+                let _ = fsx::write_file(&run.join("test-gaps.log"), &log, false);
+            }
             // The step's file goes in the run. One that failed, or saved none, leaves the run
             // without it, but the agent, told the file will appear, gets one saying why, so it
             // neither waits for it nor leaves the head's worktree alone for nothing.

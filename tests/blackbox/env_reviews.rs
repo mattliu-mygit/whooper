@@ -3194,6 +3194,67 @@ esac"#,
     target_os = "linux",
     ignore = "eevee's check of the steps' user reads /proc, where the fake provider's commands all run as this test's user"
 )]
+fn on_a_provider_test_gaps_builds_the_small_packages_go_test_needs_8_at_a_time_first() {
+    let p = gaps_on_a_provider("never");
+    // go lists what go test builds: prices, the changed package, imports small, which imports fmt,
+    // and usesbig, which imports big, whose 1,000,001 bytes of Go source are past the warm-up's.
+    let big = p.w.fakes.join("big");
+    fs::create_dir_all(&big).unwrap();
+    fs::write(big.join("big.go"), "x".repeat(1_000_001)).unwrap();
+    let small = p.w.fakes.join("small");
+    fs::create_dir_all(&small).unwrap();
+    fs::write(small.join("small.go"), "x".repeat(1_000_000)).unwrap();
+    let log = p.w.root().join("go.log");
+    p.w.fake(
+        "go",
+        &format!(
+            r#"case "$1" in
+  env) [ "$2" = GOWORK ] && echo; echo go1.99.1 ;;
+  list) case "$*" in
+    *-deps*)
+      echo "list $*" | grep -q ' runtime/coverage ./prices' || exit 1
+      printf 'P\tfmt\ttrue\t/go/src/fmt\t\nP\truntime/coverage\ttrue\t/go/src/runtime/coverage\tfmt\n'
+      printf 'P\texample.com/shop/big\tfalse\t{big}\tfmt\nF\t{big}/big.go\n'
+      printf 'P\texample.com/shop/usesbig\tfalse\t/m/usesbig\texample.com/shop/big\n'
+      printf 'P\texample.com/shop/small\tfalse\t{small}\tfmt\nF\t{small}/small.go\n'
+      printf 'P\texample.com/shop/prices\tfalse\t/m/prices\texample.com/shop/small example.com/shop/usesbig\n' ;;
+    *) here=$(pwd -P); root=$(cd "$FAKE_PROVIDER_ROOT" && pwd -P); echo "{{\"ImportPath\": \"example.com/shop/prices\", \"Dir\": \"${{here#$root}}/prices\", \"GoFiles\": [\"prices.go\"]}}" ;;
+  esac ;;
+  build) echo "$*" >> '{log}' ;;
+  test)
+    echo test >> '{log}'
+    for arg; do case "$arg" in -coverprofile=*) profile="${{arg#-coverprofile=}}" ;; esac; done
+    printf 'mode: set\nexample.com/shop/prices/prices.go:4.23,5.13 1 1\nexample.com/shop/prices/prices.go:5.13,7.3 1 0\nexample.com/shop/prices/prices.go:8.2,8.10 1 1\n' > "$FAKE_PROVIDER_ROOT$profile" || exit 1
+    echo '{{"Action": "pass", "Package": "example.com/shop/prices", "Elapsed": 1.5}}' ;;
+esac"#,
+            big = big.display(),
+            small = small.display(),
+            log = log.display()
+        ),
+    );
+    agent(&p.w, "");
+    let run = reviewed(&p.review());
+    let timings = fs::read_to_string(run.join("test-gaps.log")).unwrap();
+    assert_eq!(
+        fs::read_to_string(&log).unwrap_or_default(),
+        "build -p 8 example.com/shop/small runtime/coverage\ntest\n",
+        "{timings}"
+    );
+    let gaps = read_json(&run.join("test_gaps.json"));
+    assert_eq!(gaps["measured"], true, "{gaps}");
+    let log = timings;
+    assert!(log.contains("go build warms 2 packages\n"), "{log}");
+    assert!(
+        log.contains("go test ran 1 test binary for 1.5s in all, the longest 1.5s (example.com/shop/prices)\n"),
+        "{log}"
+    );
+}
+
+#[test]
+#[cfg_attr(
+    target_os = "linux",
+    ignore = "eevee's check of the steps' user reads /proc, where the fake provider's commands all run as this test's user"
+)]
 fn on_a_provider_test_gaps_that_end_after_the_agent_still_land_in_the_run() {
     // go test waits until the agent, which saw no test_gaps.json, is about to end.
     let p = gaps_on_a_provider("agent-ending");
