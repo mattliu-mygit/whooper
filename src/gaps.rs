@@ -1306,6 +1306,12 @@ pub fn test_gaps_within(run: &Path, seconds: f64) -> Result<()> {
     let patch = fsx::read_text(&run.join("diff.patch")).unwrap_or_default();
     let (head, _) = crate::checkouts::worktrees(run)?;
     let (go, node) = changed_code(&head, fsx::str_of(&item, "head_sha").unwrap_or(""), &patch);
+    // In a review's sandbox the step's Go goes before the agent's, which reads what it saves: it
+    // holds the sandbox's Go lock from before its first go command until its go test ends.
+    if !go.is_empty() {
+        crate::review::env_step::hold_go(seconds);
+    }
+    crate::review::env_step::said_go_lock();
     if go.is_empty() && node.is_empty() {
         return Ok(());
     }
@@ -1313,6 +1319,7 @@ pub fn test_gaps_within(run: &Path, seconds: f64) -> Result<()> {
     let mut parts = vec![];
     if !go.is_empty() {
         parts.push(go_coverage(&head, &go, &limit, seconds));
+        crate::review::env_step::release_go();
     }
     let commit = fsx::str_of(&item, "head_sha").unwrap_or("");
     parts.extend(node_coverage(&head, commit, &node, &limit, seconds));

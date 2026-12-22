@@ -15,6 +15,11 @@
 //! lock. Every Go command gets GOMEMLIMIT, a quarter of the sandbox's memory, unless its caller set
 //! one: at 8 GiB a compile of that package peaked near 11 GB rather than 18, in about twice the time.
 //! `go run` isn't serialized, since it holds whatever it runs, such as a server left running.
+//!
+//! The test-gaps step, which starts beside the agent and whose test_gaps.json the agent reads, goes
+//! first: it holds the lock (HOLD) from before its first Go command until its `go test` ends, its
+//! own go commands running with the wrapper's marker so they don't wait, and the review starts the
+//! agent once the step says it holds it (src/review/env_step.rs, hold_go).
 
 use eevee_env::runner::Command as EnvCommand;
 
@@ -58,6 +63,27 @@ while :; do
   code=$?
   kill -0 "$pid" 2>/dev/null || exit "$code"
 done"#;
+
+/// Holds the lock as root until it is cancelled or `$1` seconds pass, saying `held` once it does,
+/// or `none` when the sandbox has no lock, as when install didn't run: only this shell holds it, so
+/// the lock goes as it ends, whatever stops it.
+const HOLD: &str = r#"flock=$(command -v flock) && [ -r "$lock" ] || { echo none; exit 0; }
+exec 9<"$lock"
+"$flock" 9 || { echo none; exit 0; }
+echo held
+sleep "$1" 9<&-"#;
+
+/// The command that holds the lock for up to seconds (HOLD).
+pub fn hold(seconds: u64) -> Vec<String> {
+    let script = format!("lock=${{FAKE_PROVIDER_ROOT-}}{LIBEXEC}/lock\n{HOLD}");
+    vec![
+        "sh".into(),
+        "-c".into(),
+        script,
+        "sh".into(),
+        seconds.to_string(),
+    ]
+}
 
 /// The script that installs WRAPPER over the `go` on PATH, as root, with GOMEMLIMIT limit; it says
 /// why on stderr when it doesn't, which a checkout that succeeds doesn't keep, and never fails, so

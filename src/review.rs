@@ -84,6 +84,9 @@ pub mod go_lock;
 /// The steps whose names the steps that run the PR's code run under, which on a provider run in
 /// environments of their own (src/review/env_step.rs), as the connections step does.
 const PR_CODE_STEPS: [&str; 3] = ["test-gaps", "mutation", "examples"];
+/// How long the agent on a provider waits for the test-gaps step beside it to hold the sandbox's
+/// Go lock (env_step::hold_go) before it starts anyway.
+const GO_LOCK_WAIT: Duration = Duration::from_secs(30);
 
 /// How many reviews run the connections step, with its language servers, at once.
 const LANGUAGE_SERVERS: usize = 2;
@@ -1452,6 +1455,11 @@ impl Review {
             .envs(self.env.iter().map(|(k, v)| (k, v)))
             .envs(self.step_place(name, &folder)?)
             .stdin(Stdio::null());
+        // On a provider the step says once it holds the sandbox's Go lock, or won't (hold_go).
+        let said = folder.join("go-lock");
+        if self.place.is_some() {
+            command.env(env_step::GO_LOCK_SAID, &said);
+        }
         agent::github::seal(&mut command, &self.whooper, None);
         let cancel = std::sync::Arc::new(std::sync::atomic::AtomicBool::new(false));
         let agent_ended = std::sync::Arc::new(std::sync::atomic::AtomicBool::new(false));
@@ -1543,6 +1551,18 @@ impl Review {
                 }
             }
         });
+        // The agent's heavy go commands wait for the step's, which goes first: the agent starts once
+        // the step holds the Go lock, or won't, or GO_LOCK_WAIT passed.
+        if self.place.is_some() {
+            let until = std::time::Instant::now() + GO_LOCK_WAIT;
+            while !said.exists()
+                && !thread.is_finished()
+                && !proc::stopping()
+                && std::time::Instant::now() < until
+            {
+                std::thread::sleep(Duration::from_millis(100));
+            }
+        }
         self.gaps = Some((Beside { thread, cancel }, agent_ended));
         Ok(())
     }

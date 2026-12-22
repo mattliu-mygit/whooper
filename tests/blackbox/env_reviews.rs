@@ -706,7 +706,7 @@ fn heavy_go_commands_in_the_reviews_sandbox_run_one_at_a_time_with_gomemlimit() 
     agent(
         &p.w,
         &format!(
-            "go test ./a 2> '{fakes}/waited' & go build ./b & wait; go run . 2>> '{fakes}/waited';"
+            "go test ./a 2> '{fakes}/waited' & go build ./b & wait; go run . 2> '{fakes}/run-waited';"
         ),
     );
     reviewed(&p.review());
@@ -729,10 +729,9 @@ fn heavy_go_commands_in_the_reviews_sandbox_run_one_at_a_time_with_gomemlimit() 
     }
     assert_eq!(lines[4], "start run 8GiB");
     let waited = fs::read_to_string(p.w.fakes.join("waited")).unwrap_or_default();
-    assert!(
-        !waited.contains("run") && waited.matches("whooper: waiting").count() <= 1,
-        "{waited}"
-    );
+    assert!(waited.matches("whooper: waiting").count() <= 1, "{waited}");
+    let run_waited = fs::read_to_string(p.w.fakes.join("run-waited")).unwrap();
+    assert!(run_waited.is_empty(), "{run_waited}");
 }
 
 #[test]
@@ -3047,6 +3046,64 @@ fn on_a_provider_the_agent_starts_before_test_gaps_ends_and_gets_test_gaps_json_
         prompt.contains("\n- test_gaps.json: /whooper/run/test_gaps.json, the changed Go, JavaScript, and TypeScript lines no test ran. Whooper measures them while you review, within its 10-minute limit, and the file appears there once it is done. Read it before you write your final findings: if it isn't there yet, go on with the review and look again just before you finish; if it still isn't there, finish without it rather than wait for it.\n"),
         "{prompt}"
     );
+}
+
+#[test]
+#[cfg_attr(
+    target_os = "linux",
+    ignore = "eevee's check of the steps' user reads /proc, where the fake provider's commands all run as this test's user"
+)]
+fn on_a_provider_test_gaps_go_test_runs_before_the_agents_go_build_which_waits_for_it() {
+    let Some(flock) = [
+        "/usr/bin/flock",
+        "/opt/homebrew/bin/flock",
+        "/usr/local/bin/flock",
+    ]
+    .into_iter()
+    .find(|p| Path::new(p).exists()) else {
+        eprintln!("no flock here, so the sandbox's go lock isn't tried");
+        return;
+    };
+    let p = gaps_on_a_provider("never");
+    std::os::unix::fs::symlink(flock, p.w.fakes.join("flock")).unwrap();
+    // The image's go logs each command as it starts and ends; go test takes a second.
+    let log = p.w.root().join("go.log");
+    p.w.fake(
+        "go",
+        &format!(
+            r#"echo "start $1" >> '{log}'
+trap 'echo "end $1" >> "{log}"' EXIT
+case "$1" in
+  env) [ "$2" = GOWORK ] && echo; echo go1.99.1 ;;
+  list) here=$(pwd -P); root=$(cd "$FAKE_PROVIDER_ROOT" && pwd -P); echo "{{\"ImportPath\": \"example.com/shop/prices\", \"Dir\": \"${{here#$root}}/prices\", \"GoFiles\": [\"prices.go\"]}}" ;;
+  test)
+    sleep 1
+    for arg; do case "$arg" in -coverprofile=*) profile="${{arg#-coverprofile=}}" ;; esac; done
+    printf 'mode: set\nexample.com/shop/prices/prices.go:4.23,5.13 1 1\nexample.com/shop/prices/prices.go:5.13,7.3 1 0\nexample.com/shop/prices/prices.go:8.2,8.10 1 1\n' > "$FAKE_PROVIDER_ROOT$profile" || exit 1
+    echo '{{"Action": "pass", "Package": "example.com/shop/prices"}}' ;;
+esac"#,
+            log = log.display()
+        ),
+    );
+    // The agent builds as it starts.
+    let fakes = p.w.fakes.display().to_string();
+    agent(&p.w, &format!("go build ./... 2> '{fakes}/waited';"));
+    let run = reviewed(&p.review());
+    let lines = fs::read_to_string(&log).unwrap();
+    let lines: Vec<&str> = lines.lines().collect();
+    let at = |line: &str| {
+        lines
+            .iter()
+            .position(|l| *l == line)
+            .unwrap_or_else(|| panic!("{line}: {lines:?}"))
+    };
+    // test-gaps' go test ran first, and the agent's go build, which waited for it, after it.
+    assert!(at("end test") < at("start build"), "{lines:?}");
+    assert!(at("start build") < at("end build"), "{lines:?}");
+    let waited = fs::read_to_string(p.w.fakes.join("waited")).unwrap();
+    assert!(waited.contains("whooper: waiting"), "{waited}");
+    let gaps = read_json(&run.join("test_gaps.json"));
+    assert_eq!(gaps["measured"], true, "{gaps}");
 }
 
 #[test]
