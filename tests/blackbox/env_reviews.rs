@@ -3408,6 +3408,24 @@ fn a_provider_reviews_findings_written_in_the_heads_whooper_run_are_taken_from_t
     assert_eq!(prompts(&p), "1\n");
 }
 
+/// A findings.json there from before the agent started, as one the PR committed, is never taken:
+/// the agent is asked for its own.
+#[test]
+fn a_provider_review_never_takes_findings_from_before_its_agent_started() {
+    let (p, out) = devin_review_recovering(
+        r#"if [ "$n" -ge 2 ]; then cp "$fakes/findings.json" "$fakes/mine.json"; else mkdir -p "$FAKE_PROVIDER_ROOT/workspace/head/.whooper-run"; f="$FAKE_PROVIDER_ROOT/workspace/head/.whooper-run/findings.json"; sed 's/approve_once_ci_passes/look_first/' "$fakes/findings.json" > "$f"; touch -t 200001010000 "$f"; skip=1; fi"#,
+    );
+    let err = String::from_utf8_lossy(&out.stderr);
+    let run = reviewed(&out);
+    assert_eq!(
+        read_json(&run.join("findings.json"))["approval"]["verdict"],
+        "approve_once_ci_passes",
+        "{err}"
+    );
+    assert!(!err.contains("so Whooper took them from there"), "{err}");
+    assert_eq!(prompts(&p), "2\n");
+}
+
 /// One whose agent gave its findings as its last message takes them from it, saying so.
 #[test]
 fn a_provider_reviews_findings_given_as_the_agents_last_message_are_taken_from_it() {

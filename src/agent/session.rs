@@ -181,6 +181,8 @@ pub(super) fn run(
         }
     }
     let started = Instant::now();
+    // Findings written elsewhere count only from here on (recover::stray).
+    let since = std::time::SystemTime::now();
     let mut ran = Ran {
         ended: Ended::Exited(1),
         answer: String::new(),
@@ -204,7 +206,8 @@ pub(super) fn run(
         && ran.ended == Ended::Exited(0)
     {
         from_message = recover(
-            &session, run, head, place, &mut ran, approvals, &cancel, &active, name, deadline,
+            &session, run, head, since, place, &mut ran, approvals, &cancel, &active, name,
+            deadline,
         );
     }
     // On a provider, finish brings back the step's files, through the redaction, as run_once's end.
@@ -246,13 +249,15 @@ pub(super) fn run(
 /// Finds the findings of a review's agent that ended its turn, as ran says, without findings.json
 /// in its run directory: run on this Mac, or the agent's in place's sandbox. It takes them from its
 /// last message, which it returns to write once the session's files came back, or from where else
-/// it wrote them (recover::stray, Step::gather_findings); without either it asks the agent once,
+/// it wrote them since since, so never a file the PR committed (recover::stray,
+/// Step::gather_findings); without either it asks the agent once,
 /// in the same session, to write them, and looks again. Each says so in the review's log.
 #[allow(clippy::too_many_arguments)]
 fn recover(
     session: &Session,
     run: &Path,
     head: Option<&Path>,
+    since: std::time::SystemTime,
     place: Option<&Step>,
     ran: &mut Ran,
     approvals: &crate::approvals::Place,
@@ -270,7 +275,7 @@ fn recover(
     };
     let elsewhere = || match place {
         Some(step) => step.gather_findings(),
-        None => recover::stray(run, head).and_then(|(at, findings)| {
+        None => recover::stray(run, head, since).and_then(|(at, findings)| {
             recover::take(run, &findings)
                 .ok()
                 .map(|()| at.display().to_string())
