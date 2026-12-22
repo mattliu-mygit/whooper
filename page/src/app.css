@@ -391,14 +391,6 @@ ul {
   box-decoration-break: clone;
 }
 
-.w-thread-body .pt-markdown > :first-child {
-  margin-block-start: 0;
-}
-
-.w-thread-body .pt-markdown > :last-child {
-  margin-block-end: 0;
-}
-
 .w-thread code {
   padding: 0 var(--s-space-4);
   border-radius: var(--s-radius-sm);
