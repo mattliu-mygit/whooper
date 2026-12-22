@@ -345,12 +345,13 @@ fn a_setup_that_fails_on_top_of_the_store_runs_again_from_the_image() {
 }
 
 #[test]
-fn a_store_of_another_recipe_leaves_the_review_to_set_up_from_the_image() {
+fn a_store_of_another_image_leaves_the_review_to_set_up_from_the_image() {
     let p = store_pr(&[("a.txt", "2\n")], &[]);
     build(&p);
-    // Another lockfile list is another recipe, whose store isn't built yet.
+    // Another image is another recipe, whose store isn't built yet, and one whose work can't
+    // start from the earlier recipe's store.
     let mut env = with_store(&[]);
-    env["store"]["lockfiles"] = json!(["**/other.lock"]);
+    env["image"] = json!("registry.example.com/whooper-review:2");
     fs::write(
         p.w.config.parent().unwrap().join("env.json"),
         env.to_string(),
@@ -619,6 +620,71 @@ fn a_sync_deletes_the_stores_of_a_repo_whose_environment_file_names_none_but_not
     );
     assert_eq!(stores(&p).len(), 0);
     assert_eq!(p.left().1, Vec::<String>::new());
+}
+
+#[test]
+fn a_changed_recipe_whose_build_fails_keeps_the_repos_last_store_until_one_of_it_is_recorded() {
+    let p = store_pr(&[("a.txt", "2\n")], &[]);
+    let older = build(&p);
+    let snapshot = older["snapshot"].as_str().unwrap().to_string();
+    let env = p.w.config.parent().unwrap().join("env.json");
+    let with_setup = |setup: &str| {
+        let mut changed = with_store(&[]);
+        changed["store"]["setup"] = json!(setup);
+        fs::write(&env, changed.to_string()).unwrap();
+    };
+    let sync = || {
+        let out = p
+            .whooper(&["store", "sync"])
+            .env("WHOOPER_STORE_RECENT_SECONDS", "0")
+            .output()
+            .unwrap();
+        String::from_utf8_lossy(&out.stdout).into_owned()
+    };
+    // The store's setup changes, which is another recipe, and its build fails after the sync that
+    // started it evicted, as a provider's error would end it.
+    with_setup("echo 'the registry is down' >&2; exit 1");
+    let said = sync();
+    assert!(said.contains("started a build of its store"), "{said}");
+    let record = p.w.state.join("stores/sample-org-plain-repo/build.json");
+    let deadline = Instant::now() + Duration::from_secs(60);
+    while read_json(&record)["ok"] != false || building(&p) {
+        assert!(Instant::now() < deadline, "{}", read_json(&record));
+        std::thread::sleep(Duration::from_millis(200));
+    }
+    let log = fs::read_to_string(build_log(&p)).unwrap();
+    assert!(log.contains("exited 1 in the setup environment"), "{log}");
+    sync();
+    let left = stores(&p);
+    assert_eq!(left.len(), 1, "{left:?}");
+    assert_eq!(left[0]["snapshot"], snapshot.as_str());
+    assert_eq!(p.left().1, vec![snapshot.clone()]);
+    // A review meanwhile tops it up rather than setting up from the image.
+    seeing(&p);
+    let out = p.review();
+    let run = reviewed(&out);
+    let err = String::from_utf8_lossy(&out.stderr);
+    assert!(
+        err.contains("store: near miss, no store of the environment file's recipe is built yet"),
+        "{err}"
+    );
+    assert_eq!(seen(&p), "installed\nby-review\n2\n1\n");
+    let place = read_json(&run.join("run.json"))["place"].clone();
+    assert_eq!(place["store"]["snapshot"], snapshot.as_str(), "{place}");
+    // Its replacement, once built and recorded, is the one kept.
+    with_setup("echo fixed > head/installed.txt; mkdir -p head/app/deps");
+    let out = p
+        .whooper(&["store", "build", REPO])
+        .env("WHOOPER_STORE_RECENT_SECONDS", "0")
+        .output()
+        .unwrap();
+    let said = String::from_utf8_lossy(&out.stdout);
+    assert!(out.status.success(), "{said}");
+    assert!(said.contains("deleted the store of"), "{said}");
+    let left = stores(&p);
+    assert_eq!(left.len(), 1, "{left:?}");
+    assert_ne!(left[0]["snapshot"], snapshot.as_str());
+    assert!(!p.left().1.contains(&snapshot));
 }
 
 #[test]

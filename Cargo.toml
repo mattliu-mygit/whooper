@@ -20,11 +20,11 @@ path = "src/bin/whooper-fake-provider.rs"
 clap = { version = "4", features = ["derive"] }
 # A git dependency pinned by rev; bump the rev to take a new eevee. Feature `fake` builds the fake
 # provider into the whooper-fake-provider test binary; bins can't use dev-dependencies.
-eevee = { git = "https://github.com/mattliu-mygit/rust-eevee", rev = "91702934d1bafa0b4d1f2e627124c5bad5a1ee68" }
-eevee-sandbox = { git = "https://github.com/mattliu-mygit/rust-eevee", rev = "91702934d1bafa0b4d1f2e627124c5bad5a1ee68", features = ["fake"] }
+eevee = { git = "https://github.com/mattliu-mygit/rust-eevee", rev = "da68f0284e5779510926a73707f7f3f4a1fb2f82" }
+eevee-sandbox = { git = "https://github.com/mattliu-mygit/rust-eevee", rev = "da68f0284e5779510926a73707f7f3f4a1fb2f82", features = ["fake"] }
 # Environment files, setup secrets and steps, dependency stores, and the scripts that prepare an
 # environment.
-eevee-env = { git = "https://github.com/mattliu-mygit/rust-eevee", rev = "91702934d1bafa0b4d1f2e627124c5bad5a1ee68" }
+eevee-env = { git = "https://github.com/mattliu-mygit/rust-eevee", rev = "da68f0284e5779510926a73707f7f3f4a1fb2f82" }
 # The gzip of an ask's workspace archive on a provider (src/ask_place.rs); the version eevee's
 # session carry already brought into Cargo.lock.
 flate2 = "=1.1.11"

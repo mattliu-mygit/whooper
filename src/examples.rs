@@ -17,7 +17,7 @@ use regex::Regex;
 use serde_json::{Value, json};
 
 use crate::config;
-use crate::connections::{committed, definitions, edited_files, which};
+use crate::connections::{committed, definitions, edited_files, find};
 use crate::diff::{diff_files, json_lines};
 use crate::fsx::{self, Result, limit_text, listed, plural, read_object};
 use crate::gaps::{Limit, TimeLimit, build_error, first_panic, go_env_in, normalize, pairs};
@@ -230,10 +230,13 @@ pub fn examples_within(run: &Path, seconds: f64) -> Result<()> {
         }
         Err(e) => Some(format!("{EXAMPLE_TEST} cannot be read: {e}")),
     };
-    let go = which("go");
-    if not_run.is_none() && go.is_none() {
-        not_run = Some("the go command is not on PATH".into());
+    let go = find("go");
+    if not_run.is_none()
+        && let Err(not) = &go
+    {
+        not_run = Some(not.clone().or("the go command is not on PATH"));
     }
+    let go = go.ok();
     let run_test = |side: &str, place: &str| -> (Ran, Results, String) {
         let (tree, commit) = &sides[side];
         let mut replace = serde_json::Map::new();

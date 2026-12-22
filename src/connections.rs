@@ -339,30 +339,76 @@ pub fn edited_files(tree: &Path, extensions: &[&str]) -> std::result::Result<Vec
     Ok(paths)
 }
 
-/// The program name on PATH, or None.
-pub fn which(name: &str) -> Option<PathBuf> {
+/// Why TypeScript's links come from name search when node isn't on PATH.
+const NO_NODE: &str = "the node command, which TypeScript needs, is not on PATH";
+
+/// Why find found no program.
+#[derive(Clone, Debug, PartialEq)]
+pub enum NotFound {
+    /// It isn't on PATH.
+    Missing,
+    /// A step of a review on a provider couldn't ask its environment, which failed, as this says:
+    /// the program may well be there.
+    Failed(String),
+}
+
+impl NotFound {
+    /// Why, in words: missing when the program isn't on PATH, else the environment's failure.
+    pub fn or(self, missing: impl Into<String>) -> String {
+        match self {
+            NotFound::Missing => missing.into(),
+            NotFound::Failed(why) => why,
+        }
+    }
+
+    /// As or, as a sentence of its own: capitalized, ending in a period.
+    pub fn sentence(self, missing: &str) -> String {
+        let text = self.or(missing);
+        let mut chars = text.chars();
+        let mut text: String = match chars.next() {
+            Some(first) => first.to_uppercase().chain(chars).collect(),
+            None => text,
+        };
+        if !text.ends_with('.') {
+            text.push('.');
+        }
+        text
+    }
+}
+
+/// The program name on PATH, or why none.
+pub fn find(name: &str) -> std::result::Result<PathBuf, NotFound> {
     // A step of a review on a provider runs its programs in an environment of its own.
     if let Some(remote) = crate::review::env_step::remote() {
-        return remote.which(name);
+        return remote
+            .which(name)
+            .map_err(NotFound::Failed)?
+            .ok_or(NotFound::Missing);
     }
-    let path = std::env::var_os("PATH")?;
+    let path = std::env::var_os("PATH").ok_or(NotFound::Missing)?;
     std::env::split_paths(&path)
         .map(|d| d.join(name))
         .find(|p| {
             use std::os::unix::fs::PermissionsExt;
             fs::metadata(p).is_ok_and(|m| m.is_file() && m.permissions().mode() & 0o111 != 0)
         })
+        .ok_or(NotFound::Missing)
+}
+
+/// The program name on PATH, or None, where why doesn't matter.
+pub fn which(name: &str) -> Option<PathBuf> {
+    find(name).ok()
 }
 
 /// A Go tool such as gopls or gremlins, on PATH or where go install puts it, GOBIN or the bin folder
 /// of the first GOPATH folder, or why there is none.
 pub fn find_go_tool(name: &str) -> (Option<PathBuf>, Option<String>) {
-    if which("go").is_none() {
+    if let Err(not) = find("go") {
         return (
             None,
-            Some(format!(
+            Some(not.or(format!(
                 "The go command, which {name} needs, is not on PATH"
-            )),
+            ))),
         );
     }
     if let Some(found) = which(name) {
@@ -852,7 +898,8 @@ struct TypeScript<'a> {
     fallback: Vec<(String, Vec<String>)>,
     hidden: HashMap<&'static str, Value>,
     broken: HashMap<PathBuf, String>,
-    node: bool,
+    /// Why TypeScript can't run, without the node command: None with it.
+    no_node: Option<String>,
     /// Whether each file asked about in the step's environment is there.
     installed: HashMap<PathBuf, bool>,
 }
@@ -984,11 +1031,8 @@ impl TypeScript<'_> {
             self.broken.insert(module.to_path_buf(), why.clone());
             return (vec![], Some(why));
         }
-        if !self.node {
-            return (
-                vec![],
-                Some("the node command, which TypeScript needs, is not on PATH".into()),
-            );
+        if let Some(why) = &self.no_node {
+            return (vec![], Some(why.clone()));
         }
         let (tree, commit) = self.sides[side].clone();
         if !self.hidden.contains_key(side) {
@@ -1412,7 +1456,11 @@ pub fn connections_within(run: &Path, seconds: f64) -> Result<()> {
         fallback: vec![],
         hidden: HashMap::new(),
         broken: HashMap::new(),
-        node: has("javascript") && which("node").is_some(),
+        // Only a diff with JavaScript or TypeScript files looks, as for gopls.
+        no_node: match has("javascript") {
+            true => find("node").err().map(|not| not.or(NO_NODE)),
+            false => Some(NO_NODE.into()),
+        },
         installed: HashMap::new(),
     };
     let mut changed: Vec<Node> = vec![];

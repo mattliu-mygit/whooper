@@ -1749,10 +1749,11 @@ echo '{{"Action":"pass","Test":"TestWhooperExamples","Package":"example.com/shop
     // The step's commands, and the teardown, ran without the agent's login the sandbox holds.
     let logins = fs::read_to_string(p.w.root().join("step-login")).unwrap();
     assert!(logins.lines().all(|l| l == "login:"), "{logins}");
-    // They ran as the steps' own user, through eevee's switch, once its check found that user
-    // can't read the login: go test among them.
+    // They ran as the step's own user, the examples step's, through eevee's switch, once its check
+    // found that user can't read the login nor the other steps' users' processes or files: go
+    // test among them.
     let switched = fs::read_to_string(p.w.root().join("setpriv.log")).unwrap();
-    let as_step = "--reuid=10002 --regid=10002 --clear-groups --no-new-privs -- ";
+    let as_step = "--reuid=10005 --regid=10005 --clear-groups --no-new-privs -- ";
     assert!(
         switched
             .lines()
@@ -1766,6 +1767,41 @@ echo '{{"Action":"pass","Test":"TestWhooperExamples","Package":"example.com/shop
             .lines()
             .any(|l| l.starts_with(as_step) && l.contains("[ \"$(id -u)\" = \"$1\" ]")),
         "{switched}"
+    );
+    let checks: Vec<Vec<String>> = p
+        .sent("exec")
+        .into_iter()
+        .filter_map(|e| serde_json::from_value::<Vec<String>>(e["argv"].clone()).ok())
+        .filter(|argv| argv.len() > 4 && argv[2].contains("canary=$(mktemp -d)"))
+        .map(|argv| argv[4..].iter().filter(|a| a.len() < 8).cloned().collect())
+        .collect();
+    assert!(
+        checks.contains(
+            &["10005", "10001", "10002", "10003", "10004", "10006"]
+                .map(String::from)
+                .to_vec()
+        ),
+        "{checks:?}"
+    );
+    // Once the step ended, every process of its user was stopped, before its copies went.
+    let execs: Vec<String> = p
+        .sent("exec")
+        .into_iter()
+        .map(|e| e["argv"].to_string())
+        .collect();
+    let stop = execs
+        .iter()
+        .position(|a| a.contains("Uid:") && a.ends_with(",\"10005\"]"))
+        .unwrap_or_else(|| panic!("{execs:?}"));
+    let uncopy = execs
+        .iter()
+        .rposition(|a| a.contains("worktree prune") && a.contains(".whooper-steps/examples"))
+        .unwrap();
+    assert!(stop < uncopy);
+    assert!(
+        execs[uncopy].contains("/tmp/whooper-step-10005-"),
+        "{}",
+        execs[uncopy]
     );
     let torn = fs::read_to_string(p.w.root().join("torn-login")).unwrap();
     assert!(
@@ -3114,8 +3150,17 @@ fn a_step_whose_user_isnt_kept_from_the_agents_login_runs_nothing_in_the_sandbox
         .collect::<Vec<_>>()
         .join("\n");
     assert!(
-        said.contains("the test-gaps step has no environment: the step's commands run in the review's sandbox, which holds the agent's login, as a user of their own, and uid 10002 isn't kept apart there: the environment's commands don't run as root"),
+        said.contains("the test-gaps step has no environment: the step's commands run in the review's sandbox, which holds the agent's login, as a user of their own, and uid 10003 isn't kept apart there: the environment's commands don't run as root"),
         "{said}"
+    );
+    // test_gaps.json says why too, rather than that go is missing, which it isn't.
+    let text = gaps.to_string();
+    assert!(!text.contains("not on PATH"), "{text}");
+    assert!(
+        text.contains(
+            "The test-gaps step has no environment: the step's commands run in the review's sandbox"
+        ),
+        "{text}"
     );
 }
 
@@ -3268,6 +3313,23 @@ fn a_devin_review_in_the_providers_sandbox_runs_as_a_session_whose_tool_calls_sh
         .map(|e| e["argv"][4].as_str().unwrap_or_default().to_string())
         .collect();
     assert_eq!(gave, ["steps", "all"], "{printed}");
+    // Each step's copies go back to that step's own user.
+    let owners: Vec<Value> = p
+        .sent("exec")
+        .into_iter()
+        .filter(|e| {
+            e["argv"][2]
+                .as_str()
+                .is_some_and(|s| s.contains("chown -R -h 0:0"))
+        })
+        .map(|e| e["argv"].clone())
+        .collect();
+    assert!(
+        owners.iter().all(|a| a.as_array().unwrap()[5..]
+            .windows(2)
+            .any(|w| w[0] == "test-gaps" && w[1] == "10003:10003")),
+        "{owners:?}"
+    );
     left_nothing(&p, &run);
 }
 

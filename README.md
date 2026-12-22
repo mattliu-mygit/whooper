@@ -3194,7 +3194,10 @@ a paragraph for the prompt. Then, when the diff adds lines to Go, JavaScript, or
 `go` finds a `go.work`, with no downloads (`GOPROXY=off`) and with the Go the code asks for (`GOTOOLCHAIN`, see
 [Which Go the steps run](#which-go-the-steps-run)), two packages at a time (`-p 2`: go's default, one per
 CPU, built 7 large coverage-instrumented test binaries at once and ran a 32 GiB provider environment out of
-memory, so a big change takes longer instead), and takes for each block of
+memory, so a big change takes longer instead), leaving out a package with more than 4 MB of Go source
+in its non-test files (one of 9.5 MB, mostly generated, took 16 GB of memory to compile with coverage and
+20 GB with its tests, and ran that environment out of memory again), whose changed lines are not
+measured, as `limits` says, or `reason` when every changed package is that large, and takes for each block of
 statements the highest count any test package gave it, since `go test` writes a block once for each test
 package that covers it. A line counts when such a block covers it, and blank and comment lines, test
 files, generated files, files in `testdata`, and files the build on this Mac leaves out, such as files
@@ -3740,28 +3743,31 @@ back a line at a time, so the review's activity shows its tool calls as it runs
 ([A review's steps and their logs](#a-reviews-steps-and-their-logs)), and whose files in `/whooper/run` come back as
 it ends through the same redaction as a one-shot run's; one that can't start, as when Devin's ACP
 server offers no bypass mode, leaves the review to `devin -p`, saying so in the review's log. For
-the session eevee gives `/workspace` to its agent's user, uid 10001; the steps' copies go back to
-the steps' user as it starts, before its prompt, and once it ends, which stops every process of
+the session eevee gives `/workspace` to its agent's user, uid 10001; each step's copies go back to
+that step's user as it starts, before its prompt, and once it ends, which stops every process of
 that user, root takes `/workspace` back (Linux clears any setuid bit as a file's owner changes),
 which walks every file there, about 5 s per 100,000 files, so root's commands there, such as git's
 in a step's copy, which refuses a repository another user owns, run as they did when the agent ran
 as root. The steps share the
 sandbox's CPUs, memory, and databases with the agent and each other, and the agent, which works
 in `/workspace/head`, could reach the steps' copies of the checkouts, which it isn't told about.
-The steps' commands run the PR's code beside the agent's login, so they run as a user of their
-own, uid and gid 10002 (eevee's `user::as_user`), without the login's variable (`env -u`): the
+The steps' commands run the PR's code beside the agent's login, so each step's commands run as a
+user of its own, uid and gid 10002 for connections, 10003 for test gaps, 10004 for mutation, and 10005 for
+examples (eevee's `user::as_user`), without the login's variable (`env -u`): the
 agent, run once, and eevee's steps there run as root, a Devin agent's session as eevee's agent user,
 uid 10001, and Linux keeps another user from reading their `/proc/<pid>/environ` and from root's
 and that user's files, the agent's login file among them. Each step first
-checks that in the sandbox (eevee's `user::apart_check`, run as root): when the steps' user could
-read root's or eevee's agent user's variables, or a login file, the step runs nothing there and
-says why in the review's log. The steps' user owns its copies of the checkouts
+checks that in the sandbox (eevee's `user::apart_check_among`, run as root): when its user could
+read root's, eevee's agent user's, or another step's user's variables, or a login file or another
+step's user's file, the step runs nothing there and says why in the review's log. Once a step ends,
+every process of its user is stopped (eevee's `user::stop_user`), such as a server the PR's tests
+started and left running, and its copies and home go. Each step's user owns its copies of the checkouts
 (`/workspace/.whooper-steps/<step>`), its scratch folder beside them, whose files it puts and
-packs itself, so root never changes the owner of a file the steps' user could have linked to one
-of root's, and a home of its own, made once,
-`/tmp/whooper-step`, with Go's build cache, npm's and Bun's caches, and its temporary folder
+packs itself, so root never changes the owner of a file the step's user could have linked to one
+of root's, and a home of its own, made afresh as the step starts,
+`/tmp/whooper-step-<uid>-<sandbox>`, with Go's build cache, npm's and Bun's caches, and its temporary folder
 (`HOME`, `XDG_CACHE_HOME`, `GOCACHE`, `npm_config_cache`, `BUN_INSTALL_CACHE_DIR`, `TMPDIR`, unless
-the step sets them), which the steps share; it reads the installed dependencies, which stay
+the step sets them), which no other step shares; it reads the installed dependencies, which stay
 root's (the folders a store's archives unpack to in `/dev/shm` included), and reaches the
 databases the `start` command left running over their ports. Before a step's first copy, nothing
 in `/workspace` down to three folders deep but the steps' copies stays writable by others, which
@@ -3955,7 +3961,10 @@ store. Whooper decides when to build, builds, and says what each review found.
   a migration the PR edits, so check an environment file's setup for this when it names `invalidate`. A setup that fails on top of the store runs
   again from the image, and the review's log says why (`store: the top-up failed, so the setup runs
   from the image: ...`) in what is left of the setup's 20 minutes, so such a setup costs the
-  top-up's time but no review. A repo with no store of the recipe yet sets up from the image, as before
+  top-up's time but no review. A repo with no store of the recipe yet, as after you change the
+  environment file's store setup or while that recipe's first build fails, tops up its newest store
+  of an earlier recipe of the same image (`store: near miss, no store of the environment file's
+  recipe is built yet, ...`); one with none sets up from the image, as before
   (`store: miss, none is built yet`).
 - **Evicting.** After each sync and build, Whooper deletes a repo's stores beyond `keep`, least
   recently used first, and those of an old recipe, of a repo the config no longer names or names
@@ -3968,7 +3977,9 @@ store. Whooper decides when to build, builds, and says what each review found.
   room. A snapshot whose size wasn't measured counts as the largest one known. A repo whose environment file doesn't read, as while you edit it or after it moved,
   keeps its stores, which still count against the budget, until the file reads again or the
   config no longer names it. It never deletes a store a running review, swarm agent, or ask started from, one
-  used in the last 10 minutes, or a repo's newest. `whooper clean` and Remove never delete a store.
+  used in the last 10 minutes, or a repo's last good store: its newest, and, until a store of its
+  recipe now is built and recorded, its newest of an earlier recipe, so a rebuild that fails leaves
+  its reviews that store to top up. `whooper clean` and Remove never delete a store.
 - `whooper store status` lists each repo's stores (commit, provider, size, when built and last
   used, snapshot), its build, and how many of its reviews in the last 7 days started from a store
   and how many topped one up.

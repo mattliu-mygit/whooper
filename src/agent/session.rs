@@ -42,9 +42,10 @@
 //! activity, as a run_once's whole run does. eevee gives /workspace to its agent's user (uid 10001)
 //! for the session; root takes it back once the session ends (env_place::GIVE_BACK), so the steps
 //! after the agent, which root readies there, run as they did when the agent ran as root, and the
-//! steps' copies go back to the step user as the session starts, before its prompt, for the
-//! connections step, which runs beside the agent, and the run directory, in Whooper's mount, which
-//! eevee leaves root's, goes to the agent's user then, so it can write its findings there. A session that can't start there, as when Devin's
+//! steps' copies go back to each step's own user as the session starts, before its prompt, for the
+//! connections and test-gaps steps, which run beside the agent, and the run directory, in Whooper's
+//! mount, which eevee leaves root's, goes to the agent's user then, so it can write its findings
+//! there. A session that can't start there, as when Devin's
 //! ACP server offers no bypass mode, leaves the review to run once, saying so.
 
 use std::sync::Arc;
@@ -162,7 +163,7 @@ pub(super) fn run(
             }));
         }
     };
-    // eevee gave the agent's user the snapshot's folder; a step's copies there go back to the
+    // eevee gave the agent's user the snapshot's folder; each step's copies there go back to that
     // step's user, whose step may run beside the agent (env_place::GIVE_BACK).
     if let Some(step) = place {
         step.give_back(false);
