@@ -206,6 +206,16 @@ describe("Check now in the tab header", () => {
     expect((await screen.findByText(note)).closest("[role=note]")).toBeInTheDocument();
   });
 
+  it("says on a review that it wrote its repo's environment file, and where", async () => {
+    const run = "20310727T011502Z-107";
+    const note = "Generated an environment for sample-org/widgets: check it, /home/user/.config/whooper/sample-org-widgets-environment.json.";
+    renderWithFakeHost({
+      openOnReady: `/reviews/${run}`,
+      shown: { [run]: { run: { repo: "sample-org/widgets", pr: 107, environment_generated: { note, path: "/home/user/.config/whooper/sample-org-widgets-environment.json" } } } },
+    });
+    expect((await screen.findByText(note)).closest("[role=note]")).toBeInTheDocument();
+  });
+
   it("says Not synced yet before the first sync", async () => {
     renderWithFakeHost({ openOnReady: "/", status: { sync: { last: null, to_ask: 0 } } });
     await screen.findByRole("list", { name: "Ready to approve" });

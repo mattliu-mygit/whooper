@@ -784,6 +784,15 @@ pub fn check(values: &Object) -> Result<Limits> {
     let local = local_settings(values)?;
     review_levels(values)?;
     fixes_auto(values)?;
+    if table(values, "review")
+        .get("default_image")
+        .is_some_and(|v| v.as_str().is_none_or(|s| s.trim().is_empty()))
+    {
+        fail!(
+            "whooper: [review] default_image takes a registry reference, the image the environment files Whooper writes name; see {}",
+            config_path().display()
+        )
+    }
     let mut warnings = Vec::new();
     if review_table.contains_key("parallel") {
         warnings.push(format!(
@@ -872,6 +881,44 @@ fn fixes_auto(values: &Object) -> Result<bool> {
             config_path().display()
         ),
     }
+}
+
+/// [review] default_image: the image the environment files Whooper writes name (src/env_init.rs),
+/// or None, which leaves a placeholder in a file whooper env init writes and writes none on its own.
+pub fn default_image(values: &Object) -> Option<&str> {
+    table(values, "review")
+        .get("default_image")
+        .and_then(Value::as_str)
+        .filter(|s| !s.trim().is_empty())
+}
+
+/// The repos Whooper reviews: each one the config's [repos] names, and, while eevee's config runs
+/// reviews on a provider and [review] default_image names an image, any other, whose first review
+/// writes its environment file and its [repos] table (src/env_init.rs).
+#[derive(Clone)]
+pub struct Reviewed {
+    pub table: Object,
+    pub any: bool,
+}
+
+impl Reviewed {
+    pub fn of(values: &Object) -> Reviewed {
+        Reviewed {
+            table: table(values, "repos").clone(),
+            any: generates_environments(values),
+        }
+    }
+
+    pub fn includes(&self, repo: &str) -> bool {
+        self.any || self.table.contains_key(repo)
+    }
+}
+
+/// Whether a review of a repo whose table names no environment file writes one (src/env_init.rs):
+/// eevee's config runs reviews on a provider and [review] default_image names the image. An eevee
+/// config that doesn't read runs nothing there, so writes none.
+pub fn generates_environments(values: &Object) -> bool {
+    default_image(values).is_some() && provider_for("review").is_ok_and(|p| p.is_some())
 }
 
 /// The config's [local]: what whooper review-local does unless its options say otherwise.
@@ -1382,6 +1429,56 @@ pub fn write_settings(values: &Value) -> Result<()> {
     Ok(())
 }
 
+/// Names file, in the config's folder, as repo's environment file in the config: adds
+/// `environment = "<file>"` to the repo's [repos] table, or the table with that key and a comment
+/// saying Whooper added it, keeping the rest of the file as it is, under the lock write_settings
+/// takes. Leaves a table that names a file as it is. Returns whether it added the table.
+pub fn name_environment(repo: &str, file: &str) -> Result<bool> {
+    let path = fs::canonicalize(config_path()).unwrap_or_else(|_| config_path());
+    let _lock = fsx::folder_lock(path.parent().unwrap_or(Path::new(".")))?;
+    let before = fs::read_to_string(&path)?;
+    let mut document: DocumentMut = before
+        .parse()
+        .map_err(|e| fsx::Exit::new(1, format!("whooper: {} is not TOML: {e}", path.display())))?;
+    let repos = document
+        .entry("repos")
+        .or_insert_with(|| {
+            let mut repos = toml_edit::Table::new();
+            repos.set_implicit(true);
+            Item::Table(repos)
+        })
+        .as_table_mut()
+        .ok_or_else(|| {
+            fsx::Exit::new(
+                1,
+                format!("whooper: repos in {} is not a table", path.display()),
+            )
+        })?;
+    let added = !repos.contains_key(repo);
+    if added {
+        let mut table = toml_edit::Table::new();
+        table.decor_mut().set_prefix(format!(
+            "\n# Whooper added this table on {} for the repo's first review on a provider.\n",
+            jiff::Zoned::now().date()
+        ));
+        repos.insert(repo, Item::Table(table));
+    }
+    let Some(table) = repos.get_mut(repo).and_then(Item::as_table_mut) else {
+        fail!(
+            "whooper: [repos.\"{repo}\"] in {} is not a table",
+            path.display()
+        )
+    };
+    if table.contains_key("environment") {
+        return Ok(false);
+    }
+    table.insert("environment", toml_edit::value(file));
+    let text = document.to_string();
+    check(&parse(&text, &path)?)?;
+    fsx::write_file(&path, &text, false)?;
+    Ok(added)
+}
+
 fn merge(table: &mut toml_edit::Table, changes: &Object) {
     for (key, value) in changes {
         if let Value::Object(sub) = value {
@@ -1731,7 +1828,7 @@ impl Whooper {
         };
         let Some(path) = &repo.environment else {
             fail!(
-                "a {job} of {name} runs on provider {}, as [whooper] {job} says in {}, but [repos.\"{name}\"] environment names no environment file in {}; see README.md, Reviews on a provider",
+                "a {job} of {name} runs on provider {}, as [whooper] {job} says in {}, but [repos.\"{name}\"] environment names no environment file in {}; `whooper env init {name}` writes one, and with [review] default_image set a review writes it itself; see README.md, Reviews on a provider",
                 provider.name,
                 eevee_config_path().display(),
                 config_path().display()
@@ -2592,6 +2689,16 @@ mod tests {
             assert!(
                 e.message
                     .contains("[review] store_budget_gb takes a number of GB above 0")
+            );
+        }
+        assert!(with(json!({"default_image": "registry.example.com/tools:1"})).is_ok());
+        for bad in [json!(""), json!(" "), json!(1)] {
+            let e = with(json!({"default_image": bad})).err().expect("refused");
+            assert!(
+                e.message
+                    .contains("[review] default_image takes a registry reference"),
+                "{}",
+                e.message
             );
         }
     }

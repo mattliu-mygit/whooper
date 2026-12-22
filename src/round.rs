@@ -335,7 +335,7 @@ fn add_user_work(
     if !user_queued(state) || fs::remove_file(state.join(RUN_NOW)).is_err() {
         return 0;
     }
-    let found = match crate::select::select_user(state, config::table(&whooper.values, "repos")) {
+    let found = match crate::select::select_user(state, &config::Reviewed::of(&whooper.values)) {
         Ok(found) => found,
         Err(e) => {
             println!(
@@ -502,7 +502,7 @@ fn take_check(state: &Path) -> Option<i64> {
 /// round's are, so a stop stops them, then select. The round's loop reads what the thread says and adds
 /// the work to its queue itself (add_checked), so the queue, the review locks, and the parallel limit
 /// stay the round's alone.
-fn check_apart(state: &Path, repos: Object) -> mpsc::Receiver<Checked> {
+fn check_apart(state: &Path, repos: config::Reviewed) -> mpsc::Receiver<Checked> {
     let (tell, said) = mpsc::channel();
     let state = state.to_path_buf();
     std::thread::spawn(move || {
@@ -767,7 +767,7 @@ pub fn start_listed(
 ) -> Result<Asked> {
     let state = &whooper.state;
     let selection =
-        crate::select::select_listed(state, config::table(&whooper.values, "repos"), keep)?;
+        crate::select::select_listed(state, &config::Reviewed::of(&whooper.values), keep)?;
     for item in &selection.work {
         work::ask_start(state, item, skips_settle)?;
     }
@@ -828,7 +828,7 @@ pub fn round(user: bool) -> Result<()> {
         if user {
             println!("=== {} the reviews you queued", local_clock());
             selected_items =
-                crate::select::select_user(&state, config::table(&whooper.values, "repos"))?;
+                crate::select::select_user(&state, &config::Reviewed::of(&whooper.values))?;
             write_selected(&items, &selected_items)?;
         } else {
             sweep(&state)?;
@@ -856,7 +856,7 @@ pub fn round(user: bool) -> Result<()> {
                 );
                 save(&record_path, &Value::Object(record.clone()))?;
                 let ok = if command == "select" {
-                    match crate::select::select(&state, config::table(&whooper.values, "repos")) {
+                    match crate::select::select(&state, &config::Reviewed::of(&whooper.values)) {
                         Ok(work) => {
                             selected_items = work;
                             write_selected(&items, &selected_items)?;
@@ -934,7 +934,7 @@ pub fn round(user: bool) -> Result<()> {
                 record.insert("step".into(), json!("sync"));
                 record.insert("check".into(), json!({"asked_at": asked}));
                 save(&record_path, &Value::Object(record.clone()))?;
-                let repos = config::table(&whooper.values, "repos").clone();
+                let repos = config::Reviewed::of(&whooper.values);
                 checking = Some((asked, check_apart(&state, repos)));
             }
             let said: Vec<Checked> = checking

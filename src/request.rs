@@ -838,6 +838,7 @@ pub fn request(
     rereview: bool,
 ) -> Result<Value> {
     let repos = table(&whooper.values, "repos");
+    let takes = crate::config::Reviewed::of(&whooper.values);
     let default = repos.keys().next().map(String::as_str);
     let (mut seeds, mut notes) = parse_refs(text, default);
     // A linked GitHub stack brings its PRs, bottom first, after the PRs text names itself.
@@ -923,7 +924,7 @@ pub fn request(
                 pr_notes.push(format!("{} on GitHub, so not queued", pr.state));
                 queueable = false;
             }
-            if !repos.contains_key(&pr.repo) {
+            if !takes.includes(&pr.repo) {
                 pr_notes.push(format!(
                     "the config has no [repos.\"{}\"] table, so Whooper can't review it",
                     pr.repo

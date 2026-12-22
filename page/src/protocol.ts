@@ -684,8 +684,10 @@ export interface Shown {
   /** The review's work item (run.json). base_change, when the round found the PR's base changed on
    * GitHub since the review was queued, as after its parent PR merged, holds the note the review page
    * shows, such as "Base changed since queued: #4510 merged, now based on master"; an older Whooper
-   * leaves it out. A review of local work has local and no pr. */
-  run: { repo: string; pr?: number; head_sha?: string; agent?: string; base_change?: { note: string } | null; local?: LocalWork | null; scope?: ReviewScope } | null;
+   * leaves it out. environment_generated, when the review on a provider wrote its repo's environment
+   * file, holds the note the review page shows, such as "Generated an environment for owner/repo: check
+   * it, <path>. ..."; an older Whooper leaves it out. A review of local work has local and no pr. */
+  run: { repo: string; pr?: number; head_sha?: string; agent?: string; base_change?: { note: string } | null; environment_generated?: { note: string; path: string } | null; local?: LocalWork | null; scope?: ReviewScope } | null;
   title: string | null;
   author: string | null;
   /** not_reviewed when GitHub merged or closed the PR before the review got its commits. */
@@ -1518,6 +1520,9 @@ export interface Review {
   /** What run.json's base_change says, such as "Base changed since queued: #4510 merged, now based on
    * master", when the PR's base changed on GitHub after the review was queued; null or left out else. */
   base_change?: string | null;
+  /** What run.json's environment_generated says, when the review wrote its repo's environment file;
+   * null or left out else. */
+  environment_generated?: string | null;
   /** How the review's sessions merged, and the session whose overview, examples, and places the
    * review shows now, which the session switch picks; null or left out for one session. */
   sessions?: SessionsRecord | null;

@@ -482,6 +482,13 @@ export function ReviewHeader(props: {
                 </div>
               )}
             </Show>
+            <Show when={shownReview()?.environment_generated}>
+              {(note) => (
+                <div class="w-banner" role="note">
+                  <span>{note()}</span>
+                </div>
+              )}
+            </Show>
             <Show when={rebased() && !props.modes}>
               <div class="w-banner" role="note">
                 <span>
