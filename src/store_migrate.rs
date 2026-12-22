@@ -12,10 +12,12 @@
 //!   `settings_file`, which marks them as built in Whooper's layout; then the old index is copied
 //!   to index.json.bak-<time> and renamed index.json.moved-to-eevee, so nothing reads it again.
 //!   Each repo's last build record goes too, so a build that failed lately waits as it did;
-//! - eevee's config gets [stores] build, the provider [whooper] review names, when it names none,
-//!   after a copy of it to config.toml.bak-<time>.
+//! - eevee's config gets [stores] build, the provider [whooper] review names, and budget_gb, from
+//!   Whooper's old [review] store_budget_gb, where it names none, after a copy of it to
+//!   config.toml.bak-<time>.
 //!
-//! It refuses while a build Whooper started runs, as that build would record its store in the old
+//! It moves the stores only once every file moved, since eevee evicts the stores of a repo with no
+//! file in its folder. It refuses while a build Whooper started runs, as that build would record its store in the old
 //! index after the move. Running it again moves only what isn't there yet.
 
 use std::fs;
@@ -50,24 +52,33 @@ pub fn migrate() -> Result<()> {
         }
     }
     let stamp = jiff::Timestamp::now().strftime("%Y%m%d-%H%M%S").to_string();
-    for line in environment_files(&whooper, &stores)? {
+    let (lines, left) = environment_files(&whooper, &stores)?;
+    for line in lines {
         println!("{line}");
+    }
+    // eevee evicts the stores of a repo with no file in its folder, so the stores wait for them.
+    if left {
+        crate::fail!(
+            "whooper: an environment file didn't move, so the stores stay where they are; mend it and run whooper store migrate again"
+        )
     }
     println!("{}", index(&old, &stores, &stamp)?);
     for line in build_records(&old, &stores) {
         println!("{line}");
     }
-    println!("{}", provider(&stores, &stamp)?);
+    for line in eevee_config(&whooper, &stores, &stamp)? {
+        println!("{line}");
+    }
     Ok(())
 }
 
-/// Moves each environment file the config names; a line for each.
-fn environment_files(whooper: &Whooper, stores: &Stores) -> Result<Vec<String>> {
+/// Moves each environment file the config names; a line for each, and whether one didn't move.
+fn environment_files(whooper: &Whooper, stores: &Stores) -> Result<(Vec<String>, bool)> {
     let dir = config::config_path()
         .parent()
         .map(Path::to_path_buf)
         .unwrap_or_default();
-    let mut lines = vec![];
+    let (mut lines, mut left) = (vec![], false);
     for (repo, table) in config::table(&whooper.values, "repos") {
         let Some(name) = table.get("environment").and_then(Value::as_str) else {
             continue;
@@ -78,10 +89,13 @@ fn environment_files(whooper: &Whooper, stores: &Stores) -> Result<Vec<String>> 
             .map_err(|e| fsx::Exit::new(1, format!("whooper: {e}")))?;
         lines.push(match move_file(&from, &to) {
             Ok(line) => format!("{repo}: {line}"),
-            Err(why) => format!("{repo}: left {} where it is: {why}", from.display()),
+            Err(why) => {
+                left = true;
+                format!("{repo}: left {} where it is: {why}", from.display())
+            }
         });
     }
-    Ok(lines)
+    Ok((lines, left))
 }
 
 /// Writes the file at from, in Whooper's old names, to to in eevee's, unless one is there.
@@ -191,36 +205,65 @@ fn build_records(old: &Path, stores: &Stores) -> Vec<String> {
     lines
 }
 
-/// Sets [stores] build in eevee's config to [whooper] review's provider when it names none.
-fn provider(stores: &Stores, stamp: &str) -> Result<String> {
-    let failed = |e: eevee_sandbox::error::Error| fsx::Exit::new(1, format!("whooper: {e}"));
-    if let Some(spec) = stores
-        .provider()
-        .map_err(|e| fsx::Exit::new(1, format!("whooper: {e}")))?
-    {
-        return Ok(format!("eevee builds stores on {} already", spec.name));
-    }
-    let Some(review) = config::provider_for("review")? else {
-        return Ok(
+/// Sets, in eevee's config, [stores] build to the provider [whooper] review names, and budget_gb to
+/// Whooper's old [review] store_budget_gb, where it names none, after a copy of it; says what it
+/// did.
+fn eevee_config(whooper: &Whooper, stores: &Stores, stamp: &str) -> Result<Vec<String>> {
+    let path = stores.config().path().to_path_buf();
+    let text = fs::read_to_string(&path).unwrap_or_default();
+    let mut document: toml_edit::DocumentMut = text
+        .parse()
+        .map_err(|e| fsx::Exit::new(1, format!("whooper: {} is not TOML: {e}", path.display())))?;
+    let section = eevee_env::shared::SECTION;
+    let table = document
+        .entry(section)
+        .or_insert_with(|| toml_edit::Item::Table(toml_edit::Table::new()))
+        .as_table_mut()
+        .ok_or_else(|| {
+            fsx::Exit::new(
+                1,
+                format!("whooper: [{section}] in {} is not a table", path.display()),
+            )
+        })?;
+    let mut lines = vec![];
+    if let Some(build) = table.get("build").and_then(|v| v.as_str()) {
+        lines.push(format!("eevee builds stores on {build} already"));
+    } else if let Some(review) = config::provider_for("review")? {
+        table.insert("build", toml_edit::value(review.name.clone()));
+        lines.push(format!("set [{section}] build = \"{}\"", review.name));
+    } else {
+        lines.push(
             "reviews run on this Mac, so eevee's config names no provider to build stores on"
                 .into(),
         );
-    };
-    let path = stores.config().path().to_path_buf();
-    if path.exists() {
-        fs::copy(
-            &path,
-            path.with_file_name(format!("config.toml.bak-{stamp}")),
-        )?;
     }
-    let mut document = eevee_sandbox::config::Document::load(&path).map_err(failed)?;
-    document
-        .set_job(eevee_env::shared::SECTION, "build", Some(&review.name))
-        .map_err(failed)?;
-    document.save(&path).map_err(failed)?;
-    Ok(format!(
-        "set [stores] build = \"{}\" in {}",
-        review.name,
-        path.display()
-    ))
+    let old_budget = config::table(&whooper.values, "review")
+        .get("store_budget_gb")
+        .and_then(Value::as_f64);
+    if let Some(gb) = old_budget.filter(|_| !table.contains_key("budget_gb")) {
+        table.insert("budget_gb", toml_edit::value(gb));
+        lines.push(format!(
+            "set [{section}] budget_gb = {gb}, from [review] store_budget_gb, which you may delete from {}",
+            config::config_path().display()
+        ));
+    }
+    let changed = document.to_string();
+    if changed != text {
+        if path.exists() {
+            fs::copy(
+                &path,
+                path.with_file_name(format!("config.toml.bak-{stamp}")),
+            )?;
+        }
+        // Written beside it and read back as eevee reads it before it takes the config's place.
+        let new = path.with_file_name(".config.toml.migrate");
+        fs::write(&new, &changed)?;
+        if let Err(e) = eevee_sandbox::config::Config::load_from(&new) {
+            let _ = fs::remove_file(&new);
+            crate::fail!("whooper: eevee's config wouldn't read after the move: {e}")
+        }
+        fs::rename(&new, &path)?;
+        lines.push(format!("wrote {}", path.display()));
+    }
+    Ok(lines)
 }

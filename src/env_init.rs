@@ -44,7 +44,7 @@ pub fn command(args: &[String]) -> Result<()> {
             clone.display()
         )
     }
-    let path = crate::environment_file::path_of(repo);
+    let path = crate::environment_file::path_of(repo)?;
     if path.exists() {
         crate::fail!(
             "whooper: {} exists already; env init writes a new file only, so move it aside first to start over",
@@ -152,7 +152,7 @@ pub fn ensure(whooper: &Whooper, repo: &str) -> Result<Option<Generated>> {
             Some(clone.clone())
         }
     };
-    let path = crate::environment_file::path_of(repo);
+    let path = crate::environment_file::path_of(repo)?;
     let wrote = !path.exists();
     if wrote {
         let files = default_branch_files(&clone)?;

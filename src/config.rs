@@ -661,11 +661,16 @@ pub fn check(values: &Object) -> Result<Limits> {
         )
     };
     if table(values, "review").contains_key("store_budget_gb") {
-        fail!(
-            "whooper: [review] store_budget_gb moved to eevee's config as [stores] budget_gb, since eevee keeps the dependency stores for every product now; move it from {} to {}",
-            config_path().display(),
-            eevee_config_path().display()
-        )
+        // For one release it warns rather than fail, so whooper store migrate, which copies it to
+        // eevee's config, still runs.
+        static WARNED: std::sync::Once = std::sync::Once::new();
+        WARNED.call_once(|| {
+            eprintln!(
+                "whooper: warning: [review] store_budget_gb moved to eevee's config as [stores] budget_gb, since eevee keeps the dependency stores for every product now, and Whooper no longer reads it; whooper store migrate copies it to {}, then delete it from {}",
+                eevee_config_path().display(),
+                config_path().display()
+            )
+        });
     }
     let history_days = match table(values, "cache").get("history_days") {
         None => Some(HISTORY_DAYS),
@@ -1492,22 +1497,19 @@ pub fn add_repo_table(repo: &str) -> Result<bool> {
                 format!("whooper: repos in {} is not a table", path.display()),
             )
         })?;
-    let added = !repos.contains_key(repo);
-    if !added {
+    if repos.contains_key(repo) {
         return Ok(false);
     }
-    {
-        let mut table = toml_edit::Table::new();
-        table.decor_mut().set_prefix(format!(
-            "\n# Whooper added this table on {} for the repo's first review on a provider.\n",
-            jiff::Zoned::now().date()
-        ));
-        repos.insert(repo, Item::Table(table));
-    }
+    let mut table = toml_edit::Table::new();
+    table.decor_mut().set_prefix(format!(
+        "\n# Whooper added this table on {} for the repo's first review on a provider.\n",
+        jiff::Zoned::now().date()
+    ));
+    repos.insert(repo, Item::Table(table));
     let text = document.to_string();
     check(&parse(&text, &path)?)?;
     fsx::write_file(&path, &text, false)?;
-    Ok(added)
+    Ok(true)
 }
 
 fn merge(table: &mut toml_edit::Table, changes: &Object) {
@@ -1839,7 +1841,7 @@ impl Whooper {
                 .map(|s| self.dir.join(s))
         };
         // eevee's file for the repo, else, for one release, the one the table names.
-        let eevee = crate::environment_file::path_of(repo);
+        let eevee = crate::environment_file::path_of(repo)?;
         Ok(Repo {
             clone: repo_clone(repo),
             setup: script("setup"),
@@ -1868,7 +1870,7 @@ impl Whooper {
                 "a {job} of {name} runs on provider {}, as [whooper] {job} says in {}, but {name} has no environment file at {}; `whooper env init {name}` writes one, and with [review] default_image set a review writes it itself; see README.md, Reviews on a provider",
                 provider.name,
                 eevee_config_path().display(),
-                crate::environment_file::path_of(name).display()
+                crate::environment_file::path_of(name)?.display()
             )
         };
         Ok(Some(ReviewPlace {
@@ -2718,13 +2720,8 @@ mod tests {
             );
         }
         assert!(with(json!({"go_cache": "~/go-build"})).is_ok());
-        let e = with(json!({"store_budget_gb": 20})).err().expect("refused");
-        assert!(
-            e.message
-                .contains("store_budget_gb moved to eevee's config as [stores] budget_gb"),
-            "{}",
-            e.message
-        );
+        // It moved to eevee's config: a warning, for one release.
+        assert!(with(json!({"store_budget_gb": 20})).is_ok());
         assert!(with(json!({"default_image": "registry.example.com/tools:1"})).is_ok());
         for bad in [json!(""), json!(" "), json!(1)] {
             let e = with(json!({"default_image": bad})).err().expect("refused");

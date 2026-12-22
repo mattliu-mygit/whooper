@@ -750,6 +750,7 @@ fn migrate_moves_whoopers_stores_and_environment_file_to_eevee_keeping_each_stor
         ),
     )
     .unwrap();
+    p.w.set_config("[review]\n", "[review]\nstore_budget_gb = 20\n");
     let (file, _) = parse_legacy(&env);
     let store = json!({
         "repo": REPO, "provider": "fake", "recipe": eevee_env_key(&file), "commit": "c".repeat(40),
@@ -767,7 +768,16 @@ fn migrate_moves_whoopers_stores_and_environment_file_to_eevee_keeping_each_stor
     )
     .unwrap();
 
-    // Until it moves, a sync builds nothing and says why.
+    // Until it moves, a sync builds nothing and says why, even with an index of eevee's, as
+    // another product's, and a rebuild is refused.
+    fs::create_dir_all(p.w.root().join("eevee/stores")).unwrap();
+    fs::write(
+        p.w.root().join("eevee/stores/index.json"),
+        json!({"format": 1, "stores": []}).to_string(),
+    )
+    .unwrap();
+    let out = p.whooper(&["store", "rebuild", REPO]).output().unwrap();
+    assert!(!out.status.success());
     let out = p.whooper(&["store", "sync"]).output().unwrap();
     assert!(
         String::from_utf8_lossy(&out.stdout).contains("run `whooper store migrate`"),
@@ -802,6 +812,7 @@ fn migrate_moves_whoopers_stores_and_environment_file_to_eevee_keeping_each_stor
     // eevee builds on the provider reviews run on.
     let eevee = fs::read_to_string(p.w.root().join("eevee.toml")).unwrap();
     assert!(eevee.contains("[stores]\nbuild = \"fake\""), "{eevee}");
+    assert!(eevee.contains("budget_gb = 20"), "{eevee}");
     // The store still fits the moved file's recipe.
     let out = p.whooper(&["store", "status"]).output().unwrap();
     assert!(

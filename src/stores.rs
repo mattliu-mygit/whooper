@@ -73,16 +73,17 @@ fn legacy_index(state: &Path) -> PathBuf {
     state.join("stores").join("index.json")
 }
 
-/// Whether Whooper's own index is still there with no index of eevee's: stores haven't moved yet.
-fn unmigrated(state: &Path, stores: &Stores) -> bool {
-    legacy_index(state).is_file() && !stores.index().path().exists()
+/// Whether Whooper's own index is still there: its stores haven't moved to eevee's yet, whether or
+/// not eevee has an index of its own, as another product's.
+fn unmigrated(state: &Path) -> bool {
+    legacy_index(state).is_file()
 }
 
 /// The index a review reads: eevee's, or, until `whooper store migrate` moves it, Whooper's own,
 /// saying so once per process.
 fn index(state: &Path) -> Option<(Index, bool)> {
     let stores = shared().ok()?;
-    if unmigrated(state, &stores) {
+    if unmigrated(state) {
         static WARNED: std::sync::Once = std::sync::Once::new();
         WARNED.call_once(|| {
             eprintln!(
@@ -298,7 +299,7 @@ pub fn sync(quiet: bool) -> Result<()> {
     let whooper = Whooper::load()?;
     let state = &whooper.state;
     let stores = shared()?;
-    if unmigrated(state, &stores) {
+    if unmigrated(state) {
         println!(
             "Whooper's dependency stores are still in {}, so none builds; run `whooper store migrate` to move them to eevee",
             legacy_index(state).display()
@@ -365,7 +366,7 @@ fn status_lines(whooper: &Whooper) -> Result<Vec<String>> {
     let state = &whooper.state;
     let stores = shared()?;
     let mut lines = vec![];
-    if unmigrated(state, &stores) {
+    if unmigrated(state) {
         lines.push(format!(
             "Whooper's dependency stores are still in {}; run `whooper store migrate` to move them to eevee.",
             legacy_index(state).display()
@@ -399,6 +400,13 @@ pub fn command(args: &[String]) -> Result<()> {
         ["sync"] => sync(false),
         ["sync", "--quiet"] => sync(true),
         ["rebuild", repo] => {
+            let whooper = Whooper::load()?;
+            if unmigrated(&whooper.state) {
+                crate::fail!(
+                    "whooper-store: Whooper's dependency stores are still in {}; run `whooper store migrate` first",
+                    legacy_index(&whooper.state).display()
+                )
+            }
             let stores = shared()?;
             if stores.building(repo) {
                 println!("{repo}: a build of its store runs already");

@@ -57,19 +57,11 @@ fn archive_allowed(folder: &str) -> bool {
     eevee_env::stores::archive_allowed(folder) && !folder.starts_with(".whooper")
 }
 
-/// The folder of eevee's environment files: environments beside eevee's config.
-pub fn folder() -> PathBuf {
-    eevee_sandbox::config::Config::load()
-        .ok()
-        .and_then(|c| c.path().parent().map(Path::to_path_buf))
-        .unwrap_or_else(|| PathBuf::from("~/.config/eevee"))
-        .join("environments")
-}
-
-/// Where eevee keeps repo's environment file.
-pub fn path_of(repo: &str) -> PathBuf {
-    let (owner, name) = repo.split_once('/').unwrap_or(("", repo));
-    folder().join(owner).join(format!("{name}.json"))
+/// Where eevee keeps repo's environment file (eevee-env's Stores::environment_path).
+pub fn path_of(repo: &str) -> Result<PathBuf> {
+    crate::stores::shared()?
+        .environment_path(repo)
+        .map_err(|e| Exit::new(1, format!("whooper: {e}")))
 }
 
 /// An environment file, read, and where it was read from, which messages about it name.
@@ -85,14 +77,15 @@ pub struct EnvironmentFile {
 /// when it is in eevee's folder, else in Whooper's old ones, saying once per process that it should
 /// move.
 pub fn read(path: &Path) -> Result<EnvironmentFile> {
-    let legacy = !path.starts_with(folder());
+    let folder = crate::stores::shared()?.environments().to_path_buf();
+    let legacy = !path.starts_with(&folder);
     if legacy {
         static WARNED: std::sync::Once = std::sync::Once::new();
         WARNED.call_once(|| {
             eprintln!(
                 "whooper: warning: {} is an environment file from before eevee kept them; run `whooper store migrate` to move it to {}",
                 path.display(),
-                folder().display()
+                folder.display()
             )
         });
     }
