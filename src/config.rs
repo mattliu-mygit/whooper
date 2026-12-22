@@ -660,13 +660,11 @@ pub fn check(values: &Object) -> Result<Limits> {
             config_path().display()
         )
     };
-    if table(values, "review")
-        .get("store_budget_gb")
-        .is_some_and(|v| !v.as_f64().is_some_and(|n| n > 0.0))
-    {
+    if table(values, "review").contains_key("store_budget_gb") {
         fail!(
-            "whooper: [review] store_budget_gb takes a number of GB above 0, how much the dependency stores and the setup snapshots asks keep on providers may take together; see {}",
-            config_path().display()
+            "whooper: [review] store_budget_gb moved to eevee's config as [stores] budget_gb, since eevee keeps the dependency stores for every product now; move it from {} to {}",
+            config_path().display(),
+            eevee_config_path().display()
         )
     }
     let history_days = match table(values, "cache").get("history_days") {
@@ -1470,11 +1468,10 @@ pub fn write_settings(values: &Value) -> Result<()> {
     Ok(())
 }
 
-/// Names file, in the config's folder, as repo's environment file in the config: adds
-/// `environment = "<file>"` to the repo's [repos] table, or the table with that key and a comment
-/// saying Whooper added it, keeping the rest of the file as it is, under the lock write_settings
-/// takes. Leaves a table that names a file as it is. Returns whether it added the table.
-pub fn name_environment(repo: &str, file: &str) -> Result<bool> {
+/// Adds repo's [repos] table to the config, with a comment saying Whooper added it, keeping the
+/// rest of the file as it is, under the lock write_settings takes, unless there is one. Returns
+/// whether it added the table.
+pub fn add_repo_table(repo: &str) -> Result<bool> {
     let path = fs::canonicalize(config_path()).unwrap_or_else(|_| config_path());
     let _lock = fsx::folder_lock(path.parent().unwrap_or(Path::new(".")))?;
     let before = fs::read_to_string(&path)?;
@@ -1496,7 +1493,10 @@ pub fn name_environment(repo: &str, file: &str) -> Result<bool> {
             )
         })?;
     let added = !repos.contains_key(repo);
-    if added {
+    if !added {
+        return Ok(false);
+    }
+    {
         let mut table = toml_edit::Table::new();
         table.decor_mut().set_prefix(format!(
             "\n# Whooper added this table on {} for the repo's first review on a provider.\n",
@@ -1504,16 +1504,6 @@ pub fn name_environment(repo: &str, file: &str) -> Result<bool> {
         ));
         repos.insert(repo, Item::Table(table));
     }
-    let Some(table) = repos.get_mut(repo).and_then(Item::as_table_mut) else {
-        fail!(
-            "whooper: [repos.\"{repo}\"] in {} is not a table",
-            path.display()
-        )
-    };
-    if table.contains_key("environment") {
-        return Ok(false);
-    }
-    table.insert("environment", toml_edit::value(file));
     let text = document.to_string();
     check(&parse(&text, &path)?)?;
     fsx::write_file(&path, &text, false)?;
@@ -1604,7 +1594,8 @@ pub struct Repo {
     pub setup: Option<PathBuf>,
     pub teardown: Option<PathBuf>,
     /// The environment file a review of the repo on a provider makes its environments by
-    /// (src/environment_file.rs), relative to the config's folder in the config.
+    /// (src/environment_file.rs): eevee's for the repo, else one the table's `environment` names,
+    /// relative to the config's folder, from before eevee kept them.
     pub environment: Option<PathBuf>,
 }
 
@@ -1847,11 +1838,16 @@ impl Whooper {
                 .and_then(Value::as_str)
                 .map(|s| self.dir.join(s))
         };
+        // eevee's file for the repo, else, for one release, the one the table names.
+        let eevee = crate::environment_file::path_of(repo);
         Ok(Repo {
             clone: repo_clone(repo),
             setup: script("setup"),
             teardown: script("teardown"),
-            environment: script("environment"),
+            environment: match eevee.is_file() {
+                true => Some(eevee),
+                false => script("environment"),
+            },
         })
     }
 
@@ -1869,10 +1865,10 @@ impl Whooper {
         };
         let Some(path) = &repo.environment else {
             fail!(
-                "a {job} of {name} runs on provider {}, as [whooper] {job} says in {}, but [repos.\"{name}\"] environment names no environment file in {}; `whooper env init {name}` writes one, and with [review] default_image set a review writes it itself; see README.md, Reviews on a provider",
+                "a {job} of {name} runs on provider {}, as [whooper] {job} says in {}, but {name} has no environment file at {}; `whooper env init {name}` writes one, and with [review] default_image set a review writes it itself; see README.md, Reviews on a provider",
                 provider.name,
                 eevee_config_path().display(),
-                config_path().display()
+                crate::environment_file::path_of(name).display()
             )
         };
         Ok(Some(ReviewPlace {
@@ -2722,16 +2718,13 @@ mod tests {
             );
         }
         assert!(with(json!({"go_cache": "~/go-build"})).is_ok());
-        assert!(with(json!({"store_budget_gb": 20})).is_ok());
-        for bad in [json!(0), json!(-1), json!("20")] {
-            let e = with(json!({"store_budget_gb": bad}))
-                .err()
-                .expect("refused");
-            assert!(
-                e.message
-                    .contains("[review] store_budget_gb takes a number of GB above 0")
-            );
-        }
+        let e = with(json!({"store_budget_gb": 20})).err().expect("refused");
+        assert!(
+            e.message
+                .contains("store_budget_gb moved to eevee's config as [stores] budget_gb"),
+            "{}",
+            e.message
+        );
         assert!(with(json!({"default_image": "registry.example.com/tools:1"})).is_ok());
         for bad in [json!(""), json!(" "), json!(1)] {
             let e = with(json!({"default_image": bad})).err().expect("refused");

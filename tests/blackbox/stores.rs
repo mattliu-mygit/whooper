@@ -13,13 +13,13 @@ use serde_json::{Value, json};
 
 use crate::common::*;
 use crate::env_reviews::{
-    GO_MOD, OnProvider, PRICES, PRICES_PR, agent, environment, reviewed, rooted,
+    GO_MOD, OnProvider, PRICES, PRICES_PR, agent, environment, environment_path, reviewed, rooted,
 };
 
 const REPO: &str = "sample-org/plain-repo";
 
 /// The environment file: the review's own setup leaves deps.txt saying so; the store's setup says it
-/// ran, with WHOOPER_STORE, and installs head/installed.txt, a file git doesn't track, and
+/// ran, with EEVEE_STORE, and installs head/installed.txt, a file git doesn't track, and
 /// head/app/deps/one.txt, in a folder the store keeps as an archive.
 pub(crate) fn with_store(invalidate: &[&str]) -> Value {
     let mut env = environment(
@@ -27,7 +27,7 @@ pub(crate) fn with_store(invalidate: &[&str]) -> Value {
         "true",
     );
     env["store"] = json!({
-        "setup": "echo \"store setup ran with WHOOPER_STORE=$WHOOPER_STORE\"; echo installed > head/installed.txt; mkdir -p head/app/deps && echo packed > head/app/deps/one.txt",
+        "setup": "echo \"store setup ran with EEVEE_STORE=$EEVEE_STORE\"; echo installed > head/installed.txt; mkdir -p head/app/deps && echo packed > head/app/deps/one.txt",
         "lockfiles": ["**/deps.lock"],
         "invalidate": invalidate,
         "archive": ["head/app/deps", "missing"],
@@ -45,7 +45,7 @@ fn store_pr(head: &[(&str, &str)], invalidate: &[&str]) -> OnProvider {
 }
 
 pub(crate) fn stores(p: &OnProvider) -> Vec<Value> {
-    fs::read_to_string(p.w.state.join("stores/index.json"))
+    fs::read_to_string(p.w.root().join("eevee/stores/index.json"))
         .ok()
         .and_then(|t| serde_json::from_str::<Value>(&t).ok())
         .and_then(|v| v["stores"].as_array().cloned())
@@ -53,7 +53,10 @@ pub(crate) fn stores(p: &OnProvider) -> Vec<Value> {
 }
 
 pub(crate) fn build(p: &OnProvider) -> Value {
-    let out = p.whooper(&["store", "build", REPO]).output().unwrap();
+    let out = p
+        .whooper(&["eevee-env", "store", "build", REPO])
+        .output()
+        .unwrap();
     assert!(
         out.status.success(),
         "{}{}",
@@ -104,7 +107,7 @@ fn a_review_whose_lockfiles_match_a_store_starts_from_it_without_a_setup() {
     let main = p.w.git(&origin, &["rev-parse", "main"]);
 
     // The build: one environment of its own, labelled as a store's, from no snapshot, with the
-    // default branch checked out alone, and the store's setup run there with WHOOPER_STORE.
+    // default branch checked out alone, and the store's setup run there with EEVEE_STORE.
     let store = build(&p);
     assert_eq!(store["commit"], main.as_str());
     assert_eq!(store["repo"], REPO);
@@ -114,7 +117,7 @@ fn a_review_whose_lockfiles_match_a_store_starts_from_it_without_a_setup() {
         store["setup_output"]
             .as_str()
             .unwrap()
-            .contains("store setup ran with WHOOPER_STORE=1"),
+            .contains("store setup ran with EEVEE_STORE=1"),
         "{store}"
     );
     let created = p.sent("create");
@@ -136,12 +139,12 @@ fn a_review_whose_lockfiles_match_a_store_starts_from_it_without_a_setup() {
     // The archived folder is one tar, which each environment unpacks; a folder the setup didn't
     // make is left out.
     assert!(!kept.join("head/app/deps").exists());
-    assert!(kept.join(".whooper-store/1.tar").is_file());
+    assert!(kept.join(".eevee-store/1.tar").is_file());
     assert_eq!(
-        fs::read_to_string(kept.join(".whooper-store/1.path")).unwrap(),
+        fs::read_to_string(kept.join(".eevee-store/1.path")).unwrap(),
         "head/app/deps\n"
     );
-    assert!(!kept.join(".whooper-store/2.tar").exists());
+    assert!(!kept.join(".eevee-store/2.tar").exists());
     assert_eq!(p.left().0, Vec::<String>::new());
 
     // The review: one environment, its sandbox, which the agent uses, from the store, with the
@@ -185,17 +188,19 @@ fn a_review_whose_lockfiles_match_a_store_starts_from_it_without_a_setup() {
     let setup = fs::read_to_string(run.join("setup.log")).unwrap();
     assert!(setup.contains("started from a dependency store"), "{setup}");
     assert!(
-        setup.contains("store setup ran with WHOOPER_STORE=1"),
+        setup.contains("store setup ran with EEVEE_STORE=1"),
         "{setup}"
     );
     let prompt = fs::read_to_string(p.w.fakes.join("prompt-seen")).unwrap();
     assert!(
-        prompt.contains("store setup ran with WHOOPER_STORE=1"),
+        prompt.contains("store setup ran with EEVEE_STORE=1"),
         "{prompt}"
     );
     let log = fs::read_to_string(run.join("log.md")).unwrap();
     assert!(log.contains("started from a dependency store"), "{log}");
-    assert!(stores(&p)[0]["last_used_at"].as_i64() >= store["built_at"].as_i64());
+    // Whooper told eevee it used the store.
+    let usage = read_json(&p.w.root().join("eevee/stores/usage/whooper.json"));
+    assert!(usage["used"][snapshot.as_str()].as_i64() >= store["built_at"].as_i64());
 
     // whooper clean and the review's end leave the store, which the index keeps.
     let out = p.whooper(&["clean", "--yes"]).output().unwrap();
@@ -214,7 +219,7 @@ fn a_review_whose_lockfiles_match_a_store_starts_from_it_without_a_setup() {
         "{status}"
     );
     assert!(
-        status.contains("reviews in the last 7 days: 1 of 1 started from a store"),
+        status.contains("sample-org/plain-repo: 1 of 1 started from a store"),
         "{status}"
     );
 }
@@ -310,11 +315,7 @@ fn a_setup_that_fails_on_top_of_the_store_runs_again_from_the_image() {
     env["setup"] = json!(
         "if [ -e head/installed.txt ]; then echo 'already there' >&2; exit 3; fi; echo by-review > deps.txt"
     );
-    fs::write(
-        p.w.config.parent().unwrap().join("env.json"),
-        env.to_string(),
-    )
-    .unwrap();
+    fs::write(environment_path(&p.w), env.to_string()).unwrap();
     seeing(&p);
     let out = p.review();
     let run = reviewed(&out);
@@ -352,11 +353,7 @@ fn a_store_of_another_image_leaves_the_review_to_set_up_from_the_image() {
     // start from the earlier recipe's store.
     let mut env = with_store(&[]);
     env["image"] = json!("registry.example.com/whooper-review:2");
-    fs::write(
-        p.w.config.parent().unwrap().join("env.json"),
-        env.to_string(),
-    )
-    .unwrap();
+    fs::write(environment_path(&p.w), env.to_string()).unwrap();
     seeing(&p);
     let out = p.review();
     let run = reviewed(&out);
@@ -382,11 +379,7 @@ fn a_store_that_prunes_drops_what_no_review_runs_before_archiving() {
         "mkdir -p head/app/deps/pkg/__tests__ && echo kept > head/app/deps/pkg/index.js && echo map > head/app/deps/pkg/index.js.map && echo t > head/app/deps/pkg/__tests__/a.js"
     );
     env["store"]["prune"] = json!(true);
-    fs::write(
-        p.w.config.parent().unwrap().join("env.json"),
-        env.to_string(),
-    )
-    .unwrap();
+    fs::write(environment_path(&p.w), env.to_string()).unwrap();
     let store = build(&p);
     let kept =
         p.w.root()
@@ -394,7 +387,7 @@ fn a_store_that_prunes_drops_what_no_review_runs_before_archiving() {
             .join(store["snapshot"].as_str().unwrap());
     let listed = std::process::Command::new("tar")
         .arg("-tf")
-        .arg(kept.join(".whooper-store/1.tar"))
+        .arg(kept.join(".eevee-store/1.tar"))
         .output()
         .unwrap();
     let listed = String::from_utf8_lossy(&listed.stdout);
@@ -431,15 +424,7 @@ fn the_steps_that_run_the_prs_code_check_out_over_the_store_too() {
     );
     let mut env = environment("echo by-review > deps.txt", "true");
     env["store"] = json!({"setup": "echo installed > head/installed.txt", "lockfiles": ["go.sum"]});
-    fs::write(
-        p.w.config.parent().unwrap().join("env.json"),
-        env.to_string(),
-    )
-    .unwrap();
-    p.w.set_config(
-        "[repos.\"sample-org/plain-repo\"]\n",
-        "[repos.\"sample-org/plain-repo\"]\nenvironment = \"env.json\"\n",
-    );
+    fs::write(environment_path(&p.w), env.to_string()).unwrap();
     rooted(&p);
     build(&p);
     let root = p.w.root().display().to_string();
@@ -512,7 +497,8 @@ fn wait_for_stores(p: &OnProvider, n: usize) {
 }
 
 fn build_log(p: &OnProvider) -> PathBuf {
-    p.w.state.join("stores/sample-org-plain-repo/build.log")
+    p.w.root()
+        .join("eevee/stores/repos/sample-org-plain-repo/build.log")
 }
 
 fn building(p: &OnProvider) -> bool {
@@ -591,7 +577,7 @@ fn a_sync_deletes_the_stores_of_a_repo_whose_environment_file_names_none_but_not
 {
     let p = store_pr(&[("a.txt", "2\n")], &[]);
     let store = build(&p);
-    let env = p.w.config.parent().unwrap().join("env.json");
+    let env = environment_path(&p.w);
     let sync = || {
         let out = p
             .whooper(&["store", "sync"])
@@ -627,7 +613,7 @@ fn a_changed_recipe_whose_build_fails_keeps_the_repos_last_store_until_one_of_it
     let p = store_pr(&[("a.txt", "2\n")], &[]);
     let older = build(&p);
     let snapshot = older["snapshot"].as_str().unwrap().to_string();
-    let env = p.w.config.parent().unwrap().join("env.json");
+    let env = environment_path(&p.w);
     let with_setup = |setup: &str| {
         let mut changed = with_store(&[]);
         changed["store"]["setup"] = json!(setup);
@@ -646,14 +632,16 @@ fn a_changed_recipe_whose_build_fails_keeps_the_repos_last_store_until_one_of_it
     with_setup("echo 'the registry is down' >&2; exit 1");
     let said = sync();
     assert!(said.contains("started a build of its store"), "{said}");
-    let record = p.w.state.join("stores/sample-org-plain-repo/build.json");
+    let record =
+        p.w.root()
+            .join("eevee/stores/repos/sample-org-plain-repo/build.json");
     let deadline = Instant::now() + Duration::from_secs(60);
     while read_json(&record)["ok"] != false || building(&p) {
         assert!(Instant::now() < deadline, "{}", read_json(&record));
         std::thread::sleep(Duration::from_millis(200));
     }
     let log = fs::read_to_string(build_log(&p)).unwrap();
-    assert!(log.contains("exited 1 in the setup environment"), "{log}");
+    assert!(log.contains("the setup exited 1"), "{log}");
     sync();
     let left = stores(&p);
     assert_eq!(left.len(), 1, "{left:?}");
@@ -674,7 +662,7 @@ fn a_changed_recipe_whose_build_fails_keeps_the_repos_last_store_until_one_of_it
     // Its replacement, once built and recorded, is the one kept.
     with_setup("echo fixed > head/installed.txt; mkdir -p head/app/deps");
     let out = p
-        .whooper(&["store", "build", REPO])
+        .whooper(&["eevee-env", "store", "build", REPO])
         .env("WHOOPER_STORE_RECENT_SECONDS", "0")
         .output()
         .unwrap();
@@ -694,7 +682,10 @@ fn a_snapshot_the_provider_has_no_room_for_deletes_an_older_store_and_is_taken_a
     let older = build(&p);
     // The default branch's lockfile moves on, and a newer store is built from it.
     commit_on_main(&origin, &p, "app/deps.lock", "v2\n");
-    let out = p.whooper(&["store", "build", REPO]).output().unwrap();
+    let out = p
+        .whooper(&["eevee-env", "store", "build", REPO])
+        .output()
+        .unwrap();
     assert!(
         out.status.success(),
         "{}",
@@ -733,4 +724,118 @@ fn a_snapshot_the_provider_has_no_room_for_deletes_an_older_store_and_is_taken_a
         read_json(&run.join("run.json"))["place"]["store"]["near"],
         true
     );
+}
+
+#[test]
+fn migrate_moves_whoopers_stores_and_environment_file_to_eevee_keeping_each_store() {
+    // Whooper's own layout from before eevee kept stores: the file the table names, in Whooper's
+    // names, whose store's setup tests WHOOPER_STORE, and an index of one store built by it.
+    let p = OnProvider::of(&[("a.txt", "1\n")], &[("a.txt", "2\n")], None);
+    let mut env = environment("true", "true");
+    env.as_object_mut().unwrap().remove("work_network");
+    env["review_network"] = json!({"mode": "off"});
+    env["store"] =
+        json!({"setup": "[ -n \"$WHOOPER_STORE\" ] && make deps", "lockfiles": ["**/deps.lock"]});
+    let legacy = p.w.config.parent().unwrap().join("env.json");
+    fs::write(&legacy, env.to_string()).unwrap();
+    p.w.set_config(
+        "[repos.\"sample-org/plain-repo\"]\n",
+        "[repos.\"sample-org/plain-repo\"]\nenvironment = \"env.json\"\n",
+    );
+    fs::write(
+        p.w.root().join("eevee.toml"),
+        format!(
+            "[providers.fake]\ncommand = [\"{}\"]\n\n[whooper]\nreview = \"fake\"\n",
+            env!("CARGO_BIN_EXE_whooper-fake-provider")
+        ),
+    )
+    .unwrap();
+    let (file, _) = parse_legacy(&env);
+    let store = json!({
+        "repo": REPO, "provider": "fake", "recipe": eevee_env_key(&file), "commit": "c".repeat(40),
+        "lockfiles": {"app/deps.lock": "b".repeat(40)}, "invalidated": "", "snapshot": "snap-old",
+        "path": "/usr/bin:/bin", "image": file.image, "size_bytes": 7, "built_at": 1, "last_used_at": 2,
+        "setup_output": "",
+    });
+    let old = p.w.state.join("stores");
+    fs::create_dir_all(old.join("sample-org-plain-repo")).unwrap();
+    let index = json!({"format": 1, "stores": [store.clone()]});
+    fs::write(old.join("index.json"), index.to_string()).unwrap();
+    fs::write(
+        old.join("sample-org-plain-repo/build.json"),
+        json!({"ok": false, "error": "it failed"}).to_string(),
+    )
+    .unwrap();
+
+    // Until it moves, a sync builds nothing and says why.
+    let out = p.whooper(&["store", "sync"]).output().unwrap();
+    assert!(
+        String::from_utf8_lossy(&out.stdout).contains("run `whooper store migrate`"),
+        "{}",
+        String::from_utf8_lossy(&out.stdout)
+    );
+
+    let out = p.whooper(&["store", "migrate"]).output().unwrap();
+    let said = String::from_utf8_lossy(&out.stdout);
+    assert!(
+        out.status.success(),
+        "{said}{}",
+        String::from_utf8_lossy(&out.stderr)
+    );
+    // The file, in eevee's names, with the variable its setup tests; the old one stays.
+    let moved: Value = read_json(&environment_path(&p.w));
+    assert_eq!(moved["work_network"], json!({"mode": "off"}), "{moved}");
+    assert!(moved.get("review_network").is_none(), "{moved}");
+    assert_eq!(moved["store"]["variable"], "WHOOPER_STORE", "{moved}");
+    assert!(legacy.is_file());
+    // The store, unchanged, in eevee's index, and the old index moved aside.
+    assert_eq!(stores(&p), vec![store]);
+    assert!(!old.join("index.json").exists());
+    assert!(old.join("index.json.moved-to-eevee").is_file());
+    assert_eq!(
+        read_json(
+            &p.w.root()
+                .join("eevee/stores/repos/sample-org-plain-repo/build.json")
+        )["error"],
+        "it failed"
+    );
+    // eevee builds on the provider reviews run on.
+    let eevee = fs::read_to_string(p.w.root().join("eevee.toml")).unwrap();
+    assert!(eevee.contains("[stores]\nbuild = \"fake\""), "{eevee}");
+    // The store still fits the moved file's recipe.
+    let out = p.whooper(&["store", "status"]).output().unwrap();
+    assert!(
+        String::from_utf8_lossy(&out.stdout).contains("snapshot snap-old"),
+        "{}",
+        String::from_utf8_lossy(&out.stdout)
+    );
+    let (file, _) = parse_new(&moved);
+    assert_eq!(eevee_env_key(&file), stores(&p)[0]["recipe"]);
+    // Again, it moves nothing more.
+    let out = p.whooper(&["store", "migrate"]).output().unwrap();
+    assert!(out.status.success());
+    assert_eq!(stores(&p).len(), 1);
+}
+
+fn parse_legacy(env: &Value) -> (eevee_env::EnvironmentFile, ()) {
+    let format = eevee_env::Format {
+        work_network: "review_network",
+        work_resources: "review_resources",
+        ..eevee_env::Format::default()
+    };
+    (
+        eevee_env::EnvironmentFile::parse(&env.to_string(), &format).unwrap(),
+        (),
+    )
+}
+
+fn parse_new(env: &Value) -> (eevee_env::EnvironmentFile, ()) {
+    (
+        eevee_env::EnvironmentFile::parse(&env.to_string(), &eevee_env::Format::default()).unwrap(),
+        (),
+    )
+}
+
+fn eevee_env_key(file: &eevee_env::EnvironmentFile) -> Value {
+    json!(eevee_env::stores::recipe_key(file).unwrap())
 }

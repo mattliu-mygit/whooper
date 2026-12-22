@@ -17,7 +17,7 @@
 //! rules too, which still end the run on a call the hook lets through. The agent's prompt names the
 //! same list (note) for it to stay clear of. On a provider an agent gets only the config's own rules: the
 //! list guards this Mac's keys, settings, processes, and Whooper's state, none of which the
-//! environment holds; it holds no GitHub login, and it reaches only review_network, so the
+//! environment holds; it holds no GitHub login, and it reaches only work_network, so the
 //! environment itself is the boundary there.
 
 use std::path::Path;

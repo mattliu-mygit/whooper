@@ -20,7 +20,7 @@
 //! process uses it; a process that is gone, as one a SIGKILL ended, no longer counts.
 //!
 //! Each agent runs as a review's agent step does: from the snapshot, holding only its CLI's login
-//! secret, reaching only the environment file's review_network hosts, after the repo's start
+//! secret, reaching only the environment file's work_network hosts, after the repo's start
 //! command, in /workspace/head, at its AI's review_level (env_place::check_level refuses what can't
 //! run there), with the review's record at /whooper/run and GitHub read through the broker's bridge.
 //! Its output streams back only through eevee's line redactor, and its edits to the checkouts through
@@ -320,7 +320,7 @@ fn from_store(whooper: &Whooper, place: &mut Place, run: &Path, recorded: &Value
 /// would start now (stores::lookup), from a store that fits, with no setup; topping the repo's
 /// newest store up, as a near miss's review does, and from the image when that fails; or setting up
 /// from the image. A setup is snapshotted, and run.json records the snapshot, with its size, for
-/// the run's later asks, which [review] store_budget_gb's eviction counts. progress gets a line
+/// the run's later asks, which eevee's [stores] budget_gb's eviction counts. progress gets a line
 /// saying what it does and about how long it takes.
 fn set_up_again(
     whooper: &Whooper,
@@ -567,7 +567,7 @@ pub fn in_use(place: &Value) -> bool {
 /// Takes process me out of the users of run's snapshot, with those that are gone, under the flock.
 /// The last user of the snapshot of a review that ended while it was in use deletes it
 /// (ENDED_REVIEWS); any other stays for the run's asks until the review is removed or cleaned
-/// (src/clean.rs) or [review] store_budget_gb's eviction deletes it (src/stores.rs).
+/// (src/clean.rs) or eevee's [stores] budget_gb's eviction deletes it (src/stores.rs).
 pub fn release(run: &Path, me: i64) {
     let file = run.join(LOCK);
     let deadline = Instant::now() + RELEASE_WAIT;

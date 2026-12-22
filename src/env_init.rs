@@ -1,8 +1,9 @@
 //! A repo's starter environment file (src/environment_file.rs), from the lockfiles on the default
-//! branch of Whooper's clone of it, as <owner>-<name>-environment.json in Whooper's config folder,
-//! never replacing one that is there. `whooper env init <owner/name>` writes it; so does a review on
-//! a provider of a repo whose [repos] table names no environment file, or that has no table, while
-//! [review] default_image names the image (ensure), which also clones the repo and adds the table.
+//! branch of Whooper's clone of it, as eevee's environments/<owner>/<name>.json, which every product
+//! on this Mac shares, never replacing one that is there. `whooper env init <owner/name>` writes it;
+//! so does a review on a provider of a repo that has no environment file, while [review]
+//! default_image names the image (ensure), which also clones the repo and adds its [repos] table
+//! when it has none.
 //!
 //! For each ecosystem whose lockfiles it finds (eevee-env's Tool::for_lockfile), the file gets a
 //! setup step installing the projects a PR changes, its public registry hosts in setup_network
@@ -43,7 +44,7 @@ pub fn command(args: &[String]) -> Result<()> {
             clone.display()
         )
     }
-    let (path, name) = file_path(repo);
+    let path = crate::environment_file::path_of(repo);
     if path.exists() {
         crate::fail!(
             "whooper: {} exists already; env init writes a new file only, so move it aside first to start over",
@@ -67,19 +68,17 @@ pub fn command(args: &[String]) -> Result<()> {
     write_new(&path, &file)?;
     println!("Wrote {}.", path.display());
     println!(
-        "{}add any private registry's host to setup_network and its token to setup_secrets, then add to {}:",
+        "{}add any private registry's host to setup_network and its token to setup_secrets.",
         match image {
             Some(_) => "Check it, ",
             None =>
                 "Name your review image in it (`image`, or [review] default_image for the next ones), ",
         },
-        config::config_path().display()
     );
-    println!("\n[repos.\"{repo}\"]\nenvironment = \"{name}\"");
     Ok(())
 }
 
-/// What a review did for a repo whose [repos] table named no environment file (ensure).
+/// What a review did for a repo that had no environment file (ensure).
 #[derive(Debug)]
 pub struct Generated {
     pub repo: String,
@@ -108,14 +107,13 @@ impl Generated {
                 self.repo
             ),
         };
-        let table = format!("[repos.\"{}\"]", self.repo);
-        note += &match self.table_added {
-            true => format!(
-                ". Whooper added {table} to {} to name it",
+        if self.table_added {
+            note += &format!(
+                ". Whooper added [repos.\"{}\"] to {}",
+                self.repo,
                 config::config_path().display()
-            ),
-            false => format!(". Whooper named it in {table} environment"),
-        };
+            );
+        }
         if let Some(clone) = &self.cloned {
             note += &format!(", and cloned the repo to {}", clone.display());
         }
@@ -123,13 +121,12 @@ impl Generated {
     }
 }
 
-/// For a review of repo on a provider whose [repos] table names no environment file, or that has no
-/// table, while [review] default_image names an image: writes the repo's starter file with that image,
-/// unless a file is there already, and names it in the repo's table in the config, adding the table
-/// when there is none, after making Whooper's clone of the repo when it has none. A later review reads
-/// what the table names, so Whooper writes the file once and never over an edit. None when there was
-/// nothing to do: reviews run on this Mac, the config names no default image, or the table names a
-/// file, such as one another review of the repo wrote meanwhile.
+/// For a review of repo on a provider that has no environment file, while [review] default_image
+/// names an image: writes the repo's starter file with that image to eevee's folder, unless a file is
+/// there already, and adds the repo's table to the config when there is none, after making Whooper's
+/// clone of the repo when it has none. A later review reads that file, so Whooper writes it once and
+/// never over an edit. None when there was nothing to do: reviews run on this Mac, the config names no
+/// default image, or the repo has a file, such as one another review of the repo wrote meanwhile.
 pub fn ensure(whooper: &Whooper, repo: &str) -> Result<Option<Generated>> {
     let named = |w: &Whooper| w.repo(repo).is_ok_and(|r| r.environment.is_some());
     let Some(image) = config::default_image(&whooper.values) else {
@@ -155,13 +152,13 @@ pub fn ensure(whooper: &Whooper, repo: &str) -> Result<Option<Generated>> {
             Some(clone.clone())
         }
     };
-    let (path, name) = file_path(repo);
+    let path = crate::environment_file::path_of(repo);
     let wrote = !path.exists();
     if wrote {
         let files = default_branch_files(&clone)?;
         write_new(&path, &starter(&files, image, repo))?;
     }
-    let table_added = config::name_environment(repo, &name)?;
+    let table_added = config::add_repo_table(repo)?;
     Ok(Some(Generated {
         repo: repo.to_string(),
         path,
@@ -185,16 +182,6 @@ fn check_name(repo: &str) -> Result<()> {
         crate::fail!("whooper: {repo} is not a repo's owner/name")
     }
     Ok(())
-}
-
-/// A repo's environment file in the config's folder, and its name there.
-fn file_path(repo: &str) -> (PathBuf, String) {
-    let name = format!("{}-environment.json", repo.replace('/', "-"));
-    let folder = config::config_path()
-        .parent()
-        .map(Path::to_path_buf)
-        .unwrap_or_default();
-    (folder.join(&name), name)
 }
 
 /// Whooper's partial clone of repo from GitHub, as README.md's Set it up makes one by hand, made
@@ -226,6 +213,7 @@ fn make_clone(repo: &str, clone: &Path) -> Result<()> {
 /// Writes file, which must be one Whooper reads, to path, failing when a file is there.
 fn write_new(path: &Path, file: &Value) -> Result<()> {
     let text = fsx::pretty(file) + "\n";
+    std::fs::create_dir_all(path.parent().unwrap_or(Path::new(".")))?;
     crate::environment_file::parse(&text)
         .map_err(|e| fsx::Exit::new(1, format!("whooper: the starter file isn't valid: {e}")))?;
     fs_create_new(path, &text)
@@ -322,7 +310,7 @@ fn starter(files: &[String], image: &str, repo: &str) -> Value {
         return json!({
             "generated": generated,
             "image": image,
-            "review_network": {"mode": "off"},
+            "work_network": {"mode": "off"},
         });
     }
     let steps: Vec<Value> = tools.iter().map(|t| json!({"uses": t.name()})).collect();
@@ -337,7 +325,7 @@ fn starter(files: &[String], image: &str, repo: &str) -> Value {
         "image": image,
         "setup": {"steps": steps},
         "setup_network": {"mode": "allow", "hosts": hosts},
-        "review_network": {"mode": "off"},
+        "work_network": {"mode": "off"},
         "store": {
             "lockfiles": lockfiles,
             "keep": 2,

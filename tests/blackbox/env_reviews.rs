@@ -254,21 +254,14 @@ impl OnProvider {
         fs::write(
             w.root().join("eevee.toml"),
             format!(
-                "[providers.fake]\ncommand = [\"{}\"]\n\n[whooper]\nreview = \"fake\"\n",
-                env!("CARGO_BIN_EXE_whooper-fake-provider")
+                "[providers.fake]\ncommand = [\"{}\"]\n\n[whooper]\nreview = \"fake\"\n\n[stores]\nbuild = \"fake\"\nremote = \"file://{}/origin\"\n",
+                env!("CARGO_BIN_EXE_whooper-fake-provider"),
+                w.root().display()
             ),
         )
         .unwrap();
         if let Some(environment) = environment {
-            fs::write(
-                w.config.parent().unwrap().join("env.json"),
-                environment.to_string(),
-            )
-            .unwrap();
-            w.set_config(
-                "[repos.\"sample-org/plain-repo\"]\n",
-                "[repos.\"sample-org/plain-repo\"]\nenvironment = \"env.json\"\n",
-            );
+            write_environment(&w, &environment);
         }
         OnProvider { w, item }
     }
@@ -350,6 +343,20 @@ impl OnProvider {
     }
 }
 
+/// Where eevee keeps the test repo's environment file: environments/ beside eevee.toml.
+pub(crate) fn environment_path(w: &Whooper) -> PathBuf {
+    let path = w.root().join("environments/sample-org/plain-repo.json");
+    fs::create_dir_all(path.parent().unwrap()).unwrap();
+    path
+}
+
+/// Writes environment as the test repo's environment file in eevee's folder.
+pub(crate) fn write_environment(w: &Whooper, environment: &Value) {
+    let path = environment_path(w);
+    fs::create_dir_all(path.parent().unwrap()).unwrap();
+    fs::write(path, environment.to_string()).unwrap();
+}
+
 /// An environment file with image, setup, and start, whose setup gets the setup secret and reaches
 /// the Go module proxy, and whose review environments reach nothing more than the agent's service.
 pub(crate) fn environment(setup: &str, start: &str) -> Value {
@@ -359,7 +366,7 @@ pub(crate) fn environment(setup: &str, start: &str) -> Value {
         "setup_secrets": ["GITHUB_READ_TOKEN"],
         "setup_network": {"mode": "allow", "hosts": ["proxy.golang.org"]},
         "start": start,
-        "review_network": {"mode": "off"},
+        "work_network": {"mode": "off"},
     })
 }
 
@@ -426,7 +433,7 @@ fn a_review_on_a_provider_runs_setup_once_and_each_agent_step_from_its_snapshot(
         "{prompt}"
     );
     assert!(!prompt.contains(&run.display().to_string()), "{prompt}");
-    // An environment file that names no review_resources gets a sandbox of 16 CPUs and 32 GiB,
+    // An environment file that names no work_resources gets a sandbox of 16 CPUs and 32 GiB,
     // which the prompt states.
     assert!(
         prompt.contains(
@@ -536,7 +543,7 @@ fn the_setup_secret_reaches_only_the_setup_environment() {
     )));
     let root = p.w.root().display().to_string();
     // The setup command writes outside the environment, to this test's folder, which it names.
-    let env = p.w.config.parent().unwrap().join("env.json");
+    let env = environment_path(&p.w);
     let text = fs::read_to_string(&env)
         .unwrap()
         .replace("$WHOOPER_TEST_ROOT", &root);
@@ -710,7 +717,7 @@ fn stopping_during_setup_deletes_everything_within_30_seconds() {
         "true",
     )));
     let root = p.w.root();
-    let env = p.w.config.parent().unwrap().join("env.json");
+    let env = environment_path(&p.w);
     let text = fs::read_to_string(&env)
         .unwrap()
         .replace("$WHOOPER_TEST_ROOT", &root.display().to_string());
@@ -899,7 +906,7 @@ fn a_review_of_a_repo_on_a_provider_without_an_environment_file_is_refused_namin
     let failure = fs::read_to_string(runs[0].join("failure.txt")).unwrap();
     assert!(failure.contains(REPO), "{failure}");
     assert!(
-        failure.contains(&format!("[repos.\"{REPO}\"] environment")),
+        failure.contains("has no environment file at"),
         "{failure}"
     );
     assert!(failure.contains("fake"), "{failure}");
@@ -913,7 +920,7 @@ fn whooper_clean_deletes_what_a_killed_review_left_on_its_provider() {
         "true",
     )));
     let root = p.w.root();
-    let env = p.w.config.parent().unwrap().join("env.json");
+    let env = environment_path(&p.w);
     let text = fs::read_to_string(&env)
         .unwrap()
         .replace("$WHOOPER_TEST_ROOT", &root.display().to_string());
@@ -1062,7 +1069,7 @@ echo '{"type":"turn.completed","usage":{"input_tokens":1,"output_tokens":1}}'"#,
 
 /// The environment file at environment, with the test's folder for $WHOOPER_TEST_ROOT in its commands.
 pub(crate) fn rooted(p: &OnProvider) {
-    let env = p.w.config.parent().unwrap().join("env.json");
+    let env = environment_path(&p.w);
     let text = fs::read_to_string(&env)
         .unwrap()
         .replace("$WHOOPER_TEST_ROOT", &p.w.root().display().to_string());
@@ -1289,11 +1296,7 @@ fn minting(p: &OnProvider, setup: &str, body: &str, fix: Option<&str>) {
         minted["fix"] = json!(fix);
     }
     env["setup_secrets"] = json!(["GITHUB_READ_TOKEN", minted]);
-    fs::write(
-        p.w.config.parent().unwrap().join("env.json"),
-        env.to_string(),
-    )
-    .unwrap();
+    fs::write(environment_path(&p.w), env.to_string()).unwrap();
     rooted(p);
 }
 
@@ -1420,7 +1423,7 @@ fn a_mint_that_fails_leaves_the_setup_without_it_and_says_how_to_fix_it() {
     // A program that isn't there fails the same way.
     let p = OnProvider::new(Some(environment("true", "true")));
     minting(&p, "true", "true", None);
-    let env = p.w.config.parent().unwrap().join("env.json");
+    let env = environment_path(&p.w);
     let text = fs::read_to_string(&env)
         .unwrap()
         .replace("/mint\"", "/no-such-mint\"");
@@ -1687,16 +1690,8 @@ fn the_steps_and_teardown_run_in_the_reviews_sandbox_from_the_snapshot_at_its_re
         "pwd -P >> \"$WHOOPER_TEST_ROOT/torn\"; test -f deps.txt && echo deps >> \"$WHOOPER_TEST_ROOT/torn\"; echo \"login:${CLAUDE_CODE_OAUTH_TOKEN:+set}\" >> \"$WHOOPER_TEST_ROOT/torn-login\""
     );
     environment["resources"] = json!({"cpu": "2", "memory": "3Gi"});
-    environment["review_resources"] = json!({"cpu": "4", "memory": "6Gi"});
-    fs::write(
-        w.config.parent().unwrap().join("env.json"),
-        environment.to_string(),
-    )
-    .unwrap();
-    w.set_config(
-        "[repos.\"sample-org/plain-repo\"]\n",
-        "[repos.\"sample-org/plain-repo\"]\nenvironment = \"env.json\"\n",
-    );
+    environment["work_resources"] = json!({"cpu": "4", "memory": "6Gi"});
+    fs::write(environment_path(&w), environment.to_string()).unwrap();
     switch_stand_ins(&w);
     let p = OnProvider { w, item };
     rooted(&p);
@@ -1841,7 +1836,7 @@ echo '{{"Action":"pass","Test":"TestWhooperExamples","Package":"example.com/shop
         .map(|c| c["labels"]["phase"].as_str().unwrap())
         .collect();
     assert_eq!(phases, ["setup", "sandbox"]);
-    // The setup's environment has the file's resources, the sandbox review_resources'.
+    // The setup's environment has the file's resources, the sandbox work_resources'.
     assert_eq!(
         created[0]["definition"]["resources"],
         json!({"cpu": "2", "memory": "3Gi"})
@@ -2127,15 +2122,11 @@ fn provider_round(w: &Whooper, prs: &[i64], provider_parallel: usize, review: &s
     )
     .unwrap();
     fs::write(
-        w.config.parent().unwrap().join("env.json"),
-        json!({"image": "registry.example.com/whooper-review:1", "review_network": {"mode": "off"}})
+        environment_path(w),
+        json!({"image": "registry.example.com/whooper-review:1", "work_network": {"mode": "off"}})
             .to_string(),
     )
     .unwrap();
-    w.set_config(
-        "[repos.\"sample-org/plain-repo\"]\n",
-        "[repos.\"sample-org/plain-repo\"]\nenvironment = \"env.json\"\n",
-    );
 }
 
 /// whooper round for provider_round's Whooper, whose provider answers quota while <root>/quota
@@ -2298,7 +2289,7 @@ fn a_provider_with_no_room_holds_the_round_and_a_later_round_reviews_without_a_f
 fn an_agent_step_the_provider_has_no_room_for_waits_instead_of_failing() {
     let p = OnProvider::new(Some(
         json!({"image": "registry.example.com/whooper-review:1",
-                                         "review_network": {"mode": "off"}}),
+                                         "work_network": {"mode": "off"}}),
     ));
     agent(&p.w, "");
     fs::write(p.w.root().join("quota"), "snapshot").unwrap();
@@ -2591,7 +2582,7 @@ fn a_swarm_of_a_repo_on_a_provider_without_an_environment_file_is_refused_at_onc
     assert_eq!(out.status.code(), Some(1));
     let err = String::from_utf8_lossy(&out.stderr);
     assert!(
-        err.contains(&format!("[repos.\"{REPO}\"] environment")),
+        err.contains("has no environment file at"),
         "{err}"
     );
     assert!(err.contains("provider fake"), "{err}");
@@ -2682,7 +2673,7 @@ fn whooper_clean_leaves_a_running_swarm_alone_and_deletes_what_a_killed_one_left
         "true",
     )));
     let root = p.w.root();
-    let env = p.w.config.parent().unwrap().join("env.json");
+    let env = environment_path(&p.w);
     let text = fs::read_to_string(&env)
         .unwrap()
         .replace("$WHOOPER_TEST_ROOT", &root.display().to_string());
@@ -2750,7 +2741,7 @@ fn a_swarm_agents_that_waited_for_a_setup_that_failed_fail_with_its_error_withou
     let p = OnProvider::new(Some(environment("true", "true")));
     let root = p.w.root();
     fs::write(
-        p.w.config.parent().unwrap().join("env.json"),
+        environment_path(&p.w),
         environment(
             &format!(
                 "echo x >> '{}'; sleep 3; echo broken >&2; exit 3",
@@ -3677,7 +3668,7 @@ fn a_sandbox_the_provider_stops_twice_fails_the_review_saying_so() {
         .path();
     let failure = fs::read_to_string(run.join("failure.txt")).unwrap_or_default();
     assert!(
-        failure.contains("the provider's sandbox stopped during the agent step (the provider gives no reason; it is often out of memory: raise review_resources in the repo's environment file)"),
+        failure.contains("the provider's sandbox stopped during the agent step (the provider gives no reason; it is often out of memory: raise work_resources in the repo's environment file)"),
         "{failure}\n{}",
         said(&out, Some(&run))
     );

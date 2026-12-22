@@ -587,14 +587,8 @@ fn leftovers_on(
         )
     })?;
     for env in listed {
-        // A dependency store's build that runs keeps its environment (src/stores.rs).
-        let building = env.labels.get("job").is_some_and(|j| j == "store")
-            && env
-                .labels
-                .get("run")
-                .is_some_and(|r| crate::stores::build_runs(state, r));
-        if !building
-            && !env.labels.get("run").is_some_and(|r| live.runs.contains(r))
+        // A dependency store's build is eevee's, whose environments carry its own labels.
+        if !env.labels.get("run").is_some_and(|r| live.runs.contains(r))
             && !environments.iter().any(|(id, _)| *id == env.id.0)
         {
             let run = env.labels.get("run").map(|r| state.join("runs").join(r));

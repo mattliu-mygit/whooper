@@ -57,7 +57,8 @@
 //! whooper run also backfills the repos' clones (src/backfill.rs) as it starts and every
 //! BACKFILL_EVERY after, in a whooper backfill process it does not wait for, and logs what it did;
 //! and runs whooper store sync (src/stores.rs) as it starts and every STORE_SYNC_EVERY after, the
-//! same way, which builds the repos' dependency stores when their default branches' lockfiles change.
+//! same way, which runs eevee's sync: eevee builds the repos' dependency stores when their default
+//! branches' lockfiles change, and evicts.
 //!
 //! Fetch, poll, each review, and each round run as processes of their own, in sessions of their own, so
 //! a stop of a round or a review stops all it started.
@@ -1500,8 +1501,9 @@ impl Syncs {
 /// How often whooper run starts a backfill (src/backfill.rs): as it starts, then this long after the
 /// last one started. A backfill of a clone that lacks nothing takes about 2 s.
 const BACKFILL_EVERY: Duration = Duration::from_secs(30 * 60);
-/// How often whooper run starts whooper store sync (src/stores.rs), which reads each default
-/// branch on origin and starts a dependency store's build where its lockfiles changed.
+/// How often whooper run starts whooper store sync (src/stores.rs), which runs eevee's sync: it
+/// reads each default branch on its remote and starts a dependency store's build where its
+/// lockfiles changed.
 const STORE_SYNC_EVERY: Duration = Duration::from_secs(15 * 60);
 
 /// whooper run's work beside its rounds and syncs: a whooper backfill --quiet process, and a whooper

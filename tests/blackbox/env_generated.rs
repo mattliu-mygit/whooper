@@ -1,7 +1,8 @@
-//! A review on a provider of a repo whose [repos] table names no environment file, or that has no
-//! table, while [review] default_image names an image (src/env_init.rs): the review clones the repo
-//! when Whooper has no clone, writes its starter environment file, names it in the repo's table,
-//! adding the table, and sets up by it; a later review reads the file as the user left it.
+//! A review on a provider of a repo that has no environment file, while [review] default_image names
+//! an image (src/env_init.rs): the review clones the repo when Whooper has no clone, writes its
+//! starter environment file to eevee's folder, adds the repo's table when it has none, and sets up by
+//! it; a later review reads the file as the user left it. A file a table names from before eevee kept
+//! them is still read.
 
 use std::fs;
 use std::path::{Path, PathBuf};
@@ -53,8 +54,7 @@ fn clone(w: &Whooper) -> PathBuf {
 }
 
 fn environment_file(w: &Whooper) -> PathBuf {
-    w.config
-        .with_file_name("sample-org-plain-repo-environment.json")
+    w.root().join("environments/sample-org/plain-repo.json")
 }
 
 fn err(out: &std::process::Output) -> String {
@@ -87,14 +87,13 @@ fn a_review_on_a_provider_of_a_repo_without_a_table_writes_its_environment_and_t
             .contains("setup_secrets"),
         "{file}"
     );
-    // The config names it in a table Whooper added, saying so.
+    // Whooper added the repo's table, saying so, which names no file: eevee's folder holds it.
     let config = fs::read_to_string(&p.w.config).unwrap();
     assert!(
-        config.contains(&format!(
-            "[repos.\"{REPO}\"]\nenvironment = \"sample-org-plain-repo-environment.json\"\n"
-        )),
+        config.contains(&format!("[repos.\"{REPO}\"]\n")),
         "{config}"
     );
+    assert!(!config.contains("environment ="), "{config}");
     assert!(
         config.contains("# Whooper added this table on "),
         "{config}"
@@ -134,8 +133,8 @@ fn a_review_on_a_provider_of_a_repo_without_a_table_writes_its_environment_and_t
 
     // A later review reads the file as the user left it, and writes nothing.
     let edited = fs::read_to_string(&path).unwrap().replace(
-        "\"review_network\"",
-        "\"start\": \"true\",\n  \"review_network\"",
+        "\"work_network\"",
+        "\"start\": \"true\",\n  \"work_network\"",
     );
     fs::write(&path, &edited).unwrap();
     let out = p.review();
@@ -217,7 +216,7 @@ fn only_failed(w: &Whooper) -> PathBuf {
 }
 
 #[test]
-fn a_table_without_an_environment_file_gets_the_key_and_keeps_the_rest() {
+fn a_table_without_an_environment_file_is_left_as_it_is() {
     let p = OnProvider::new(None);
     p.w.set_config(
         &format!("[repos.\"{REPO}\"]\n"),
@@ -233,7 +232,7 @@ fn a_table_without_an_environment_file_gets_the_key_and_keeps_the_rest() {
     let config = fs::read_to_string(&p.w.config).unwrap();
     assert!(
         config.ends_with(&format!(
-            "[repos.\"{REPO}\"]\nnotes = \"notes.md\" # the prompt's notes\nenvironment = \"sample-org-plain-repo-environment.json\"\n"
+            "[repos.\"{REPO}\"]\nnotes = \"notes.md\" # the prompt's notes\n"
         )),
         "{config}"
     );
@@ -243,9 +242,7 @@ fn a_table_without_an_environment_file_gets_the_key_and_keeps_the_rest() {
         .unwrap()
         .to_string();
     assert!(
-        note.ends_with(&format!(
-            "Whooper named it in [repos.\"{REPO}\"] environment."
-        )),
+        note.ends_with(&format!("{}.", environment_file(&p.w).display())),
         "{note}"
     );
     // A repo without lockfiles gets a file with no setup, which still reviews.

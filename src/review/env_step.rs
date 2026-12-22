@@ -284,7 +284,7 @@ pub struct StepPlace {
     pub run_id: String,
     /// The review's run directory, whose run.json records the environment.
     pub record: PathBuf,
-    /// The hosts the environment reaches, review_network's.
+    /// The hosts the environment reaches, work_network's.
     pub hosts: Vec<String>,
     pub start: Option<String>,
     pub teardown: Option<String>,
@@ -610,7 +610,7 @@ impl Remote {
             };
         }
         // An environment of the step's own, as eevee-env's runner opens one: from the snapshot,
-        // reaching review_network's hosts alone, with the checkout from the store and the repo's
+        // reaching work_network's hosts alone, with the checkout from the store and the repo's
         // start command run to its end, side by side.
         let file = eevee_env::EnvironmentFile {
             image: place.image.clone(),

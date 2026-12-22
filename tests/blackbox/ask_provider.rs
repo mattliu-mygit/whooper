@@ -1085,7 +1085,14 @@ fn the_store_budget_counts_the_snapshots_asks_keep_and_deletes_one_nothing_uses(
     let (p, run) = provider_review();
     answered(&ask(&p, &run, "Hello.", None));
     assert_eq!(p.left().1.len(), 1);
-    p.w.set_config("[review]\n", "[review]\nstore_budget_gb = 0.000000001\n");
+    // eevee's budget for stores and the snapshots products keep, which this one is over.
+    let eevee = p.w.root().join("eevee.toml");
+    let text = fs::read_to_string(&eevee).unwrap();
+    let text = match text.contains("[stores]\n") {
+        true => text.replace("[stores]\n", "[stores]\nbudget_gb = 0.000000001\n"),
+        false => text + "\n[stores]\nbudget_gb = 0.000000001\n",
+    };
+    fs::write(&eevee, text).unwrap();
     let sync = || {
         let out = whooper(&p, &["store", "sync"]).output().unwrap();
         assert!(

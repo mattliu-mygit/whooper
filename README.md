@@ -335,7 +335,7 @@ On a provider ([Reviews on a provider](#reviews-on-a-provider)) a review, a swar
 ask get none of this list, only your own `review_deny` or `fixes_deny` rules, and their prompts name
 only those. The list guards this Mac: its keys, settings, Keychain, and processes, and Whooper's
 state, none of which the environment holds. The environment holds no GitHub login, so a `git push`
-or `gh` write fails there anyway; it reaches only `review_network`'s hosts; and what the agent
+or `gh` write fails there anyway; it reaches only `work_network`'s hosts; and what the agent
 breaks there, with `rm -rf /` or `pkill`, is a throwaway environment, so the environment is the
 boundary. Keeping the list there would only end reviews that try a harmless `pkill`.
 
@@ -3571,13 +3571,9 @@ team = "my-forge-team"
 review = "coreweave"
 ```
 
-A review of a repo then needs the repo's environment file, which its table names, relative to the
-config's folder:
-
-```toml
-[repos."example-org/widgets"]
-environment = "widgets-environment.json"
-```
+A review of a repo then needs the repo's environment file, which eevee keeps for every product on
+this Mac at `environments/<owner>/<name>.json` beside its config, such as
+`~/.config/eevee/environments/example-org/widgets.json`:
 
 ```json
 {"image": "registry.example.com/widgets-review:1",
@@ -3586,7 +3582,7 @@ environment = "widgets-environment.json"
                    {"name": "REGISTRY_TOKEN", "from": "command", "command": ["/path/to/mint-token", "--ttl", "3600"],
                     "fix": "sign in with mint-token login"}],
  "setup_network": {"mode": "allow", "hosts": ["proxy.golang.org", "github.com"]},
- "start": "make db", "teardown": "make db-stop", "review_network": {"mode": "off"},
+ "start": "make db", "teardown": "make db-stop", "work_network": {"mode": "off"},
  "resources": {"cpu": "8", "memory": "16Gi"},
  "store": {"lockfiles": ["package-lock.json", "services/*/go.sum"], "keep": 2,
            "invalidate": ["db/migrations/**"], "archive": ["head/node_modules", ".go"]}}
@@ -3604,9 +3600,12 @@ environment = "widgets-environment.json"
   (`example-org/example-monorepo`, `example-org/example-app`) share, `ghcr.io/mattliu-mygit/whooper-review-work`, with only
   public tools: Devin, Go, Bun, Node, uv with Python, gopls, gremlins, and MySQL and ClickHouse
   servers, which each repo's environment file fills and starts.
-eevee-env reads the file (eevee's README, "Environments (eevee-env)", says what each key takes), with
-`review_network` and `review_resources` as its work network and resources. `whooper env init
-<owner/name>` writes a starter file for a repo from the lockfiles in Whooper's clone of it, naming
+eevee-env reads the file (eevee's README, "Environments (eevee-env)", says what each key takes).
+Before eevee kept them, the file was the one `[repos."<owner>/<name>"] environment` names, relative
+to Whooper's config folder, with `review_network` and `review_resources` for `work_network` and
+`work_resources`; Whooper still reads such a file, with a warning, when eevee has none for the repo,
+and `whooper store migrate` moves it ([Dependency stores](#dependency-stores)). `whooper env init
+<owner/name>` writes a starter file to eevee's folder for a repo from the lockfiles in Whooper's clone of it, naming
 `[review] default_image`, or a placeholder without it; and a review writes one itself (below). It
 leaves out lockfiles, and the `node_modules` and `.venv` folders they fill, under vendored folders
 and under test fixtures, test data, and examples: a folder whose name holds `fixture`, or is
@@ -3624,7 +3623,8 @@ and under test fixtures, test data, and examples: a folder whose name holds `fix
   every project in a store's build; their caches go under `/workspace/.cache`, and the settings
   later steps need offline, such as `GOPROXY` pointing at the module cache, go to
   `/workspace/.whooper-setup-env`, which the review image's `go` and `bun` read, and to the agent's
-  variables. A setup secret may instead be made on this Mac for each setup, such as a short-lived
+  variables (a store eevee built has them in `/workspace/.eevee-setup-env`, which a review links
+  there). A setup secret may instead be made on this Mac for each setup, such as a short-lived
   token for a private package registry: `{"name": ..., "from": ...}`, from a command (run without a
   shell, for at most 60 seconds, its output trimmed or a field of its JSON), the macOS Keychain, a
   variable of Whooper's, or a file only you can read (eevee's README, "Setup secrets", has recipes
@@ -3663,12 +3663,12 @@ and under test fixtures, test data, and examples: a folder whose name holds `fix
   the review's sandbox, and any step's of its own, just before it does, but for a stop, which
   leaves no time for it. eevee deletes an agent's environment of its own itself, with no command
   after the agent's, so it doesn't run there.
-- `review_network`: the hosts each agent step and step environment reaches besides the agent's own
+- `work_network`: the hosts each agent step and step environment reaches besides the agent's own
   service (`off` or `allow`; never `open`).
 - `resources`: the CPUs and memory of each environment the review makes but its sandbox, the
   setup's, a step's of its own, and its asks' and swarm agents', as Kubernetes quantities (`"8"` or
   `"500m"` CPUs, `"16Gi"` of memory); 8 CPUs and 16 GiB when left out.
-- `review_resources`: the CPUs and memory of the review's sandbox, which the agent and every step
+- `work_resources`: the CPUs and memory of the review's sandbox, which the agent and every step
   share (below); when left out, 16 CPUs and 32 GiB, or `resources`' CPUs or memory where more. The prompt tells the agent the size, the network
   it reaches, and that what the setup built is in place. It runs tests as a review on this Mac does,
   those of what the change touches, and a whole suite only when the change reaches across it or the
@@ -3689,25 +3689,23 @@ and under test fixtures, test data, and examples: a folder whose name holds `fix
   and Windows binaries, which a Linux environment can't run. Check that the repo's tools still run
   from such a store before relying on it.
 
-A review of a repo on a provider whose `[repos]` table names no environment file, or that has no
-table, writes the repo's starter file when the config names the image for it:
+A review of a repo on a provider that has no environment file writes the repo's starter file when
+the config names the image for it:
 
 ```toml
 [review]
 default_image = "registry.example.com/example-org/review-image:1"
 ```
 
-The review writes `<owner>-<name>-environment.json` beside the config, as `whooper env init` does:
+The review writes the repo's file in eevee's folder, as `whooper env init` does:
 for each ecosystem whose lockfiles the default branch holds, a setup step, the registry's public
 hosts in `setup_network`, and a `store`, which the next store sync builds ([Dependency
-stores](#dependency-stores)). It adds `environment = "<file>"` to the repo's table, or the table, with a
-comment saying Whooper added it, and makes Whooper's clone of the repo when it has none, then sets up by
-the file. The review's log and `run.json`'s `environment_generated`, which the review's page shows,
+stores](#dependency-stores)). It adds the repo's table when it has none, with a comment saying
+Whooper added it, and makes Whooper's clone of the repo when it has none, then sets up by the file. The review's log and `run.json`'s `environment_generated`, which the review's page shows,
 say `Generated an environment for owner/repo: check it, <path>`, and what else it added. The file's
 `generated` key, which Whooper takes out before eevee-env reads the file, says Whooper wrote it, and
 that a private registry's host and token are for you to add (`setup_network` and `setup_secrets`), since
-no lockfile shows one. Whooper writes the file once: a later review reads what the table names, as you
-left it, and a file already at that path is named as it is. While the file holds `generated`, a review
+no lockfile shows one. Whooper writes the file once: a later review reads it as you left it. While the file holds `generated`, a review
 whose setup fails says so, naming the file, and fails as any setup does; it never moves to this Mac.
 Delete the key once you checked the file. So that such a repo's PRs are reviewed at all, a round,
 `whooper request`, and the queue take a PR of a repo without a table while reviews run on a provider
@@ -3730,7 +3728,7 @@ the fetch and GitHub's reads, as most reviews start from that store; a review th
 another, or tops one up, or sets up from the image, deletes it and asks for its own. The
 agent and every step that runs the PR's code then use it (eevee's `ProviderPlacement::environment`),
 so a review restores its snapshot once rather than once per step. It reaches the agent's service
-and `review_network`, has `review_resources`' CPUs and memory, and holds only the agent's login
+and `work_network`, has `work_resources`' CPUs and memory, and holds only the agent's login
 secret, which the provider holds (eevee's README, Logins) and the steps' commands, the `start`
 command, and the teardown run without (`env -u`); the `start` command, where the provider can keep
 a command's stdin open, stays running until the review ends, so what it leaves running ends with
@@ -3755,7 +3753,7 @@ step"), and the agent beside it without findings; the review says so in its log 
 activity, deletes it, opens a new one from the same snapshot, with the `start` command run there,
 and starts the agent again there, once, with the step's file, and the steps after it run there too.
 That happens once a review: a second stop during the agent fails the review saying "the provider's
-sandbox stopped during the agent step" (or the step that ran into it), with `review_resources` to
+sandbox stopped during the agent step" (or the step that ran into it), with `work_resources` to
 raise, and one after it leaves the steps after it each an environment of its own. The steps share the
 sandbox's CPUs, memory, and databases with the agent and each other, and the agent, which works
 in `/workspace/head`, could reach the steps' copies of the checkouts, which it isn't told about.
@@ -3791,7 +3789,7 @@ The agent runs at the `review_level` its table says, as here (`full` on Devin wh
 `/workspace/head` and may write there and in `/whooper/run`, where it writes its findings, and
 nowhere else (Claude's `--add-dir`, Codex's writable roots). `full` stays your choice: the agent
 then runs every command it asks for in the environment, which holds its model login, so a prompt
-injection in the PR could send that login to a host `review_network` allows; a review or swarm
+injection in the PR could send that login to a host `work_network` allows; a review or swarm
 warns of that once as it starts there, not every command, so the page's status reads don't. [Whooper's deny list](#what-reviews-and-fixes-may-not-do), which guards this Mac,
 doesn't apply there. A review that eevee can't run there as Whooper needs is refused before anything is
 made, naming the CLI, the level, and what to set: `ask`, whose approvals nobody in an environment
@@ -3881,14 +3879,13 @@ environment up again at its first message ([Asks on a provider](#asks-on-a-provi
 that snapshot for the run's later asks, which `run.json`'s `place` records with the image's `PATH`
 the setup saw (`snapshot_path`), when it was made (`snapshot_at`, Unix seconds), its size
 (`snapshot_bytes`), and when an ask last started from it (`snapshot_used_at`). Remove deletes it,
-and so do `whooper clean --run <run-id>`, `[review] store_budget_gb`'s eviction
+and so do `whooper clean --run <run-id>`, eevee's `[stores] budget_gb` eviction
 ([Dependency stores](#dependency-stores)), and, once it is older than `[ask]
 provider_snapshot_days` (14 days by default), `whooper clean --yes`.
 
-A provider that answers a snapshot with no room for it (a `quota` error), a review's, an ask's, or
-a store's build's, has Whooper delete its least recently used snapshots on that provider that
-nothing uses, first stores past their repo's newest, then the setup snapshots runs keep for their
-asks, until they free the new one's size (when unknown, the largest snapshot it knows), and try the
+A provider that answers a snapshot with no room for it (a `quota` error), a review's or an ask's,
+has eevee delete the stores on that provider past their repo's newest that nothing uses, least
+recently used first, then Whooper the setup snapshots runs keep for their asks, until they free the new one's size (when unknown, the largest snapshot it knows), and try the
 snapshot once more; the log says what it deleted. It never deletes a store or a snapshot a running
 review, swarm agent, or ask uses, a store used in the last 10 minutes, or a repo's newest store. A
 second `quota` error ends the review as no room does, for a later round. A stop, a round's or Prompting Time's, gives the review 4 seconds before a SIGKILL ends
@@ -3910,26 +3907,38 @@ its default branch's checkout after the store's setup installed its dependencies
 whose PR fits one starts every environment from it, with no setup environment, setup command, or
 snapshot of its own, which saves the minutes a full install takes.
 
-eevee-env holds the parts any product shares (eevee's README, "Dependency stores" and "Preparing an
-environment"): the index, `<state>/stores/index.json` here, the recipe key, the fit rule, the
-checkout pack, which stores eviction picks, and the scripts that archive, unpack, and check out a
-store. Whooper decides when to build, builds, and says what each review found.
+eevee owns the stores for every product on this Mac (eevee's README, "Stores on a machine"): their
+index, `~/.local/state/eevee/stores/index.json` (or under `$EEVEE_STATE`), the environment files,
+the builds, and eviction, with its settings in eevee's config:
 
-- **Building.** `whooper run` runs `whooper store sync` as it starts and every 15 minutes. For each
-  repo with a `store` whose reviews run on a provider, it reads the default branch's newest commit
-  on origin and the git blob IDs of the files `lockfiles` and `invalidate` match there, and, when no
-  store of the same recipe (the image, the setup, the lockfile globs, and the archives) has those files, starts `whooper
-  store build <repo>` in a session of its own, which outlives `whooper run`'s restarts, one per repo
-  at a time. A build makes a setup environment as a review's setup does, with `setup_secrets` and
-  `setup_network`, checks out only the default branch's commit, at `/workspace/head`, with its
-  `.git`, runs the store's setup in `/workspace` (steps install every project; a command gets
-  `WHOOPER_STORE=1`), so a setup it shares with reviews installs everything a typical review needs
-  rather than what one PR changes, checks
-  that no secret's value is left there, and snapshots `/workspace`. Stores are built only from
-  merged code on the default branch, never from a PR's, so a PR can't put anything in a store
-  another review starts from. A failed build of the same lockfiles is tried again after 6 hours.
-  `whooper store rebuild <owner/name>` builds now; `<state>/stores/<owner>-<name>/build.log` keeps
-  the last build's output.
+```toml
+[stores]
+build = "coreweave"                       # the provider stores are built on
+budget_gb = 50                            # stores and products' kept snapshots, together
+remote = "https://github.com/{repo}.git"  # where eevee clones each repo from, its own clone
+```
+
+Whooper finds the store each review starts from, checks the head and the merge base out over it,
+says what each review found, and tells eevee what its runs use and which setup snapshots they keep
+for their asks (`<eevee state>/stores/usage/whooper.json`).
+
+- **Building.** `whooper run` runs `whooper store sync` as it starts and every 15 minutes, which
+  tells eevee what Whooper's runs use and keep and runs eevee's sync (`eevee-env store sync`, run
+  as `whooper eevee-env`, so no other program is needed). For each repo whose file names a `store`,
+  eevee reads the default branch's newest commit on the remote, through its own clone, and the git
+  blob IDs of the files `lockfiles` and `invalidate` match there, and, when no store of the same
+  recipe (the image, the setup, the lockfile globs, and the archives) has those files, starts a
+  build in a session of its own, which outlives `whooper run`'s restarts, one per repo at a time. A
+  build makes a setup environment of the file's image, with `setup_secrets` and `setup_network`,
+  checks out only the default branch's commit, at `/workspace/head`, with its `.git`, runs the
+  store's setup in `/workspace` (steps install every project; a command gets `EEVEE_STORE=1`, and
+  the variable `store.variable` names, such as `WHOOPER_STORE` for a setup written when Whooper
+  built stores), so a setup it shares with reviews installs everything a typical review needs
+  rather than what one PR changes, checks that no secret's value is left there, and snapshots
+  `/workspace`. Stores are built only from merged code on the default branch, never from a PR's, so
+  a PR can't put anything in a store another review starts from. A failed build of the same
+  lockfiles is tried again after 6 hours. `whooper store rebuild <owner/name>` builds now;
+  `<eevee state>/stores/repos/<owner>-<name>/build.log` keeps the last build's output.
 - **Using.** A review takes the newest store of its recipe on its provider when, for each file the
   PR changes and each lockfile name, the lockfile of that name nearest above the file (in its
   folder, else the folder above, up to the top) is the same at the PR's head as in the store, and
@@ -3974,23 +3983,33 @@ store. Whooper decides when to build, builds, and says what each review found.
   of an earlier recipe of the same image (`store: near miss, no store of the environment file's
   recipe is built yet, ...`); one with none sets up from the image, as before
   (`store: miss, none is built yet`).
-- **Evicting.** After each sync and build, Whooper deletes a repo's stores beyond `keep`, least
-  recently used first, and those of an old recipe, of a repo the config no longer names or names
-  no environment file for, whose reviews no longer run on a provider, or whose environment file
-  reads without a `store`; then, while
-  the stores and the setup snapshots runs keep for their asks take more than `[review]
-  store_budget_gb` (50 when left out), the least recently used stores across repos, then the least
-  recently used of those snapshots that nothing uses. The budget covers both, rather than a second
-  setting for the asks' snapshots, since a provider's room for snapshots is one: set it below that
-  room. A snapshot whose size wasn't measured counts as the largest one known. A repo whose environment file doesn't read, as while you edit it or after it moved,
-  keeps its stores, which still count against the budget, until the file reads again or the
-  config no longer names it. It never deletes a store a running review, swarm agent, or ask started from, one
-  used in the last 10 minutes, or a repo's last good store: its newest, and, until a store of its
-  recipe now is built and recorded, its newest of an earlier recipe, so a rebuild that fails leaves
-  its reviews that store to top up. `whooper clean` and Remove never delete a store.
+- **Evicting.** After each sync and build, eevee deletes a repo's stores beyond `keep`, least
+  recently used first, and those of an old recipe, or of a repo with no environment file or whose
+  file reads without a `store`; then, while the stores and the snapshots products keep, such as
+  the setup snapshots Whooper's runs keep for their asks, take more than `[stores] budget_gb` (50
+  when left out), the least recently used stores across repos, and then it asks each product to
+  delete its least recently used snapshots that nothing uses, which Whooper does at the end of
+  its sync. The budget covers both, since a provider's room for snapshots is one: set it below
+  that room. A snapshot whose size wasn't measured counts as the largest one known. A repo whose
+  environment file doesn't read, as while you edit it, keeps its stores, which still count against
+  the budget, until the file reads again. It never deletes a store a running review, swarm agent,
+  or ask started from, one used in the last 10 minutes, or a repo's last good store: its newest,
+  and, until a store of its recipe now is built and recorded, its newest of an earlier recipe, so
+  a rebuild that fails leaves its reviews that store to top up. `whooper clean` and Remove never
+  delete a store.
+- **Moving from Whooper's own stores.** Before eevee owned them, Whooper kept the index in
+  `<state>/stores/index.json` and read each repo's file from its table. `whooper store migrate`
+  moves both, never deleting or rebuilding a store: each file goes to eevee's folder in eevee's names
+  (`work_network`, `work_resources`, and `"variable": "WHOOPER_STORE"` when its setup tests it), its
+  recipe key unchanged, so each store still fits, and the old file stays as a backup; the stores go
+  to eevee's index unchanged and the old index is kept as `index.json.bak-<time>`; each repo's last
+  build record goes too; and eevee's config gets `[stores] build`, the provider `[whooper] review`
+  names, when it names none. Until then a review reads the old index, with a warning, and no store
+  builds. A store Whooper built keeps its archives in `/workspace/.whooper-store`; one eevee built
+  keeps them in `.eevee-store`, which a review renames to Whooper's before its checkout.
 - `whooper store status` lists each repo's stores (commit, provider, size, when built and last
-  used, snapshot), its build, and how many of its reviews in the last 7 days started from a store
-  and how many topped one up.
+  used, snapshot) and its build, as `eevee-env store status` does, and how many of its reviews in
+  the last 7 days started from a store and how many topped one up.
 
 A provider restores a snapshot file by file: on CoreWeave a 4.5 GB store whose `node_modules` and
 Go module cache held 540,000 files took 3.5 to 7 minutes to restore, where one file of the same
@@ -4000,7 +4019,7 @@ its own in `/dev/shm`, which is in memory, linked from where they were, when it 
 with a quarter to spare: 3.7 GB took 4 seconds there, and 192 seconds unpacked in place. Without
 that room it unpacks them in place. git in the head's checkout ignores the links. The unpacked
 folders take that much of the environment's memory, once a review in its sandbox, so size
-`review_resources` for it, and `resources` for a near miss's setup. In an environment of which no
+`work_resources` for it, and `resources` for a near miss's setup. In an environment of which no
 snapshot is taken, the review's sandbox and a step's own, the merge base's worktree goes in
 `/dev/shm` too, linked from `/workspace/base`, when what is left there holds it with a quarter to
 spare: 30,000 files took 1.3 seconds there and 11.6 in `/workspace`, and take about 0.5 GB of the
@@ -4020,7 +4039,7 @@ With `[whooper] swarm = "<provider>"` in eevee's config, or its `default`, each 
 provider, as a review's agent step does, by the same rules: the repo's environment file is
 required, and a swarm of a repo without one is refused before any agent starts, as is one whose AI
 can't run there at its `review_level` (`ask`, or Devin at `auto`); the environment reaches only
-`review_network`'s hosts, holds only the agent's login secret, and starts the repo's `start`
+`work_network`'s hosts, holds only the agent's login secret, and starts the repo's `start`
 command before the agent; and the agent runs in `/workspace/head`, with the merge base at
 `/workspace/base` and the review's record at `/whooper/run`, at its AI's `review_level` (`full` on
 Devin, with the same warning a review on a provider gives). Its answer comes back only through
@@ -4066,7 +4085,7 @@ starts from a dependency store that fits the PR, as a hit's review did, or sets 
 environment up again, from one kept for the run's asks, topping up the repo's newest store as a
 near miss's review does, or from the image as a miss's does, and keeps that snapshot for the
 run's later asks; the message's steps say so ("Setting up the review's environment again, about 4
-minutes: ..."), with the time the review's own setup took. Each runs after the repo's `start` command, reaching only `review_network`'s hosts and
+minutes: ..."), with the time the review's own setup took. Each runs after the repo's `start` command, reaching only `work_network`'s hosts and
 holding only the agent's login secret, with the review's record at `/whooper/run` and the checkouts
 at `/workspace/head`, where it starts, and `/workspace/base`. It runs at level `full` on every AI, the
 environment being what bounds it, as a review at `full` there (Devin's ACP server in bypass mode; a

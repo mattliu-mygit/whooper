@@ -63,6 +63,7 @@ mod skill_source;
 mod skills;
 mod stack;
 mod status;
+mod store_migrate;
 mod stores;
 mod submit;
 mod swarm;
@@ -439,11 +440,19 @@ enum Command {
         #[arg(long)]
         quiet: bool,
     },
-    /// Dependency stores, which reviews on a provider start from (src/stores.rs): status lists each
-    /// repo's stores, its builds, and how many recent reviews started from one; sync starts a build
-    /// for each repo whose default branch's lockfiles match no store, and evicts, as whooper run
-    /// does every 15 minutes; rebuild <owner/name> builds the repo's store now.
+    /// Dependency stores, which eevee owns and reviews on a provider start from (src/stores.rs):
+    /// status lists each repo's stores, its builds, and how many recent reviews started from one;
+    /// sync reports what Whooper's runs use and runs eevee's sync, which starts a build for each repo
+    /// whose default branch's lockfiles match no store, and evicts, as whooper run does every 15
+    /// minutes; rebuild <owner/name> builds the repo's store now; migrate moves the stores and
+    /// environment files Whooper kept before eevee owned them to eevee's folders.
     Store {
+        #[arg(trailing_var_arg = true, allow_hyphen_values = true)]
+        args: Vec<String>,
+    },
+    /// eevee-env's command (`eevee-env store ...`), which eevee's sync starts builds with.
+    #[command(name = "eevee-env", hide = true)]
+    EeveeEnv {
         #[arg(trailing_var_arg = true, allow_hyphen_values = true)]
         args: Vec<String>,
     },
@@ -693,6 +702,7 @@ fn run(cli: Cli) -> Result<()> {
             return backfill::backfill(quiet);
         }
         Command::Store { args } => return stores::command(&args),
+        Command::EeveeEnv { args } => return stores::eevee_env(&args),
         Command::Env { args } => return env_init::command(&args),
         Command::Round { user } => return round::round(user),
         Command::Ask { args } => return ask::ask(&args),

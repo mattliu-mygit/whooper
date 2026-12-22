@@ -59,7 +59,7 @@
 //! ends (swarm_place::end_review). An ask or a swarm agent about the review later sets up again,
 //! and its snapshot stays, with the image's PATH, when it was made, and its size (keep_snapshot),
 //! for the run's later asks (src/ask_place.rs, src/swarm_place.rs), until Remove, whooper clean
-//! (src/clean.rs), or [review] store_budget_gb's eviction (src/stores.rs) deletes it. A snapshot the
+//! (src/clean.rs), or eevee's [stores] budget_gb's eviction (src/stores.rs) deletes it. A snapshot the
 //! provider has no room for (`quota`) has Whooper delete its least recently used snapshots that
 //! nothing uses and try once more (stores::make_room). A stop gives the review 4 seconds before a SIGKILL ends it with its provider, so the stop
 //! also starts whooper clean --run <id> in a session of its own, which outlives the review and deletes
@@ -71,9 +71,9 @@
 //! they hold that the store's commit lacks: an agent step's goes in at STORE_PACK_AT with its other
 //! mounts and is checked out by its first before command, a PR-code step's goes in parts at
 //! STORE_PARTS_AT (src/review/env_step.rs). run.json's place records the store as `store`, never as
-//! `snapshot`, so Remove and whooper clean never delete it. A store's build (Job::Store, eevee-env's
-//! stores::build through the place's runner, src/stores.rs) is a setup environment with the head's
-//! checkout alone, its whole time limit the setup's budget, measured before its snapshot.
+//! `snapshot`, so Remove and whooper clean never delete it. eevee builds the stores (eevee-env's
+//! shared module); a store it built has its archives and settings file given Whooper's names before
+//! the checkout (adopt_store).
 //!
 //! The setup, from its create to its snapshot, has a budget of its own within the review's time limit
 //! (SETUP_LIMIT), so one that hangs ends there, naming what it was doing.
@@ -189,6 +189,22 @@ pub fn store_layout() -> eevee_env::prepare::Layout {
     eevee_env::prepare::Layout::new(".whooper-store", "head", "base", "whooper")
         .expect("plain names")
 }
+
+/// Run in /workspace before a checkout over a dependency store: a store eevee built keeps its
+/// archives in .eevee-store and its setup steps' settings in .eevee-setup-env (eevee-env's
+/// stores::ARCHIVES and SETTINGS_FILE, which the index records with it), and this gives them
+/// Whooper's names, .whooper-store and SETUP_ENV (as a link), so one layout serves the stores eevee
+/// builds and those Whooper built before it, and the review image's go and bun read the settings.
+/// It leaves a name already there, as in a store Whooper built.
+fn adopt_store() -> String {
+    let archives = eevee_env::stores::ARCHIVES;
+    let settings = eevee_env::stores::SETTINGS_FILE.trim_start_matches("/workspace/");
+    let ours = SETUP_ENV.trim_start_matches("/workspace/");
+    format!(
+        "if [ -d {archives} ] && [ ! -e .whooper-store ]; then mv {archives} .whooper-store || exit 1; fi\n\
+         if [ -e {settings} ] && [ ! -e {ours} ]; then ln -s {settings} {ours} || exit 1; fi\n"
+    )
+}
 /// The teardown command's time limit in each environment.
 pub const TEARDOWN_LIMIT: Duration = runner::TEARDOWN_LIMIT;
 /// How long whooper clean --run may take, which a stop starts: the 30 seconds a stopped review's
@@ -196,8 +212,7 @@ pub const TEARDOWN_LIMIT: Duration = runner::TEARDOWN_LIMIT;
 pub const REAP_LIMIT: Duration = Duration::from_secs(28);
 
 /// The checkouts in a setup environment from the image (eevee-env's Layout::first_checkout), run
-/// in /workspace as `sh -c <it> sh <head> <merge base>`, a store's build (src/stores.rs) giving no
-/// merge base, which it then doesn't check out: unpacks the repository's tar, which came in parts
+/// in /workspace as `sh -c <it> sh <head> <merge base>`: unpacks the repository's tar, which came in parts
 /// under PARTS_AT, and checks out the head at head and the merge base at base.
 fn checkouts() -> String {
     store_layout()
@@ -259,15 +274,8 @@ while (1) {
 #[derive(Clone, Debug)]
 pub enum Job {
     Review,
-    Swarm {
-        angle: String,
-        ask: u64,
-    },
-    Ask {
-        ask: u64,
-    },
-    /// A dependency store's build (src/stores.rs), whose run is the build's own.
-    Store,
+    Swarm { angle: String, ask: u64 },
+    Ask { ask: u64 },
 }
 
 /// What an environment made from a dependency store does first (store_layout's checkout).
@@ -405,9 +413,6 @@ impl Records {
         let mut labels = phase_labels(&self.owner, &self.run_id, phase);
         match &self.job {
             Job::Review => {}
-            Job::Store => {
-                labels.insert("job".into(), "store".into());
-            }
             Job::Swarm { angle, ask } => {
                 labels.insert("job".into(), "swarm".into());
                 labels.insert("angle".into(), angle.clone());
@@ -425,7 +430,7 @@ impl Records {
     /// own setup as "swarm setup", and so on, beside the review's.
     fn note_ran(&self, step: &str, at: &str) {
         match self.job {
-            Job::Review | Job::Store => note_ran(&self.run, &self.name, step, at),
+            Job::Review => note_ran(&self.run, &self.name, step, at),
             Job::Swarm { .. } => note_ran(&self.run, &self.name, &format!("swarm {step}"), at),
             // An ask makes no setup of its own, so it notes nothing.
             Job::Ask { .. } => {}
@@ -552,7 +557,7 @@ pub fn gone(kind: eevee_sandbox::error::ErrorKind, message: &str) -> bool {
 /// a new one.
 pub fn stopped_during(step: &str) -> String {
     format!(
-        "the provider's sandbox stopped during the {step} step (the provider gives no reason; it is often out of memory: raise review_resources in the repo's environment file)"
+        "the provider's sandbox stopped during the {step} step (the provider gives no reason; it is often out of memory: raise work_resources in the repo's environment file)"
     )
 }
 
@@ -655,7 +660,7 @@ pub fn check_level(agent: &str, level: ReviewLevel, name: &str, job: &str) -> Re
             static REVIEWS: std::sync::Once = std::sync::Once::new();
             static SWARMS: std::sync::Once = std::sync::Once::new();
             let once = if job == "swarm" { &SWARMS } else { &REVIEWS };
-            once.call_once(|| eprintln!("whooper: warning: {jobs} run on provider {name} at [agents.{agent}] review_level full: the agent runs every command it asks for in the provider's environment, which holds its model login, so a prompt injection in the PR could send that login to any host the repo's environment file's review_network allows, which could receive the model login; set review_level = \"auto\" to keep the agent to its CLI's sandbox there"));
+            once.call_once(|| eprintln!("whooper: warning: {jobs} run on provider {name} at [agents.{agent}] review_level full: the agent runs every command it asks for in the provider's environment, which holds its model login, so a prompt injection in the PR could send that login to any host the repo's environment file's work_network allows, which could receive the model login; set review_level = \"auto\" to keep the agent to its CLI's sandbox there"));
             Ok(())
         }
         _ => Ok(()),
@@ -757,7 +762,6 @@ impl Place {
                         Job::Review => "[review] timeout_minutes",
                         Job::Swarm { .. } => "the swarm agent's time limit",
                         Job::Ask { .. } => "[ask] timeout_minutes",
-                        Job::Store => "a store build's time limit",
                     }
                 ),
             ));
@@ -859,7 +863,7 @@ impl Place {
     /// beside the review's.
     fn setup_log(&self) -> &'static str {
         match self.job {
-            Job::Review | Job::Store => "setup.log",
+            Job::Review => "setup.log",
             Job::Swarm { .. } | Job::Ask { .. } => SWARM_SETUP_LOG,
         }
     }
@@ -867,7 +871,7 @@ impl Place {
     /// The ask, for a swarm agent's or an ask's place.
     fn ask(&self) -> Option<u64> {
         match self.job {
-            Job::Review | Job::Store => None,
+            Job::Review => None,
             Job::Swarm { ask, .. } | Job::Ask { ask } => Some(ask),
         }
     }
@@ -900,12 +904,9 @@ impl Place {
         self.prepare_in(core, head_sha, Some(merge_base), setup, noted)
     }
 
-    /// The setup's budget: SETUP_LIMIT, or a store build's whole time limit.
+    /// The setup's budget.
     fn setup_limit(&self) -> Duration {
-        match self.job {
-            Job::Store => crate::stores::BUILD_LIMIT,
-            _ => SETUP_LIMIT,
-        }
+        SETUP_LIMIT
     }
 
     /// Starts each environment of the job from store's snapshot, with the image's PATH its build saw,
@@ -1017,8 +1018,8 @@ impl Place {
     /// step that runs the PR's code then use (eevee's ProviderPlacement::environment,
     /// src/review/env_step.rs), each step in copies of the checkouts of its own, so the review
     /// restores the snapshot once, ahead of the agent, rather than once per step. It reaches the
-    /// agent's hosts and review_network's, holds the agent's login secret, which eevee gives the
-    /// agent and the steps' commands go without, and has review_resources' CPUs and memory; the
+    /// agent's hosts and work_network's, holds the agent's login secret, which eevee gives the
+    /// agent and the steps' commands go without, and has work_resources' CPUs and memory; the
     /// checkout from the store and the repo's start command run there once, side by side, the
     /// start command held running until the review ends, and what git doesn't track is noted
     /// with the checkout. The start command gets /workspace as the snapshot left it, so it can't
@@ -1301,7 +1302,7 @@ impl Place {
                 },
                 Checkout {
                     command: EnvCommand::sh(
-                        &store_layout().checkout(),
+                        &(adopt_store() + &store_layout().checkout()),
                         [
                             match near.pack.is_empty() {
                                 true => "",
@@ -1353,7 +1354,7 @@ impl Place {
                 Job::Review if self.near.is_some() => {
                     format!("{}-setup-near-{}", self.run_id, self.owner)
                 }
-                Job::Review | Job::Store => format!("{}-setup-{}", self.run_id, self.owner),
+                Job::Review => format!("{}-setup-{}", self.run_id, self.owner),
                 Job::Swarm { ask, .. } | Job::Ask { ask } => format!(
                     "{}-swarm-{ask}-{}-setup{}-{}",
                     self.run_id,
@@ -1369,7 +1370,7 @@ impl Place {
             setup: command.map(|c| (c, &mint as &dyn Fn() -> Minted)),
             after,
             // A store's size, and that of the snapshot an ask or a swarm agent keeps for the run's
-            // later asks, count against [review] store_budget_gb (stores::evict); a review's own
+            // later asks, count against eevee's [stores] budget_gb (eevee's eviction, src/stores.rs); a review's own
             // goes as it ends.
             measure: !matches!(self.job, Job::Review),
             noted,
@@ -1534,7 +1535,7 @@ impl Place {
             )
         } else {
             match self.job {
-                Job::Review | Job::Store => format!(
+                Job::Review => format!(
                     "whooper-review: the setup environment passed the review's {} limit before it could {doing}",
                     fsx::limit_text(self.limit.as_secs_f64())
                 ),
@@ -1733,11 +1734,6 @@ impl Place {
         self.ended.store(true, Ordering::SeqCst);
     }
 
-    /// The job's runner (eevee-env's Runner), for a store's build (src/stores.rs).
-    pub fn runner(&self) -> &Runner {
-        &self.runner
-    }
-
     /// The provider, for a swarm agent's lease on the swarm's snapshot (src/swarm_place.rs).
     pub fn provider(&self) -> &Provider {
         &self.provider
@@ -1848,7 +1844,7 @@ pub const SNAPSHOT_ARCHIVES: &str = "snapshot_archives";
 
 /// The keys of run.json's place that say how many bytes /workspace took when the snapshot was
 /// made, when measured (an ask's or a swarm agent's), and when an ask or a swarm agent last started
-/// from it, in Unix seconds, which [review] store_budget_gb's eviction reads (stores::evict).
+/// from it, in Unix seconds, which eevee's [stores] budget_gb's eviction reads (eevee's eviction, src/stores.rs).
 pub const SNAPSHOT_BYTES: &str = "snapshot_bytes";
 pub const SNAPSHOT_USED_AT: &str = "snapshot_used_at";
 
@@ -2496,7 +2492,8 @@ pub fn store_checkout(pack_at: &str, checkout: &StoreCheckout, note: bool) -> St
         false => String::new(),
     };
     format!(
-        "cd .. || exit 1\nset -- {} {} {} memory\n{}{note}",
+        "cd .. || exit 1\n{}set -- {} {} {} memory\n{}{note}",
+        adopt_store(),
         quote(&pack),
         quote(&head),
         quote(&base),

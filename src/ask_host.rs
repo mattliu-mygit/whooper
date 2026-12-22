@@ -16,7 +16,7 @@
 //! none), and opens its eevee Session at full there (a swarm agent's own run at its AI's
 //! review_level, which the session keeps for its follow-ups), from the review's snapshot, starting in
 //! the head's checkout, with the environment file's start command as a service and only its
-//! review_network: resumed from the session archive asks/<thread>.state.tar.gz when
+//! work_network: resumed from the session archive asks/<thread>.state.tar.gz when
 //! asks/<thread>.state.json names the session for the same AI, else new. It answers with the session
 //! the conversation continues, if any, from which the ask writes its prompt, whole or only the
 //! question (src/ask.rs); then the message's `turn` runs, its events going back to the ask as
