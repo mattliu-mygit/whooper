@@ -343,8 +343,9 @@ pub struct Place {
     deadline: Instant,
     /// When the setup's budget (SETUP_LIMIT) ends, once prepare started.
     setup_deadline: Option<Instant>,
-    /// A review's test-gaps limit ([review] test_gaps_minutes): the step runs before the agent and
-    /// may start just before the deadline, so the review's sandbox lives that much longer.
+    /// A review's test-gaps limit ([review] test_gaps_minutes): the step runs beside the agent, its
+    /// limit starting once the review's sandbox is ready, which may be just before the deadline, so
+    /// the review's sandbox lives that much longer.
     test_gaps: Duration,
     /// Set once the review's use of the provider ended, which ends the thread that watches for a stop.
     ended: Arc<AtomicBool>,
@@ -915,9 +916,9 @@ impl Place {
             from: Some(snapshot),
             hosts,
             secrets: vec![cli.secret().to_string()],
-            // The test-gaps step, which may start just before the review's deadline, and the
-            // steps after the agent, examples and mutation, may run past it, each to its own
-            // limit; the provider's longest lifetime at most.
+            // The test-gaps step, beside the agent, which may start just before the review's
+            // deadline, and the steps after both, examples and mutation, may run past it, each to
+            // its own limit; the provider's longest lifetime at most.
             lifetime: self.deadline.saturating_duration_since(Instant::now())
                 + self.test_gaps
                 + AFTER_AGENT
@@ -1108,6 +1109,18 @@ impl Place {
         };
         *slot = Some(Sandbox::Open(id.clone()));
         id
+    }
+
+    /// What puts a file into the agent's copy of the run directory in the review's sandbox while the
+    /// agent runs, waiting for the sandbox to open; None when it didn't open, as the agent then runs
+    /// in an environment of its own.
+    pub fn run_put(&self) -> Option<RunPut> {
+        let id = self.sandbox()?;
+        Some(RunPut {
+            provider: self.provider.clone(),
+            sandbox: EnvironmentId(id),
+            name: self.name.clone(),
+        })
     }
 
     /// Whether the setup's budget, which a top-up and a setup from the image after it share, has
@@ -2202,6 +2215,68 @@ impl Step {
             let _ = remove_environment(&self.record, &self.name, id);
         }
         *seen = now;
+    }
+}
+
+/// The command RunPut runs in the review's sandbox as root from `/`, with the file's name as $1 and
+/// its bytes on its stdin: it exits 3 while the agent's run directory isn't there, and otherwise
+/// writes the file beside the agent's own, readable by the agent, as one rename, so the agent
+/// never reads half of it. Paths go relative to `/`, as the test provider's `/` is a folder of its own.
+const RUN_PUT: &str = "cd whooper/run 2>/dev/null || exit 3\nt=\".$1.$$\"\ncat > \"$t\" && chmod 644 \"$t\" && mv -f \"$t\" \"$1\"";
+
+/// Puts a file the review made after its agent started, such as test_gaps.json from the test-gaps
+/// step that runs beside the agent, in the agent's copy of the run directory, RUN_AT, in the review's
+/// sandbox (Place::run_put). eevee puts that copy in as the agent's step starts and removes it as the
+/// step ends, so a put before the one or after the other finds no folder and puts nothing.
+pub struct RunPut {
+    provider: Arc<Provider>,
+    sandbox: EnvironmentId,
+    /// The provider's name in eevee's config, for messages.
+    name: String,
+}
+
+impl RunPut {
+    /// Puts bytes as name in the agent's run directory, within a minute: true once it is there,
+    /// false while the run directory isn't, or why the provider failed.
+    pub fn put(&self, name: &str, bytes: &[u8]) -> std::result::Result<bool, String> {
+        let limit = crate::review::env_step::ASK_LIMIT;
+        let deadline = Instant::now() + limit;
+        let request = eevee_sandbox::types::ExecRequest {
+            argv: ["sh", "-c", RUN_PUT, "sh", name].map(String::from).to_vec(),
+            cwd: Some("/".into()),
+            env: BTreeMap::new(),
+            timeout_seconds: limit.as_secs(),
+            stdin: true,
+        };
+        let stopped = || proc::stopping() || Instant::now() >= deadline;
+        let failed = |e: SandboxError| {
+            format!(
+                "provider {} couldn't put {name} in the agent's run directory: {e}",
+                self.name
+            )
+        };
+        let running = self
+            .provider
+            .start_within(&self.sandbox, &request, limit, &stopped)
+            .map_err(failed)?;
+        let written = running.write_stdin(bytes, true, &stopped);
+        if written.is_err() {
+            let _ = running.cancel();
+        }
+        let mut said = Vec::new();
+        while let Some((_, data)) = running.next() {
+            said.extend_from_slice(&data);
+        }
+        let code = running.ended().map_err(failed)?;
+        written.map_err(failed)?;
+        match code {
+            0 => Ok(true),
+            3 => Ok(false),
+            code => Err(format!(
+                "putting {name} in the agent's run directory exited {code}: {}",
+                String::from_utf8_lossy(&said).trim()
+            )),
+        }
     }
 }
 

@@ -500,13 +500,39 @@ fn a_pr_review_leaves_out_test_gaps_and_mutation_unless_review_skip_says_otherwi
 }
 
 #[test]
-fn a_go_review_measures_test_gaps_before_its_run() {
+fn a_go_review_starts_its_run_at_once_and_the_run_reads_test_gaps_json_once_it_appears() {
     let w = Whooper::new();
     w.set_config("sessions = 1\n", "sessions = 1\nskip = []\n");
-    let item = go_pr_with_an_untested_line(&w);
-    w.fake_claude("cp \"$WHOOPER_RUN/test_gaps.json\" \"$WHOOPER_RUN/seen.json\"; echo changed > \"$WHOOPER_RUN/test_gaps.json\";");
+    // The PR's test waits until the run started, so the test-gaps step can't end before it.
+    let started = w.root().join("run-started");
+    let base = [
+        ("go.mod", "module example.com/p\n\ngo 1.21\n"),
+        (
+            "p/p.go",
+            "package p\n\nfunc Clamp(n int) int {\n\treturn n\n}\n",
+        ),
+    ];
+    let test = format!(
+        "package p\n\nimport (\n\t\"os\"\n\t\"testing\"\n\t\"time\"\n)\n\nfunc TestClamp(t *testing.T) {{\n\tfor i := 0; i < 600; i++ {{\n\t\tif _, err := os.Stat({:?}); err == nil {{\n\t\t\tbreak\n\t\t}}\n\t\ttime.Sleep(100 * time.Millisecond)\n\t}}\n\tClamp(1)\n}}\n",
+        started.display().to_string()
+    );
+    let head = [
+        (
+            "p/p.go",
+            "package p\n\nfunc Clamp(n int) int {\n\tif n > 100 {\n\t\treturn 100\n\t}\n\treturn n\n}\n",
+        ),
+        ("p/p_test.go", test.as_str()),
+    ];
+    let item = w.pull_request(&base, &head).0;
+    // The run notes whether test_gaps.json was there as it started, waits for it as the prompt says
+    // to look again, keeps what it read, and changes it.
+    w.fake_claude(&format!(
+        "[ -e \"$WHOOPER_RUN/test_gaps.json\" ] && touch \"$WHOOPER_RUN/early\"; touch '{}'; i=0; while [ ! -e \"$WHOOPER_RUN/test_gaps.json\" ] && [ $i -lt 600 ]; do sleep 0.1; i=$((i+1)); done; cp \"$WHOOPER_RUN/test_gaps.json\" \"$WHOOPER_RUN/seen.json\"; echo changed > \"$WHOOPER_RUN/test_gaps.json\";",
+        started.display()
+    ));
     let (out, run) = review(&w, &item);
     assert!(out.status.success(), "{}", err(&out));
+    assert!(!run.join("early").exists());
     let gaps = read_json(&run.join("seen.json"));
     assert_eq!(
         read_json(&run.join("test_gaps.json"))["lines"],
@@ -520,6 +546,16 @@ fn a_go_review_measures_test_gaps_before_its_run() {
     assert_eq!(
         gaps["summary"],
         json!({"changed_lines": 2, "run": 1, "not_run": 1})
+    );
+    // The facts say the file will be there, and, as the step runs the tests in the head's worktree
+    // here, to leave that worktree alone until it is.
+    let prompt = fs::read_to_string(run.join("prompt.md")).unwrap();
+    assert!(
+        prompt.contains(&format!(
+            "\n- test_gaps.json: {}, the changed Go, JavaScript, and TypeScript lines no test ran. Whooper measures them while you review, within its 10-minute limit, and the file appears there once it is done. Read it before you write your final findings: if it isn't there yet, go on with the review and look again just before you finish; if it still isn't there, finish without it rather than wait for it. Whooper runs the tests in the head worktree, so until the file is there, don't edit or add files in the head worktree.\n",
+            run.join("test_gaps.json").display()
+        )),
+        "{prompt}"
     );
 }
 

@@ -28,22 +28,30 @@ use crate::gaps::normalize;
 /// import a changed file directly, which always run. 32 of that app's test files took 160 s at 8 CPUs.
 pub const NEAR_TESTS: usize = 20;
 
+/// The most tests a package's run takes for all its changed files together, nearest first: 20 a
+/// file has no total, so a PR that changes many files can reach hundreds, past the step's time
+/// limit, as 36 Vitest files took 187 s at 16 CPUs.
+pub const MOST_TESTS: usize = 60;
+
 /// The files TypeScript and Vite resolve an import to, in the order TypeScript tries them.
 const EXTENSIONS: [&str; 8] = [".ts", ".tsx", ".mts", ".cts", ".js", ".jsx", ".mjs", ".cjs"];
 
-/// The tests to run, by path in the repository, nearest first, and how many more import the files
-/// through other files.
+/// The tests to run, by path in the repository, nearest first, how many more import the files
+/// through other files, and how many of those MOST_TESTS left out.
 pub struct Importers {
     pub tests: Vec<String>,
     pub farther: usize,
+    pub capped: usize,
 }
 
 /// The test files of the package at folder ("" for the repository's top) in commit, as tree's git
 /// reads it, that import files, by path in the repository: for each file, those that import it
 /// directly, then those one file further, and so on, while they number at most NEAR_TESTS, but
 /// always those that import it directly, and, when none does, at least the first NEAR_TESTS of the
-/// nearest that import it through other files. A test file's name has `.test.` or `.spec.` before
-/// its extension, as Vitest's default `include` has it.
+/// nearest that import it through other files; then, of all the files' tests, at most MOST_TESTS, the
+/// nearest first, taking in turns from each file's at one distance, so each file keeps its nearest.
+/// A test file's name has `.test.` or `.spec.` before its extension, as Vitest's default `include`
+/// has it.
 pub fn importers(
     tree: &Path,
     commit: &str,
@@ -60,27 +68,63 @@ pub fn importers(
             by.entry(target).or_default().insert(file);
         }
     }
+    Ok(choose(&by, files))
+}
+
+/// The tests importers runs for files, with by the files that import each file.
+fn choose(by: &HashMap<String, BTreeSet<String>>, files: &[String]) -> Importers {
     let (mut tests, mut farther) = (vec![], BTreeSet::new());
-    for file in files {
-        let (near, far) = nearest(&by, file);
-        for test in near {
+    // Each test's place in the cap's order: its distance, its turn among its file's tests at that
+    // distance, and its file's, the least of the files that take it.
+    let mut order: HashMap<String, (usize, usize, usize)> = HashMap::new();
+    for (n, file) in files.iter().enumerate() {
+        let (near, far) = nearest(by, file);
+        let mut turn = (usize::MAX, 0);
+        for (test, distance) in near {
+            turn = match turn.0 == distance {
+                true => (distance, turn.1 + 1),
+                false => (distance, 0),
+            };
+            let key = (distance, turn.1, n);
+            order
+                .entry(test.clone())
+                .and_modify(|k| *k = (*k).min(key))
+                .or_insert(key);
             if !tests.contains(&test) {
                 tests.push(test);
             }
         }
         farther.extend(far);
     }
-    let farther = farther.iter().filter(|t| !tests.contains(t)).count();
-    Ok(Importers { tests, farther })
+    let mut farther = farther.iter().filter(|t| !tests.contains(t)).count();
+    let mut capped = 0;
+    if tests.len() > MOST_TESTS {
+        let mut ranked: Vec<&String> = tests.iter().collect();
+        ranked.sort_by_key(|t| (order[*t], (*t).clone()));
+        let kept: HashSet<String> = ranked.into_iter().take(MOST_TESTS).cloned().collect();
+        capped = tests.len() - MOST_TESTS;
+        tests.retain(|t| kept.contains(t));
+        farther += capped;
+    }
+    Importers {
+        tests,
+        farther,
+        capped,
+    }
 }
 
 /// The test files that import file, with by the files that import each file, as importers counts
-/// them, nearest first, and those it leaves out.
-fn nearest(by: &HashMap<String, BTreeSet<String>>, file: &str) -> (Vec<String>, Vec<String>) {
+/// them, nearest first, each with its distance, 0 for one that imports file directly; and those it
+/// leaves out.
+fn nearest(
+    by: &HashMap<String, BTreeSet<String>>,
+    file: &str,
+) -> (Vec<(String, usize)>, Vec<String>) {
     let test = Regex::new(r"\.(?:test|spec)\.[cm]?[jt]sx?$").unwrap();
     let mut seen: HashSet<&str> = HashSet::from([file]);
     let mut level = vec![file];
     let (mut tests, mut farther, mut direct) = (vec![], vec![], true);
+    let mut distance = 0;
     while !level.is_empty() {
         let (mut found, mut next) = (vec![], vec![]);
         for file in level {
@@ -99,11 +143,10 @@ fn nearest(by: &HashMap<String, BTreeSet<String>>, file: &str) -> (Vec<String>, 
             // With no test nearer, the first of this level by path, so some test runs the lines.
             let take = if tests.is_empty() { NEAR_TESTS } else { 0 };
             farther.extend(found.split_off(take.min(found.len())));
-            tests.extend(found);
-        } else {
-            tests.extend(found);
         }
+        tests.extend(found.into_iter().map(|t| (t, distance)));
         direct = false;
+        distance += 1;
         level = next;
     }
     (tests, farther)
@@ -400,6 +443,7 @@ mod tests {
         }
         let run = |file: &str| {
             let (tests, farther) = nearest(&by, file);
+            let tests: Vec<String> = tests.into_iter().map(|(t, _)| t).collect();
             (tests, farther.len())
         };
         let (tests, farther) = run("a.ts");
@@ -415,5 +459,46 @@ mod tests {
             (tests.len(), tests[0].as_str(), farther),
             (NEAR_TESTS, "t00.test.ts", 1)
         );
+    }
+
+    #[test]
+    fn a_package_runs_at_most_most_tests_the_nearest_first_each_file_in_turn() {
+        let mut by: HashMap<String, BTreeSet<String>> = HashMap::new();
+        let mut add = |file: &str, importer: String| {
+            by.entry(file.into()).or_default().insert(importer);
+        };
+        // a.ts and b.ts are each imported directly by MOST_TESTS tests, a.ts also through hub.ts by
+        // 5 more; c.ts by one test, z.test.ts, last by path, and through hub.ts.
+        for n in 0..MOST_TESTS {
+            add("a.ts", format!("a{n:02}.test.ts"));
+            add("b.ts", format!("b{n:02}.test.ts"));
+        }
+        add("a.ts", "hub.ts".into());
+        add("c.ts", "hub.ts".into());
+        add("c.ts", "z.test.ts".into());
+        for n in 0..5 {
+            add("hub.ts", format!("h{n}.test.ts"));
+        }
+        let files = ["a.ts", "b.ts", "c.ts"].map(String::from);
+        let chosen = choose(&by, &files);
+        // The direct tests of each file, taken in turns: every file keeps its nearest, and the
+        // farther ones through hub.ts are left out with the rest.
+        assert_eq!(chosen.tests.len(), MOST_TESTS);
+        assert_eq!(
+            (chosen.capped, chosen.farther),
+            (
+                2 * MOST_TESTS + 1 + 5 - MOST_TESTS,
+                2 * MOST_TESTS + 1 + 5 - MOST_TESTS
+            )
+        );
+        assert!(chosen.tests.contains(&"z.test.ts".to_string()));
+        assert!(!chosen.tests.iter().any(|t| t.starts_with('h')));
+        let from = |p: char| chosen.tests.iter().filter(|t| t.starts_with(p)).count();
+        assert_eq!((from('a'), from('b')), (30, 29));
+        // In the order the files' tests came, as without the cap.
+        assert_eq!(chosen.tests[0], "a00.test.ts");
+        // At most MOST_TESTS, all run: c.ts's own and those through hub.ts.
+        let few = choose(&by, &["c.ts".to_string()]);
+        assert_eq!((few.tests.len(), few.capped, few.farther), (6, 0, 0));
     }
 }

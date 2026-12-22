@@ -12,7 +12,8 @@
 //! (src/details.rs).
 //! The diff between the two commits stays as diff.patch, a plain patch whatever the user's git config
 //! says. Then the repo's setup script, if the config names one, prepares anything else the run
-//! needs, the connections step starts beside the rest, and the test-gaps step saves test_gaps.json. The
+//! needs, the connections step starts beside the rest, and the test-gaps step, beside the run, saves
+//! test_gaps.json, which the run reads once it is there (start_test_gaps). The
 //! setup and teardown scripts, the steps, and the run get only the agents' read-only GitHub token, or
 //! none, never the user's login (agent::github::seal), and the run's agent denies the Slack writes. Its
 //! findings.json must fit schemas/findings.json, but for its dropped list, whose candidates that don't
@@ -558,6 +559,9 @@ struct Review {
     env: Vec<(String, String)>,
     /// The connections step while it runs beside the test-gaps step and the run.
     beside: Option<Beside>,
+    /// The test-gaps step while it runs beside the run (start_test_gaps), and the flag that tells it
+    /// the agent ended, after which it puts its file in no agent's run directory.
+    gaps: Option<(Beside, std::sync::Arc<std::sync::atomic::AtomicBool>)>,
     /// The checkout folder the review holds, once it took one (src/checkouts.rs).
     slot: Option<checkouts::Slot>,
     /// The user's drafts from the PR's previous review that the review carries in (src/carried.rs).
@@ -976,6 +980,7 @@ pub fn review(item_path: &Path, as_of: Option<&str>) -> Result<()> {
         failure_detail: None,
         env: vec![],
         beside: None,
+        gaps: None,
         slot: None,
         carry: None,
         watch: None,
@@ -1390,6 +1395,116 @@ impl Review {
         });
         self.beside = Some(Beside { thread, cancel });
         Ok(())
+    }
+
+    /// Starts the test-gaps step beside the agent, in a thread of its own, as the agent starts, so the
+    /// agent waits for none of the step's minutes. The step measures the head as committed: on a
+    /// provider in copies of the checkouts of its own in the review's sandbox, as the steps' user; on
+    /// this Mac in the head's worktree, which the prompt asks the agent to leave alone until the file is
+    /// there. Once it ends, test_gaps.json is in the run directory, where the agent on this Mac reads
+    /// it; the thread copies it to the review's work folder, which replaces whatever the run left
+    /// there once the run ends, to sessions, each session's folder but the first, and, with put, to
+    /// the agent's run directory in the review's sandbox, trying again while that isn't there yet,
+    /// until the agent ends (the flag in self.gaps). A file that lands after the agent ended still
+    /// goes in the run, for the review screen, but no finding of the run's reads it.
+    fn start_test_gaps(
+        &mut self,
+        sessions: Vec<PathBuf>,
+        put: Option<env_place::RunPut>,
+    ) -> Result<()> {
+        let name = "test-gaps";
+        let mut command = self.step_command(name, &self.run)?;
+        command
+            .envs(self.env.iter().map(|(k, v)| (k, v)))
+            .envs(self.step_place(name, &self.run)?)
+            .stdin(Stdio::null());
+        agent::github::seal(&mut command, &self.whooper, None);
+        let cancel = std::sync::Arc::new(std::sync::atomic::AtomicBool::new(false));
+        let agent_ended = std::sync::Arc::new(std::sync::atomic::AtomicBool::new(false));
+        let (stop, ended_flag) = (cancel.clone(), agent_ended.clone());
+        let exclude = self.watch.as_ref().map(|w| w.excluder());
+        let (run, work) = (self.run.clone(), self.work.clone());
+        self.act(|a| a.start(name));
+        let activity = self.activity.clone();
+        let thread = std::thread::spawn(move || {
+            use std::sync::atomic::Ordering::SeqCst;
+            let stopped = || stop.load(SeqCst) || proc::stopping();
+            let failed = |why: &str| {
+                eprintln!("whooper-review: {why}");
+                if let Some(a) = &activity {
+                    a.line(name, why);
+                    a.fail(name, Some("no test_gaps.json".into()));
+                }
+            };
+            let Ok(mut child) = proc::spawn(&mut command) else {
+                failed("the test-gaps step did not start, so the review has no test_gaps.json");
+                return;
+            };
+            let group = child.id() as i32;
+            if let Some(exclude) = &exclude {
+                exclude(group);
+            }
+            let ended = proc::wait_ticking(&mut child, None, false, &mut || {
+                if stop.load(SeqCst) {
+                    proc::stop_tree(group);
+                }
+            });
+            // A step stopped before it ended fails with the review, which says so (fail_open).
+            if stopped() {
+                return;
+            }
+            if ended != Ended::Exited(0) {
+                failed("the test-gaps step failed, so the review has no test_gaps.json");
+                return;
+            }
+            if let Some(a) = &activity {
+                a.end(name, crate::activity::summary(name, &run));
+            }
+            // A PR whose diff adds no line the step measures gets no file.
+            let Some(text) = fsx::read_text(&run.join("test_gaps.json")) else {
+                return;
+            };
+            let mut keep = vec![work.join("test_gaps.json")];
+            keep.extend(sessions.iter().map(|s| s.join("test_gaps.json")));
+            for at in keep {
+                if let Err(e) = fsx::write_file(&at, &text, false) {
+                    eprintln!(
+                        "whooper-review: couldn't copy test_gaps.json to {}: {e}",
+                        at.display()
+                    );
+                }
+            }
+            let Some(put) = put else {
+                return;
+            };
+            while !ended_flag.load(SeqCst) && !stopped() {
+                match put.put("test_gaps.json", text.as_bytes()) {
+                    Ok(true) => {
+                        eprintln!(
+                            "whooper-review: test_gaps.json is in the agent's run directory on the provider"
+                        );
+                        return;
+                    }
+                    Ok(false) => std::thread::sleep(Duration::from_secs(2)),
+                    Err(e) => {
+                        eprintln!("whooper-review: {e}, so the agent goes on without it");
+                        return;
+                    }
+                }
+            }
+        });
+        self.gaps = Some((Beside { thread, cancel }, agent_ended));
+        Ok(())
+    }
+
+    /// Tells the test-gaps step beside the agent that the agent ended and waits for the step to end
+    /// (start_test_gaps), before anything that changes the head's worktree or reads test_gaps.json.
+    fn wait_test_gaps(&mut self) {
+        if let Some((beside, agent_ended)) = self.gaps.take() {
+            agent_ended.store(true, std::sync::atomic::Ordering::SeqCst);
+            self.phase("test-gaps");
+            beside.end(false);
+        }
     }
 
     fn go(&mut self, as_of: Option<&str>) -> Result<()> {
@@ -2010,14 +2125,23 @@ impl Review {
             self.skipped("connections");
         }
 
-        // Before the run starts, while the head's worktree holds the head as committed. The run may change
+        // The test-gaps step runs beside the agent (start_test_gaps, below), but on a provider whose
+        // review's sandbox didn't open: the agent then runs in an environment of its own, which no
+        // file reaches once it started, so the step runs first, as it did before. The run may change
         // test_gaps.json, so a copy outside the run directory replaces it once the run ends.
-        if !self.skips("gaps") {
-            self.run_step("test-gaps", "test_gaps.json")?;
-        } else {
+        let measures_gaps = !self.skips("gaps");
+        let put = match &self.place {
+            Some(place) if measures_gaps => Some(place.run_put()),
+            _ => None,
+        };
+        let gaps_beside = measures_gaps && !matches!(put, Some(None));
+        if !measures_gaps {
             self.skipped("test-gaps");
+        } else if !gaps_beside {
+            self.run_step("test-gaps", "test_gaps.json")?;
         }
-        let gaps_saved = run.join("test_gaps.json").is_file()
+        let gaps_saved = !gaps_beside
+            && run.join("test_gaps.json").is_file()
             && fs::copy(run.join("test_gaps.json"), work.join("test_gaps.json")).is_ok();
 
         // The sessions of the agent: one in the run directory, or with several, each in its own folder
@@ -2115,7 +2239,13 @@ impl Review {
                 ),
                 (true, None) => folder.join("github.json").display().to_string(),
             };
-            let gaps = if gaps_saved {
+            let gaps = if gaps_beside {
+                prompt::review_gaps_beside(
+                    &folder.join("test_gaps.json"),
+                    self.whooper.limits.test_gaps * 60.0,
+                    self.place.is_none() && seat.head == head,
+                )
+            } else if gaps_saved {
                 format!(
                     "\n- test_gaps.json: {}, the changed Go, JavaScript, and TypeScript lines no test ran, which Whooper measured before this run started",
                     folder.join("test_gaps.json").display()
@@ -2197,6 +2327,15 @@ impl Review {
             fs::write(folder.join("prompt.md"), text)?;
         }
 
+        // The agent starts now, the test-gaps step beside it.
+        if gaps_beside {
+            let sessions = seats
+                .iter()
+                .map(|s| s.folder.clone())
+                .filter(|f| *f != run)
+                .collect();
+            self.start_test_gaps(sessions, put.flatten())?;
+        }
         let minutes = self.whooper.limits.review;
         // On a provider the setup and the agent share the review's time limit.
         let deadline = match &self.place {
@@ -2307,7 +2446,10 @@ impl Review {
         if ends.contains(&Ended::Stopped) {
             return Err(proc::stopped());
         }
-        // Only Whooper's own steps fill test_gaps.json and examples.json: the copy from before the run
+        // The test-gaps step ends before the copy from it replaces what the run left, and before the
+        // examples, the checks, and mutation, which change the head's worktree or test_gaps.json.
+        self.wait_test_gaps();
+        // Only Whooper's own steps fill test_gaps.json and examples.json: the test-gaps step's copy
         // replaces the first, and the examples the run chose move to examples.request.json.
         let _ = remove_any(&run.join("test_gaps.json"));
         if work.join("test_gaps.json").exists() {
@@ -3214,6 +3356,9 @@ impl Review {
         // A review that stopped before its connections step ended stops the step before its worktrees go.
         if let Some(beside) = self.beside.take() {
             beside.end(true);
+        }
+        if let Some((gaps, _)) = self.gaps.take() {
+            gaps.end(true);
         }
         // A stop the provider's watch didn't see yet starts the cleanup that outlives the review.
         if let Some(place) = &self.place {

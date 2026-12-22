@@ -1109,13 +1109,14 @@ fn node_coverage(
             })
             .collect();
         let globs: Vec<String> = files.iter().map(|f| glob_escape(f)).collect();
-        let (mut tests, mut farther) = (vec![], 0);
+        let (mut tests, mut farther, mut capped) = (vec![], 0, 0);
         if *runner == "vitest" {
             match crate::importers::importers(head, commit, &folder_name, &paths) {
                 Ok(found) => {
                     let of_package = |p: &String| p.strip_prefix(&prefix).unwrap_or(p).to_string();
                     tests = found.tests.iter().map(of_package).collect();
                     farther = found.farther;
+                    capped = found.capped;
                 }
                 Err(e) => {
                     parts.push(missed(
@@ -1201,7 +1202,14 @@ fn node_coverage(
             CHECKED.into(),
             if *runner == "vitest" { IMPORTING_TESTS } else { RELATED_TESTS }.into(),
         ];
-        if farther > 0 {
+        if capped > 0 {
+            limits.push(format!(
+                "Whooper ran {} of the {} test files in {where_} that import the changed files, directly or through other files, the nearest first, as it runs at most {} a package so one change's tests fit the step's time limit.",
+                tests.len(),
+                tests.len() + farther,
+                crate::importers::MOST_TESTS,
+            ));
+        } else if farther > 0 {
             limits.push(format!(
                 "Whooper ran the {} in {where_} nearest the changed files and left out {farther} more that import them only through more files, as one change can reach most of a large package's tests that way.",
                 plural(tests.len(), "test file", "test files"),

@@ -565,6 +565,24 @@ fn since_words(found: &str, since_head: &str, head: &str, patch: &str) -> Option
     })
 }
 
+/// The prompt's line for test_gaps.json at path when the test-gaps step runs beside the agent, within
+/// its limit of seconds: the file will be there once the step ends, so the agent reads it before its
+/// final findings, looks again before it finishes when it isn't there yet, and never waits for it.
+/// With in_head, on this Mac, where the step runs the tests in the agent's head worktree, the agent
+/// leaves that worktree alone until the file is there.
+pub fn review_gaps_beside(path: &Path, seconds: f64, in_head: bool) -> String {
+    format!(
+        "\n- test_gaps.json: {}, the changed Go, JavaScript, and TypeScript lines no test ran. Whooper measures them while you review, within its {} limit, and the file appears there once it is done. Read it before you write your final findings: if it isn't there yet, go on with the review and look again just before you finish; if it still isn't there, finish without it rather than wait for it.{}",
+        path.display(),
+        fsx::limit_text(seconds),
+        match in_head {
+            true =>
+                " Whooper runs the tests in the head worktree, so until the file is there, don't edit or add files in the head worktree.",
+            false => "",
+        }
+    )
+}
+
 /// The section of a review's prompt that makes what changed since since_head, the head of the review it
 /// builds on (src/rereview.rs), its task, prompts/review-incremental.md filled in: patch, the interdiff,
 /// and how Whooper made it, found (Since) for a re-review; a follow-up's section says that instead.

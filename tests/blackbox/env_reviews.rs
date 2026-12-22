@@ -2875,6 +2875,111 @@ esac"#,
     );
 }
 
+/// A Go PR on the fake provider whose go answers as Go 1.99.1 would in the environment and, once
+/// the file marker is in the fakes' folder, or a minute passed, writes the coverage go test is asked
+/// for: the PR's line 5 runs, line 6 doesn't.
+fn gaps_on_a_provider(marker: &str) -> OnProvider {
+    let base = [
+        ("go.mod", GO_MOD),
+        ("prices/prices.go", PRICES),
+        (
+            "prices/prices_test.go",
+            "package prices\n\nimport \"testing\"\n\nfunc TestClamp(t *testing.T) {\n\tClamp(1)\n}\n",
+        ),
+    ];
+    let p = OnProvider::of(
+        &base,
+        &over(&base, &[("prices/prices.go", PRICES_PR)]),
+        Some(environment("true", "true")),
+    );
+    let marker = p.w.fakes.join(marker);
+    p.w.fake(
+        "go",
+        &format!(
+            r#"case "$1" in
+  env) [ "$2" = GOWORK ] && echo; echo go1.99.1 ;;
+  list) here=$(pwd -P); root=$(cd "$FAKE_PROVIDER_ROOT" && pwd -P); echo "{{\"ImportPath\": \"example.com/shop/prices\", \"Dir\": \"${{here#$root}}/prices\", \"GoFiles\": [\"prices.go\"]}}" ;;
+  test)
+    i=0; while [ ! -e '{marker}' ] && [ $i -lt 600 ]; do sleep 0.1; i=$((i+1)); done
+    for arg; do case "$arg" in -coverprofile=*) profile="${{arg#-coverprofile=}}" ;; esac; done
+    printf 'mode: set\nexample.com/shop/prices/prices.go:4.23,5.13 1 1\nexample.com/shop/prices/prices.go:5.13,7.3 1 0\nexample.com/shop/prices/prices.go:8.2,8.10 1 1\n' > "$FAKE_PROVIDER_ROOT$profile" || exit 1
+    echo '{{"Action": "pass", "Package": "example.com/shop/prices"}}' ;;
+esac"#,
+            marker = marker.display()
+        ),
+    );
+    p.w.set_config("sessions = 1\n", "sessions = 1\nskip = []\n");
+    p
+}
+
+#[test]
+#[cfg_attr(
+    target_os = "linux",
+    ignore = "eevee's check of the steps' user reads /proc, where the fake provider's commands all run as this test's user"
+)]
+fn on_a_provider_the_agent_starts_before_test_gaps_ends_and_gets_test_gaps_json_once_measured() {
+    // go test waits until the agent started, so the step can't end before it; the agent notes
+    // whether test_gaps.json was there as it started, then waits for it, as the prompt says to look
+    // again, and keeps what it read.
+    let p = gaps_on_a_provider("agent-started");
+    let fakes = p.w.fakes.display().to_string();
+    agent(
+        &p.w,
+        &format!(
+            "[ -e \"$run/test_gaps.json\" ] && touch '{fakes}/early'; touch '{fakes}/agent-started'; i=0; while [ ! -e \"$run/test_gaps.json\" ] && [ $i -lt 600 ]; do sleep 0.1; i=$((i+1)); done; cp \"$run/test_gaps.json\" '{fakes}/gaps-seen';"
+        ),
+    );
+    let run = reviewed(&p.review());
+    assert!(!p.w.fakes.join("early").exists());
+    let seen = read_json(&p.w.fakes.join("gaps-seen"));
+    assert_eq!(seen["measured"], true, "{seen}");
+    // Mutation, after the agent, adds its limits and counts to the run's.
+    assert_eq!(
+        read_json(&run.join("test_gaps.json"))["lines"],
+        seen["lines"]
+    );
+    // The facts name the agent's copy of the run directory there, and leave the head's checkout
+    // to the agent, as the step runs in copies of its own.
+    let prompt = fs::read_to_string(p.w.fakes.join("prompt-seen")).unwrap();
+    assert!(
+        prompt.contains("\n- test_gaps.json: /whooper/run/test_gaps.json, the changed Go, JavaScript, and TypeScript lines no test ran. Whooper measures them while you review, within its 10-minute limit, and the file appears there once it is done. Read it before you write your final findings: if it isn't there yet, go on with the review and look again just before you finish; if it still isn't there, finish without it rather than wait for it.\n"),
+        "{prompt}"
+    );
+}
+
+#[test]
+#[cfg_attr(
+    target_os = "linux",
+    ignore = "eevee's check of the steps' user reads /proc, where the fake provider's commands all run as this test's user"
+)]
+fn on_a_provider_test_gaps_that_end_after_the_agent_still_land_in_the_run() {
+    // go test waits until the agent, which saw no test_gaps.json, is about to end.
+    let p = gaps_on_a_provider("agent-ending");
+    let fakes = p.w.fakes.display().to_string();
+    agent(
+        &p.w,
+        &format!(
+            "[ -e \"$run/test_gaps.json\" ] && touch '{fakes}/seen'; touch '{fakes}/agent-ending';"
+        ),
+    );
+    let run = reviewed(&p.review());
+    assert!(!p.w.fakes.join("seen").exists());
+    let gaps = read_json(&run.join("test_gaps.json"));
+    assert_eq!(gaps["measured"], true, "{gaps}");
+    assert!(
+        gaps["lines"]
+            .as_array()
+            .unwrap()
+            .contains(&json!({"path": "prices/prices.go", "line": 6, "status": "not_run"})),
+        "{gaps}"
+    );
+    // The review screen shows the step as done, with what it measured.
+    let shown: Value =
+        serde_json::from_str(&p.w.ok(&["show", run.file_name().unwrap().to_str().unwrap()]))
+            .unwrap();
+    assert_eq!(shown["test_gaps"], gaps, "{shown}");
+}
+
 #[test]
 #[cfg_attr(
     target_os = "linux",

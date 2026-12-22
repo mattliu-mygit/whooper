@@ -863,7 +863,7 @@ or uses a node to it, by node ID, each with `kind` (`calls` or `uses`) and `foun
 null while the review runs and when the file is missing or cannot be read, as for a review from before
 whooper-review saved it.
 
-`test_gaps` is the `test_gaps.json` whooper-review saved before the review run started
+`test_gaps` is the `test_gaps.json` whooper-review saved while the review run ran
 ([How a review run works](#how-a-review-run-works)): which of the lines the diff adds to Go, JavaScript,
 and TypeScript code no test ran. `measured` is false when Whooper could measure nothing, with `reason`
 saying why in plain words, and `reason` is null otherwise; `tool` lists the commands it ran, go test and
@@ -3218,7 +3218,10 @@ head's commit with one `git grep`, resolves each path relative to its file or th
 takes, for each changed file, all the test files (`.test.` or `.spec.` names) that import it
 directly, then those one file further, and so on while there are at most 20, or, when none imports
 it directly, the first 20 by path of the nearest that do through other files, as one change in a
-large app can reach most of its tests that way; `limits` says how many it left out. When none imports them,
+large app can reach most of its tests that way; then, of all the changed files' tests, at most 60
+a package, the nearest first, taking in turns from each file's at one distance so each file keeps
+its nearest, as 20 a file adds up past the step's time limit for a PR that changes many files; `limits` says how many it left out, such as
+"Whooper ran 60 of the 240 test files in web that import the changed files". When none imports them,
 Vitest gets the changed files themselves, which name no test, so it runs none and reports their lines
 as not run. Each report also lists a changed file no test loads, with every line not run. Both run with `CI=true`, which keeps them from asking questions or
 writing new snapshots, and `npm_config_offline=true`, so nothing installs. A changed line counts when the
@@ -3230,11 +3233,23 @@ when the runner writes no report, or at the time limit, that package's files are
 The step's time limit is `[review] test_gaps_minutes`, 10 minutes when left
 out, any number above 0 up to 15, the mutation step's limit, which a step's own environment on a
 provider lives for: Go's tests rarely took past 77 s, but a large frontend PR's related tests take
-minutes, such as 36 Vitest files that took 187 s at 16 CPUs. The step runs before the agent; on
-this Mac the agent's time limit starts after it, and on a provider what it takes comes out of
-`[review] timeout_minutes`, which the setup and the agent share, and the review's sandbox lives
-past the review's deadline by the step's limit too, as the step may start just before it. The facts at the end of the prompt name the file. The run may change it, so
-the copy from before the run replaces it once the run ends. Then the reviews' AI runs from the head worktree
+minutes, such as 36 Vitest files that took 187 s at 16 CPUs. So the step runs beside the agent,
+which starts at once rather than after it, and the review ends once both did; the step's minutes
+come out of neither `[review] timeout_minutes` nor the agent's time. On this Mac the step runs the
+tests in the head's worktree, where the agent runs; on a provider it runs in the review's sandbox, as
+the steps' user, in copies of the checkouts of its own, from the time the sandbox is ready, which is
+before the review's deadline, so the sandbox lives past that deadline by the step's limit, and by the
+examples' and mutation's, which run after both the agent and the step. When the review's sandbox
+didn't open, the agent runs in an environment of its own, which no file reaches once it started, so
+the step runs first, before the agent, and its time comes out of `[review] timeout_minutes`.
+The facts at the end of the prompt name the file, which appears in the run directory once the step
+ends, as the step writes it on this Mac, and as Whooper puts it in the agent's copy of the run
+directory on a provider, trying every 2 seconds until that copy is there; the prompt asks the run
+to read it before its final findings, to look again before it finishes when it isn't there yet,
+and to finish without it rather than wait, and, on this Mac, to edit and add no files in the head's
+worktree until it is there. A file that lands after the agent ended still goes in the run, for the
+review screen, but no finding reads it. The run may change it, so the step's copy, which Whooper
+keeps outside the run directory, replaces it once the run ends. Then the reviews' AI runs from the head worktree
 through its adapter in `src/agent/` (`claude.rs`, `devin.rs`, or `codex.rs`). The run follows `prompts/review.md`, filled in from
 the config with that agent's tool names and saved as `prompt.md` in the run directory. Like the
 Slack poll's, an ask's, and a request's prompts, it includes `prompts/writing.md`, the rules for
@@ -4525,7 +4540,7 @@ the recheck list while the commands above write to it.
   changed files and the file for variables that the setup and teardown scripts get
   (`WHOOPER_CHANGED`, `WHOOPER_SETUP_ENV`), the fetch's output and the setup and teardown scripts'
   stdout, and the copy
-  of `test_gaps.json` from before the run. A lock whose process is gone is stale: the next review
+  of `test_gaps.json` the test-gaps step saved. A lock whose process is gone is stale: the next review
   takes it, deleting what it holds, and whooper-ask, whooper-status, and whooper-show no longer
   count its review as running. The next review also takes over a lock whose process is now some
   other program.
