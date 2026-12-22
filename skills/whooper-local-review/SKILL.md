@@ -12,6 +12,13 @@ change, and a change capture: the change run at the base and at the head, as scr
 with what differs marked. It changes nothing in the checkout and posts nothing: uncommitted changes are reviewed from a
 snapshot only Whooper's clone holds.
 
+It runs where the user's eevee config sends reviews, as a pull request's review does: with
+`[whooper] review` set to a provider, such as CoreWeave, the setup, tests, and agent run in a sandbox
+there, and the change, uncommitted parts included, goes to that sandbox. Only a name search for
+callers, in a language with no language server Whooper runs, stays on this machine. The sandbox adds
+about half a minute to start, or a few minutes when the repo's dependency store has to be built or
+topped up first.
+
 A review is a paid agent run of 10 to 30 minutes. Run it at milestones, not after every edit.
 
 ## When
