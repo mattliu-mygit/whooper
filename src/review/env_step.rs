@@ -1546,6 +1546,13 @@ mod tests {
         let users: Vec<u32> = STEPS.iter().map(|s| step_user(s)).collect();
         assert_eq!(users, [10002, 10003, 10004, 10005]);
         assert_eq!(step_user("something-new"), 10006);
+        // Every step `whooper step` runs has a user of its own here, so none falls back to the
+        // shared uid after them, and GIVE_BACK hands each its copies back.
+        let mut steps: Vec<&str> = crate::review::steps().into_keys().collect();
+        let mut ours = STEPS.to_vec();
+        steps.sort();
+        ours.sort();
+        assert_eq!(steps, ours);
         assert_ne!(step_user("test-gaps"), eevee::user::AGENT_ID);
         assert_eq!(other_step_users("mutation"), [10002, 10003, 10005, 10006]);
         assert_eq!(
