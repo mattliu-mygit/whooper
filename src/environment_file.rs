@@ -21,6 +21,10 @@
 //! sandbox, which the agent and the steps that run the PR's code share. A store may archive any plain
 //! folder under /workspace but the head's checkout, its `.git`, and Whooper's own folders, which a
 //! review's checkouts need left alone.
+//!
+//! A file Whooper wrote (src/env_init.rs) holds one key of Whooper's own besides, `generated`, notes
+//! saying so and what to check, which Whooper takes out before eevee-env reads the rest. Its failures
+//! of setup name the file as one Whooper wrote until you delete the key.
 
 use std::path::{Path, PathBuf};
 
@@ -44,21 +48,41 @@ fn archive_allowed(folder: &str) -> bool {
         && !folder.starts_with(".whooper")
 }
 
+/// The key of a file Whooper wrote that says so (src/env_init.rs).
+pub const GENERATED: &str = "generated";
+
 /// An environment file, read, and where it was read from, which messages about it name.
 #[derive(Clone, Debug, PartialEq)]
 pub struct EnvironmentFile {
     pub path: PathBuf,
     pub file: eevee_env::EnvironmentFile,
+    /// Whether it still holds GENERATED: Whooper wrote it, and nobody said they checked it.
+    pub generated: bool,
 }
 
 /// Reads the environment file at path, refusing one that isn't as eevee-env says.
 pub fn read(path: &Path) -> Result<EnvironmentFile> {
-    let file = eevee_env::EnvironmentFile::read(path, &FORMAT)
-        .map_err(|e| Exit::new(1, format!("whooper: {e}")))?;
+    let at = |why: String| Exit::new(1, format!("whooper: {}: {why}", path.display()));
+    let text = std::fs::read_to_string(path).map_err(|e| at(format!("can't read it: {e}")))?;
+    let (file, generated) = parse(&text).map_err(at)?;
     Ok(EnvironmentFile {
         path: path.to_path_buf(),
         file,
+        generated,
     })
+}
+
+/// Reads an environment file's text, without GENERATED, and whether it held that key.
+pub fn parse(text: &str) -> std::result::Result<(eevee_env::EnvironmentFile, bool), String> {
+    let mut value: serde_json::Value =
+        serde_json::from_str(text).map_err(|e| format!("it is not JSON: {e}"))?;
+    let generated = value
+        .as_object_mut()
+        .and_then(|o| o.remove(GENERATED))
+        .is_some();
+    let file =
+        eevee_env::EnvironmentFile::parse(&value.to_string(), &FORMAT).map_err(|e| e.message)?;
+    Ok((file, generated))
 }
 
 #[cfg(test)]
@@ -90,6 +114,17 @@ mod tests {
             "{}",
             e.message
         );
+    }
+
+    #[test]
+    fn whoopers_generated_key_is_read_apart_from_eevee_envs() {
+        let env = read_text(r#"{"image": "i", "generated": {"note": "check it"}}"#).unwrap();
+        assert!(env.generated);
+        assert_eq!(env.file.image, "i");
+        assert!(!read_text(r#"{"image": "i"}"#).unwrap().generated);
+        let e = read_text(r#"{"image": "i", "notes": 1}"#).unwrap_err();
+        assert!(e.message.contains("holds notes"), "{}", e.message);
+        assert!(e.message.contains("environment.json: "), "{}", e.message);
     }
 
     #[test]

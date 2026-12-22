@@ -95,6 +95,10 @@ node_modules_gb = 30
 # Skills a review loads, by name, from the sources in [skills] below, for every file no
 # [[review.skill_sets]] rule below matches.
 skills = ["multi-angle-review", "code-shape-and-runtime-review"]
+# With reviews on a provider: the image of the environment file a review writes for a repo whose
+# table names none, or that has none, which also adds its table (README.md, Reviews on a provider).
+# Without it, such a review fails, naming the setting, and a repo without a table isn't reviewed.
+# default_image = "registry.example.com/example-org/review-image:1"
 # Steps a review of a PR leaves out, from setup, gaps (untested lines), connections, examples, and
 # mutation. Left out, it is gaps and mutation, which take minutes and rarely change a review.
 skip = ["gaps", "mutation"]

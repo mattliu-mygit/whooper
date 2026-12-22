@@ -22,7 +22,7 @@ pub struct Selection {
 
 /// Splits the poll's items and the recheck list's into work to start and items already handled.
 ///
-/// An item is dropped when the config's [repos] has no table for its repo, or its record is done, has
+/// An item is dropped when Whooper doesn't review its repo (crate::config::Reviewed), or its record is done, has
 /// failed MAX_FAILURES times, or is running while a live whooper review holds the PR's lock. A record
 /// that says running while none does is that of a review that ended without writing how, as after a
 /// SIGKILL: it becomes failed, with one more failure. A record that says retry, which whooper rerun
@@ -48,7 +48,7 @@ pub fn select_work(
     state: &Path,
     items: &[Object],
     rechecks: &[Object],
-    repos: &Object,
+    repos: &crate::config::Reviewed,
     closed: &std::collections::HashMap<String, String>,
     write: bool,
 ) -> Result<Selection> {
@@ -130,7 +130,7 @@ pub fn select_work(
             if from_list {
                 finished.push(item.clone());
             }
-        } else if !repos.contains_key(repo) {
+        } else if !repos.includes(repo) {
             reason = Some(format!("the config has no [repos.\"{repo}\"] table"));
         } else if status == Some("running") {
             reason = Some("running at this head".into());
@@ -289,7 +289,7 @@ fn select_from(
     state: &Path,
     items: &[Object],
     keep: impl Fn(&Object) -> bool,
-    repos: &Object,
+    repos: &crate::config::Reviewed,
 ) -> Result<Selection> {
     // A sync queues reviews and carries reviews forward, which decides what this selects, so the
     // two never overlap.
@@ -325,7 +325,7 @@ fn select_from(
 /// work and drops, read without the sync lock or the list folder's lock, which a round or a sync may
 /// hold for seconds, and writing nothing. It leaves out carry_rebased, which runs git: an item whose
 /// head only rebased the PR shows until the round drops it. None when a read fails.
-pub fn preview_listed(state: &Path, repos: &Object) -> Option<Selection> {
+pub fn preview_listed(state: &Path, repos: &crate::config::Reviewed) -> Option<Selection> {
     let rechecks: Vec<Object> = fsx::entries(&state.join("rechecks"))
         .iter()
         .filter(|p| p.extension().is_some_and(|e| e == "json"))
@@ -336,7 +336,7 @@ pub fn preview_listed(state: &Path, repos: &Object) -> Option<Selection> {
 
 /// whooper select: the work items to start, one JSON object per line, from the newest poll output and
 /// the recheck list, which loses the entries that no longer wait.
-pub fn select(state: &Path, repos: &Object) -> Result<Vec<Object>> {
+pub fn select(state: &Path, repos: &crate::config::Reviewed) -> Result<Vec<Object>> {
     let poll = state.join("poll");
     // Poll outputs are named by their UTC start time, so the last name is the newest.
     let newest = fsx::entries(&poll).into_iter().rfind(|p| {
@@ -372,7 +372,7 @@ pub fn start_waits(state: &Path, item: &Object) -> bool {
 /// PR to settle came to its end (crate::settle::due). A round started for the user (whooper round
 /// --user) reviews only these, and a round that runs adds them to its queue (crate::round). It needs no
 /// poll output.
-pub fn select_user(state: &Path, repos: &Object) -> Result<Vec<Object>> {
+pub fn select_user(state: &Path, repos: &crate::config::Reviewed) -> Result<Vec<Object>> {
     let now = jiff::Timestamp::now().as_second();
     let keep = |item: &Object| start_waits(state, item) || crate::settle::due(item, now);
     Ok(select_from(state, &[], keep, repos)?.work)
@@ -382,7 +382,7 @@ pub fn select_user(state: &Path, repos: &Object) -> Result<Vec<Object>> {
 /// each item it drops with why, as a manual sync and whooper start ask before they start them.
 pub fn select_listed(
     state: &Path,
-    repos: &Object,
+    repos: &crate::config::Reviewed,
     keep: impl Fn(&Object) -> bool,
 ) -> Result<Selection> {
     select_from(state, &[], keep, repos)
@@ -397,11 +397,14 @@ mod tests {
 
     use super::*;
 
-    fn repos() -> Object {
-        json!({"example-org/example-repo": {}, "sample-org/plain-repo": {}})
-            .as_object()
-            .unwrap()
-            .clone()
+    fn repos() -> crate::config::Reviewed {
+        crate::config::Reviewed {
+            table: json!({"example-org/example-repo": {}, "sample-org/plain-repo": {}})
+                .as_object()
+                .unwrap()
+                .clone(),
+            any: false,
+        }
     }
 
     fn work_item(kind: &str, head: &str) -> Object {
@@ -526,6 +529,26 @@ mod tests {
                 vec![]
             )
         );
+    }
+
+    #[test]
+    fn a_repo_the_config_does_not_list_is_work_while_reviews_write_environments() {
+        let unlisted = with(&item(), json!({"repo": "example-org/unlisted-repo"}));
+        let state = State::new();
+        let repos = crate::config::Reviewed {
+            any: true,
+            ..repos()
+        };
+        let s = select_work(
+            state.path(),
+            std::slice::from_ref(&unlisted),
+            &[],
+            &repos,
+            &HashMap::new(),
+            true,
+        )
+        .unwrap();
+        assert_eq!(got(s), (vec![unlisted], vec![], vec![]));
     }
 
     #[test]

@@ -211,6 +211,7 @@ function mergedReview(shown: Shown): Review | null {
     agent: shown.run.agent ?? null,
     scope: shown.run.scope ?? null,
     base_change: shown.run.base_change?.note ?? null,
+    environment_generated: shown.run.environment_generated?.note ?? null,
   };
 }
 

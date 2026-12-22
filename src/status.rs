@@ -1322,7 +1322,7 @@ impl<'a> Reader<'a> {
     /// the user set (crate::queue_order).
     /// runs are the run folders, newest first. A poll's GitHub requests and Slack asks show once a
     /// round selects them.
-    fn queue(&self, runs: &[RunFolder], repos: &Object) -> Vec<Queued> {
+    fn queue(&self, runs: &[RunFolder], repos: &crate::config::Reviewed) -> Vec<Queued> {
         let mut newest: HashMap<(String, i64), &RunFolder> = HashMap::new();
         for run in runs {
             if let Some(repo) = &run.repo {
@@ -1772,7 +1772,10 @@ fn rebased(run: &Path) -> Value {
 /// The review run folders, newest first, each with its summary, and the reader of their reviews,
 /// made after run_folders listed them (see Reader::new).
 /// repos is the config's [repos], which decides what the queue holds (Reader::queue).
-fn read_runs<'a>(state: &'a Path, repos: &Object) -> Result<(Vec<RunFolder>, Reader<'a>)> {
+fn read_runs<'a>(
+    state: &'a Path,
+    repos: &crate::config::Reviewed,
+) -> Result<(Vec<RunFolder>, Reader<'a>)> {
     let schema = findings_schema()?;
     let mut summaries = summaries(state, &schema);
     let runs = run_folders(state, &mut summaries, &schema);
@@ -1784,7 +1787,10 @@ fn read_runs<'a>(state: &'a Path, repos: &Object) -> Result<(Vec<RunFolder>, Rea
 
 /// The reviews that wait to start, in the order they start: whooper status's queued, which whooper
 /// queue move rearranges.
-pub fn queued(state: &Path, repos: &Object) -> Result<Vec<crate::queue_order::Waiting>> {
+pub fn queued(
+    state: &Path,
+    repos: &crate::config::Reviewed,
+) -> Result<Vec<crate::queue_order::Waiting>> {
     let (_, reader) = read_runs(state, repos)?;
     Ok(reader
         .queue
@@ -1872,7 +1878,7 @@ pub fn since_time(text: &str) -> Result<Timestamp> {
 /// out, before since and waiting on no one, which the stack panel opens. login is [user] github_login.
 pub fn list_reviews(
     state: &Path,
-    repos: &Object,
+    repos: &crate::config::Reviewed,
     login: &str,
     since: Option<Timestamp>,
 ) -> Result<Value> {
@@ -2714,7 +2720,7 @@ fn status_v2(status: &Object, now: &Zoned) -> Object {
 /// Reader::queue), how the last round ended, what blocks
 /// every review, the reviews of the last 30 days, how many rounds started on each of the last 15 local
 /// days by result, and beside them the same status in Prompting Time's status format 2.
-pub fn read_status(state: &Path, repos: &Object) -> Result<Value> {
+pub fn read_status(state: &Path, repos: &crate::config::Reviewed) -> Result<Value> {
     let read = |name: &str| fsx::read_text(&state.join(name));
     let (runs, reader) = read_runs(state, repos)?;
     let (next_round, current, record) =

@@ -23,6 +23,7 @@ mod config;
 mod connections;
 mod details;
 mod diffs;
+mod env_generated;
 mod env_reviews;
 mod examples;
 mod explain;

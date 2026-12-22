@@ -781,14 +781,14 @@ fn run(cli: Cli) -> Result<()> {
         }
         Command::Select => {
             let whooper = config::Whooper::load()?;
-            for item in select::select(&whooper.state, config::table(&whooper.values, "repos"))? {
+            for item in select::select(&whooper.state, &config::Reviewed::of(&whooper.values))? {
                 println!("{}", serde_json::to_string(&item)?);
             }
             return Ok(());
         }
         command => {
             let (config, _) = config::load_checked()?;
-            let repos = config::table(&config.values, "repos");
+            let repos = &config::Reviewed::of(&config.values);
             let state = config::state_dir();
             match command {
                 Command::Status => {

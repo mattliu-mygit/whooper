@@ -88,6 +88,10 @@ const LANGUAGE_SERVERS: usize = 2;
 /// How many of a failed setup script's last lines of output failure.txt and failure.json keep.
 const TAIL_LINES: usize = 20;
 
+/// run.json's record of the environment file the review wrote for its repo (src/env_init.rs): the
+/// note its page shows, and the file.
+pub const GENERATED: &str = "environment_generated";
+
 /// How long a review that is done waits for the clone's lock to clean its worktrees before it cleans
 /// them without it. A review's fetch and checkouts hold the lock for seconds to a minute or two.
 const CLEANUP_LOCK_WAIT: Duration = Duration::from_secs(5 * 60);
@@ -571,6 +575,9 @@ struct Review {
     /// The provider the review's agent steps run on, when eevee's config names one
     /// (src/review/env_place.rs).
     place: Option<env_place::Place>,
+    /// The environment file the review on a provider set up by while it still says Whooper wrote it
+    /// (src/environment_file.rs), which a failed setup names.
+    generated_file: Option<PathBuf>,
     /// Whether the repo's setup script ran for the first session, on this Mac.
     set_up: bool,
     /// Whether the review wrote its PR's record done, so its findings are final.
@@ -862,7 +869,17 @@ pub fn review(item_path: &Path, as_of: Option<&str>) -> Result<()> {
         return Err(usage());
     };
     let repo_name = str_of(&item, "repo").unwrap_or("").to_string();
-    let repo = whooper.repo(&repo_name)?;
+    // A repo without a table, which reviews on a provider take while [review] default_image names an
+    // image, gets its table as the review starts on the provider (src/env_init.rs).
+    let repo = match whooper.repo(&repo_name) {
+        Err(_) if config::generates_environments(&whooper.values) => config::Repo {
+            clone: config::repo_clone(&repo_name),
+            setup: None,
+            teardown: None,
+            environment: None,
+        },
+        repo => repo?,
+    };
     let local = Local::of(&item);
     let pr = item.get("pr").and_then(Value::as_i64).filter(|&n| n > 0);
     let head = str_of(&item, "head_sha").unwrap_or("");
@@ -943,6 +960,7 @@ pub fn review(item_path: &Path, as_of: Option<&str>) -> Result<()> {
         reply_check: None,
         local,
         place: None,
+        generated_file: None,
         set_up: false,
         done: false,
         handed_over: false,
@@ -955,6 +973,18 @@ pub fn review(item_path: &Path, as_of: Option<&str>) -> Result<()> {
 }
 
 impl Review {
+    /// For a review whose setup on a provider failed with an environment file Whooper wrote, what
+    /// its failure says of the file.
+    fn generated_note(&self) -> Option<String> {
+        let path = self.generated_file.as_ref()?;
+        matches!(self.step.as_str(), "provider" | "setup").then(|| {
+            format!(
+                "Whooper generated the environment file it set up by, {}, from the repo's lockfiles: check its image, setup, and hosts, then delete its \"generated\" key",
+                path.display()
+            )
+        })
+    }
+
     fn save_failure(&self, reason: &str) {
         let mut text = format!("{reason}\n");
         if let Some((log, lines)) = &self.failure_detail {
@@ -1334,11 +1364,39 @@ impl Review {
         // starts now, so a review that can't run there fails at once, saying why.
         self.step = "provider".into();
         let repo_name = str_of(&self.item, "repo").unwrap_or("").to_string();
+        // A repo whose table names no environment file gets one now, and its table if it has none,
+        // which the review's log, run.json, and the review's page say.
+        let generates = config::generates_environments(&self.whooper.values);
+        let generated = crate::env_init::ensure(&self.whooper, &repo_name)
+            .map_err(|e| die(e.message.trim_start_matches("whooper: ")))?;
+        if let Some(generated) = &generated {
+            let note = generated.note();
+            eprintln!("whooper-review: {note}");
+            let mut ran = read_object(&run.join("run.json")).unwrap_or_default();
+            ran.insert(
+                GENERATED.into(),
+                json!({"note": note, "path": generated.path}),
+            );
+            fs::write(
+                run.join("run.json"),
+                fsx::pretty(&Value::Object(ran)) + "\n",
+            )?;
+        }
+        // The config names the file now, whether this review or another review of the repo, which
+        // held the lock first, wrote it.
+        if generates && self.repo.environment.is_none() {
+            self.whooper = Whooper::load()?;
+            self.repo = self.whooper.repo(&repo_name)?;
+        }
         if let Some(chosen) = self
             .whooper
             .review_place(&repo_name, &self.repo)
             .map_err(|e| die(e.message.trim_start_matches("whooper: ")))?
         {
+            self.generated_file = chosen
+                .environment
+                .generated
+                .then(|| chosen.environment.path.clone());
             let agent = self.whooper.agent("review");
             env_place::check_level(
                 &agent,
@@ -1592,11 +1650,13 @@ impl Review {
         ran.insert(crate::skill_source::RECORD.into(), Value::Object(sources));
         // The skills this review loads, which the asks about it load too.
         ran.insert(crate::skills::RECORD.into(), json!(skills.all()));
-        // What a review on a provider recorded of its place so far, for whooper clean.
-        if let Some(place) =
-            read_object(&run.join("run.json")).and_then(|r| r.get("place").cloned())
-        {
-            ran.insert("place".into(), place);
+        // What a review on a provider recorded of its place so far, for whooper clean, and of the
+        // environment file it wrote.
+        let before = read_object(&run.join("run.json")).unwrap_or_default();
+        for key in ["place", GENERATED] {
+            if let Some(value) = before.get(key) {
+                ran.insert(key.into(), value.clone());
+            }
         }
         fs::write(
             run.join("run.json"),
@@ -2372,6 +2432,10 @@ impl Review {
             if !e.message.is_empty() {
                 eprintln!("{}", e.message);
             }
+            let generated = self.generated_note();
+            if let Some(note) = &generated {
+                eprintln!("whooper-review: {note}");
+            }
             // A review that failed before its agent started, as when the base branch it fetches is
             // gone, may have lost a race with GitHub merging or closing the PR, and then nothing is left
             // to review, which is no failure.
@@ -2416,6 +2480,10 @@ impl Review {
                 reason.to_string()
             } else {
                 UNEXPECTED.to_string()
+            };
+            let reason = match generated {
+                Some(note) => format!("{reason}\n{note}"),
+                None => reason,
             };
             let mut this = self;
             if e.code == 130 {

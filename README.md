@@ -1593,7 +1593,8 @@ the top of the review's page, and the Fixes line says so. A follow-up in the fix
 `fixes_level` too; every other ask keeps the ask's mode (Claude's auto mode, Devin's smart mode, or
 Codex's workspace-write sandbox).
 A review starts its first fixes itself once its findings are final, unless `[fixes] auto = false`,
-which leaves them to Generate fixes; a review of local work, a reply check, a review with no
+which leaves them to Generate fixes; a review of local work (every `whooper review-local`, whose
+checkout the agent that ran it is still changing), a reply check, a review with no
 included comment to fix, one already submitted, and one being stopped start none, and with eevee's
 config running asks on a provider none starts, since the fix conversation runs on this Mac only. On this Mac the fixer works in the review's own checkout, which
 the review puts back to the head as committed, keeping ignored files such as installed packages, and
@@ -1955,7 +1956,8 @@ has no `github.json`, PR details, or stack, and its prompt says the work is loca
 the checkout, and its commits since the merge base, the snapshot last. It writes no PR record. On the
 page its row and header name the branch and the checkout, and it is read-only: no decision, Submit,
 Park, Rerun review, draft edits, Ask question box, Swarm, or Capture, since what they start would not
-reach the agent; the Ask panel shows the swarm's and the capture's conversations. Once it ends, Remove
+reach the agent; the Ask panel shows the swarm's and the capture's conversations. It starts no fix
+agent, whatever `[fixes] auto` says ([Fix the comments](#fix-the-comments-fixes)). Once it ends, Remove
 on its row or in its header takes it off the list, as for a PR's review, and Restore in Past reviews
 puts it back.
 `review-local` reviews it again.
@@ -2041,7 +2043,8 @@ the text names their first PR. For example, `bin/whooper request '#103'` on the 
 ```
 
 `resolved_by` says whether the text's references or the agent named the PRs. A PR is `queueable`
-unless GitHub merged or closed it, the config has no `[repos."<owner>/<repo>"]` table for it, you
+unless GitHub merged or closed it, the config has no `[repos."<owner>/<repo>"]` table for it (but
+while a review writes a repo's environment file itself, [Reviews on a provider](#reviews-on-a-provider)), you
 parked it ([Park a review](#park-a-review)), with the note `you parked it; unpark it to review it
 again`, or a review of its head runs now; its
 `notes` say which, and also `reviewed at this head` (its record at the head is done), `already
@@ -3519,7 +3522,8 @@ environment = "widgets-environment.json"
   servers, which each repo's environment file fills and starts.
 eevee-env reads the file (eevee's README, "Environments (eevee-env)", says what each key takes), with
 `review_network` and `review_resources` as its work network and resources. `whooper env init
-<owner/name>` writes a starter file for a repo from the lockfiles in Whooper's clone of it.
+<owner/name>` writes a starter file for a repo from the lockfiles in Whooper's clone of it, naming
+`[review] default_image`, or a placeholder without it; and a review writes one itself (below).
 
 - `setup`: a command, or built-in steps (`{"steps": [...]}`, eevee's README, "Setup steps"), run once a
   review, in `/workspace`, after the checkouts, in a setup
@@ -3598,8 +3602,30 @@ eevee-env reads the file (eevee's README, "Environments (eevee-env)", says what 
   and Windows binaries, which a Linux environment can't run. Check that the repo's tools still run
   from such a store before relying on it.
 
-A review of a repo on a provider without an environment file fails at once, naming the repo and the
-setting. As soon as the snapshot its environments start from is known, the dependency store's
+A review of a repo on a provider whose `[repos]` table names no environment file, or that has no
+table, writes the repo's starter file when the config names the image for it:
+
+```toml
+[review]
+default_image = "registry.example.com/example-org/review-image:1"
+```
+
+The review writes `<owner>-<name>-environment.json` beside the config, as `whooper env init` does:
+for each ecosystem whose lockfiles the default branch holds, a setup step, the registry's public
+hosts in `setup_network`, and a `store`, which the next store sync builds ([Dependency
+stores](#dependency-stores)). It adds `environment = "<file>"` to the repo's table, or the table, with a
+comment saying Whooper added it, and makes Whooper's clone of the repo when it has none, then sets up by
+the file. The review's log and `run.json`'s `environment_generated`, which the review's page shows,
+say `Generated an environment for owner/repo: check it, <path>`, and what else it added. The file's
+`generated` key, which Whooper takes out before eevee-env reads the file, says Whooper wrote it, and
+that a private registry's host and token are for you to add (`setup_network` and `setup_secrets`), since
+no lockfile shows one. Whooper writes the file once: a later review reads what the table names, as you
+left it, and a file already at that path is named as it is. While the file holds `generated`, a review
+whose setup fails says so, naming the file, and fails as any setup does; it never moves to this Mac.
+Delete the key once you checked the file. So that such a repo's PRs are reviewed at all, a round,
+`whooper request`, and the queue take a PR of a repo without a table while reviews run on a provider
+and `default_image` is set; else, and on this Mac, they drop it as before. Without `default_image` a
+review of a repo without an environment file fails at once, naming the repo and the setting. As soon as the snapshot its environments start from is known, the dependency store's
 on a hit, else its own once the setup has taken it, the review opens its sandbox: one
 environment from that snapshot, made on a thread of its own while this Mac writes the prompt and
 starts the steps, with the checkout from the store and the `start` command run there once, side by
@@ -4387,7 +4413,8 @@ the recheck list while the commands above write to it.
   SIGKILL cut a review's cleanup short, so the head gets another review, as after any interrupted one.
   whooper-select drops a recheck-list item of a
   PR that `poll/recheck-prs.json` says is merged or closed, an item in a repo the
-  config has no `[repos."<owner>/<repo>"]` table for, an item whose record is done, has failed 3
+  config has no `[repos."<owner>/<repo>"]` table for, unless a review writes a repo's environment
+  file and table itself ([Reviews on a provider](#reviews-on-a-provider)), an item whose record is done, has failed 3
   times, or is running while a live whooper-review holds the PR's lock, an item at the head you
   marked the PR done or removed it at ([Remove a review](#remove-a-review)), and any item of a PR you
   parked ([Park a review](#park-a-review)). Of these, only your intent, a merged or closed PR, and the
