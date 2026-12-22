@@ -1889,8 +1889,14 @@ exit 0"#;
 /// session starts, before its prompt, root takes only the steps' folder. Then the step user `$2`
 /// (`uid:gid`) gets back each step's copies of the checkouts, git's folders of them that STEP_COPY
 /// noted in `.admin`, and its scratch folder, each folder after what is in it, as STEP_COPY gave
-/// them, for a step that runs beside the agent, as the connections step does. Never follows a link.
+/// them, for a step that runs beside the agent, as the connections step does. As the session
+/// starts, with a run directory `$4` (a review's, RUN_AT, relative to /workspace), the agent's user
+/// `$3` (`uid:gid`) gets that too: it is in Whooper's mount, which eevee leaves root's, as a mount
+/// at a folder root's steps run programs from would otherwise become the agent's, so the agent
+/// could write none of its files there (Whooper's own bin and schemas, beside it, stay root's).
+/// Never follows a link.
 const GIVE_BACK: &str = r#"if [ "$1" = all ]; then chown -R -h 0:0 . || exit 1; fi
+if [ "$1" != all ] && [ -n "$4" ] && [ -d "$4" ] && [ ! -L "$4" ]; then chown -R -h "$3" "$4" || exit 1; fi
 s=.whooper-steps
 [ -d "$s" ] || exit 0
 chown -R -h 0:0 "$s" || exit 1
@@ -2149,6 +2155,11 @@ impl Step {
                 "sh".into(),
                 if all { "all" } else { "steps" }.into(),
                 format!("{0}:{0}", crate::review::env_step::STEP_USER),
+                format!("{0}:{0}", eevee::user::AGENT_ID),
+                match self.kind {
+                    StepKind::Review => format!("..{RUN_AT}"),
+                    StepKind::Swarm | StepKind::Ask => String::new(),
+                },
             ],
             cwd: Some(eevee::spec::SNAPSHOT_FOLDER.into()),
             env: BTreeMap::new(),
@@ -2221,8 +2232,11 @@ impl Step {
 /// The command RunPut runs in the review's sandbox as root from `/`, with the file's name as $1 and
 /// its bytes on its stdin: it exits 3 while the agent's run directory isn't there, and otherwise
 /// writes the file beside the agent's own, readable by the agent, as one rename, so the agent
-/// never reads half of it. Paths go relative to `/`, as the test provider's `/` is a folder of its own.
-const RUN_PUT: &str = "cd whooper/run 2>/dev/null || exit 3\nt=\".$1.$$\"\ncat > \"$t\" && chmod 644 \"$t\" && mv -f \"$t\" \"$1\"";
+/// never reads half of it. The agent's user owns the run directory during its session
+/// (GIVE_BACK), so the file is written first in a folder of root's beside it, in Whooper's mount,
+/// where the agent can't put a link for root to write through. Paths go relative to `/`, as the
+/// test provider's `/` is a folder of its own.
+const RUN_PUT: &str = "cd whooper 2>/dev/null && [ -d run ] && [ ! -L run ] || exit 3\numask 022\nmkdir -p .put && chmod 700 .put || exit 1\nt=\".put/$1.$$\"\ncat > \"$t\" && mv -f \"$t\" \"run/$1\"";
 
 /// Puts a file the review made after its agent started, such as test_gaps.json from the test-gaps
 /// step that runs beside the agent, in the agent's copy of the run directory, RUN_AT, in the review's

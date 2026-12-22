@@ -149,8 +149,10 @@ pub(crate) fn devin_acp(w: &Whooper) {
 /// can't do, as eevee's own tests have them: `id` says root, or the user `setpriv` switched to;
 /// `setpriv` logs its arguments to setpriv.log in the test's folder, a line per call, and runs its
 /// command as that user, giving a check (`sh -c <check> sh <id> <pid>`) pid 0, which no process
-/// has, and no files to try, as the real switch keeps that user out of root's; `chown` does
-/// nothing.
+/// has, and no files to try, as the real switch keeps that user out of root's; `chown` gives
+/// nothing, but logs each folder it is given with its new owner (`10001:10001 /abs/folder`) to
+/// chown.log in the test's folder, which a stand-in agent reads to act as its user would there
+/// (agent_may_write).
 pub(crate) fn switch_stand_ins(w: &Whooper) {
     w.fake(
         "id",
@@ -169,7 +171,30 @@ exec \"$@\"",
             w.root().join("setpriv.log").display()
         ),
     );
-    w.fake("chown", "exit 0");
+    w.fake(
+        "chown",
+        &format!(
+            "for a; do case \"$a\" in -*) ;; *:*) who=$a ;; *) [ -d \"$a\" ] && [ ! -L \"$a\" ] && echo \"$who $(cd \"$a\" && pwd -P)\" >> '{}' ;; esac; done
+exit 0",
+            w.root().join("chown.log").display()
+        ),
+    );
+}
+
+/// A shell function for a stand-in agent, `agent_may_write <folder>`: true unless it runs as a
+/// user of its own (STANDIN_UID, which the stand-in `setpriv` sets) that `chown` never gave
+/// folder, as Linux refuses that user a folder root owns; it then says so as Linux would.
+pub(crate) fn agent_may_write(w: &Whooper) -> String {
+    format!(
+        r#"agent_may_write() {{
+  [ -z "$STANDIN_UID" ] && return 0
+  at=$(cd "$1" && pwd -P)
+  grep -qxF "$STANDIN_UID:$STANDIN_UID $at" '{}' 2>/dev/null && return 0
+  echo "touch: cannot touch '$1/findings.json': Permission denied" >&2
+  return 1
+}}"#,
+        w.root().join("chown.log").display()
+    )
 }
 
 /// Stops the hosts of run's conversations on the provider, which save their sessions and delete
@@ -3100,6 +3125,12 @@ fn a_step_whose_user_isnt_kept_from_the_agents_login_runs_nothing_in_the_sandbox
 /// <fakes>/findings.json and a log in the environment's run directory, as Devin's agent_stopped
 /// ends its turn; as `devin -p`, the same files, its arguments in <fakes>/devin-once.
 fn devin_review(w: &Whooper, modes: &str) {
+    devin_review_doing(w, modes, r#"until [ -e "$fakes/go" ]; do sleep 0.05; done"#);
+}
+
+/// devin_review, whose session's prompt runs act, a shell command with $fakes and $run, in place of
+/// its wait for <fakes>/go.
+fn devin_review_doing(w: &Whooper, modes: &str, act: &str) {
     let findings = json!({"status": "reviewed", "skip_reason": "", "findings": [],
         "approval": {"verdict": "approve_once_ci_passes", "reason": "Read the diff."}});
     fs::write(w.fakes.join("findings.json"), findings.to_string()).unwrap();
@@ -3118,7 +3149,8 @@ fn devin_review(w: &Whooper, modes: &str) {
         &format!(
             r#"fakes="${{0%/*}}"
 run="$FAKE_PROVIDER_ROOT$WHOOPER_RUN"
-write() {{ cp "$fakes/findings.json" "$run/findings.json"; echo '# Log' > "$run/log.md"; }}
+{may_write}
+write() {{ agent_may_write "$run" || return 0; cp "$fakes/findings.json" "$run/findings.json"; echo '# Log' > "$run/log.md"; }}
 case "$1" in rm) exit 0 ;; esac
 case " $* " in *" acp "*) ;; *)
   printf '%s\n' "$@" > "$fakes/devin-once"
@@ -3136,12 +3168,13 @@ while IFS= read -r line; do
     *'"method":"session/set_mode"'*) printf '%s\n' "$line" >> "$fakes/devin-modes"; reply "$id" '{{}}' ;;
     *'"method":"session/prompt"'*)
       printf '%s\n' '{read}'
-      until [ -e "$fakes/go" ]; do sleep 0.05; done
+      {act}
       write
       printf '%s\n' '{stopped}'
       reply "$id" '{{"stopReason":"end_turn"}}' ;;
   esac
 done"#,
+            may_write = agent_may_write(w),
             modes = modes
                 .split(", ")
                 .map(|m| format!(r#"{{"id":{m},"name":{m}}}"#))
@@ -3197,8 +3230,9 @@ fn a_devin_review_in_the_providers_sandbox_runs_as_a_session_whose_tool_calls_sh
     // Mid-run: nothing has come back yet.
     assert!(!p.w.fakes.join("devin-once").exists());
     fs::write(p.w.fakes.join("go"), "").unwrap();
-    assert_eq!(ends(&mut review, 120), Some(0));
+    let ended = ends(&mut review, 120);
     let printed = fs::read_to_string(p.w.root().join("log")).unwrap();
+    assert_eq!(ended, Some(0), "{printed}");
     let run = PathBuf::from(fs::read_to_string(p.w.root().join("out")).unwrap().trim());
     assert_eq!(
         read_json(&run.join("findings.json"))["approval"]["verdict"],
@@ -3235,6 +3269,41 @@ fn a_devin_review_in_the_providers_sandbox_runs_as_a_session_whose_tool_calls_sh
         .collect();
     assert_eq!(gave, ["steps", "all"], "{printed}");
     left_nothing(&p, &run);
+}
+
+/// A Devin review's session on a provider runs its agent as eevee's agent user (uid 10001), which
+/// owns none of Whooper's mount, so the run directory there is given to it before its prompt: it
+/// writes its findings there, and test gaps, which runs beside it, puts test_gaps.json there as
+/// root, which the agent reads.
+#[test]
+#[cfg_attr(
+    target_os = "linux",
+    ignore = "eevee's check of the steps' user reads /proc, where the fake provider's commands all run as this test's user"
+)]
+fn a_devin_session_on_a_provider_writes_its_run_directory_with_test_gaps_beside_it() {
+    let p = gaps_on_a_provider("agent-started");
+    devin_review_doing(
+        &p.w,
+        r#""smart", "bypass""#,
+        r#"touch "$fakes/agent-started"; i=0; while [ ! -e "$run/test_gaps.json" ] && [ $i -lt 600 ]; do sleep 0.1; i=$((i+1)); done; cp "$run/test_gaps.json" "$fakes/gaps-seen""#,
+    );
+    let out = p.review();
+    let run = reviewed(&out);
+    let err = String::from_utf8_lossy(&out.stderr);
+    assert!(!p.w.fakes.join("devin-once").exists(), "{err}");
+    assert_eq!(
+        read_json(&run.join("findings.json"))["approval"]["verdict"],
+        "approve_once_ci_passes",
+        "{err}"
+    );
+    assert_eq!(read_json(&p.w.fakes.join("gaps-seen"))["measured"], true);
+    let given = fs::read_to_string(p.w.root().join("chown.log")).unwrap();
+    assert!(
+        given
+            .lines()
+            .any(|l| l.starts_with("10001:10001 ") && l.ends_with("/whooper/run")),
+        "{given}"
+    );
 }
 
 /// A session Devin's ACP server can't run there, as one that offers no bypass mode, leaves the

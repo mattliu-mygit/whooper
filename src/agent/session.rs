@@ -43,7 +43,8 @@
 //! for the session; root takes it back once the session ends (env_place::GIVE_BACK), so the steps
 //! after the agent, which root readies there, run as they did when the agent ran as root, and the
 //! steps' copies go back to the step user as the session starts, before its prompt, for the
-//! connections step, which runs beside the agent. A session that can't start there, as when Devin's
+//! connections step, which runs beside the agent, and the run directory, in Whooper's mount, which
+//! eevee leaves root's, goes to the agent's user then, so it can write its findings there. A session that can't start there, as when Devin's
 //! ACP server offers no bypass mode, leaves the review to run once, saying so.
 
 use std::sync::Arc;
