@@ -130,6 +130,10 @@ pub fn push(
     let in_index = |args: &[&str], input: Option<&str>| git_fed(clone, args, input, Some(&index));
     in_index(&["read-tree", head], None).map_err(|why| die("couldn't read the PR's head", why))?;
     let mut new = head.to_string();
+    // commit-tree doesn't read commit.gpgSign, which git am did, so a user who signs commits signs
+    // the fixes too, and a branch that requires signed commits takes them.
+    let sign =
+        git(clone, &["config", "--type=bool", "commit.gpgSign"]).is_ok_and(|v| v.trim() == "true");
     for (i, (file, text)) in patches.iter().enumerate() {
         crate::fsx::progress(&format!("Committing fix {} of {}", i + 1, patches.len()));
         let applies = |why| {
@@ -163,7 +167,11 @@ pub fn push(
         let tree = in_index(&["write-tree"], None).map_err(applies)?;
         new = git_fed(
             clone,
-            &["commit-tree", tree.trim(), "-p", &new, "-F", "-"],
+            &[
+                &["commit-tree", tree.trim(), "-p", &new, "-F", "-"][..],
+                if sign { &["-S"] } else { &[] },
+            ]
+            .concat(),
             Some(&whole),
             None,
         )

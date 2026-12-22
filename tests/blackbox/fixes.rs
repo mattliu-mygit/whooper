@@ -406,6 +406,40 @@ fn submit_with_fixes_pushes_one_commit_per_fix_as_the_user_and_posts_at_the_new_
 }
 
 #[test]
+fn submit_with_fixes_signs_the_fix_commits_when_the_user_signs_commits() {
+    let (w, _run, bare, head) = generated();
+    let clone = w.root().join("cache/whooper/repos/sample-org-plain-repo");
+    // A stand-in gpg that signs anything, as git calls it: the signature on stdout, the status on fd 2.
+    let gpg = w.root().join("fake-gpg");
+    std::fs::write(
+        &gpg,
+        "#!/bin/sh\ncat >/dev/null\necho '[GNUPG:] SIG_CREATED D 1 8 00 0 0' >&2\nprintf -- '-----BEGIN PGP SIGNATURE-----\\nfake\\n-----END PGP SIGNATURE-----\\n'\n",
+    )
+    .unwrap();
+    std::fs::set_permissions(&gpg, std::os::unix::fs::PermissionsExt::from_mode(0o755)).unwrap();
+    w.git(&clone, &["config", "commit.gpgSign", "true"]);
+    w.git(
+        &clone,
+        &["config", "gpg.program", &gpg.display().to_string()],
+    );
+    let out = submit(&w, &["--with-fixes"]);
+    assert!(
+        out.status.success(),
+        "{}",
+        String::from_utf8_lossy(&out.stderr)
+    );
+    let commits = w.git(&bare, &["rev-list", &format!("{head}..pr-12")]);
+    assert!(!commits.is_empty());
+    for commit in commits.lines() {
+        let raw = w.git(&bare, &["cat-file", "commit", commit]);
+        assert!(
+            raw.contains("gpgsig -----BEGIN PGP SIGNATURE-----"),
+            "{raw}"
+        );
+    }
+}
+
+#[test]
 fn submit_with_fixes_posts_nothing_when_the_branch_moved_on_github() {
     let (w, run, bare, head) = generated();
     let tree = w.git(&bare, &["rev-parse", "pr-12^{tree}"]);
