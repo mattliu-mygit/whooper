@@ -1227,6 +1227,7 @@ export function createFakeHost(send: (message: HostMessage) => void, options: Fa
   /** whooper fixes: starts a fix agent, an ask labeled Fixes that runs on, and a job that says
    * fixing; prints what it started (--json). */
   async function startFixes(args: string[]): Promise<FixesStarted> {
+    await options.wait?.("fixes", args);
     const refusal = options.refuse?.("fixes", args);
     if (refusal) throw new CallError(refusal);
     const [runId] = args;

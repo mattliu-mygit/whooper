@@ -1111,10 +1111,8 @@ fn a_smart_mode_devin_review_allows_reads_git_reads_its_gh_builds_and_writes_in_
     );
     for rule in [
         "Exec(cat)",
-        "Exec(sed -n)",
-        "Exec(rg)",
-        "Exec(echo)",
-        "Exec(git log)",
+        "Exec(grep)",
+        "Exec(git status)",
         "Exec(git merge-base)",
         "Exec(git cat-file)",
         "Exec(gh)",
@@ -1128,8 +1126,16 @@ fn a_smart_mode_devin_review_allows_reads_git_reads_its_gh_builds_and_writes_in_
     ] {
         assert!(has(&allow, rule), "no {rule} in {allow:#?}");
     }
-    // Network tools, installs, git's writes, and rules wider than a command still ask.
+    // Network tools, installs, git's writes, commands that write or run another through an option,
+    // and rules wider than a command still ask.
     for rule in [
+        "Exec(echo)",
+        "Exec(find)",
+        "Exec(sed -n)",
+        "Exec(rg)",
+        "Exec(git diff)",
+        "Exec(git remote)",
+        "Exec(git branch)",
         "Exec(curl)",
         "Exec(wget)",
         "Exec(npm install)",
@@ -1187,7 +1193,7 @@ fn review_allow_adds_to_a_devin_reviews_rules_and_review_allow_replace_drops_the
     for rule in ["Exec(docker compose ps)", "Exec(ask-read)"] {
         assert!(has(&replaced, rule), "no {rule} in {replaced:#?}");
     }
-    for rule in ["Exec(cat)", "Exec(git log)", "Exec(gh)", "Exec(go test)"] {
+    for rule in ["Exec(cat)", "Exec(git status)", "Exec(gh)", "Exec(go test)"] {
         assert!(!has(&replaced, rule), "{rule} in {replaced:#?}");
     }
     assert_eq!(writes, Vec::<PathBuf>::new());

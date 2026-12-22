@@ -85,8 +85,8 @@ sessions = 2
 # A review whose step shows no activity this long gets a warning on its row and one notification; when
 # its agent waits on a dropped connection, Whooper starts the agent again, at most twice.
 stall_minutes = 10
-# The untested-lines step's time limit, above 0 and at most 15 minutes. It runs before the agent; on a
-# provider what it takes comes out of timeout_minutes.
+# The untested-lines step's time limit, above 0 and at most 30 minutes. It runs beside the agent, so
+# what it takes comes out of neither timeout_minutes nor the agent's time.
 test_gaps_minutes = 10
 # Reviews build Go in their own GOCACHE, ~/.cache/whooper/go-build unless go_cache names another
 # folder, and a round trims it to 3/4 of go_cache_gb once it holds more, after each review.

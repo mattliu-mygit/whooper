@@ -46,9 +46,11 @@ pub const FIXES_TIMEOUT_MINUTES: f64 = 30.0;
 /// test_gaps_minutes: the Go tests rarely took past 77 s, but a large frontend PR's related tests did,
 /// such as 36 Vitest files that took 187 s at 16 CPUs.
 pub const TEST_GAPS_MINUTES: f64 = 10.0;
-/// The most [review] test_gaps_minutes may be: the mutation step's limit, which a step's own
-/// environment on a provider lives for (src/review/env_step.rs's LIFETIME).
-pub const MAX_TEST_GAPS_MINUTES: f64 = crate::gaps::MUTATION_SECONDS / 60.0;
+/// The most [review] test_gaps_minutes may be: twice the 14.6 minutes one large Go repo's tests took with
+/// one heavy Go build at a time. A step's own environment on a provider lives for the longest step
+/// (src/review/env_step.rs's LIFETIME); the review's sandbox lives past its deadline by the step's
+/// limit (src/review/env_place.rs), so the review's own timeout_minutes need not exceed it.
+pub const MAX_TEST_GAPS_MINUTES: f64 = 30.0;
 /// How long a review, and an ask, may show no activity before its watchdog calls it stalled
 /// (src/watch.rs), when the config's [review] or [ask] leaves out stall_minutes. An ask's is shorter:
 /// the user waits on it, and Devin gives up a silent stream after 4 minutes on its own.
@@ -2638,7 +2640,7 @@ mod tests {
     }
 
     #[test]
-    fn the_test_gaps_step_stops_at_10_minutes_unless_review_test_gaps_minutes_says_up_to_15() {
+    fn the_test_gaps_step_stops_at_10_minutes_unless_review_test_gaps_minutes_says_up_to_30() {
         let with = |minutes: Option<Value>| {
             let mut review = json!({"timeout_minutes": 45});
             if let Some(m) = minutes {
@@ -2650,14 +2652,14 @@ mod tests {
         };
         assert_eq!(with(None).unwrap().test_gaps, 10.0);
         // Fractions of a minute too, which let a test stop the step in seconds.
-        for (good, got) in [(json!(0.05), 0.05), (json!(3), 3.0), (json!(15), 15.0)] {
+        for (good, got) in [(json!(0.05), 0.05), (json!(3), 3.0), (json!(30), 30.0)] {
             assert_eq!(with(Some(good)).unwrap().test_gaps, got);
         }
-        for bad in [json!(0), json!(-1), json!(15.5), json!("10"), json!(true)] {
+        for bad in [json!(0), json!(-1), json!(30.5), json!("10"), json!(true)] {
             let e = with(Some(bad.clone())).err().expect("refused");
             assert!(
                 e.message.contains(
-                    "[review] test_gaps_minutes takes a number of minutes above 0, at most 15"
+                    "[review] test_gaps_minutes takes a number of minutes above 0, at most 30"
                 ),
                 "{bad}: {}",
                 e.message

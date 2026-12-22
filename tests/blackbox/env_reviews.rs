@@ -681,6 +681,37 @@ fn start_runs_before_each_agent_step() {
 }
 
 #[test]
+fn a_review_on_a_provider_records_its_sandboxs_peak_memory_at_teardown() {
+    let mut environment = environment("true", "true");
+    environment["work_resources"] = json!({"cpu": "4", "memory": "6Gi"});
+    let p = OnProvider::new(Some(environment));
+    agent(&p.w, "");
+    // The sandbox's cgroup, as cgroup v2 lays it out (WHOOPER_CGROUP stands for /sys/fs/cgroup).
+    let cgroup = p.w.root().join("cgroup");
+    fs::create_dir_all(&cgroup).unwrap();
+    fs::write(cgroup.join("memory.peak"), "3543348019\n").unwrap();
+    fs::write(
+        cgroup.join("memory.events"),
+        "low 0\nhigh 0\nmax 4\noom 1\noom_kill 1\n",
+    )
+    .unwrap();
+    let run = reviewed(&p.command().env("WHOOPER_CGROUP", &cgroup).output().unwrap());
+
+    let place = &read_json(&run.join("run.json"))["place"];
+    assert_eq!(
+        (&place["peak_memory_bytes"], &place["oom_kills"]),
+        (&json!(3_543_348_019u64), &json!(1)),
+        "{place}"
+    );
+    let activity = fs::read_to_string(run.join("activity.jsonl")).unwrap();
+    assert!(
+        activity.lines().any(|l| l.contains(r#""step":"teardown""#)
+            && l.contains("sandbox peak 3.3 GiB of 6 GiB, 1 out-of-memory kill")),
+        "{activity}"
+    );
+}
+
+#[test]
 fn heavy_go_commands_in_the_reviews_sandbox_run_one_at_a_time_with_gomemlimit() {
     let Some(flock) = [
         "/usr/bin/flock",

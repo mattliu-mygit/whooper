@@ -48,9 +48,13 @@ use crate::proc;
 pub const VAR: &str = "WHOOPER_STEP_PLACE";
 /// Where the step's scratch folder is in its environment.
 const SCRATCH_AT: &str = "/tmp/whooper-scratch";
-/// How long a step's environment may live: the longest step's limit (mutation's 15 minutes, which
-/// [review] test_gaps_minutes may reach but not pass), the time creating it may take, and the margin.
-const LIFETIME: Duration = Duration::from_secs(15 * 60 + 10 * 60 + 5 * 60);
+/// How long a step's environment may live: the longest step's limit (the most [review]
+/// test_gaps_minutes may be, past mutation's 15 minutes), the time creating it may take, and the
+/// margin.
+const LIFETIME: Duration =
+    Duration::from_secs((LONGEST_STEP_MINUTES * 60.0) as u64 + 10 * 60 + 5 * 60);
+const LONGEST_STEP_MINUTES: f64 = crate::config::MAX_TEST_GAPS_MINUTES;
+const _: () = assert!(crate::gaps::MUTATION_SECONDS <= LONGEST_STEP_MINUTES * 60.0);
 /// How long a question asked of the environment, such as where a program is, may take.
 pub(crate) const ASK_LIMIT: Duration = Duration::from_secs(60);
 /// Where a step in the review's sandbox gets its own copies of the checkouts, in /workspace.

@@ -71,7 +71,10 @@ runs without smart mode's judgment, so Matt isn't asked about routine reads, git
 broker, and builds and tests, and `review_allow` writes and reads only the review's own folders;
 README.md's "What a Devin review runs without asking" says why each group is acceptable. Keep
 network tools, installs, git writes, and writes outside the head's checkout and the run folder out
-of the defaults, and never let a Write rule reach Whooper's state, where approvals wait. Devin asks
+of the defaults, and never let a Write rule reach Whooper's state, where approvals wait. Devin
+matches a rule against the command's first words, not its options, so keep out any command an
+option makes write a file, run another, or change the shared clone, such as `echo`, `find -exec`,
+`rg --pre`, `git diff --output`, and `git branch` (`tests::NEVER` checks it). Devin asks
 refuse what smart mode won't run (`Talk::take`), so they ask no one and take none of these rules.
 
 ## Why reviews and fixes run at `full` by default

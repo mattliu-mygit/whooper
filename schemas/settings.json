@@ -145,10 +145,10 @@
         },
         "test_gaps_minutes": {
           "title": "Stop the test-gaps step after (minutes)",
-          "description": "How long the step that finds the changed lines no test ran may run the tests before the agent starts. On a provider it comes out of the review's time limit. Any number above 0, at most 15; 10 when left out.",
+          "description": "How long the step that finds the changed lines no test ran may run the tests. It runs beside the agent, so its minutes come out of neither the review's time limit nor the agent's. Any number above 0, at most 30; 10 when left out.",
           "type": "number",
           "exclusiveMinimum": 0,
-          "maximum": 15
+          "maximum": 30
         },
         "local_parallel": {
           "title": "Reviews at once on this Mac",

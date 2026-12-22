@@ -254,14 +254,17 @@ the PR's code.
 ### What a Devin review runs without asking
 
 At `review_level = "auto"`, a Devin review's config allows these by rule, in Devin's permission
-syntax, so they run without a fast model's judgment and never wait on you. `Exec(git log)` allows
-every command that starts with the words `git log`, whatever follows.
+syntax, so they run without a fast model's judgment and never wait on you. `Exec(git status)`
+allows every command that starts with the words `git status`, whatever follows. Devin reads the
+shell line: a chain or pipe (`;`, `&&`, `|`) runs only if each of its commands is allowed, and a
+redirect (`cat a > b`), a `$(...)`, a `VAR=x` before the command, or a path such as `/bin/cat` goes
+to smart mode. It doesn't read the arguments, so the list holds only commands that no option makes
+write a file or run another.
 
-- **Reading and searching**: `cat`, `head`, `tail`, `sed -n`, `rg`, `grep`, `ls`, `find`, `wc`,
-  `jq`, `diff`, `sort`, `uniq`, `tree`, `file`, `stat`, `pwd`, `echo`.
-- **git's reads**: `git status`, `diff`, `log`, `show`, `blame`, `remote`, `rev-parse`, `branch`,
-  `ls-files`, `grep`, `merge-base`, `cat-file`. None of them reaches GitHub; `git fetch`, `git
-  push`, and the other git commands still ask.
+- **Reading and searching**: `cat`, `head`, `tail`, `grep`, `ls`, `wc`, `jq`, `diff`, `stat`,
+  `pwd`. Devin's own file, search, and glob tools read without asking too.
+- **git's reads**: `git status`, `blame`, `rev-parse`, `ls-files`, `merge-base`, `cat-file`. None
+  of them reaches GitHub; `git fetch`, `git push`, and the other git commands still ask.
 - **Whooper's reader**: `gh` and `ask-read`. Both are Whooper's own scripts first on the review's
   PATH, which send the read to Whooper; Whooper runs only its allowlisted reads of the repos it
   reviews. `ask-read` is allowed at every level, as before.
@@ -275,18 +278,21 @@ every command that starts with the words `git log`, whatever follows.
 
 Everything else still goes to smart mode, which asks you about what it won't run on its own:
 network tools such as `curl` and `wget`, installs (`npm install`, `pip install`), git's writes such
-as `git commit` and `git push`, writes outside the two folders, and any command not listed.
+as `git commit` and `git push`, writes outside the two folders, and any command not listed. That
+includes reads with an option that writes or runs: `echo`, `find` (`-exec`, `-delete`), `sed`
+(`w <file>`), `sort` (`-o`), `uniq` (an output file), `tree` (`-o`), `file` (`-C`), `rg` (`--pre
+<command>`), `git diff`, `git log`, and `git show` (`--output=<file>`), `git grep` (`-O<command>`),
+and `git remote` and `git branch` (`git remote -v add`, `git branch -a -m` change the shared
+clone). Smart mode still runs these when it judges the call safe.
 
 Why this is acceptable: the reads and git's reads change nothing, and the broker reads only. The
 builds and tests are the real risk: running a PR's tests runs the PR's code, as you, on this Mac,
 with your files and the network. Its `go test`, `npm run`, or `make test` can do anything a program
-you start can, including what the rules above keep asking about. That is what `review_level =
-"full"` (Devin's dangerous mode, the default) does for every command; here it is limited to the
-listed build and test commands, and only reviews of the repos in your config run them. Since those
-commands already run the PR's code, the reading rules add no reach of their own, though some of
-them can write: `find -delete`, `sort -o`, `sed -n -i`, `git branch -D`, `git remote add`, and
-`echo` with a redirect all match their rule. Take the defaults off with `review_allow_replace` if
-your repos' tests shouldn't run unattended.
+you start can, including what the rules above keep asking about, and the agent can write the
+checkout's scripts before it runs them. That is what `review_level = "full"` (Devin's dangerous
+mode, the default) does for every command; here it is limited to the listed build and test
+commands, and only reviews of the repos in your config run them. Take the defaults off with
+`review_allow_replace` if your repos' tests shouldn't run unattended.
 
 `[agents.devin] review_allow` adds rules in the same syntax, such as
 `review_allow = ["Exec(docker compose ps)", "Exec(make lint)"]`; with `review_allow_replace = true`
@@ -398,7 +404,7 @@ What differs between them:
 ## Run it
 
 `bin/whooper run` runs Whooper until you stop it. Each round is `bin/whooper round`, which runs the
-steps below: a sync ([Sync with GitHub](#sync-with-github)), fetch, poll, and select, then for each selected item a dry-run review, and it prints what each step prints. The round runs `[review] local_parallel` reviews at once (3 by default, at most 8; `parallel`, its old name, still counts, and the config check warns to rename it), or `[review] provider_parallel` (5 by default, at most 32) when reviews run on a provider ([Reviews on a provider](#reviews-on-a-provider)), starting them in the order select chose them, but on this Mac starts the next only while fewer than 2 run when the Mac's 1-minute load average is above `[review] busy_load_per_cpu` (2.5 by default; set it in the config file, as the settings form does not show it) times its CPU cores, and says so, as do the queued reviews' rows ("starts next · held: the Mac is busy (load 29.5)"), and prints each review's error output once the review ends, each line marked with its PR. A fix agent a review started on its own ([Fix the comments](#fix-the-comments-fixes)) counts as a review toward `local_parallel` while it runs, and the queued reviews' rows say so ("held: an automatic fix agent runs"); with reviews on a provider it takes none of `provider_parallel`, since it runs on this Mac, where the 6 swarm checkout folders per repo bound how many run. The config's
+steps below: a sync ([Sync with GitHub](#sync-with-github)), fetch, poll, and select, then for each selected item a dry-run review, and it prints what each step prints. The round runs `[review] local_parallel` reviews at once (3 by default, at most 8; `parallel`, its old name, still counts, and the config check warns to rename it), or `[review] provider_parallel` (5 by default, at most 32) when reviews run on a provider ([Reviews on a provider](#reviews-on-a-provider)), starting them in the order select chose them, but on this Mac starts the next only while fewer than 2 run when the Mac's 1-minute load average is above `[review] busy_load_per_cpu` (2.5 by default; set it in the config file, as the settings form does not show it) times its CPU cores, and says so, as do the queued reviews' rows ("starts next · held: the Mac is busy (load 29.5)"), and prints each review's error output once the review ends, each line marked with its PR. A fix agent a review started on its own ([Fix the comments](#fix-the-comments-fixes)) counts as a review toward `local_parallel` while it runs, and while one runs and a review waits, the queued reviews' rows say so ("held: an automatic fix agent runs"), even when reviews alone fill the slots; with reviews on a provider it takes none of `provider_parallel`, since it runs on this Mac, where the 6 swarm checkout folders per repo bound how many run. The config's
 `[schedule]` sets when: a round starts `interval_minutes` after the last one ended, the first at
 once, but only between `start` and `end` on the listed `days`, and otherwise whooper-run waits for
 the next start. The defaults are 15 minutes, 10:00 to 18:00, Monday to Friday. When a review
@@ -1222,7 +1228,10 @@ session, on a provider too in the review's sandbox, whose redactor sends each li
 prints it, and Codex's at `auto`. Codex at `full` speaks its app server's protocol, which these
 words don't read, and every other agent on a provider, Devin's in an environment of its own
 included, runs once and sends its transcript back only once it ends, so those reviews show no tool
-calls. With several sessions, each line starts with its session, `Session 2: `. Other
+calls. With several sessions, each line starts with its session, `Session 2: `, and so does each
+line of the examples step, which each session runs, one with the session's summary
+(`Session 2: 4 examples`); each line of the check step, which checks every disputed finding, starts
+with the finding's id (`Check s1-f2: it holds`). Other
 steps have the lines Whooper prints about them, such as a provider's dependency store, a step that
 failed, or the agent started again. Past 5,000 lines one more says `…more lines not shown` and the
 rest are left out; the step events are always written. The text comes from the agent's stream, so
@@ -1646,8 +1655,10 @@ included comment to fix, one already submitted, and one being stopped start none
 config running asks on a provider none starts, since the fix conversation runs on this Mac only. On this Mac the fixer works in the review's own checkout, which
 the review puts back to the head as committed, keeping ignored files such as installed packages, and
 moves to a swarm folder with what its setup script left running, so the folder's teardown runs once
-the conversation lets it go; with every swarm folder in use, or on a provider, it takes a swarm
-folder of its own. A failure to start says why on the review's output (`whooper-review: no automatic
+the conversation lets it go, or at once when the fixer's ask fails to start; with every swarm
+folder in use, or on a provider, it takes a swarm folder of its own. The review refuses to move its
+worktrees over a folder that is a worktree of another clone, rather than leave that clone listing a
+worktree that is gone, and keeps its checkout. A failure to start says why on the review's output (`whooper-review: no automatic
 fixes: <why>`), and the review is still done. It runs as one you start would, with the same brief
 and `fixes_level`, and `whooper show` lists it under `fixes` the same way.
 While it runs, the fixer holds its review's slot in the round, one of `[review] local_parallel`,
@@ -1680,7 +1691,9 @@ changed since their fix. A follow-up you ask in the fix conversation, such as "m
 old name", collects its fixes.json again into the newest generation. Once the conversation has let its
 folder go, after 30 idle minutes or to another conversation, its next ask commits the saved patches
 again (`git am`) on a fresh checkout of the head, with its fixes.json, and tells the agent which
-fixes did not apply.
+fixes did not apply. Those no longer count as fixed, in `whooper show` or for submit, even when an
+older generation's `result.json` still lists them (`fixes/unrestored.json` records each, until its
+generation collects again or a newer one makes the fix), and the next Generate fixes asks about them.
 
 `whooper show <run-id>` lists them as `fixes`: `jobs`, each generation's `id`, `ask`, `status`
 (`fixing`, `done`, or `failed` with `problem`), `dropped`, and `approvals`, those a fixing agent
@@ -3236,9 +3249,9 @@ declaration files do not count. Without a `package.json`, a runner, its installe
 when the runner writes no report, or at the time limit, that package's files are not measured, and
 `limits` says why; `measured` is false only when nothing was.
 The step's time limit is `[review] test_gaps_minutes`, 10 minutes when left
-out, any number above 0 up to 15, the mutation step's limit, which a step's own environment on a
-provider lives for: Go's tests rarely took past 77 s, but a large frontend PR's related tests take
-minutes, such as 36 Vitest files that took 187 s at 16 CPUs. So the step runs beside the agent,
+out, any number above 0 up to 30, which a step's own environment on a provider lives for: Go's
+tests rarely took past 77 s, but one large Go repo's, built one heavy package at a time, took 14.6
+minutes, and a large frontend PR's related tests take minutes, such as 36 Vitest files that took 187 s at 16 CPUs. So the step runs beside the agent,
 which starts at once rather than after it, and the review ends once both did; the step's minutes
 come out of neither `[review] timeout_minutes` nor the agent's time. On this Mac the step runs the
 tests in the head's worktree, where the agent runs; on a provider it runs in the review's sandbox, as
@@ -3679,7 +3692,12 @@ and under test fixtures, test data, and examples: a folder whose name holds `fix
   setup's, a step's of its own, and its asks' and swarm agents', as Kubernetes quantities (`"8"` or
   `"500m"` CPUs, `"16Gi"` of memory); 8 CPUs and 16 GiB when left out.
 - `work_resources`: the CPUs and memory of the review's sandbox, which the agent and every step
-  share (below), whose Go commands get a quarter of its memory as `GOMEMLIMIT`; when left out, 16 CPUs and 32 GiB, or `resources`' CPUs or memory where more. The prompt tells the agent the size, the network
+  share (below), whose Go commands get a quarter of its memory as `GOMEMLIMIT`; when left out, 16 CPUs and 32 GiB, or `resources`' CPUs or memory where more.
+  To size it for a repo, each review's teardown reads the sandbox's peak memory and out-of-memory
+  kills from its cgroup (`memory.peak` and `memory.events`, or cgroup v1's files) before the sandbox
+  goes, and records them as `run.json`'s `place.peak_memory_bytes` and `place.oom_kills` and as the
+  teardown step's summary in the activity ("sandbox peak 21.3 GiB of 32 GiB"); a sandbox that
+  doesn't say records nothing. The prompt tells the agent the size, the network
   it reaches, and that what the setup built is in place. It runs tests as a review on this Mac does,
   those of what the change touches, and a whole suite only when the change reaches across it or the
   suite takes under about 3 minutes: the tests share the review's time limit, and at 4 CPUs

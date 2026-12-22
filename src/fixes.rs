@@ -35,6 +35,24 @@ const FILE: &str = "fixes.json";
 const SENT: &str = "comments.json";
 /// What Whooper made of the agent's fixes.json when the generation's ask ended (collect).
 const RESULT: &str = "result.json";
+/// In DIR, the fixes a new checkout of the conversation could not commit again (restore_list), by
+/// comment ID, each its generation's number: not fixed until a later collect of that generation, or a
+/// newer generation, makes it again.
+const UNRESTORED: &str = "unrestored.json";
+
+/// The fixes of run that did not restore (UNRESTORED).
+fn unrestored(run: &Path) -> Object {
+    fsx::read_object(&run.join(DIR).join(UNRESTORED)).unwrap_or_default()
+}
+
+fn write_unrestored(run: &Path, lost: &Object) {
+    let path = run.join(DIR).join(UNRESTORED);
+    if lost.is_empty() {
+        let _ = fs::remove_file(path);
+    } else {
+        let _ = fsx::write_file(&path, &fsx::pretty(&json!(lost)), false);
+    }
+}
 
 fn die(message: impl Into<String>) -> Exit {
     Exit::new(1, format!("whooper-fixes: {}", message.into()))
@@ -128,14 +146,14 @@ pub fn fixes(args: &[String]) -> Result<()> {
 /// Starts fix generation n of run (reserve, then launch). Returns the generation's number, the ask's,
 /// and how many comments it fixes.
 fn start(run: &Path, run_id: &str) -> Result<(u64, u64, usize)> {
-    let (n, count) = reserve(run)?;
+    let (n, count) = reserve(run, wanted(run))?;
     Ok((n, launch(run, run_id, n)?, count))
 }
 
 /// Reserves run's next fix generation: refuses a submitted review, one whose fix agent still runs, and
-/// one with no included comment to fix (wanted); writes the comments in the generation's folder, under
-/// the next free number. Returns that number and how many comments it fixes.
-pub fn reserve(run: &Path) -> Result<(u64, usize)> {
+/// one with no included comment to fix, comments being what wanted gave; writes the comments in the
+/// generation's folder, under the next free number. Returns that number and how many comments it fixes.
+pub fn reserve(run: &Path, comments: Vec<Value>) -> Result<(u64, usize)> {
     if run.join("submit.json").exists() {
         return Err(die("the review was submitted, so its comments take no fix"));
     }
@@ -147,7 +165,6 @@ pub fn reserve(run: &Path) -> Result<(u64, usize)> {
     {
         return Err(die("its fix agent still runs; ask again once it ends"));
     }
-    let comments = wanted(run);
     if comments.is_empty() {
         return Err(die("no included comment needs a fix"));
     }
@@ -267,6 +284,11 @@ pub fn collect(head: &Path, run: &Path, n: u64) {
     let into = folder(run, n);
     let result = read_fixes(head, run, &into).unwrap_or_else(|problem| json!({"problem": problem}));
     let _ = fsx::write_file(&into.join(RESULT), &fsx::pretty(&result), false);
+    // The generation's fixes are what the agent listed now, from a checkout whose fixes.json left out
+    // those that did not restore.
+    let mut lost = unrestored(run);
+    lost.retain(|_, k| *k != json!(n));
+    write_unrestored(run, &lost);
 }
 
 fn read_fixes(head: &Path, run: &Path, into: &Path) -> std::result::Result<Value, String> {
@@ -430,6 +452,7 @@ pub fn read_all(run: &Path) -> Value {
         .collect();
     let drafts = crate::submit::read_drafts(run).unwrap_or_default();
     let now = crate::prompt::draft_comments(run).unwrap_or_default();
+    let lost = unrestored(run);
     let (mut jobs, mut comments) = (Vec::new(), Object::new());
     for n in generations(run) {
         let Some(ask) = all.iter().find(|a| a["fixes"] == json!(n)) else {
@@ -473,6 +496,11 @@ pub fn read_all(run: &Path) -> Value {
             .flat_map(|r| r["fixes"].as_array().cloned().unwrap_or_default())
         {
             let id = fix["comment"].as_str().unwrap_or_default().to_string();
+            // A fix that did not restore is gone with an older one of its comment.
+            if lost.get(&id) == Some(&json!(n)) {
+                comments.remove(&id);
+                continue;
+            }
             let mut fix = fix.clone();
             let stale = now[&id]["text"] != fix["text"];
             let patch = fix["patch"]
@@ -541,19 +569,25 @@ fn fix_included(id: &str, fixes: &Object, drafts: &Value) -> bool {
 /// patch (ask_workspace::Workspace::restore_fixes), so the conversation's next ask collects its fixes
 /// as before rather than finding no FILE. A fix whose patch was not restored is left out: its old
 /// commit is not in the checkout, though the clone still has it, and collect would save it as fixed
-/// again.
+/// again. Its generation records it (UNRESTORED), so read_all, and what submit pushes, no longer count
+/// it as fixed though the generation's result.json still lists it, until the agent makes it again.
 pub fn restore_list(run: &Path, head: &Path, restored: &[(PathBuf, String)]) {
     // None until a generation's ask ended: the first one's agent finds no FILE.
     let mut list: Option<Vec<Value>> = None;
+    let mut lost = unrestored(run);
     for n in generations(run) {
         let Some(result) = fsx::read_json(&folder(run, n).join(RESULT)) else {
             continue;
         };
         let list = list.get_or_insert_default();
         for mut fix in result["fixes"].as_array().cloned().into_iter().flatten() {
+            let id = fix["comment"].as_str().unwrap_or_default().to_string();
+            list.retain(|f| f["comment"] != fix["comment"]);
             if let Some(name) = fix["patch"].as_str() {
                 let patch = folder(run, n).join(name);
                 let Some((_, commit)) = restored.iter().find(|(p, _)| *p == patch) else {
+                    // An older fix a newer generation's entry replaces is recorded too, harmlessly.
+                    lost.insert(id, json!(n));
                     continue;
                 };
                 fix["commit"] = json!(commit);
@@ -564,10 +598,10 @@ pub fn restore_list(run: &Path, head: &Path, restored: &[(PathBuf, String)]) {
                     f.remove(key);
                 }
             }
-            list.retain(|f| f["comment"] != fix["comment"]);
             list.push(fix);
         }
     }
+    write_unrestored(run, &lost);
     let Some(list) = list else {
         return;
     };
@@ -624,12 +658,14 @@ pub fn patches_in_order(run: &Path) -> Vec<PathBuf> {
 fn in_order(run: &Path, keep: impl Fn(&str, u64) -> bool) -> (Vec<Included>, Vec<String>) {
     // Each comment's newest patch, the newest generation's last, with what it depends on.
     let mut made: Vec<(String, PathBuf, Vec<String>)> = Vec::new();
+    let lost = unrestored(run);
     for n in generations(run) {
         let result = fsx::read_json(&folder(run, n).join(RESULT)).unwrap_or_default();
         for fix in result["fixes"].as_array().into_iter().flatten() {
             let id = fix["comment"].as_str().unwrap_or_default().to_string();
             made.retain(|(c, _, _)| *c != id);
-            if let (true, Some(name)) = (keep(&id, n), fix["patch"].as_str()) {
+            let restored = lost.get(&id) != Some(&json!(n));
+            if let (true, true, Some(name)) = (restored, keep(&id, n), fix["patch"].as_str()) {
                 let needs = fix["depends_on"].as_array().into_iter().flatten();
                 let needs = needs.filter_map(|d| d.as_str().map(String::from)).collect();
                 made.push((id, folder(run, n).join(name), needs));

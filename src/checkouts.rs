@@ -236,7 +236,8 @@ pub fn put(clone: &Path, tree: &Path, commit: &str, keep_packages: bool) -> Resu
 }
 
 /// Moves tree, a worktree of clone, to to, as git worktree move does, so the clone lists it there; a
-/// worktree of clone at to goes first, as git worktree remove does, and any other file there. Run under
+/// worktree of clone at to goes first, as git worktree remove does, and any other file there but a
+/// worktree of another clone, which it refuses to remove, as that clone would list it still. Run under
 /// the clone's flock.
 pub fn move_tree(clone: &Path, tree: &Path, to: &Path) -> Result<()> {
     if !of_clone(clone, tree) {
@@ -256,6 +257,15 @@ pub fn move_tree(clone: &Path, tree: &Path, to: &Path) -> Result<()> {
                 .arg(to)
                 .stderr(Stdio::null())
                 .status();
+        } else if let Some(other) = common_dir(to) {
+            return Err(Exit::new(
+                1,
+                format!(
+                    "whooper: {} is a worktree of {}",
+                    to.display(),
+                    other.display()
+                ),
+            ));
         }
         if fs::symlink_metadata(to).is_ok() {
             fs::remove_dir_all(to).or_else(|_| fs::remove_file(to))?;
@@ -274,6 +284,20 @@ pub fn move_tree(clone: &Path, tree: &Path, to: &Path) -> Result<()> {
     Ok(())
 }
 
+/// The .git folder of the clone tree is a worktree of, when it is one git still reads.
+fn common_dir(tree: &Path) -> Option<PathBuf> {
+    if !tree.join(".git").is_file() {
+        return None;
+    }
+    git(tree)
+        .args(["rev-parse", "--path-format=absolute", "--git-common-dir"])
+        .stderr(Stdio::null())
+        .output()
+        .ok()
+        .filter(|out| out.status.success())
+        .map(|out| PathBuf::from(String::from_utf8_lossy(&out.stdout).trim()))
+}
+
 /// How long removal waits for a clone's flock, which a review's fetch or checkout holds for seconds.
 const REMOVE_WAIT: std::time::Duration = std::time::Duration::from_secs(60);
 
@@ -281,16 +305,7 @@ const REMOVE_WAIT: std::time::Duration = std::time::Duration::from_secs(60);
 /// flock, or the folder alone when it is no worktree; false when the clone stayed busy for
 /// REMOVE_WAIT, leaving tree as it was. Run while holding the checkout folder's flock.
 pub fn remove_tree(tree: &Path) -> bool {
-    let common = tree.join(".git").is_file().then(|| {
-        git(tree)
-            .args(["rev-parse", "--path-format=absolute", "--git-common-dir"])
-            .stderr(Stdio::null())
-            .output()
-            .ok()
-            .filter(|out| out.status.success())
-            .map(|out| PathBuf::from(String::from_utf8_lossy(&out.stdout).trim()))
-    });
-    if let Some(Some(git_dir)) = common
+    if let Some(git_dir) = common_dir(tree)
         && let Some(clone) = git_dir.parent()
     {
         let Some(_held) = lock::clone_write_for(&git_dir, REMOVE_WAIT) else {
@@ -332,5 +347,75 @@ pub fn worktrees(run: &Path) -> Result<(PathBuf, PathBuf)> {
             let root = fs::canonicalize(run)?;
             Ok((root.join("head"), root.join("base")))
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_move_refuses_to_replace_another_clones_worktree() {
+        let dir = tempfile::tempdir().unwrap();
+        let root = dir.path();
+        let run = |folder: &Path, args: &[&str]| {
+            let out = git(folder).args(args).output().unwrap();
+            assert!(out.status.success(), "{out:?}");
+        };
+        for name in ["a", "b"] {
+            let clone = root.join(name);
+            fs::create_dir(&clone).unwrap();
+            run(&clone, &["init", "--quiet"]);
+            run(
+                &clone,
+                &[
+                    "-c",
+                    "user.name=t",
+                    "-c",
+                    "user.email=t@example.com",
+                    "commit",
+                    "--quiet",
+                    "--allow-empty",
+                    "-m",
+                    "one",
+                ],
+            );
+        }
+        let (a, b) = (root.join("a"), root.join("b"));
+        let tree = root.join("tree");
+        let to = root.join("to");
+        run(
+            &a,
+            &[
+                "worktree",
+                "add",
+                "--quiet",
+                "--detach",
+                tree.to_str().unwrap(),
+            ],
+        );
+        run(
+            &b,
+            &[
+                "worktree",
+                "add",
+                "--quiet",
+                "--detach",
+                to.to_str().unwrap(),
+            ],
+        );
+        let refused = move_tree(&a, &tree, &to).unwrap_err();
+        assert!(
+            refused.message.contains("is a worktree of"),
+            "{}",
+            refused.message
+        );
+        assert!(of_clone(&b, &to) && of_clone(&a, &tree));
+        // A folder no clone knows is replaced.
+        run(&b, &["worktree", "remove", "--force", to.to_str().unwrap()]);
+        fs::create_dir(&to).unwrap();
+        fs::write(to.join("stray"), "").unwrap();
+        move_tree(&a, &tree, &to).unwrap();
+        assert!(of_clone(&a, &to) && !to.join("stray").exists());
     }
 }

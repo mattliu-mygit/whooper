@@ -212,6 +212,16 @@ fn fixers(whooper: &Whooper, on_provider: bool) -> usize {
     }
 }
 
+/// Why the queue waits when fixers automatic fix agents hold review slots, whether or not reviews
+/// alone would fill the limit; none when no fixer runs.
+fn fixers_hold(fixers: usize) -> Option<String> {
+    match fixers {
+        0 => None,
+        1 => Some("an automatic fix agent runs".to_string()),
+        n => Some(format!("{n} automatic fix agents run")),
+    }
+}
+
 fn local_clock() -> String {
     fsx::now().strftime("%Y-%m-%d %H:%M:%S").to_string()
 }
@@ -1073,12 +1083,7 @@ pub fn round(user: bool) -> Result<()> {
                     // until the round sees it finishing, it counts twice for a moment.
                     let fixers = fixers(&whooper, on_provider);
                     let busy = running.len() + fixers;
-                    let why = why.or_else(|| {
-                        (fixers > 0 && running.len() < limit).then(|| match fixers {
-                            1 => "an automatic fix agent runs".to_string(),
-                            n => format!("{n} automatic fix agents run"),
-                        })
-                    });
+                    let why = why.or_else(|| fixers_hold(fixers));
                     // How many reviews may start now, the next one among them.
                     let free = limit.saturating_sub(busy);
                     if busy >= limit {
@@ -2013,4 +2018,22 @@ pub fn run() -> Result<()> {
     backfills.stop();
     lock::release(&lock_dir);
     outcome
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn the_queue_says_fixers_hold_slots_whenever_one_runs() {
+        assert_eq!(fixers_hold(0), None);
+        assert_eq!(
+            fixers_hold(1).as_deref(),
+            Some("an automatic fix agent runs")
+        );
+        assert_eq!(
+            fixers_hold(3).as_deref(),
+            Some("3 automatic fix agents run")
+        );
+    }
 }

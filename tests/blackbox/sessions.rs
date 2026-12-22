@@ -235,6 +235,21 @@ fn two_sessions_merge_their_findings_by_place_and_a_check_settles_a_disputed_one
         "{err}"
     );
 
+    // The activity's check and examples rows fold every check and session, so each line names its own.
+    let activity = fs::read_to_string(run.join("activity.jsonl")).unwrap();
+    let said = |step: &str| -> Vec<String> {
+        activity
+            .lines()
+            .map(|l| serde_json::from_str::<Value>(l).unwrap())
+            .filter(|e| e["step"] == step && e.get("line").is_some())
+            .map(|e| e["line"].as_str().unwrap().to_string())
+            .collect()
+    };
+    assert_eq!(said("check"), ["Check s1-f2: it does not hold"]);
+    let mut examples = said("examples");
+    examples.sort();
+    assert_eq!(examples, ["Session 1: done", "Session 2: done"]);
+
     // whooper show gives the record, with session 2's overview for the page's switch.
     let shown: Value = serde_json::from_str(&w.ok(&["show", &run_id])).unwrap();
     assert_eq!(shown["outcome"], "reviewed");

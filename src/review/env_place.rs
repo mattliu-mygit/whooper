@@ -207,6 +207,50 @@ fn adopt_store() -> String {
          if [ -e {settings} ] && [ ! -e {ours} ]; then ln -s {settings} {ours} || exit 1; fi\n"
     )
 }
+/// Prints the review's sandbox's peak memory in bytes, from the cgroup folder $1: cgroup v2's
+/// memory.peak, else v1's memory.max_usage_in_bytes, else `-`; then its out-of-memory kills as
+/// `oom_kill <n>`, which v2's memory.events and v1's memory.oom_control both list.
+const PEAK_MEMORY: &str = r#"cat "$1/memory.peak" 2>/dev/null || cat "$1/memory/memory.max_usage_in_bytes" 2>/dev/null || echo -
+grep -h '^oom_kill ' "$1/memory.events" "$1/memory/memory.oom_control" 2>/dev/null
+exit 0"#;
+
+/// The sandbox's cgroup folder: /sys/fs/cgroup, or WHOOPER_CGROUP's folder, which the black-box
+/// tests set, since the fake provider's commands run on this Mac.
+fn cgroup() -> String {
+    std::env::var("WHOOPER_CGROUP").unwrap_or_else(|_| "/sys/fs/cgroup".into())
+}
+
+/// What PEAK_MEMORY printed: the peak in bytes and the out-of-memory kills, each None when unread.
+fn read_peak(printed: &str) -> (Option<u64>, Option<u64>) {
+    let mut lines = printed.lines();
+    let peak = lines.next().and_then(|l| l.trim().parse().ok());
+    let kills = lines.find_map(|l| l.strip_prefix("oom_kill ")?.trim().parse().ok());
+    (peak, kills)
+}
+
+/// The teardown's summary for a sandbox of memory, a Kubernetes quantity, that peaked at peak bytes
+/// with kills out-of-memory kills: "sandbox peak 21.3 GiB of 32 GiB, 1 out-of-memory kill".
+fn peak_summary(peak: u64, kills: Option<u64>, memory: &str) -> String {
+    let gib = |bytes: f64| {
+        let n = bytes / 1024f64.powi(3);
+        if n.fract() == 0.0 {
+            format!("{n} GiB")
+        } else {
+            format!("{n:.1} GiB")
+        }
+    };
+    let of = match crate::review::go_lock::bytes(memory) {
+        Some(bytes) => gib(bytes),
+        None => memory.to_string(),
+    };
+    let mut summary = format!("sandbox peak {} of {of}", gib(peak as f64));
+    match kills {
+        Some(1) => summary.push_str(", 1 out-of-memory kill"),
+        Some(n) if n > 1 => summary.push_str(&format!(", {n} out-of-memory kills")),
+        _ => {}
+    }
+    summary
+}
 /// The teardown command's time limit in each environment.
 pub const TEARDOWN_LIMIT: Duration = runner::TEARDOWN_LIMIT;
 /// How long whooper clean --run may take, which a stop starts: the 30 seconds a stopped review's
@@ -1828,8 +1872,9 @@ impl Place {
     /// snapshot, unless an ask or a swarm agent uses it now, the last of which then deletes it
     /// (swarm_place::end_review). run.json keeps each environment a delete failed for, for whooper
     /// clean. A stop that came before this and found no thread to see it starts whooper clean --run
-    /// too, which deletes the snapshot as well.
-    pub fn end(mut self) {
+    /// too, which deletes the snapshot as well. Returns the review's sandbox's peak memory as the
+    /// teardown's summary (note_peak).
+    pub fn end(mut self) -> Option<String> {
         // A sandbox asked for early that nothing used, and those being deleted, end first, so
         // none is created after the list below.
         if let Some(early) = self.early.take() {
@@ -1841,12 +1886,14 @@ impl Place {
         // The review's sandbox gets the repo's teardown command first, as each environment the
         // review made for a step did, but for a stop.
         // The sandbox's teardown goes without the agent's login, as the steps' commands there do.
+        let mut peak = None;
         if let Some(id) = self.sandbox()
             && !proc::stopping()
         {
             let unset: Vec<String> = self.secret.iter().cloned().collect();
             self.runner
-                .teardown(&EnvironmentId(id), &unset, TEARDOWN_LIMIT);
+                .teardown(&EnvironmentId(id.clone()), &unset, TEARDOWN_LIMIT);
+            peak = self.note_peak(&id);
         }
         if let Some(mut sandbox) = self.held.lock().unwrap_or_else(|e| e.into_inner()).take() {
             sandbox.release();
@@ -1868,6 +1915,42 @@ impl Place {
             eprintln!("whooper-review: {line}");
         }
         let _ = fs::remove_dir_all(&self.staging);
+        peak
+    }
+
+    /// Notes in run.json's place the peak memory of the review's sandbox id and its out-of-memory
+    /// kills, as its cgroup counts them (PEAK_MEMORY), which say what work_resources' memory the
+    /// repo's reviews need: the teardown's summary, or None when the provider couldn't say.
+    fn note_peak(&self, id: &str) -> Option<String> {
+        let mut printed = Vec::new();
+        crate::review::env_step::exec_at(
+            &self.provider,
+            &EnvironmentId(id.to_string()),
+            vec![
+                "sh".into(),
+                "-c".into(),
+                PEAK_MEMORY.into(),
+                "sh".into(),
+                cgroup(),
+            ],
+            "/",
+            Instant::now() + crate::review::env_step::ASK_LIMIT,
+            &mut |_, data| printed.extend_from_slice(data),
+        )
+        .ok()?;
+        let (peak, kills) = read_peak(&String::from_utf8_lossy(&printed));
+        let peak = peak?;
+        let _ = update_place(&self.run, &self.name, |place| {
+            place.insert("peak_memory_bytes".into(), json!(peak));
+            if let Some(kills) = kills {
+                place.insert("oom_kills".into(), json!(kills));
+            }
+        });
+        Some(peak_summary(
+            peak,
+            kills,
+            &self.environment.file.work_resources.memory,
+        ))
     }
 
     /// Starts whooper clean --run for the review, once, when a stop came: for a stop the thread that
@@ -2860,6 +2943,54 @@ pub fn ran_where(run: &Path) -> Option<String> {
 
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn the_sandboxs_peak_memory_reads_from_cgroup_v2_or_v1_and_shows_in_gib_of_its_size() {
+        // cgroup v2: memory.peak, then memory.events' oom_kill.
+        let (peak, kills) = super::read_peak("22870700032\noom_kill 2\n");
+        assert_eq!((peak, kills), (Some(22_870_700_032), Some(2)));
+        assert_eq!(
+            super::peak_summary(peak.unwrap(), kills, "32Gi"),
+            "sandbox peak 21.3 GiB of 32 GiB, 2 out-of-memory kills"
+        );
+        // cgroup v1 without oom_kill, and a size that isn't a quantity.
+        assert_eq!(super::read_peak("1073741824\n"), (Some(1 << 30), None));
+        assert_eq!(
+            super::peak_summary(1 << 30, Some(0), "lots"),
+            "sandbox peak 1 GiB of lots"
+        );
+        assert_eq!(
+            super::peak_summary(1 << 30, Some(1), "6Gi"),
+            "sandbox peak 1 GiB of 6 GiB, 1 out-of-memory kill"
+        );
+        // Neither file.
+        assert_eq!(super::read_peak("-\n"), (None, None));
+        assert_eq!(super::read_peak(""), (None, None));
+        // PEAK_MEMORY reads cgroup v1's files, and prints `-` without any.
+        let dir = tempfile::tempdir().unwrap();
+        let printed = |dir: &std::path::Path| {
+            let out = std::process::Command::new("sh")
+                .args(["-c", super::PEAK_MEMORY, "sh"])
+                .arg(dir)
+                .output()
+                .unwrap();
+            assert!(out.status.success());
+            super::read_peak(&String::from_utf8_lossy(&out.stdout))
+        };
+        assert_eq!(printed(dir.path()), (None, None));
+        std::fs::create_dir(dir.path().join("memory")).unwrap();
+        std::fs::write(
+            dir.path().join("memory/memory.max_usage_in_bytes"),
+            "2048\n",
+        )
+        .unwrap();
+        std::fs::write(
+            dir.path().join("memory/memory.oom_control"),
+            "oom_kill_disable 0\nunder_oom 0\noom_kill 3\n",
+        )
+        .unwrap();
+        assert_eq!(printed(dir.path()), (Some(2048), Some(3)));
+    }
+
     use super::*;
 
     #[test]

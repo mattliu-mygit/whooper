@@ -1,6 +1,6 @@
 import { createMemo, createSignal, For, Show } from "solid-js";
 import { Button, Diff, parsePatchFiles } from "solid-ditto";
-import { createFeedback, FeedbackLine, LineView, message } from "../feedback";
+import { createFeedback, LineView, message } from "../feedback";
 import { fixIncluded, type Fix, type FixJob } from "../protocol";
 import { wantedFixes, type PageStore } from "../store";
 
@@ -37,11 +37,28 @@ export function FixesLine(props: { store: PageStore }) {
       await props.store.startFixes();
       return { text: "" };
     });
+  // While the start runs, the status line says so in place of the job's text, as the job's own line
+  // will, rather than in a notice box; only a failure to start shows below it.
+  const starting = () => {
+    const now = feedback.line();
+    if (!now || !("pending" in now)) return null;
+    return now.slow ? `${now.pending} still working` : now.pending;
+  };
+  const failed = () => {
+    const now = feedback.line();
+    return now && !("pending" in now) ? now : null;
+  };
   const offered = () => !props.store.locked() && last()?.status !== "fixing" && !!props.store.state.review && wantedFixes(props.store.state.review).length > 0;
   return (
     <Show when={offered() || last()}>
       <div class="w-fixes-line" role="group" aria-label="Fixes">
-        <Show when={last()}>{(job) => <span class="w-hint">{jobText(job(), Object.values(fixes().comments))}</span>}</Show>
+        <Show when={starting()} fallback={<Show when={last()}>{(job) => <span class="w-hint">{jobText(job(), Object.values(fixes().comments))}</span>}</Show>}>
+          {(text) => (
+            <span class="w-hint" role="status">
+              {text()}
+            </span>
+          )}
+        </Show>
         <Show when={offered()}>
           <Show
             when={last()}
@@ -56,7 +73,7 @@ export function FixesLine(props: { store: PageStore }) {
             </button>
           </Show>
         </Show>
-        <FeedbackLine feedback={feedback} held={false} />
+        <LineView line={failed()} held={false} />
       </div>
     </Show>
   );
