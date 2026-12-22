@@ -577,7 +577,13 @@ impl Remote {
                 &mut |_, data| printed.extend_from_slice(data),
             );
             return match ran {
-                Ok(0) => Ok((provider, id)),
+                Ok(0) => {
+                    eprintln!(
+                        "whooper-step: the {} step runs as uid {user} in the review's sandbox",
+                        self.phase
+                    );
+                    Ok((provider, id))
+                }
                 Ok(code) => Err(format!(
                     "the step's copy of the checkouts exited {code} in the review's sandbox: {}",
                     String::from_utf8_lossy(&printed).trim()
@@ -1156,7 +1162,10 @@ impl Remote {
                 Instant::now() + env_place::TEARDOWN_LIMIT,
                 &mut |_, _| {},
             ) {
-                Ok(0) => {}
+                Ok(0) => eprintln!(
+                    "whooper-step: stopped every process the {} step's user (uid {user}) left running",
+                    self.phase
+                ),
                 Ok(code) => eprintln!(
                     "whooper-step: stopping what the {} step's user (uid {user}) left running exited {code} in the review's sandbox",
                     self.phase
