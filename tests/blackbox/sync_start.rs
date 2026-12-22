@@ -167,7 +167,7 @@ fn whooper_runs_own_sync_and_the_check_as_a_review_opens_start_nothing() {
     let agents = w.root().join("agents");
     let (id, _) = queued_rereview(&w);
     outside_hours(&w);
-    // [sync] interval_minutes is 15 by default, so whooper run syncs as it starts.
+    // [sync] interval_minutes is 5 by default, so whooper run syncs as it starts.
     let log = w.root().join("log");
     let _run = w.start(&["run"], &log);
     wait_for("whooper run's sync", || {
@@ -315,4 +315,55 @@ fn poll_now_reviews_a_queued_re_review_outside_the_hours() {
         "prs/sample-org-plain-repo-12/{head}.first_review.json"
     ));
     assert_eq!(read_json(&record)["status"], "done");
+}
+
+#[test]
+fn whooper_runs_own_sync_within_the_hours_starts_the_re_review_a_sync_queued_without_a_poll() {
+    let w = Whooper::new();
+    let agents = w.root().join("agents");
+    let (_, head) = queued_rereview(&w);
+    // whooper run waits outside the hours, its first sync at once, which starts nothing.
+    outside_hours(&w);
+    w.set_config(
+        "[schedule]\n",
+        "[sync]\ninterval_minutes = 1\nsettle_minutes = 0\n\n[schedule]\n",
+    );
+    let log = w.root().join("log");
+    let _run = w.start(&["run"], &log);
+    wait_for("whooper run's first sync", || {
+        fs::read_to_string(&log).unwrap().contains(" sync: ")
+    });
+    assert!(!agents.join("order").exists());
+    // A sync queued the re-review, and the hours come.
+    let mut item = read_json(&w.state.join(LIST));
+    item["queued_by"] = json!("sync");
+    fs::write(w.state.join(LIST), item.to_string()).unwrap();
+    w.set_config(
+        r#"days = ["#,
+        r#"days = ["mon", "tue", "wed", "thu", "fri", "sat", "sun", "#,
+    );
+    // A minute later, by the last sync's clock, the next sync starts the re-review in a round of the
+    // reviews that wait to start, before any poll.
+    let path = w.state.join("sync/last.json");
+    let mut saved = read_json(&path);
+    let started: jiff::Timestamp = saved["started_at"].as_str().unwrap().parse().unwrap();
+    saved["started_at"] = json!((started - jiff::SignedDuration::from_secs(61)).to_string());
+    fs::write(&path, saved.to_string()).unwrap();
+    let record = w.state.join(format!(
+        "prs/sample-org-plain-repo-12/{head}.first_review.json"
+    ));
+    wait_for("the re-review to end", || {
+        record.exists() && read_json(&record)["status"] == "done"
+    });
+    let text = fs::read_to_string(&log).unwrap();
+    assert!(
+        text.contains("; started 1 re-review") || text.contains("; 1 re-review start soon"),
+        "{text}"
+    );
+    let queued = text.find("starting the reviews you queued").expect(&text);
+    assert!(
+        text.find(" poll\n").is_none_or(|poll| queued < poll),
+        "{text}"
+    );
+    assert_eq!(lines(&agents.join("order")).len(), 1, "{text}");
 }

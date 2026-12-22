@@ -81,8 +81,9 @@ pub const MAX_REVIEW_SESSIONS: i64 = 4;
 /// an unusually busy Mac; 1.5 held it most of the day.
 pub const BUSY_LOAD_PER_CPU: f64 = 2.5;
 /// How often whooper run syncs the reviews' PRs with GitHub when the config's [sync] leaves out
-/// interval_minutes.
-pub const SYNC_INTERVAL_MINUTES: i64 = 15;
+/// interval_minutes: often, since a sync within the [schedule] hours starts the re-reviews it queues,
+/// and cheap, about 7 of GitHub's 5,000 GraphQL points an hour for 25 PRs, so 84 an hour.
+pub const SYNC_INTERVAL_MINUTES: i64 = 5;
 /// How long a PR stays quiet before a re-review or follow-up a sync queued for it starts, when the
 /// config's [sync] leaves out settle_minutes (src/settle.rs).
 pub const SETTLE_MINUTES: i64 = 5;

@@ -413,9 +413,14 @@ What differs between them:
 
 `bin/whooper run` runs Whooper until you stop it. Each round is `bin/whooper round`, which runs the
 steps below: a sync ([Sync with GitHub](#sync-with-github)), fetch, poll, and select, then for each selected item a dry-run review, and it prints what each step prints. The round runs `[review] local_parallel` reviews at once (3 by default, at most 8; `parallel`, its old name, still counts, and the config check warns to rename it), or `[review] provider_parallel` (5 by default, at most 32) when reviews run on a provider ([Reviews on a provider](#reviews-on-a-provider)), starting them in the order select chose them, but on this Mac starts the next only while fewer than 2 run when the Mac's 1-minute load average is above `[review] busy_load_per_cpu` (2.5 by default; set it in the config file, as the settings form does not show it) times its CPU cores, and says so, as do the queued reviews' rows ("starts next · held: the Mac is busy (load 29.5)"), and prints each review's error output once the review ends, each line marked with its PR. A fix agent a review started on its own ([Fix the comments](#fix-the-comments-fixes)) counts as a review toward `local_parallel` while it runs, and while one runs and a review waits, the queued reviews' rows say so ("held: an automatic fix agent runs"), even when reviews alone fill the slots; with reviews on a provider it takes none of `provider_parallel`, since it runs on this Mac, where the 6 swarm checkout folders per repo bound how many run. The config's
-`[schedule]` sets when: a round starts `interval_minutes` after the last one ended, the first at
-once, but only between `start` and `end` on the listed `days`, and otherwise whooper-run waits for
-the next start. The defaults are 15 minutes, 10:00 to 18:00, Monday to Friday. When a review
+`[schedule]` sets when: a round starts `interval_minutes` after the last poll started, the first at
+once, or as the last round ends when that time passed, but only between `start` and `end` on the
+listed `days`, and otherwise whooper-run waits for the next start. The defaults are 15 minutes, 10:00
+to 18:00, Monday to Friday. A round whose reviews still run `interval_minutes` after its poll, or its
+last check's, started checks beside them ([Check now](#check-now)), as Check now does, so a Slack ask
+or a review request that comes while a round of long reviews runs waits for no more than the
+interval and a free slot, not for the round to end; whooper-run asks for that check within the hours
+and while not paused, and notes when it next asks, as a Unix time, in `<state>/next-check`. When a review
 finishes or fails, unless you parked its PR ([Park a review](#park-a-review)), whooper-round runs
 `[schedule] notify`, if the config names one, as
 `<notify> <title> <message>`. When a review stops at a cause that stops every review, such as a
@@ -452,7 +457,7 @@ and a pause: the sync, the fetch of the review requests waiting on you, the Slac
 the reviews. It writes `<state>/check-now`, which whooper-run looks for every 200 ms; while no round
 runs, whooper-run deletes the file and starts `bin/whooper round` as it starts a scheduled one, so
 the round is whooper-run's, Stop and Restart treat it the same, and the next scheduled round comes
-`interval_minutes` after it ends. A sync whooper-run runs on its own stops for it, since the round
+`interval_minutes` after it started. A sync whooper-run runs on its own stops for it, since the round
 syncs first. The round notes in its `round.json` which step it is at, `step`: `sync`, `fetch`,
 `poll`, `start`, then `reviews` once it started every review that may start now; whooper-status
 gives it as `round.step`. whooper-check follows that file, says each step on its error output, and
@@ -2205,7 +2210,7 @@ them. It then:
   as after a rebase that changed no code, it carries the review forward to that head instead
   ([No-op rebases](#no-op-rebases)), with the outcome `rebased`. When the change differs and
   the newest review you posted of the PR is a comment, it puts a follow-up of the new head on the
-  recheck list for the next round ([Follow-up reviews](#follow-up-reviews)); else, when you have
+  recheck list ([Follow-up reviews](#follow-up-reviews)); else, when you have
   not posted or removed the PR's newest review, nor parked the PR, a re-review of the new head
   ([Re-reviews](#re-reviews)). Either way it saves what the new commits change of the review
   ([What new commits change](#what-new-commits-change));
@@ -2273,9 +2278,11 @@ question on line 16, a new commit that edits line 16 changes the second place an
 the first place. The page counts the drafts you include and leave out apart, as the drafts are now.
 
 Every round starts with a sync, and `bin/whooper run` also syncs every `[sync] interval_minutes`
-(15 by default; 0 turns these off) after the last sync or round started, also outside the
-`[schedule]` hours and while paused, since a sync posts nothing. It runs these as `bin/whooper sync
---no-start` processes of its own, which start none of the reviews they queue, so it takes a `restart` request at once, stopping the sync, which saved nothing,
+(5 by default; 0 turns these off) after the last sync or round started, also outside the
+`[schedule]` hours and while paused, since a sync posts nothing. A sync of 25 PRs costs about 7 of
+GitHub's 5,000 GraphQL points an hour, so syncs every 5 minutes cost about 84 an hour. It runs these
+as `bin/whooper sync` processes of its own, which within the hours and while not paused start the
+re-reviews and follow-ups syncs queued ([Queued reviews a sync you run starts](#queued-reviews-a-sync-you-run-starts)), and otherwise none, so it takes a `restart` request at once, stopping the sync, which saved nothing,
 and the restarted whooper-run syncs again. A sync that fails logs a line and the round or loop goes
 on. A sync holds the flock on `<state>/sync` while it runs, and whooper-select
 holds it too, so two syncs never run at once, and a sync never queues a review while a round selects
@@ -2304,9 +2311,14 @@ sync whose every read failed starts none, since their reviews would read GitHub 
 queued until activity on the PR settles`, or `3 re-reviews queued (Whooper is paused)`, or null
 when it started none; `last.json` leaves it out.
 
-whooper-run's own syncs run `bin/whooper sync --no-start`, so the reviews they queue wait for a round
-within the hours, and `bin/whooper sync --run <run-id>`, the page's check as a review opens, starts
-none. Check now runs a whole round ([Check now](#check-now)), whose select takes every list item the
+whooper-run's own syncs, within the `[schedule]` hours and while not paused, run `bin/whooper sync
+--start-synced`, which starts only the re-reviews and follow-ups a sync queued, the same way, so new
+commits wait for the next sync, not the next round; a failed review's retry and a review a cause held
+back wait for a round, as before. Outside the hours or while paused they run `bin/whooper sync
+--no-start`, so the reviews they queue wait for a round within the hours. whooper-run's log line for a
+sync that started some ends with the start's `words`, such as `sync: 1 with new commits, 1 re-review
+queued (2 GitHub reads); started 1 re-review`. `bin/whooper sync --run <run-id>`, the page's check as
+a review opens, starts none. Check now runs a whole round ([Check now](#check-now)), whose select takes every list item the
 holds allow, whatever the hours.
 
 `bin/whooper start <run-id>` (or `--item <run-id>` for each of several), the page's Start now, does
@@ -2352,7 +2364,8 @@ running round, takes the item and looks at GitHub again: activity in the meantim
 minutes, a commit at 3:40 PM and a reply at 3:42 PM start the follow-up at 3:47 PM; a second reply at
 3:45 PM moves it to 3:50 PM.
 
-The wait holds scheduled rounds, Check now's round, and the reviews a sync you run starts. It does
+The wait holds scheduled rounds, Check now's round, and the reviews a sync, yours or whooper-run's,
+starts. It does
 not hold what you ask for one review: Rerun and Review anyway, whose record says `retry`, and Start
 now and a drag into the running round, whose start-now file says `"skips_settle": true`. The row
 says `follow-up · PR active · starts after 3:47 PM`, and offers Start now.
@@ -2833,10 +2846,10 @@ differs from the one that review read (the comparison of [No-op rebases](#no-op-
 you have not posted or removed that review, nor parked the PR, it puts the review's work item on the recheck
 list at the new head, with the same kind and source, the PR's base branch now, and the reason "New
 commits changed the code since this PR's last review, which you have not posted, so this run reviews
-the PR again." The next round reviews it, inside the `[schedule]` hours and not while paused, as for
-the rest of the list. A sync you run yourself, `bin/whooper sync`,
-starts it now instead ([Queued reviews a sync you run starts](#queued-reviews-a-sync-you-run-starts));
-whooper-run's own syncs and the page's check as a review opens start none. A rebase or a merge
+the PR again." Within the `[schedule]` hours and while not paused, whooper-run's own sync that queued
+it starts it ([Queued reviews a sync you run starts](#queued-reviews-a-sync-you-run-starts)), and
+otherwise the next round reviews it there, as for the rest of the list. A sync you run yourself,
+`bin/whooper sync`, starts it now whatever the hours; the page's check as a review opens starts none. A rebase or a merge
 of the base branch that changes no code gets none, nor does a posted review (a comment gets a
 follow-up instead, an approval nothing), a merged or closed PR, a follow-up you did not post (the
 next follow-up covers it), a review `whooper request` queued without `--rereview`

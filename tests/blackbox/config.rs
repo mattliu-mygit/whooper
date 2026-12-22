@@ -103,7 +103,7 @@ fn settings_get_fills_in_whoopers_defaults() {
                        "devin": {"review_model": "devin-review-model", "poll_model": "devin-poll-model"}},
             "review": {"timeout_minutes": 45, "local_parallel": 3, "provider_parallel": 5, "sessions": 1, "stall_minutes": 10.0, "test_gaps_minutes": 10.0, "skip": ["gaps", "mutation"], "skills": ["review-skill", "language-skill"]},
             "ask": {"timeout_minutes": 30, "stall_minutes": 5.0, "provider_snapshot_days": 14, "provider_idle_minutes": 15.0},
-            "sync": {"interval_minutes": 15, "settle_minutes": 5},
+            "sync": {"interval_minutes": 5, "settle_minutes": 5},
             "swarm": {"agents": 4, "angles": ["inputs", "failures", "concurrency", "callers", "trust", "tests"]},
             "local": {"uncommitted": true, "skip": [], "swarm": 0},
             "fixes": {"auto": true, "timeout_minutes": 30.0},

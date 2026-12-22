@@ -621,7 +621,7 @@ fn the_sync_settings_have_defaults_and_refuse_a_negative_interval() {
     let got: Value = serde_json::from_str(&w.ok(&["settings", "get"])).unwrap();
     assert_eq!(
         got["sync"],
-        json!({"interval_minutes": 15, "settle_minutes": 5})
+        json!({"interval_minutes": 5, "settle_minutes": 5})
     );
     let out = w.run(&["settings", "set", r#"{"sync": {"settle_minutes": -1}}"#]);
     assert_eq!(out.status.code(), Some(1));

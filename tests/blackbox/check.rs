@@ -207,3 +207,118 @@ fn check_without_whooper_run_fails_and_asks_for_nothing() {
     );
     assert!(!w.state.join("check-now").exists());
 }
+
+#[test]
+fn a_round_whose_reviews_run_past_the_interval_polls_beside_them_and_starts_the_new_review() {
+    let w = Whooper::new();
+    let agents = w.root().join("agents");
+    let gate = w.root().join("gate");
+    // Two reviews at a time; the round finds only PR 12, and PR 13's request comes after.
+    fake_prs(&w, &[12, 13], 2, &gated(&agents, &gate));
+    requested(&w, &[12]);
+    let log = w.root().join("log");
+    let _run = w.start(&["run"], &log);
+    wait_for("PR 12's review to run", || {
+        lines(&agents.join("order")).len() == 1
+    });
+    requested(&w, &[12, 13]);
+    // [schedule] interval_minutes passes, by whooper run's clock for the next poll, while PR 12's
+    // review runs: whooper run asks the round to check beside it, with no whooper check.
+    let next = w.state.join("next-check");
+    assert!(next.exists());
+    fs::write(
+        &next,
+        format!("{}\n", jiff::Timestamp::now().as_second() - 1),
+    )
+    .unwrap();
+    wait_for("PR 13's review to run", || {
+        lines(&agents.join("order")).len() == 2
+    });
+    let text = fs::read_to_string(&log).unwrap();
+    assert!(
+        text.contains(
+            "checking now beside the round's reviews, as [schedule] interval_minutes passed since the last poll started"
+        ),
+        "{text}"
+    );
+    assert_eq!(text.matches(" poll\n").count(), 2, "{text}");
+    assert!(!w.state.join("check-now").exists());
+    // The next poll is an interval after this one.
+    let at: i64 = fs::read_to_string(&next).unwrap().trim().parse().unwrap();
+    assert!(at > jiff::Timestamp::now().as_second() + 14 * 60, "{at}");
+    fs::write(&gate, "").unwrap();
+    wait_for("the round to end", || !history(&w).is_empty());
+    let text = fs::read_to_string(&log).unwrap();
+    assert_eq!(
+        started_reviews(&text),
+        vec!["sample-org/plain-repo#12", "sample-org/plain-repo#13"],
+        "{text}"
+    );
+    assert_eq!(history(&w).len(), 1, "{text}");
+}
+
+#[test]
+fn a_paused_round_whose_reviews_run_past_the_interval_does_not_poll_beside_them() {
+    let w = Whooper::new();
+    let agents = w.root().join("agents");
+    let gate = w.root().join("gate");
+    fake_prs(&w, &[12, 13], 2, &gated(&agents, &gate));
+    requested(&w, &[12]);
+    let log = w.root().join("log");
+    let _run = w.start(&["run"], &log);
+    wait_for("PR 12's review to run", || {
+        lines(&agents.join("order")).len() == 1
+    });
+    requested(&w, &[12, 13]);
+    w.ok(&["pause"]);
+    let next = w.state.join("next-check");
+    fs::write(
+        &next,
+        format!("{}\n", jiff::Timestamp::now().as_second() - 1),
+    )
+    .unwrap();
+    std::thread::sleep(std::time::Duration::from_secs(5));
+    assert!(!w.state.join("check-now").exists());
+    fs::write(&gate, "").unwrap();
+    wait_for("the round to end", || !history(&w).is_empty());
+    let text = fs::read_to_string(&log).unwrap();
+    assert_eq!(text.matches(" poll\n").count(), 1, "{text}");
+    assert_eq!(
+        started_reviews(&text),
+        vec!["sample-org/plain-repo#12"],
+        "{text}"
+    );
+}
+
+#[test]
+fn whooper_run_starts_the_next_rounds_poll_an_interval_after_the_last_poll_started_not_ended() {
+    let w = Whooper::new();
+    let agents = w.root().join("agents");
+    let gate = w.root().join("gate");
+    fake_prs(&w, &[12], 1, &gated(&agents, &gate));
+    requested(&w, &[12]);
+    let log = w.root().join("log");
+    let _run = w.start(&["run"], &log);
+    wait_for("PR 12's review to run", || {
+        lines(&agents.join("order")).len() == 1
+    });
+    std::thread::sleep(std::time::Duration::from_secs(5));
+    fs::write(&gate, "").unwrap();
+    wait_for("the round to end", || !history(&w).is_empty());
+    let round = &history(&w)[0];
+    let (started, ended) = (
+        round["started_at"].as_i64().unwrap(),
+        round["ended_at"].as_i64().unwrap(),
+    );
+    assert!(ended - started >= 5, "{round}");
+    wait_for("whooper run to set the next round", || {
+        w.state.join("next-round").exists()
+    });
+    let next: i64 = fs::read_to_string(w.state.join("next-round"))
+        .unwrap()
+        .trim()
+        .parse()
+        .unwrap();
+    // [schedule] interval_minutes is 15, from the round's start, give or take whooper run's start of it.
+    assert!((next - (started + 15 * 60)).abs() <= 3, "{next} {round}");
+}

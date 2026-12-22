@@ -98,8 +98,10 @@ skills = ["review-skill", "language-skill"]
 repo = ""
 local_dir = "~/.claude/skills"
 
+# A round polls once: none of its reviews runs the 15 minutes a check beside them waits for, and a test
+# that needs one moves <state>/next-check.
 [schedule]
-interval_minutes = 1
+interval_minutes = 15
 start = "00:00"
 end = "23:59"
 days = ["mon", "tue", "wed", "thu", "fri", "sat", "sun"]

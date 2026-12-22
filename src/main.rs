@@ -252,9 +252,14 @@ enum Command {
         /// Reads only this review's PR, now, as the page does when it opens the review.
         #[arg(long)]
         run: Option<String>,
-        /// Starts none of the recheck list's reviews afterwards, as whooper run's own syncs do.
+        /// Starts none of the recheck list's reviews afterwards, as whooper run's own syncs do outside
+        /// the [schedule] hours and while paused.
         #[arg(long, hide = true)]
         no_start: bool,
+        /// Starts only the re-reviews and follow-ups syncs queued, as whooper run's own syncs do within
+        /// the [schedule] hours.
+        #[arg(long, hide = true, conflicts_with = "no_start")]
+        start_synced: bool,
     },
     /// Starts now the review the recheck list holds for each PR, by a run ID or owner/repo#123, such
     /// as a re-review a sync queued, keeping the list's holds.
@@ -786,9 +791,18 @@ fn run(cli: Cli) -> Result<()> {
             proc::catch_signals();
             return details::command(&config::state_dir(), &run_id);
         }
-        Command::Sync { run, no_start } => {
+        Command::Sync {
+            run,
+            no_start,
+            start_synced,
+        } => {
             proc::catch_signals();
-            return sync::command(&config::Whooper::load()?, run.as_deref(), no_start);
+            let starts = match (no_start, start_synced) {
+                (true, _) => sync::Starts::None,
+                (_, true) => sync::Starts::Synced,
+                _ => sync::Starts::All,
+            };
+            return sync::command(&config::Whooper::load()?, run.as_deref(), starts);
         }
         Command::Start { item, pr_ref } => {
             let runs = refs_of(item, pr_ref, "start")?;

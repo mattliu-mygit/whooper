@@ -22,12 +22,16 @@
 //! 0 when the poll steps succeeded and 1 when one failed.
 //!
 //! whooper run runs rounds on the config's [schedule] until stopped: the first at once, each later one
-//! interval_minutes after the last ended, moved to the next start outside the configured hours and days.
+//! interval_minutes after the last poll started, or as the last round ends when that time passed, moved
+//! to the next start outside the configured hours and days. While a round runs its reviews past that
+//! time, whooper run asks it to check beside them (Polls), so a round of long reviews holds back no
+//! poll.
 //! Before each wait it writes the next round's Unix time to <state>/next-round. While <state>/paused
 //! exists it skips each round it comes to and adds it to the history as skipped; a pause does not
 //! survive a restart. Every [sync] interval_minutes it also syncs, during waits and rounds alike,
-//! whatever the hours and a pause, in a whooper sync --no-start process of its own, so a restart
-//! request stops the sync instead of waiting for it, and the reviews it queues wait for a round. Only
+//! whatever the hours and a pause, in a whooper sync process of its own, so a restart request stops the
+//! sync instead of waiting for it; within the hours and while not paused it starts the re-reviews and
+//! follow-ups syncs queued, and otherwise those wait for a round. Only
 //! one copy runs at a time, holding <state>/run.lock. A stop ends the round it runs, with the round's
 //! reviews, and waits for it to end. whooper restart asks it to restart in place
 //! with bin/whooper as it is now, as after an update: it replaces its program (exec) and keeps its
@@ -527,17 +531,22 @@ enum Checked {
     Done(std::result::Result<Vec<Object>, String>),
 }
 
-/// Takes whooper check's ask (CHECK_NOW), and returns when whooper check asked, or None without one.
-fn take_check(state: &Path) -> Option<i64> {
+/// Takes whooper check's ask (CHECK_NOW), and returns when whooper check asked and who asked, as the
+/// round logs it, or None without one. whooper run's own ask (Polls) says schedule after its time.
+fn take_check(state: &Path) -> Option<(i64, &'static str)> {
     let ask = state.join(CHECK_NOW);
     let asked = fsx::read_text(&ask)?;
     fs::remove_file(&ask).ok()?;
-    Some(
-        asked
-            .trim()
-            .parse()
-            .unwrap_or_else(|_| jiff::Timestamp::now().as_second()),
-    )
+    let mut words = asked.split_whitespace();
+    let at = words
+        .next()
+        .and_then(|t| t.parse().ok())
+        .unwrap_or_else(|| jiff::Timestamp::now().as_second());
+    let by = match words.next() {
+        Some("schedule") => "as [schedule] interval_minutes passed since the last poll started",
+        _ => "as whooper check asked",
+    };
+    Some((at, by))
 }
 
 /// Starts, in a thread of its own, a check beside the round's reviews, the steps a whole round takes
@@ -550,7 +559,7 @@ fn check_apart(state: &Path, repos: config::Reviewed) -> mpsc::Receiver<Checked>
     let state = state.to_path_buf();
     std::thread::spawn(move || {
         let found = (|| {
-            match sync_apart(&state) {
+            match sync_apart(&state, false) {
                 Ok(Some(line)) => println!("=== {} {line}", local_clock()),
                 Ok(None) => return Err("stopped".to_string()),
                 Err(e) => println!("=== {} sync failed: {e}", local_clock()),
@@ -968,10 +977,10 @@ pub fn round(user: bool) -> Result<()> {
             if checking.is_none()
                 && !proc::stopping()
                 && record.get("step") == Some(&json!("reviews"))
-                && let Some(asked) = take_check(&state)
+                && let Some((asked, by)) = take_check(&state)
             {
                 println!(
-                    "=== {} checking now beside the round's reviews, as whooper check asked",
+                    "=== {} checking now beside the round's reviews, {by}",
                     local_clock()
                 );
                 record.insert("step".into(), json!("sync"));
@@ -1498,8 +1507,10 @@ const SYNC_LOOK: Duration = Duration::from_secs(2);
 
 /// whooper run's syncs beside its rounds: one once [sync] interval_minutes passed since the last sync
 /// started, whoever ran it, and since the last round started, which synced first; none while the
-/// interval is 0. They run whatever the schedule's hours and a pause, since a sync only reads GitHub,
-/// and start none of the reviews they queue, which wait for a round within the hours.
+/// interval is 0. They run whatever the schedule's hours and a pause, since a sync only reads GitHub.
+/// Within the hours and while not paused, each starts the re-reviews and follow-ups syncs queued, as a
+/// sync the user runs does, so new commits need not wait for the next round; otherwise those wait for
+/// a round within the hours.
 struct Syncs {
     state: std::path::PathBuf,
     round_started: i64,
@@ -1528,10 +1539,102 @@ impl Syncs {
         if jiff::Timestamp::now().as_second() < last + settings.interval_minutes * 60 {
             return;
         }
-        match sync_apart(&self.state) {
+        let start = !self.state.join("paused").exists()
+            && config::load()
+                .and_then(|c| config::read_schedule(&c.values))
+                .is_ok_and(|s| in_hours(&s));
+        match sync_apart(&self.state, start) {
             Ok(Some(line)) => println!("=== {} {line}", local_clock()),
             Ok(None) => {}
             Err(e) => println!("=== {} sync failed: {e}", local_clock()),
+        }
+    }
+}
+
+/// Whether now is within schedule's hours and days, when whooper run starts rounds.
+fn in_hours(schedule: &config::Schedule) -> bool {
+    let now = fsx::now().datetime();
+    config::next_round(schedule, now) <= now
+}
+
+/// The file in the state folder that holds the Unix time of whooper run's next poll while a round runs:
+/// interval_minutes after the round's or its last check's poll started (Polls).
+pub const NEXT_CHECK: &str = "next-check";
+
+/// How often whooper run looks whether the round that runs is due a check.
+const CHECK_LOOK: Duration = Duration::from_secs(2);
+
+/// whooper run's polls while a round runs: once [schedule] interval_minutes passed since the round's
+/// poll, or its last check's, started, within the hours and while not paused, whooper run asks the
+/// round to check beside its reviews (CHECK_NOW), as whooper check does, so a Slack ask or a review
+/// request waits for no long round to end. It asks only while the round runs its reviews (step
+/// reviews), so a round's own poll and a check that runs count as the poll; a check the user asked for
+/// counts too. The time of the next one is in NEXT_CHECK, which it reads each look, and polled, the
+/// start of the last poll, sets when the next whole round is due.
+struct Polls {
+    state: std::path::PathBuf,
+    polled: Option<i64>,
+    looked: Option<std::time::Instant>,
+}
+
+impl Polls {
+    /// Notes a poll that started at, and that the next is due interval_minutes after it.
+    fn polled(&mut self, at: i64) {
+        self.polled = Some(at);
+        let interval = config::load()
+            .and_then(|c| config::read_schedule(&c.values))
+            .map_or(15, |s| s.interval_minutes);
+        let _ = fsx::write_file(
+            &self.state.join(NEXT_CHECK),
+            &format!("{}\n", at + interval * 60),
+            false,
+        );
+    }
+
+    /// Takes back an ask the round ended before it took, so the next whole round, due by then, starts as
+    /// a scheduled one rather than as whooper check's.
+    fn round_ended(&self) {
+        let ask = self.state.join(CHECK_NOW);
+        if fsx::read_text(&ask).is_some_and(|t| t.contains("schedule")) {
+            let _ = fs::remove_file(ask);
+        }
+    }
+
+    fn tick(&mut self) {
+        if self.looked.is_some_and(|l| l.elapsed() < CHECK_LOOK) || proc::stopping() {
+            return;
+        }
+        self.looked = Some(std::time::Instant::now());
+        let state = self.state.clone();
+        let state = &state;
+        let Some(round) = round_runs(state)
+            .then(|| fsx::read_json(&state.join("round.lock").join("round.json")))
+            .flatten()
+        else {
+            return;
+        };
+        let now = jiff::Timestamp::now().as_second();
+        // A check the user asked for polled too.
+        if let Some(asked) = round["check"]["asked_at"].as_i64()
+            && self.polled.is_none_or(|p| asked > p)
+        {
+            self.polled(asked);
+        }
+        let due = fsx::read_text(&state.join(NEXT_CHECK))
+            .and_then(|t| t.trim().parse::<i64>().ok())
+            .is_some_and(|at| at <= now);
+        if !due
+            || round["step"] != "reviews"
+            || state.join(CHECK_NOW).exists()
+            || state.join("paused").exists()
+            || !config::load()
+                .and_then(|c| config::read_schedule(&c.values))
+                .is_ok_and(|s| in_hours(&s))
+        {
+            return;
+        }
+        if fsx::write_file(&state.join(CHECK_NOW), &format!("{now} schedule\n"), false).is_ok() {
+            self.polled(now);
         }
     }
 }
@@ -1643,13 +1746,21 @@ impl Beside {
 /// a stop ended it. A sync can read GitHub for READ_SECONDS, and whooper run keeps looking for a restart
 /// request and whooper check's ask meanwhile: either stops the sync, which then saved nothing, so the
 /// restarted whooper run syncs again as soon as it looks, and the round whooper check asked for syncs
-/// first.
-fn sync_apart(state: &Path) -> std::io::Result<Option<String>> {
+/// first. With start, the sync starts the re-reviews and follow-ups syncs queued (whooper sync
+/// --start-synced), and the line says how they start.
+fn sync_apart(state: &Path, start: bool) -> std::io::Result<Option<String>> {
     let out = tempfile::tempfile()?;
     let err = tempfile::tempfile()?;
     let mut command = Command::new(crate::fsx::me()?);
     command
-        .args(["sync", "--no-start"])
+        .args([
+            "sync",
+            if start {
+                "--start-synced"
+            } else {
+                "--no-start"
+            },
+        ])
         .stdin(Stdio::null())
         .stdout(out.try_clone()?)
         .stderr(err.try_clone()?);
@@ -1691,7 +1802,10 @@ fn sync_apart(state: &Path) -> std::io::Result<Option<String>> {
         eprintln!("{line}");
     }
     Ok(Some(match saved {
-        Some(saved) => sync::log_line(&saved),
+        Some(saved) => match saved["start"]["words"].as_str() {
+            Some(words) => format!("{}; {words}", sync::log_line(&saved)),
+            None => sync::log_line(&saved),
+        },
         None => format!(
             "sync failed: {}",
             why.unwrap_or("whooper sync ended without saying why")
@@ -1871,6 +1985,11 @@ pub fn run() -> Result<()> {
         looked: None,
     };
     let mut asks_looked: Option<std::time::Instant> = None;
+    let mut polls = Polls {
+        state: state.clone(),
+        polled: None,
+        looked: None,
+    };
     let mut backfills = Backfills::default();
     // Asks for a round once a review's wait for its PR to settle ends (src/settle.rs).
     let mut settles = crate::settle::Wake::new();
@@ -1878,7 +1997,6 @@ pub fn run() -> Result<()> {
         // What reviews killed with an earlier whooper run left; the reviews of a round this process
         // started before it restarted in place go on, and keep their files.
         sweep(&state)?;
-        let mut ended: Option<i64> = None;
         if restarted {
             println!("=== {} restarted in place", local_clock());
             // The round this process started before the exec, still its child, goes on with its reviews:
@@ -1894,8 +2012,10 @@ pub fn run() -> Result<()> {
                         local_clock()
                     );
                     syncs.round_started = jiff::Timestamp::now().as_second();
+                    polls.polled(syncs.round_started);
                     let how = proc::wait_pid_ticking(pid, &mut || {
                         syncs.tick();
+                        polls.tick();
                         restart_if_asked(&state, &mut backfills);
                         backfills.tick();
                         free_idle_asks(&mut asks_looked);
@@ -1904,7 +2024,7 @@ pub fn run() -> Result<()> {
                     if how == Ended::Stopped {
                         return Err(proc::stopped());
                     }
-                    ended = Some(jiff::Timestamp::now().as_second());
+                    polls.round_ended();
                 }
                 // A round that ended as the exec came is a child to reap.
                 None => {
@@ -1916,7 +2036,8 @@ pub fn run() -> Result<()> {
             // The schedule is read each time, so a change applies from the next round.
             let schedule = config::read_schedule(&config::load()?.values)?;
             let zone = jiff::tz::TimeZone::system();
-            let earliest = match ended {
+            // The next whole round polls interval_minutes after the last poll started, or at once.
+            let earliest = match polls.polled {
                 Some(t) => {
                     jiff::Timestamp::from_second(t)?
                         .to_zoned(zone.clone())
@@ -1934,6 +2055,8 @@ pub fn run() -> Result<()> {
             }
             let next = when.to_zoned(zone)?.timestamp().as_second();
             fsx::write_file(&state.join("next-round"), &format!("{next}\n"), false)?;
+            // A round of the user's reviews that runs past it checks beside them then (Polls).
+            fsx::write_file(&state.join(NEXT_CHECK), &format!("{next}\n"), false)?;
             // Sleep counts only time the computer is awake, so short naps, each followed by a look at
             // the clock, start a round that came due during sleep within moments of waking.
             let mut user = false;
@@ -1966,6 +2089,7 @@ pub fn run() -> Result<()> {
                 let mut round = proc::spawn(&mut command)?;
                 let mut tick = || {
                     syncs.tick();
+                    polls.tick();
                     restart_if_asked(&state, &mut backfills);
                     backfills.tick();
                     free_idle_asks(&mut asks_looked);
@@ -1974,6 +2098,7 @@ pub fn run() -> Result<()> {
                 if proc::wait_ticking(&mut round, None, false, &mut tick) == Ended::Stopped {
                     return Err(proc::stopped());
                 }
+                polls.round_ended();
                 proc::check()?;
                 continue;
             }
@@ -1988,19 +2113,23 @@ pub fn run() -> Result<()> {
                     &json!({"started_at": jiff::Timestamp::now().as_second(), "ended_at": null,
                             "result": "skipped", "selected": 0, "reason": "Whooper is paused"}),
                 )?;
+                polls.polled(jiff::Timestamp::now().as_second());
             } else {
                 // Any whole round answers whooper check's ask, which then follows this round.
                 let _ = fs::remove_file(state.join(CHECK_NOW));
                 if checked {
                     println!("=== {} checking now, as whooper check asked", local_clock());
                 }
-                // The round syncs first, so the next sync is due an interval after it started.
+                // The round syncs first, so the next sync is due an interval after it started, and
+                // it polls, so the next poll is too.
                 syncs.round_started = jiff::Timestamp::now().as_second();
+                polls.polled(syncs.round_started);
                 let mut command = Command::new(crate::fsx::me()?);
                 command.arg("round").stdin(Stdio::null());
                 let mut round = proc::spawn(&mut command)?;
                 let mut tick = || {
                     syncs.tick();
+                    polls.tick();
                     restart_if_asked(&state, &mut backfills);
                     backfills.tick();
                     free_idle_asks(&mut asks_looked);
@@ -2009,9 +2138,9 @@ pub fn run() -> Result<()> {
                 if proc::wait_ticking(&mut round, None, false, &mut tick) == Ended::Stopped {
                     return Err(proc::stopped());
                 }
+                polls.round_ended();
             }
             proc::check()?;
-            ended = Some(jiff::Timestamp::now().as_second());
         }
     })();
     proc::ignore_signals();

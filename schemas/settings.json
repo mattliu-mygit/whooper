@@ -34,7 +34,7 @@
       "properties": {
         "interval_minutes": {
           "title": "Poll every (minutes)",
-          "description": "Minutes from the end of one round to the start of the next. Each poll runs a model.",
+          "description": "Minutes from the start of one poll to the start of the next. A round whose reviews run longer polls beside them. Each poll runs a model.",
           "type": "integer",
           "minimum": 1
         },
@@ -310,7 +310,7 @@
       "properties": {
         "interval_minutes": {
           "title": "Sync every (minutes)",
-          "description": "Minutes between syncs while Whooper runs, also outside the polling hours. 0 syncs only at the start of each round.",
+          "description": "Minutes between syncs while Whooper runs, also outside the polling hours. Within the polling hours a sync starts the re-reviews and follow-ups it queued. 0 syncs only at the start of each round.",
           "type": "integer",
           "minimum": 0
         },

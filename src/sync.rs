@@ -1376,9 +1376,10 @@ pub fn sync(state: &Path, settings: &SyncSettings) -> Result<Value> {
 /// its message when every read failed; with --run, checks only that review's PR (check_one). A sync
 /// the user runs, bin/whooper sync, then starts the recheck list's items a round would start, the
 /// re-reviews and follow-ups it queued among them, whatever the [schedule] hours (start_queued); whooper
-/// run's own syncs pass no_start and leave them to its rounds, and a sync whose every read failed
-/// starts none, since their reviews would read GitHub too.
-pub fn command(whooper: &crate::config::Whooper, run: Option<&str>, no_start: bool) -> Result<()> {
+/// run's own syncs start only the re-reviews and follow-ups syncs queued (Starts::Synced) within the
+/// hours and while not paused, and none (Starts::None) otherwise, leaving them to its rounds; a sync
+/// whose every read failed starts none, since their reviews would read GitHub too.
+pub fn command(whooper: &crate::config::Whooper, run: Option<&str>, starts: Starts) -> Result<()> {
     let settings = crate::config::read_sync(&whooper.values)?;
     if let Some(run_id) = run {
         println!(
@@ -1388,8 +1389,8 @@ pub fn command(whooper: &crate::config::Whooper, run: Option<&str>, no_start: bo
         return Ok(());
     }
     let mut saved = sync(&whooper.state, &settings)?;
-    if !no_start && saved["result"] != "failed" {
-        saved["start"] = start_queued(whooper)?;
+    if starts != Starts::None && saved["result"] != "failed" {
+        saved["start"] = start_queued(whooper, starts)?;
     }
     println!("{}", fsx::pretty(&saved));
     if saved["result"] == "failed" {
@@ -1401,15 +1402,36 @@ pub fn command(whooper: &crate::config::Whooper, run: Option<&str>, no_start: bo
     Ok(())
 }
 
-/// Starts the recheck list's items a round would start now (crate::round::start_listed), and says so as
+/// Which of the recheck list's items whooper sync starts once it synced.
+#[derive(Clone, Copy, PartialEq)]
+pub enum Starts {
+    /// Every item a round would start now, as for a sync the user runs.
+    All,
+    /// Only the re-reviews and follow-ups a sync queued (crate::settle::QUEUED_BY), as for whooper
+    /// run's own syncs within the [schedule] hours, which leave failed reviews' retries and the reviews
+    /// a cause held back to the rounds.
+    Synced,
+    /// None, as for whooper run's own syncs outside the hours or while paused.
+    None,
+}
+
+/// Starts the recheck list's items a round would start now (crate::round::start_listed), of those
+/// starts names, and says so as
 /// {reviews, words}: reviews, each started item's {repo, pr, kind, head_sha, start}, start one of
 /// started, waits, settles (it waits for its PR to settle, src/settle.rs), paused, stopped, or pending;
 /// words, what whooper sync's output adds, such as "started 2 re-reviews and 1 follow-up", "1 follow-up
 /// queued until activity on the PR settles", or "3 re-reviews queued (Whooper is paused)", or null for
 /// none.
-fn start_queued(whooper: &crate::config::Whooper) -> Result<Value> {
+fn start_queued(whooper: &crate::config::Whooper, starts: Starts) -> Result<Value> {
     use crate::round::Start;
-    let asked = crate::round::start_listed(whooper, |_| true, false)?;
+    let asked = crate::round::start_listed(
+        whooper,
+        |item| {
+            starts == Starts::All
+                || str_of(item, crate::settle::QUEUED_BY) == Some(crate::settle::SYNC)
+        },
+        false,
+    )?;
     let word = |start: &Start| match start {
         Start::Started => "started",
         Start::Waits(_) => "waits",
