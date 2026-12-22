@@ -3244,9 +3244,9 @@ declaration files do not count. Without a `package.json`, a runner, its installe
 when the runner writes no report, or at the time limit, that package's files are not measured, and
 `limits` says why; `measured` is false only when nothing was.
 The step's time limit is `[review] test_gaps_minutes`, 10 minutes when left
-out, any number above 0 up to 15, the mutation step's limit, which a step's own environment on a
-provider lives for: Go's tests rarely took past 77 s, but a large frontend PR's related tests take
-minutes, such as 36 Vitest files that took 187 s at 16 CPUs. So the step runs beside the agent,
+out, any number above 0 up to 30, which a step's own environment on a provider lives for: Go's
+tests rarely took past 77 s, but one large Go repo's, built one heavy package at a time, took 14.6
+minutes, and a large frontend PR's related tests take minutes, such as 36 Vitest files that took 187 s at 16 CPUs. So the step runs beside the agent,
 which starts at once rather than after it, and the review ends once both did; the step's minutes
 come out of neither `[review] timeout_minutes` nor the agent's time. On this Mac the step runs the
 tests in the head's worktree, where the agent runs; on a provider it runs in the review's sandbox, as
