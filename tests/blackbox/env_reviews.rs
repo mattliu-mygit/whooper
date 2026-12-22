@@ -3525,3 +3525,179 @@ fn a_devin_review_in_an_environment_of_its_own_on_a_provider_runs_once() {
         "approve_once_ci_passes"
     );
 }
+
+/// Stops the fake provider's environment the command runs in, as CoreWeave stops a sandbox that ran
+/// out of memory: with its meta.json gone, every request about it is `not_found`. With a name, only
+/// the first time a stand-in runs this, which leaves that name beside it.
+fn stop_sandbox(once: Option<&str>) -> String {
+    let stop = r#"rm -f "$FAKE_PROVIDER_ROOT/../meta.json""#;
+    match once {
+        Some(name) => {
+            format!("[ -e \"${{0%/*}}/{name}\" ] || {{ touch \"${{0%/*}}/{name}\"; {stop}; }}")
+        }
+        None => stop.to_string(),
+    }
+}
+
+/// A review of a Go change on the fake provider whose go test runs go_test first, then leaves
+/// `gaps-ran` beside it, and whose agent runs agent_runs first, each a line of sh, and whose start
+/// command notes each sandbox it runs in, in the test's `starts`.
+fn sandbox_review(go_test: &str, agent_runs: &str) -> OnProvider {
+    let base = [("go.mod", GO_MOD), ("prices/prices.go", PRICES)];
+    let p = OnProvider::of(
+        &base,
+        &over(&base, &[("prices/prices.go", PRICES_PR)]),
+        Some(environment(
+            "true",
+            "pwd -P >> \"$WHOOPER_TEST_ROOT/starts\"",
+        )),
+    );
+    rooted(&p);
+    agent(&p.w, agent_runs);
+    p.w.fake(
+        "go",
+        &format!(
+            r#"case "$1" in
+  env) [ "$2" = GOWORK ] && echo; echo go1.99.1 ;;
+  list) here=$(pwd -P); root=$(cd "$FAKE_PROVIDER_ROOT" && pwd -P); echo "{{\"ImportPath\": \"example.com/shop/prices\", \"Dir\": \"${{here#$root}}/prices\", \"GoFiles\": [\"prices.go\"]}}" ;;
+  test) {go_test}; touch "${{0%/*}}/gaps-ran"; echo '{{"Action": "pass", "Package": "example.com/shop/prices"}}' ;;
+esac"#
+        ),
+    );
+    // Without the connections step, whose commands, as the fake provider runs them, would go on
+    // writing in a stopped sandbox's folder after its delete.
+    p.w.set_config("sessions = 1\n", "sessions = 1\nskip = [\"connections\"]\n");
+    p
+}
+
+/// The phase of each environment the review asked the provider for.
+fn phases(p: &OnProvider) -> Vec<String> {
+    p.sent("create")
+        .iter()
+        .map(|c| c["labels"]["phase"].as_str().unwrap().to_string())
+        .collect()
+}
+
+/// The lines of what the review said, on its error output and in activity.jsonl.
+fn said(out: &Output, run: Option<&Path>) -> String {
+    let activity = run.map_or(String::new(), |run| {
+        fs::read_to_string(run.join("activity.jsonl")).unwrap_or_default()
+    });
+    format!("{}\n{activity}", String::from_utf8_lossy(&out.stderr))
+}
+
+#[test]
+#[cfg_attr(
+    target_os = "linux",
+    ignore = "eevee's check of the steps' user reads /proc, where the fake provider's commands all run as this test's user"
+)]
+fn a_sandbox_the_provider_stops_during_test_gaps_is_replaced_and_the_agent_runs_in_the_new_one() {
+    let p = sandbox_review(
+        &stop_sandbox(Some("stopped")),
+        // The agent beside test-gaps runs until its go test stopped the sandbox.
+        "while [ ! -e \"${0%/*}/stopped\" ]; do sleep 0.2; done; sleep 1; echo \"$FAKE_PROVIDER_ROOT\" > \"${0%/*}/agent-root\";",
+    );
+    let out = p.review();
+    let run = reviewed(&out);
+    // test-gaps measured nothing, saying why.
+    let gaps = read_json(&run.join("test_gaps.json"));
+    assert_ne!(gaps["measured"], true, "{gaps}");
+    assert!(
+        gaps["reason"]
+            .as_str()
+            .unwrap()
+            .contains("the provider's sandbox stopped during this step"),
+        "{gaps}"
+    );
+    let said = said(&out, Some(&run));
+    assert!(
+        said.contains("the provider's sandbox stopped during test-gaps; starting a new one"),
+        "{said}"
+    );
+    // A second sandbox opened from the same snapshot, with the start command run there too, and
+    // the agent ran in it and found what it found.
+    let created = p.sent("create");
+    assert_eq!(phases(&p), ["setup", "sandbox", "sandbox"]);
+    assert_eq!(
+        created[1]["definition"]["from_snapshot"],
+        created[2]["definition"]["from_snapshot"]
+    );
+    let starts = fs::read_to_string(p.w.root().join("starts")).unwrap();
+    assert_eq!(starts.lines().count(), 2, "{starts}");
+    // Each path names its environment's folder, envs/<id>.
+    let env_of = |path: &str| {
+        path.split("/envs/")
+            .nth(1)
+            .unwrap()
+            .split('/')
+            .next()
+            .unwrap()
+            .to_string()
+    };
+    let agent_root = fs::read_to_string(p.w.fakes.join("agent-root")).unwrap();
+    let sandboxes: Vec<String> = starts.lines().map(env_of).collect();
+    assert_ne!(sandboxes[0], sandboxes[1]);
+    assert_eq!(env_of(agent_root.trim()), sandboxes[1], "{starts}");
+    assert!(run.join("findings.json").is_file());
+    left_nothing(&p, &run);
+}
+
+#[test]
+#[cfg_attr(
+    target_os = "linux",
+    ignore = "eevee's check of the steps' user reads /proc, where the fake provider's commands all run as this test's user"
+)]
+fn an_agent_whose_sandbox_the_provider_stops_starts_again_once_in_a_new_one() {
+    // The agent stops the sandbox once test-gaps' go test, beside it, ran there.
+    let p = sandbox_review(
+        "true",
+        &format!(
+            "while [ ! -e \"${{0%/*}}/gaps-ran\" ]; do sleep 0.2; done; {};",
+            stop_sandbox(Some("stopped"))
+        ),
+    );
+    let out = p.review();
+    let run = reviewed(&out);
+    // The test-gaps or connections step beside it may be the first to run into the stopped
+    // sandbox, which the line names.
+    let said = said(&out, Some(&run));
+    assert!(
+        said.lines()
+            .any(|l| l.contains("the provider's sandbox stopped during ")
+                && l.contains("; starting a new one")),
+        "{said}"
+    );
+    assert_eq!(phases(&p), ["setup", "sandbox", "sandbox"]);
+    assert!(run.join("findings.json").is_file());
+    left_nothing(&p, &run);
+}
+
+#[test]
+#[cfg_attr(
+    target_os = "linux",
+    ignore = "eevee's check of the steps' user reads /proc, where the fake provider's commands all run as this test's user"
+)]
+fn a_sandbox_the_provider_stops_twice_fails_the_review_saying_so() {
+    let p = sandbox_review(
+        &stop_sandbox(Some("stopped")),
+        &format!(
+            "while [ ! -e \"${{0%/*}}/gaps-ran\" ]; do sleep 0.2; done; {};",
+            stop_sandbox(None)
+        ),
+    );
+    let out = p.review();
+    assert!(!out.status.success());
+    let run = fs::read_dir(p.w.state.join("runs"))
+        .unwrap()
+        .next()
+        .unwrap()
+        .unwrap()
+        .path();
+    let failure = fs::read_to_string(run.join("failure.txt")).unwrap_or_default();
+    assert!(
+        failure.contains("the provider's sandbox stopped during the agent step (the provider gives no reason; it is often out of memory: raise review_resources in the repo's environment file)"),
+        "{failure}\n{}",
+        said(&out, Some(&run))
+    );
+    left_nothing(&p, &run);
+}
