@@ -3243,13 +3243,14 @@ examples' and mutation's, which run after both the agent and the step. When the 
 didn't open, the agent runs in an environment of its own, which no file reaches once it started, so
 the step runs first, before the agent, and its time comes out of `[review] timeout_minutes`.
 The facts at the end of the prompt name the file, which appears in the run directory once the step
-ends, as the step writes it on this Mac, and as Whooper puts it in the agent's copy of the run
-directory on a provider, trying every 2 seconds until that copy is there; the prompt asks the run
+ends: the step saves it in a folder of the review's own, which the agent doesn't write, and Whooper
+copies it to the run directory on this Mac, and puts it in the agent's copy of the run directory on
+a provider, trying every 2 seconds until that copy is there; the prompt asks the run
 to read it before its final findings, to look again before it finishes when it isn't there yet,
 and to finish without it rather than wait, and, on this Mac, to edit and add no files in the head's
 worktree until it is there. A file that lands after the agent ended still goes in the run, for the
-review screen, but no finding reads it. The run may change it, so the step's copy, which Whooper
-keeps outside the run directory, replaces it once the run ends. Then the reviews' AI runs from the head worktree
+review screen, but no finding reads it. The run may change it, so the step's copy replaces it once
+the run ends. Then the reviews' AI runs from the head worktree
 through its adapter in `src/agent/` (`claude.rs`, `devin.rs`, or `codex.rs`). The run follows `prompts/review.md`, filled in from
 the config with that agent's tool names and saved as `prompt.md` in the run directory. Like the
 Slack poll's, an ask's, and a request's prompts, it includes `prompts/writing.md`, the rules for

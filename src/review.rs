@@ -1401,22 +1401,30 @@ impl Review {
     /// agent waits for none of the step's minutes. The step measures the head as committed: on a
     /// provider in copies of the checkouts of its own in the review's sandbox, as the steps' user; on
     /// this Mac in the head's worktree, which the prompt asks the agent to leave alone until the file is
-    /// there. Once it ends, test_gaps.json is in the run directory, where the agent on this Mac reads
-    /// it; the thread copies it to the review's work folder, which replaces whatever the run left
-    /// there once the run ends, to sessions, each session's folder but the first, and, with put, to
-    /// the agent's run directory in the review's sandbox, trying again while that isn't there yet,
-    /// until the agent ends (the flag in self.gaps). A file that lands after the agent ended still
-    /// goes in the run, for the review screen, but no finding of the run's reads it.
+    /// there. The step works on a folder of the review's work folder, with the run's run.json and
+    /// diff.patch, which the agent doesn't write, so what it saves there is the step's alone. Once it
+    /// ends, the thread copies test_gaps.json from there to the review's work folder, which replaces
+    /// whatever the run left in the run directory once the run ends; to the run directory, where the
+    /// agent on this Mac reads it; to sessions, the sessions' folders; and, with put, to the agent's
+    /// run directory in the review's sandbox, trying again while that isn't there yet, until the agent
+    /// ends (the flag in self.gaps). A file that lands after the agent ended still goes in the run,
+    /// for the review screen, but no finding of the run's reads it.
     fn start_test_gaps(
         &mut self,
         sessions: Vec<PathBuf>,
         put: Option<env_place::RunPut>,
     ) -> Result<()> {
         let name = "test-gaps";
-        let mut command = self.step_command(name, &self.run)?;
+        let folder = self.work.join(name);
+        let _ = fs::remove_dir_all(&folder);
+        fs::create_dir_all(folder.join("tmp"))?;
+        for file in ["run.json", "diff.patch"] {
+            fs::copy(self.run.join(file), folder.join(file))?;
+        }
+        let mut command = self.step_command(name, &folder)?;
         command
             .envs(self.env.iter().map(|(k, v)| (k, v)))
-            .envs(self.step_place(name, &self.run)?)
+            .envs(self.step_place(name, &folder)?)
             .stdin(Stdio::null());
         agent::github::seal(&mut command, &self.whooper, None);
         let cancel = std::sync::Arc::new(std::sync::atomic::AtomicBool::new(false));
@@ -1458,13 +1466,13 @@ impl Review {
                 return;
             }
             if let Some(a) = &activity {
-                a.end(name, crate::activity::summary(name, &run));
+                a.end(name, crate::activity::summary(name, &folder));
             }
             // A PR whose diff adds no line the step measures gets no file.
-            let Some(text) = fsx::read_text(&run.join("test_gaps.json")) else {
+            let Some(text) = fsx::read_text(&folder.join("test_gaps.json")) else {
                 return;
             };
-            let mut keep = vec![work.join("test_gaps.json")];
+            let mut keep = vec![work.join("test_gaps.json"), run.join("test_gaps.json")];
             keep.extend(sessions.iter().map(|s| s.join("test_gaps.json")));
             for at in keep {
                 if let Err(e) = fsx::write_file(&at, &text, false) {
