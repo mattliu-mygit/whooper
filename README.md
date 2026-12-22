@@ -3797,7 +3797,12 @@ each hold an exclusive `flock` on `/usr/local/libexec/whooper-go/lock` while the
 waits for it says `whooper: waiting for another go build in this sandbox` on stderr; a Go command
 such a command starts, such as a test that builds a helper, doesn't wait, nor does `go run`, which
 holds whatever it runs, such as a server left running. A wait counts against the waiting command's
-own limits only: the agent's command takes longer, and test-gaps' time limit includes it. Every Go
+own limits only: the agent's command takes longer. test-gaps goes first, since the agent reads its
+`test_gaps.json`: with Go in the diff it takes the lock, as root, before it makes its copies, and
+holds it from before its first Go command (`go list` included) until its `go test` ends, or it fails,
+times out, or stops, its own Go commands passing through; the review starts the agent once the step
+holds the lock or says it won't, or after 30 seconds. If the lock stays busy for a minute, the step's
+Go commands wait for it in turn, and its time limit includes the wait. Every Go
 command there gets `GOMEMLIMIT`, a quarter of `review_resources`' memory (8 GiB of 32 GiB), unless its
 caller set one, the tests it runs included: at 8 GiB that package's compile peaked near 11 GB rather
 than 18, in about twice the time. A sandbox without `flock`, or whose commands don't run as root,

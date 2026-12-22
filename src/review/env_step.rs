@@ -393,6 +393,10 @@ pub struct Remote {
     /// The step user's home in the review's sandbox (step_home), once the step runs there.
     home: OnceLock<String>,
     made: Mutex<Option<Made>>,
+    /// How long the step may hold the sandbox's Go lock, once it asked to (hold_go).
+    go_hold: OnceLock<u64>,
+    /// The command holding the sandbox's Go lock for the step, while it does.
+    go_held: Mutex<Option<Arc<Running>>>,
 }
 
 static REMOTE: OnceLock<Remote> = OnceLock::new();
@@ -414,8 +418,41 @@ pub fn init(phase: &str) -> Result<()> {
         scratch,
         home: OnceLock::new(),
         made: Mutex::new(None),
+        go_hold: OnceLock::new(),
+        go_held: Mutex::new(None),
     });
     Ok(())
+}
+
+/// The variable naming the file the test-gaps step beside the agent writes once it holds the
+/// review's sandbox's Go lock, or won't, which the review waits for before it starts the agent.
+pub const GO_LOCK_SAID: &str = "WHOOPER_GO_LOCK_SAID";
+
+/// Writes the file GO_LOCK_SAID names, if any: the step holds the Go lock, or won't.
+pub fn said_go_lock() {
+    if let Some(file) = std::env::var_os(GO_LOCK_SAID) {
+        let _ = fs::write(file, "");
+    }
+}
+
+/// In the review's sandbox, holds its Go lock (go_lock::hold) for the step's Go part, which may
+/// take seconds, from before its environment's copies are made, so the agent's heavy go commands,
+/// started beside it, wait for the step's, whose go commands then don't (WHOOPER_GO_HELD); the
+/// lock goes at release_go, or as the step ends. Then says so (said_go_lock).
+pub fn hold_go(seconds: f64) {
+    if let Some(remote) = remote() {
+        let copies = eevee::spec::DEFAULT_SETUP_TIMEOUT.as_secs_f64();
+        let _ = remote.go_hold.set((seconds + copies).ceil() as u64);
+        remote.ready();
+    }
+    said_go_lock();
+}
+
+/// Lets go of the review's sandbox's Go lock, if the step holds it.
+pub fn release_go() {
+    if let Some(remote) = remote() {
+        remote.release_go();
+    }
 }
 
 /// The step's environment, when it runs in one.
@@ -427,6 +464,7 @@ pub fn remote() -> Option<&'static Remote> {
 /// the delete.
 pub fn end() {
     if let Some(remote) = remote() {
+        remote.release_go();
         remote.end();
     }
 }
@@ -545,6 +583,10 @@ impl Remote {
             let at = format!("{}/{copy}", eevee::spec::SNAPSHOT_FOLDER);
             let _ = self.at.set((format!("{at}/head"), format!("{at}/base")));
             env_place::note_ran(&place.record, &place.provider, &self.phase, "provider");
+            if let Some(&seconds) = self.go_hold.get() {
+                self.take_go(&provider, &id, seconds);
+                said_go_lock();
+            }
             // Run as root, with the variables every command there gets, the login among them,
             // which the step user must not read, nor the other steps' users' processes or files.
             let checked = exec_at(
@@ -680,6 +722,77 @@ impl Remote {
         };
         let sandbox = runner.open(open, None).wait()?;
         Ok((provider, sandbox.id))
+    }
+
+    /// Takes the Go lock of sandbox id for up to seconds, as root, waiting up to ASK_LIMIT, as for
+    /// an agent's go command that holds it; keeps the command holding it in go_held.
+    fn take_go(&self, provider: &Provider, id: &EnvironmentId, seconds: u64) {
+        let request = ExecRequest {
+            argv: self.without_unset(super::go_lock::hold(seconds)),
+            cwd: Some("/".into()),
+            env: BTreeMap::new(),
+            timeout_seconds: seconds.max(1),
+            stdin: false,
+        };
+        let running = match provider.start_within(id, &request, ASK_LIMIT, &proc::stopping) {
+            Ok(running) => Arc::new(running),
+            Err(e) => {
+                eprintln!("whooper-step: couldn't take the sandbox's go lock: {e}");
+                return;
+            }
+        };
+        // A thread reads what it says, to its end, so the wait for it can stop.
+        let (said, heard) = std::sync::mpsc::channel();
+        let reading = Arc::clone(&running);
+        std::thread::spawn(move || {
+            let mut out = Vec::new();
+            while let Some((stream, data)) = reading.next() {
+                if stream == Stream::Stdout {
+                    out.extend_from_slice(&data);
+                    if out.contains(&b'\n') {
+                        let _ = said.send(String::from_utf8_lossy(&out).trim().to_string());
+                    }
+                }
+            }
+        });
+        match heard.recv_timeout(ASK_LIMIT).as_deref() {
+            Ok("held") => {
+                eprintln!(
+                    "whooper-step: the {} step holds the sandbox's go lock, so its go test runs before the agent's go builds",
+                    self.phase
+                );
+                *self.go_held.lock().unwrap_or_else(|e| e.into_inner()) = Some(running);
+            }
+            Ok(_) => {}
+            Err(_) => {
+                eprintln!(
+                    "whooper-step: the sandbox's go lock stayed busy, so the {} step's go commands wait for it in turn",
+                    self.phase
+                );
+                let _ = running.cancel();
+            }
+        }
+    }
+
+    /// Lets go of the Go lock, if the step holds it (take_go).
+    fn release_go(&self) {
+        let held = self
+            .go_held
+            .lock()
+            .unwrap_or_else(|e| e.into_inner())
+            .take();
+        if let Some(running) = held {
+            let _ = running.cancel();
+            let _ = running.ended();
+        }
+    }
+
+    /// Whether the step holds the Go lock.
+    fn holds_go(&self) -> bool {
+        self.go_held
+            .lock()
+            .unwrap_or_else(|e| e.into_inner())
+            .is_some()
     }
 
     /// Runs a step's command, argv, in folder of environment id until deadline or a stop: in the
@@ -859,10 +972,14 @@ impl Remote {
         }
         let mut argv = vec![self.to_remote(&program.display().to_string())];
         argv.extend(args.iter().map(|a| self.to_remote(a)));
-        let env: BTreeMap<String, String> = env
+        let mut env: BTreeMap<String, String> = env
             .iter()
             .map(|(k, v)| (k.to_string(), self.to_remote(v)))
             .collect();
+        // Its go commands run under the lock the step holds, without waiting for it.
+        if self.holds_go() {
+            env.insert("WHOOPER_GO_HELD".into(), "1".into());
+        }
         let (mut out, mut err) = (Vec::new(), Vec::new());
         let ran = self.exec_in(
             &provider,
