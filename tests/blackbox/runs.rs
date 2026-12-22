@@ -524,6 +524,46 @@ fn a_go_review_measures_test_gaps_before_its_run() {
 }
 
 #[test]
+fn a_reviews_test_gaps_step_stops_at_review_test_gaps_minutes() {
+    let w = Whooper::new();
+    // 3 seconds, which the PR's test, sleeping a minute, runs past.
+    w.set_config(
+        "sessions = 1\n",
+        "sessions = 1\nskip = []\ntest_gaps_minutes = 0.05\n",
+    );
+    let base = [
+        ("go.mod", "module example.com/p\n\ngo 1.21\n"),
+        (
+            "p/p.go",
+            "package p\n\nfunc Clamp(n int) int {\n\treturn n\n}\n",
+        ),
+        (
+            "p/p_test.go",
+            "package p\n\nimport (\n\t\"testing\"\n\t\"time\"\n)\n\nfunc TestClamp(t *testing.T) { time.Sleep(time.Minute); Clamp(1) }\n",
+        ),
+    ];
+    let head = [(
+        "p/p.go",
+        "package p\n\nfunc Clamp(n int) int {\n\tif n > 100 {\n\t\treturn 100\n\t}\n\treturn n\n}\n",
+    )];
+    let item = w.pull_request(&base, &head).0;
+    w.fake_claude("");
+    let started = Instant::now();
+    let (out, run) = review(&w, &item);
+    assert!(out.status.success(), "{}", err(&out));
+    assert!(started.elapsed() < Duration::from_secs(50));
+    let gaps = read_json(&run.join("test_gaps.json"));
+    assert_eq!(
+        (&gaps["measured"], &gaps["reason"]),
+        (
+            &json!(false),
+            &json!("The tests ran past Whooper's 3-second limit.")
+        ),
+        "{gaps}"
+    );
+}
+
+#[test]
 fn an_ask_saves_each_answer_numbered_and_refuses_what_it_cannot_ask_about() {
     let w = Whooper::new();
     let id = "20310727T010246Z-12";

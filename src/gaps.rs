@@ -17,9 +17,6 @@ use crate::diff::{diff_files, json_lines};
 use crate::fsx::{self, Result, limit_text, listed, plural, read_object};
 use crate::proc;
 
-/// Go never needed more than 77 s on 2026-11-30's reviews, and a frontend package runs only the tests
-/// related to the changed files; a part still running at the limit is reported as not measured.
-pub const TEST_GAPS_SECONDS: f64 = 180.0;
 /// go downloads nothing and runs the Go installed on this Mac, for the questions Whooper asks go about a
 /// folder. Tests run with the Go their module asks for instead (GoRoot::env), which a download never
 /// fetches, so no step reaches the network.

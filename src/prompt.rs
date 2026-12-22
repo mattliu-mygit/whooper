@@ -1685,6 +1685,7 @@ notes = "notes.md"
                 poll: 10,
                 review: 45.0,
                 ask: 10.0,
+                test_gaps: config::TEST_GAPS_MINUTES,
                 review_stall: config::REVIEW_STALL_MINUTES,
                 ask_stall: config::ASK_STALL_MINUTES,
                 provider_snapshot_days: config::PROVIDER_SNAPSHOT_DAYS,

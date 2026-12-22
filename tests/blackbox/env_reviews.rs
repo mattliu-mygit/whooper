@@ -461,10 +461,11 @@ fn a_review_on_a_provider_runs_setup_once_and_each_agent_step_from_its_snapshot(
         step["definition"]["secrets"],
         json!(["CLAUDE_CODE_OAUTH_TOKEN"])
     );
-    // It outlives the review's deadline by the examples' and mutation's limits, which run after
-    // the agent, and a margin.
+    // It outlives the review's 45-minute deadline by the test-gaps step's 10 minutes, which may
+    // start just before it, the examples' and mutation's limits, which run after the agent, and a
+    // margin: from its create, which a fake provider makes within 2 minutes of the review's start.
     assert!(
-        step["definition"]["lifetime_seconds"].as_u64().unwrap() > (5 + 15 + 5) * 60,
+        step["definition"]["lifetime_seconds"].as_u64().unwrap() > (45 - 2 + 10 + 5 + 15 + 5) * 60,
         "{step}"
     );
     for (created, phase) in [(setup, "setup"), (step, "sandbox")] {

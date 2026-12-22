@@ -489,7 +489,8 @@ enum Command {
     Step {
         name: String,
         run: std::path::PathBuf,
-        /// The step's time limit in seconds instead of its own, for tests.
+        /// The step's time limit in seconds instead of its own: [review] test_gaps_minutes for
+        /// the test-gaps step, and any step's in tests.
         #[arg(long, hide = true)]
         seconds: Option<f64>,
     },

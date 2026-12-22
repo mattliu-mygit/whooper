@@ -564,7 +564,7 @@ tests run side by side instead of one file after another; a new file there needs
 `bin/whooper settings get` prints the settings `schemas/settings.json` describes as JSON, with
 Whooper's defaults for what the config leaves out. They are the ones a settings form may edit:
 the AI each job runs on, `[schedule]`, `[poll] timeout_minutes`, each AI's models, `[review]`
-`timeout_minutes`, `stall_minutes`, `local_parallel`, `provider_parallel`, `sessions`, `skip`, and `skills`, `[ask] timeout_minutes`,
+`timeout_minutes`, `stall_minutes`, `test_gaps_minutes`, `local_parallel`, `provider_parallel`, `sessions`, `skip`, and `skills`, `[ask] timeout_minutes`,
 `stall_minutes`, `provider_snapshot_days`, and `provider_idle_minutes`, `[fixes] auto` and
 `timeout_minutes`, and `[sync]`.
 `bin/whooper settings set '{"schedule": {"interval_minutes": 30}}'` saves part of them. It checks
@@ -3099,7 +3099,7 @@ cannot read, is left out with a line on the poll's error output, and the cursor 
 `[review] skip` lists the steps below a review of a PR leaves out: `setup` (the repo's setup script,
 and with it the teardown script), `gaps` (untested lines), `connections` (callers), `examples`, and
 `mutation`. Left out, it is `["gaps", "mutation"]`: on most frontend PRs the untested-lines step ran
-out of its 3 minutes and measured nothing, yet the agent waited for it, and mutation needs its Go
+out of the 3 minutes it then had and measured nothing, yet the agent waited for it, and mutation needs its Go
 results. `[]` runs every step. A local review takes `[local] skip` instead
 ([Review your local work](#review-your-local-work)).
 
@@ -3146,13 +3146,19 @@ statements the highest count any test package gave it, since `go test` writes a 
 package that covers it. A line counts when such a block covers it, and blank and comment lines, test
 files, generated files, files in `testdata`, and files the build on this Mac leaves out, such as files
 for Windows, do not. A test that fails still measures, but nothing is measured, and `reason` says why,
-without the `go` command, when the head does not build, when the step passes 3 minutes, and when a test
+without the `go` command, when the head does not build, when the step passes its time limit, and when a test
 binary ends without recording what it ran, as one does when a test panics, since the lines only its tests
 ran would read as not run, and when this Mac lacks the Go the code asks for. When the diff adds lines to JavaScript or TypeScript code, the same step,
-within the same 3 minutes, runs the tests related to the changed files of each package such a file is in, the folder of the nearest
+within the same limit, runs the tests related to the changed files of each package such a file is in, the folder of the nearest
 `package.json`, once: when its `package.json` names Vitest or Jest, in its test script first and then in
 its dependencies, and the setup script installed its dependencies, so that `node_modules/.bin` there or in
-a folder above it holds the runner. It runs that runner from the package's folder on the tests that import the package's changed files,
+a folder above it holds the runner. The limit is `[review] test_gaps_minutes`, 10 minutes when left
+out, any number above 0 up to 15, the mutation step's limit, which a step's own environment on a
+provider lives for: Go's tests rarely took past 77 s, but a large frontend PR's related tests take
+minutes, such as 36 Vitest files that took 187 s at 16 CPUs. The step runs before the agent; on
+this Mac the agent's time limit starts after it, and on a provider what it takes comes out of
+`[review] timeout_minutes`, which the setup and the agent share, and the review's sandbox lives
+past the review's deadline by the step's limit too, as the step may start just before it. It runs that runner from the package's folder on the tests that import the package's changed files,
 directly or through other files, with coverage of those files as an LCov report (Vitest: `vitest run
 <test> --passWithNoTests --coverage --coverage.reporter=lcov --coverage.include=<file>`; Jest: `jest --coverage
 --coverageReporters=lcov --collectCoverageFrom=<file> --findRelatedTests <file> --passWithNoTests`), so a
@@ -3683,7 +3689,7 @@ Mac, which hold what the environment's checkouts hold, and runs each command, su
 `gremlins`, or `node lib/ts-callers.mjs`, in its environment, with the paths of this Mac's
 checkouts and of its scratch folder given as the environment's, and its scratch folder's files and
 folders put there before each command and brought back after it. The test-gaps, examples, and
-mutation steps' time limits start once their environment is ready, so restoring the snapshot and
+mutation steps' time limits (the test-gaps step's `[review] test_gaps_minutes`) start once their environment is ready, so restoring the snapshot and
 the `start` command don't count against them. The mutation step runs gremlins there with a `git`
 and a `go` first on `PATH` that answer two of its commands: the environment's repository holds the
 head and the merge base without their history, where git finds no merge base, so `git diff

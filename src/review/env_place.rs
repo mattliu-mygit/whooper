@@ -340,6 +340,9 @@ pub struct Place {
     deadline: Instant,
     /// When the setup's budget (SETUP_LIMIT) ends, once prepare started.
     setup_deadline: Option<Instant>,
+    /// A review's test-gaps limit ([review] test_gaps_minutes): the step runs before the agent and
+    /// may start just before the deadline, so the review's sandbox lives that much longer.
+    test_gaps: Duration,
     /// Set once the review's use of the provider ended, which ends the thread that watches for a stop.
     ended: Arc<AtomicBool>,
     /// What each environment from a dependency store checks out first (use_store).
@@ -654,6 +657,7 @@ impl Place {
             limit,
             deadline,
             setup_deadline: None,
+            test_gaps: Duration::ZERO,
             ended: Arc::new(AtomicBool::new(false)),
             checkout: None,
             measured: 0,
@@ -694,6 +698,12 @@ impl Place {
     /// The repo's environment file, whose size and network the review's prompt names.
     pub fn environment(&self) -> &EnvironmentFile {
         &self.environment
+    }
+
+    /// Has the review's sandbox live limit longer, the test-gaps step's limit, before it is asked
+    /// for (ask_sandbox_early, open_sandbox).
+    pub fn set_test_gaps(&mut self, limit: Duration) {
+        self.test_gaps = limit;
     }
 
     /// When the review's time limit passes, which the setup and the agent's steps share.
@@ -871,9 +881,11 @@ impl Place {
                 install: None,
                 workdir: eevee::spec::SNAPSHOT_FOLDER.to_string(),
                 resources: self.environment.file.work_resources.clone(),
-                // The steps after the agent, examples and mutation, may run past the review's
-                // deadline, each to its own limit; the provider's longest lifetime at most.
+                // The test-gaps step, which may start just before the review's deadline, and the
+                // steps after the agent, examples and mutation, may run past it, each to its own
+                // limit; the provider's longest lifetime at most.
                 lifetime_seconds: (self.deadline.saturating_duration_since(Instant::now())
+                    + self.test_gaps
                     + AFTER_AGENT
                     + LIFETIME_MARGIN)
                     .as_secs()

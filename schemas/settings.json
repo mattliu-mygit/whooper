@@ -143,6 +143,13 @@
           "type": "number",
           "exclusiveMinimum": 0
         },
+        "test_gaps_minutes": {
+          "title": "Stop the test-gaps step after (minutes)",
+          "description": "How long the step that finds the changed lines no test ran may run the tests before the agent starts. On a provider it comes out of the review's time limit. Any number above 0, at most 15; 10 when left out.",
+          "type": "number",
+          "exclusiveMinimum": 0,
+          "maximum": 15
+        },
         "local_parallel": {
           "title": "Reviews at once on this Mac",
           "description": "How many reviews a round runs at the same time on this Mac, in the order it chose them. Each holds two checkouts of the repository and whatever its setup script starts, such as databases. From 1 to 8; 3 when left out.",

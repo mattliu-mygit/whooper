@@ -45,8 +45,8 @@ use crate::proc;
 pub const VAR: &str = "WHOOPER_STEP_PLACE";
 /// Where the step's scratch folder is in its environment.
 const SCRATCH_AT: &str = "/tmp/whooper-scratch";
-/// How long a step's environment may live: the longest step's limit (mutation's 15 minutes), the
-/// time creating it may take, and the margin.
+/// How long a step's environment may live: the longest step's limit (mutation's 15 minutes, which
+/// [review] test_gaps_minutes may reach but not pass), the time creating it may take, and the margin.
 const LIFETIME: Duration = Duration::from_secs(15 * 60 + 10 * 60 + 5 * 60);
 /// How long a question asked of the environment, such as where a program is, may take.
 const ASK_LIMIT: Duration = Duration::from_secs(60);

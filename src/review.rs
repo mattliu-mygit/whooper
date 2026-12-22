@@ -1173,8 +1173,8 @@ impl Review {
     }
 
     /// whooper step <name> on folder, the run directory or a session's folder, which saves one file
-    /// for the review screen and stops at a time limit of its own, with the run's environment, since a
-    /// step may run the PR's tests.
+    /// for the review screen and stops at a time limit of its own, the test-gaps step's [review]
+    /// test_gaps_minutes, with the run's environment, since a step may run the PR's tests.
     fn step_command(&self, name: &str, folder: &Path) -> Result<Command> {
         let mut command = Command::new(crate::fsx::me()?);
         command
@@ -1182,6 +1182,12 @@ impl Review {
             .arg(folder)
             .envs([scratch(folder)])
             .stdout(to_stderr());
+        if name == "test-gaps" {
+            command.arg(format!(
+                "--seconds={}",
+                self.whooper.limits.test_gaps * 60.0
+            ));
+        }
         Ok(command)
     }
 
@@ -1359,6 +1365,9 @@ impl Review {
                 &work,
                 limit,
             )?;
+            place.set_test_gaps(Duration::from_secs_f64(
+                self.whooper.limits.test_gaps * 60.0,
+            ));
             // The review's sandbox, from the newest dependency store, is asked for now, while
             // this Mac fetches and reads GitHub, as most reviews start from that store.
             if !self.left_out("setup") {
@@ -3245,7 +3254,7 @@ fn remove_any(path: &Path) -> std::io::Result<()> {
 type Step = fn(&Path, f64) -> Result<()>;
 
 /// The names of the review's steps that whooper step runs, each with the function that saves its file
-/// and its time limit in seconds.
+/// and its time limit in seconds, the test-gaps step's when the review passes none (step_command).
 pub fn steps() -> BTreeMap<&'static str, (Step, f64)> {
     BTreeMap::from([
         (
@@ -3259,7 +3268,7 @@ pub fn steps() -> BTreeMap<&'static str, (Step, f64)> {
             "test-gaps",
             (
                 crate::gaps::test_gaps_within as Step,
-                crate::gaps::TEST_GAPS_SECONDS,
+                crate::config::TEST_GAPS_MINUTES * 60.0,
             ),
         ),
         (

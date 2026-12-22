@@ -42,6 +42,13 @@ pub const PROVIDER_SNAPSHOT_DAYS: i64 = 14;
 pub const PROVIDER_IDLE_MINUTES: f64 = 15.0;
 /// A fix agent's time limit (whooper fixes) when the config's [fixes] leaves out timeout_minutes.
 pub const FIXES_TIMEOUT_MINUTES: f64 = 30.0;
+/// The test-gaps step's time limit (src/gaps.rs) when the config's [review] leaves out
+/// test_gaps_minutes: the Go tests rarely took past 77 s, but a large frontend PR's related tests did,
+/// such as 36 Vitest files that took 187 s at 16 CPUs.
+pub const TEST_GAPS_MINUTES: f64 = 10.0;
+/// The most [review] test_gaps_minutes may be: the mutation step's limit, which a step's own
+/// environment on a provider lives for (src/review/env_step.rs's LIFETIME).
+pub const MAX_TEST_GAPS_MINUTES: f64 = crate::gaps::MUTATION_SECONDS / 60.0;
 /// How long a review, and an ask, may show no activity before its watchdog calls it stalled
 /// (src/watch.rs), when the config's [review] or [ask] leaves out stall_minutes. An ask's is shorter:
 /// the user waits on it, and Devin gives up a silent stream after 4 minutes on its own.
@@ -295,6 +302,8 @@ pub struct Limits {
     pub poll: i64,
     pub review: f64,
     pub ask: f64,
+    /// [review] test_gaps_minutes: the test-gaps step's time limit.
+    pub test_gaps: f64,
     /// [review] and [ask] stall_minutes.
     pub review_stall: f64,
     pub ask_stall: f64,
@@ -472,6 +481,7 @@ fn shown(value: &Value) -> String {
 /// (or parallel, its old name, which the check warns to rename) a whole number from 1 to
 /// MAX_REVIEW_PARALLEL, [review] provider_parallel one from 1 to MAX_PROVIDER_PARALLEL, [review]
 /// busy_load_per_cpu a number, 0 or more,
+/// [review] test_gaps_minutes a number of minutes above 0, at most MAX_TEST_GAPS_MINUTES,
 /// [review] go_cache a folder's path, [review] go_cache_gb and node_modules_gb numbers above 0,
 /// [cache] history_days a
 /// whole number, 0 or more, [cache] clone_gb a number above 0, each [[review.skill_sets]] a
@@ -694,6 +704,18 @@ pub fn check(values: &Object) -> Result<Limits> {
             ),
         }
     };
+    // Fractions of a minute let a test stop the step in seconds.
+    let test_gaps = match table(values, "review").get("test_gaps_minutes") {
+        None => Some(TEST_GAPS_MINUTES),
+        Some(v) if v.is_number() => v.as_f64(),
+        Some(_) => None,
+    };
+    let Some(test_gaps) = test_gaps.filter(|&n| n > 0.0 && n <= MAX_TEST_GAPS_MINUTES) else {
+        fail!(
+            "whooper: [review] test_gaps_minutes takes a number of minutes above 0, at most {MAX_TEST_GAPS_MINUTES}; see {}",
+            config_path().display()
+        )
+    };
     let review_stall = stall("review", REVIEW_STALL_MINUTES)?;
     let ask_stall = stall("ask", ASK_STALL_MINUTES)?;
     read_sync(values)?;
@@ -786,6 +808,7 @@ pub fn check(values: &Object) -> Result<Limits> {
         poll,
         review,
         ask,
+        test_gaps,
         review_stall,
         ask_stall,
         provider_snapshot_days,
@@ -1232,7 +1255,8 @@ pub fn read_settings(values: &Object) -> Result<Value> {
         "review",
         json!({"local_parallel": table(values, "review").get("parallel").cloned().unwrap_or(json!(REVIEW_PARALLEL)),
                "provider_parallel": PROVIDER_PARALLEL, "sessions": REVIEW_SESSIONS,
-               "stall_minutes": REVIEW_STALL_MINUTES, "skip": REVIEW_SKIP})
+               "stall_minutes": REVIEW_STALL_MINUTES, "test_gaps_minutes": TEST_GAPS_MINUTES,
+               "skip": REVIEW_SKIP})
             .as_object()
             .cloned()
             .unwrap(),
@@ -2476,6 +2500,49 @@ mod tests {
     }
 
     #[test]
+    fn the_test_gaps_step_stops_at_10_minutes_unless_review_test_gaps_minutes_says_up_to_15() {
+        let with = |minutes: Option<Value>| {
+            let mut review = json!({"timeout_minutes": 45});
+            if let Some(m) = minutes {
+                review["test_gaps_minutes"] = m;
+            }
+            check(&values(
+                json!({"jobs": {"review": "claude", "poll": "claude"}, "review": review}),
+            ))
+        };
+        assert_eq!(with(None).unwrap().test_gaps, 10.0);
+        // Fractions of a minute too, which let a test stop the step in seconds.
+        for (good, got) in [(json!(0.05), 0.05), (json!(3), 3.0), (json!(15), 15.0)] {
+            assert_eq!(with(Some(good)).unwrap().test_gaps, got);
+        }
+        for bad in [json!(0), json!(-1), json!(15.5), json!("10"), json!(true)] {
+            let e = with(Some(bad.clone())).err().expect("refused");
+            assert!(
+                e.message.contains(
+                    "[review] test_gaps_minutes takes a number of minutes above 0, at most 15"
+                ),
+                "{bad}: {}",
+                e.message
+            );
+        }
+        // The settings form's schema gives the same bounds and the same default.
+        let schema =
+            &settings_schema().unwrap()["properties"]["review"]["properties"]["test_gaps_minutes"];
+        assert_eq!(
+            (
+                &schema["exclusiveMinimum"],
+                schema["maximum"].as_f64(),
+                &schema["type"]
+            ),
+            (&json!(0), Some(MAX_TEST_GAPS_MINUTES), &json!("number"))
+        );
+        assert_eq!(
+            read_settings(&values(json!({"review": {"timeout_minutes": 45}}))).unwrap()["review"]["test_gaps_minutes"],
+            json!(TEST_GAPS_MINUTES)
+        );
+    }
+
+    #[test]
     fn the_go_cache_and_node_modules_caps_take_numbers_of_gb_above_0_with_defaults() {
         let with = |review: Value| {
             let mut all = json!({"timeout_minutes": 45});
@@ -2568,6 +2635,7 @@ mod tests {
                 poll: 10,
                 review: 45.0,
                 ask: 10.0,
+                test_gaps: TEST_GAPS_MINUTES,
                 review_stall: REVIEW_STALL_MINUTES,
                 ask_stall: ASK_STALL_MINUTES,
                 provider_snapshot_days: PROVIDER_SNAPSHOT_DAYS,
@@ -2610,6 +2678,7 @@ mod tests {
                 poll: 10,
                 review: 45.0,
                 ask: 10.0,
+                test_gaps: TEST_GAPS_MINUTES,
                 review_stall: REVIEW_STALL_MINUTES,
                 ask_stall: ASK_STALL_MINUTES,
                 provider_snapshot_days: PROVIDER_SNAPSHOT_DAYS,
