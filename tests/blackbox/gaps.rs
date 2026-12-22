@@ -1340,3 +1340,44 @@ fn vitest_runs_no_test_when_none_imports_the_changed_files_and_still_reports_the
         ["run", "src/calc.ts", "--passWithNoTests"]
     );
 }
+
+#[test]
+fn gremlins_leaves_out_a_folder_with_over_4_mb_of_go_source_and_still_runs_in_the_others() {
+    // gremlins builds every package in its folder and below with coverage, as the test-gaps step's go
+    // test does, so a package past 4 MB could run the machine out of memory there too.
+    let big_text = "Whooper did not run gremlins in big: it has 4.5 MB of Go source, and building that much with coverage can take about 20 GB of memory.";
+    let (base_big, head_big) = (big_go(1), big_go(2));
+    for with_calc in [true, false] {
+        let w = Whooper::new();
+        let mut base = MUT.to_vec();
+        base.push(("big/big.go", &base_big));
+        let mut head = if with_calc { mut_pr() } else { MUT.to_vec() };
+        head.push(("big/big.go", &head_big));
+        let run = w.run_dir(&base, &head);
+        // The test-gaps step leaves big out; the file stands for what it measured.
+        fs::write(
+            run.join("test_gaps.json"),
+            json!({"measured": true, "reason": null, "tool": "go test", "lines": [],
+                   "summary": {"changed_lines": 4, "run": 4, "not_run": 0}, "limits": []})
+            .to_string(),
+        )
+        .unwrap();
+        let seen = w.root().join("gremlins.pwd");
+        let env = gremlins_env(&w, Some(&format!("pwd >> '{}'", seen.display())));
+        let gaps = mutation(&w, &run, None, &env);
+        let limits = gaps["limits"].as_array().unwrap();
+        assert_eq!(limits.last().unwrap(), big_text, "{limits:?}");
+        if with_calc {
+            let ran = fs::read_to_string(&seen).unwrap();
+            assert_eq!(
+                fs::canonicalize(ran.trim()).unwrap(),
+                fs::canonicalize(&run).unwrap().join("head/calc")
+            );
+            assert_eq!(limits.len(), 2, "{limits:?}");
+        } else {
+            assert!(!seen.exists());
+            assert_eq!(gaps["limits"], json!([big_text]));
+            assert_eq!(gaps["tool"], "go test");
+        }
+    }
+}

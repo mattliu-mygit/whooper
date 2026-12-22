@@ -1483,6 +1483,27 @@ pub fn mutation_change(text: &str, line: i64, column: i64, kind: &str) -> String
     }
 }
 
+/// The folders gremlins runs in: each of folders but one inside another in the same module.
+fn outermost(head: &Path, folders: Vec<String>) -> Vec<String> {
+    // gremlins in a folder changes the lines of the folders below it too, but runs only the tests of
+    // its own module, so a folder below in another module, one with a go.mod of its own, runs on its own.
+    let module_of = |f: &str| {
+        head.join(f)
+            .ancestors()
+            .find(|a| a.join("go.mod").is_file())
+            .map(Path::to_path_buf)
+    };
+    let all: Vec<(String, Option<PathBuf>)> =
+        folders.iter().map(|f| (f.clone(), module_of(f))).collect();
+    all.iter()
+        .filter(|(f, m)| {
+            !all.iter()
+                .any(|(o, n)| o != f && (o.is_empty() || f.starts_with(&format!("{o}/"))) && n == m)
+        })
+        .map(|(f, _)| f.clone())
+        .collect()
+}
+
 /// whooper step mutation: adds to test_gaps.json which of the changed Go lines tests ran gremlins
 /// changed in one small way with the tests of the line's package passing all the same, survived, or one
 /// failing, caught. gremlins runs once in the folder of each changed Go file, but for one inside another
@@ -1490,7 +1511,8 @@ pub fn mutation_change(text: &str, line: i64, column: i64, kind: &str) -> String
 /// changes only lines the diff adds and its own coverage run finds a test runs; first the Go files the
 /// run changed or added in the head's worktree get their committed text back, or go. A line shows one
 /// change, a surviving one first, and a file at most MUTATION_LINES_PER_FILE lines. Without a
-/// test_gaps.json that measured lines, or without changed Go lines, it changes nothing.
+/// test_gaps.json that measured lines, or without changed Go lines, it changes nothing. A folder with a
+/// package past GO_COVER_MAX_BYTES in it or below is left out, and limits says so.
 pub fn mutation_within(run: &Path, seconds: f64) -> Result<()> {
     let Some(mut gaps) = read_object(&run.join("test_gaps.json")) else {
         return Ok(());
@@ -1514,25 +1536,7 @@ pub fn mutation_within(run: &Path, seconds: f64) -> Result<()> {
         .collect();
     folders.sort();
     folders.dedup();
-    // gremlins in a folder changes the lines of the folders below it too, but runs only the tests of
-    // its own module, so a folder below in another module, one with a go.mod of its own, runs on its own.
-    let module_of = |f: &str| {
-        head.join(f)
-            .ancestors()
-            .find(|a| a.join("go.mod").is_file())
-            .map(Path::to_path_buf)
-    };
-    let all: Vec<(String, Option<PathBuf>)> =
-        folders.iter().map(|f| (f.clone(), module_of(f))).collect();
-    folders = all
-        .iter()
-        .filter(|(f, m)| {
-            !all.iter()
-                .any(|(o, n)| o != f && (o.is_empty() || f.starts_with(&format!("{o}/"))) && n == m)
-        })
-        .map(|(f, _)| f.clone())
-        .collect();
-    let (mut tools, mut problems, mut results) = (vec![], vec![], vec![]);
+    let (mut tools, mut problems, mut results, mut skipped) = (vec![], vec![], vec![], vec![]);
     // find_go_tool finds gremlins only with go on PATH.
     if let (Some(program), Some(go)) = (&program, which("go")) {
         for edited in edited_files(&head, &[".go"]).unwrap_or_default() {
@@ -1572,6 +1576,49 @@ pub fn mutation_within(run: &Path, seconds: f64) -> Result<()> {
             "--timeout-coefficient".into(),
             MUTATION_TIMEOUT_COEFFICIENT.to_string(),
         ];
+        // gremlins builds every package in its folder and below with coverage (go test ./<folder>/...)
+        // before it changes a line, so a folder with a package past GO_COVER_MAX_BYTES there is left
+        // out, as the test-gaps step leaves that package out, and a changed folder below it with none
+        // still runs on its own.
+        let mut kept = vec![];
+        for folder in &folders {
+            let Ok(Ok(go_env)) = go_env_in(&go, &head.join(folder), &limit) else {
+                kept.push(folder.clone());
+                continue;
+            };
+            let args: Vec<String> = ["list", "-e", "-json=Dir,GoFiles,CgoFiles", "./..."]
+                .map(String::from)
+                .into();
+            let out = match limit.run(&go, &args, &head.join(folder), &pairs(&go_env)) {
+                Ok((_, out, _)) => out,
+                Err(TimeLimit) => String::new(),
+            };
+            let huge = serde_json::Deserializer::from_str(&out)
+                .into_iter::<Value>()
+                .flatten()
+                .map(|p| (go_source_bytes(&p), p))
+                .find(|(bytes, _)| *bytes > GO_COVER_MAX_BYTES);
+            let Some((bytes, package)) = huge else {
+                kept.push(folder.clone());
+                continue;
+            };
+            let at = |f: &Path| match relative(f, &head).as_str() {
+                "." => "the repository's root".to_string(),
+                f => f.to_string(),
+            };
+            let dir = PathBuf::from(package["Dir"].as_str().unwrap_or(""));
+            let (place, package) = (at(&head.join(folder)), at(&dir));
+            let which = if place == package {
+                "it has".to_string()
+            } else {
+                format!("{package}, below it, has")
+            };
+            skipped.push(format!(
+                "Whooper did not run gremlins in {place}: {which} {:.1} MB of Go source, and building that much with coverage can take about 20 GB of memory.",
+                bytes as f64 / 1e6
+            ));
+        }
+        folders = outermost(&head, kept);
         let scratch = tempfile::tempdir()?;
         for (i, folder) in folders.iter().enumerate() {
             let place = if folder.is_empty() {
@@ -1822,7 +1869,13 @@ pub fn mutation_within(run: &Path, seconds: f64) -> Result<()> {
         .and_then(Value::as_array)
         .cloned()
         .unwrap_or_default();
-    all_limits.extend(limits.into_iter().chain(problems).map(Value::String));
+    all_limits.extend(
+        limits
+            .into_iter()
+            .chain(problems)
+            .chain(skipped)
+            .map(Value::String),
+    );
     gaps.insert("limits".into(), Value::Array(all_limits));
     fsx::write_file(
         &run.join("test_gaps.json"),

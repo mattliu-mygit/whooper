@@ -3340,8 +3340,10 @@ in the folder of each changed Go file, but for one inside another such folder, w
 the code asks for ([Which Go the steps run](#which-go-the-steps-run)), and the run's git settings, so gremlins finds the lines `diff.patch` adds, then
 `diff.relative=true`, `diff.context=0`, and `color.diff=false`, since gremlins compares paths relative to
 its folder, takes each hunk's added lines as one range, and cannot read color. gremlins runs the folder's
-tests with coverage, then for each changed line they run makes one small change at a time, such as `>` to
-`>=`, in a copy of the module, and runs the line's package's tests again.
+tests with coverage, those of the folders below it too, then for each changed line they run makes one small change at a time, such as `>` to
+`>=`, in a copy of the module, and runs the line's package's tests again. So, as the test-gaps step does,
+it leaves out a folder with a package of more than 4 MB of Go source in it or below, which could run the
+environment out of memory, and `limits` says so; a changed folder below it with no such package still runs.
 Whooper keeps only lines the diff adds and `test_gaps.json` does not list as not run, a surviving change first,
 one change a line, and at most 7 lines a file, and leaves out changes that ran out of time or did not compile.
 It stops after 15 minutes, keeping the folders gremlins finished, and `limits` says what it did not do: without
