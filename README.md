@@ -1658,7 +1658,10 @@ Codex's workspace-write sandbox).
 A review starts its first fixes itself once its findings are final, unless `[fixes] auto = false`,
 which leaves them to Generate fixes; a review of local work (every `whooper review-local`, whose
 checkout the agent that ran it is still changing), a reply check, a review with no
-included comment to fix, one already submitted, and one being stopped start none, and with eevee's
+included comment to fix, one already submitted, one being stopped, and one of a PR you wrote, by
+the author its `github.json` names, start none. Fixes reach a PR's branch only when you submit its
+review, and from December 19 to 22 you submitted none on your own PRs, so their 22 fixers pushed
+nothing for over half of all fix agents' cost; Generate fixes still starts one there. With eevee's
 config running asks on a provider none starts, since the fix conversation runs on this Mac only. On this Mac the fixer works in the review's own checkout, which
 the review puts back to the head as committed, keeping ignored files such as installed packages, and
 moves to a swarm folder with what its setup script left running, so the folder's teardown runs once
