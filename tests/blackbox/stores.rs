@@ -622,6 +622,59 @@ fn a_sync_deletes_the_stores_of_a_repo_whose_environment_file_names_none_but_not
 }
 
 #[test]
+fn a_changed_recipe_whose_build_fails_keeps_the_repos_last_store_until_one_of_it_is_recorded() {
+    let p = store_pr(&[("a.txt", "2\n")], &[]);
+    let older = build(&p);
+    let snapshot = older["snapshot"].as_str().unwrap().to_string();
+    let env = p.w.config.parent().unwrap().join("env.json");
+    let with_setup = |setup: &str| {
+        let mut changed = with_store(&[]);
+        changed["store"]["setup"] = json!(setup);
+        fs::write(&env, changed.to_string()).unwrap();
+    };
+    let sync = || {
+        let out = p
+            .whooper(&["store", "sync"])
+            .env("WHOOPER_STORE_RECENT_SECONDS", "0")
+            .output()
+            .unwrap();
+        String::from_utf8_lossy(&out.stdout).into_owned()
+    };
+    // The store's setup changes, which is another recipe, and its build fails after the sync that
+    // started it evicted, as a provider's error would end it.
+    with_setup("echo 'the registry is down' >&2; exit 1");
+    let said = sync();
+    assert!(said.contains("started a build of its store"), "{said}");
+    let record = p.w.state.join("stores/sample-org-plain-repo/build.json");
+    let deadline = Instant::now() + Duration::from_secs(60);
+    while read_json(&record)["ok"] != false || building(&p) {
+        assert!(Instant::now() < deadline, "{}", read_json(&record));
+        std::thread::sleep(Duration::from_millis(200));
+    }
+    let log = fs::read_to_string(build_log(&p)).unwrap();
+    assert!(log.contains("exited 1 in the setup environment"), "{log}");
+    sync();
+    let left = stores(&p);
+    assert_eq!(left.len(), 1, "{left:?}");
+    assert_eq!(left[0]["snapshot"], snapshot.as_str());
+    assert_eq!(p.left().1, vec![snapshot.clone()]);
+    // Its replacement, once built and recorded, is the one kept.
+    with_setup("echo fixed > head/installed.txt; mkdir -p head/app/deps");
+    let out = p
+        .whooper(&["store", "build", REPO])
+        .env("WHOOPER_STORE_RECENT_SECONDS", "0")
+        .output()
+        .unwrap();
+    let said = String::from_utf8_lossy(&out.stdout);
+    assert!(out.status.success(), "{said}");
+    assert!(said.contains("deleted the store of"), "{said}");
+    let left = stores(&p);
+    assert_eq!(left.len(), 1, "{left:?}");
+    assert_ne!(left[0]["snapshot"], snapshot.as_str());
+    assert!(!p.left().1.contains(&snapshot));
+}
+
+#[test]
 fn a_snapshot_the_provider_has_no_room_for_deletes_an_older_store_and_is_taken_again() {
     let p = store_pr(&[("a.txt", "2\n"), ("app/deps.lock", "v3\n")], &[]);
     let origin = p.w.root().join("origin");
