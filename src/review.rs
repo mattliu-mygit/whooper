@@ -1444,35 +1444,51 @@ impl Review {
                     a.fail(name, Some("no test_gaps.json".into()));
                 }
             };
-            let Ok(mut child) = proc::spawn(&mut command) else {
-                failed("the test-gaps step did not start, so the review has no test_gaps.json");
-                return;
-            };
-            let group = child.id() as i32;
-            if let Some(exclude) = &exclude {
-                exclude(group);
-            }
-            let ended = proc::wait_ticking(&mut child, None, false, &mut || {
-                if stop.load(SeqCst) {
-                    proc::stop_tree(group);
+            let ended = match proc::spawn(&mut command) {
+                Ok(mut child) => {
+                    let group = child.id() as i32;
+                    if let Some(exclude) = &exclude {
+                        exclude(group);
+                    }
+                    Some(proc::wait_ticking(&mut child, None, false, &mut || {
+                        if stop.load(SeqCst) {
+                            proc::stop_tree(group);
+                        }
+                    }))
                 }
-            });
+                Err(_) => None,
+            };
             // A step stopped before it ended fails with the review, which says so (fail_open).
             if stopped() {
                 return;
             }
-            if ended != Ended::Exited(0) {
-                failed("the test-gaps step failed, so the review has no test_gaps.json");
-                return;
-            }
-            if let Some(a) = &activity {
-                a.end(name, crate::activity::summary(name, &folder));
-            }
-            // A PR whose diff adds no line the step measures gets no file.
-            let Some(text) = fsx::read_text(&folder.join("test_gaps.json")) else {
-                return;
+            let saved = fsx::read_text(&folder.join("test_gaps.json"));
+            // The step's file goes in the run. One that failed, or saved none, leaves the run
+            // without it, but the agent, told the file will appear, gets one saying why, so it
+            // neither waits for it nor leaves the head's worktree alone for nothing.
+            let (text, keep) = match (ended, saved) {
+                (Some(Ended::Exited(0)), Some(text)) => {
+                    if let Some(a) = &activity {
+                        a.end(name, crate::activity::summary(name, &folder));
+                    }
+                    (text, vec![work.join("test_gaps.json")])
+                }
+                (ended, _) => {
+                    let why = match ended {
+                        None => {
+                            "the test-gaps step did not start, so the review has no test_gaps.json"
+                        }
+                        Some(Ended::Exited(0)) => "the test-gaps step saved no test_gaps.json",
+                        Some(_) => "the test-gaps step failed, so the review has no test_gaps.json",
+                    };
+                    failed(why);
+                    let instead = json!({"measured": false, "reason": format!("Whooper measured nothing: {why}."),
+                        "tool": "", "lines": [], "summary": {"changed_lines": 0, "run": 0, "not_run": 0}, "limits": []});
+                    (fsx::pretty(&instead), vec![])
+                }
             };
-            let mut keep = vec![work.join("test_gaps.json"), run.join("test_gaps.json")];
+            let mut keep = keep;
+            keep.push(run.join("test_gaps.json"));
             keep.extend(sessions.iter().map(|s| s.join("test_gaps.json")));
             for at in keep {
                 if let Err(e) = fsx::write_file(&at, &text, false) {
@@ -2133,16 +2149,20 @@ impl Review {
             self.skipped("connections");
         }
 
-        // The test-gaps step runs beside the agent (start_test_gaps, below), but on a provider whose
+        // The test-gaps step runs beside the agent (start_test_gaps, below), but for a diff it
+        // measures nothing of, when it saves no file and returns at once, and on a provider whose
         // review's sandbox didn't open: the agent then runs in an environment of its own, which no
-        // file reaches once it started, so the step runs first, as it did before. The run may change
+        // file reaches once it started. Then it runs first, as it did before. The run may change
         // test_gaps.json, so a copy outside the run directory replaces it once the run ends.
         let measures_gaps = !self.skips("gaps");
         let put = match &self.place {
-            Some(place) if measures_gaps => Some(place.run_put()),
+            Some(place) if measures_gaps && crate::gaps::measures(&run) => Some(place.run_put()),
             _ => None,
         };
-        let gaps_beside = measures_gaps && !matches!(put, Some(None));
+        let gaps_beside = match &put {
+            Some(put) => put.is_some(),
+            None => measures_gaps && self.place.is_none() && crate::gaps::measures(&run),
+        };
         if !measures_gaps {
             self.skipped("test-gaps");
         } else if !gaps_beside {

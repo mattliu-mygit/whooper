@@ -3241,7 +3241,8 @@ the steps' user, in copies of the checkouts of its own, from the time the sandbo
 before the review's deadline, so the sandbox lives past that deadline by the step's limit, and by the
 examples' and mutation's, which run after both the agent and the step. When the review's sandbox
 didn't open, the agent runs in an environment of its own, which no file reaches once it started, so
-the step runs first, before the agent, and its time comes out of `[review] timeout_minutes`.
+the step runs first, before the agent, and its time comes out of `[review] timeout_minutes`; so
+it does, at once, for a diff with no line it measures, which gets no file and no word of one.
 The facts at the end of the prompt name the file, which appears in the run directory once the step
 ends: the step saves it in a folder of the review's own, which the agent doesn't write, and Whooper
 copies it to the run directory on this Mac, and puts it in the agent's copy of the run directory on
@@ -3249,7 +3250,9 @@ a provider, trying every 2 seconds until that copy is there; the prompt asks the
 to read it before its final findings, to look again before it finishes when it isn't there yet,
 and to finish without it rather than wait, and, on this Mac, to edit and add no files in the head's
 worktree until it is there. A file that lands after the agent ended still goes in the run, for the
-review screen, but no finding reads it. The run may change it, so the step's copy replaces it once
+review screen, but no finding reads it. A step that fails or saves no file leaves the run
+without one, but the agent gets one saying why, `measured` false, so it neither waits for it nor
+leaves the head's worktree alone for nothing. The run may change it, so the step's copy replaces it once
 the run ends. Then the reviews' AI runs from the head worktree
 through its adapter in `src/agent/` (`claude.rs`, `devin.rs`, or `codex.rs`). The run follows `prompts/review.md`, filled in from
 the config with that agent's tool names and saved as `prompt.md` in the run directory. Like the

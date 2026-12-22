@@ -560,6 +560,25 @@ fn a_go_review_starts_its_run_at_once_and_the_run_reads_test_gaps_json_once_it_a
 }
 
 #[test]
+fn a_review_of_a_diff_test_gaps_measures_nothing_of_names_no_test_gaps_json() {
+    let w = Whooper::new();
+    w.set_config("sessions = 1\n", "sessions = 1\nskip = []\n");
+    let item = w
+        .pull_request(
+            &[("tool.py", "def f():\n    return 1\n")],
+            &[("tool.py", "def f():\n    return 2\n")],
+        )
+        .0;
+    w.fake_claude("");
+    let (out, run) = review(&w, &item);
+    assert!(out.status.success(), "{}", err(&out));
+    assert!(!run.join("test_gaps.json").exists());
+    // No file would appear, so the facts promise none, nor ask the run to leave the head alone.
+    let prompt = fs::read_to_string(run.join("prompt.md")).unwrap();
+    assert!(!prompt.contains("\n- test_gaps.json:"), "{prompt}");
+}
+
+#[test]
 fn a_reviews_test_gaps_step_stops_at_review_test_gaps_minutes() {
     let w = Whooper::new();
     // 3 seconds, which the PR's test, sleeping a minute, runs past.

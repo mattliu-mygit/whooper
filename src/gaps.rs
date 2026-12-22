@@ -1246,6 +1246,18 @@ fn order_of(patch: &str) -> HashMap<String, usize> {
     order
 }
 
+/// Whether the test-gaps step measures any of run's diff: whether it adds lines to the Go,
+/// JavaScript, or TypeScript code the step measures (changed_code). Without, the step saves no file.
+pub fn measures(run: &Path) -> bool {
+    let item = read_object(&run.join("run.json")).unwrap_or_default();
+    let patch = fsx::read_text(&run.join("diff.patch")).unwrap_or_default();
+    let Ok((head, _)) = crate::checkouts::worktrees(run) else {
+        return false;
+    };
+    let (go, node) = changed_code(&head, fsx::str_of(&item, "head_sha").unwrap_or(""), &patch);
+    !go.is_empty() || !node.is_empty()
+}
+
 /// whooper step test-gaps: writes test_gaps.json in run. The changed Go lines and each package's
 /// changed JavaScript and TypeScript lines are each a part, measured in that order within one limit, and
 /// the file holds them all. It is measured when a part is, and otherwise not, with the first part's
