@@ -9,6 +9,7 @@ use std::path::{Path, PathBuf};
 use std::time::{Duration, SystemTime};
 
 use crate::common::*;
+use eevee_sandbox::spawn::Spawn;
 
 const REPO: &str = "sample-org/plain-repo";
 
@@ -399,7 +400,7 @@ fn a_git_read_whose_caller_is_gone_stops_and_frees_the_clone() {
     let real = String::from_utf8(
         std::process::Command::new("sh")
             .args(["-c", "command -v git"])
-            .output()
+            .output_locked()
             .unwrap()
             .stdout,
     )
@@ -432,7 +433,7 @@ fn a_git_read_whose_caller_is_gone_stops_and_frees_the_clone() {
             REPO,
             &started.display().to_string(),
         ])
-        .output()
+        .output_locked()
         .unwrap();
     let read: i32 = String::from_utf8_lossy(&out.stdout).trim().parse().unwrap();
     let git: i32 = fs::read_to_string(&started)
@@ -614,7 +615,7 @@ fn git_reads_run_while_another_read_holds_the_clone_and_fetch_the_files_it_lacks
         w.command(&["ask-read", "git", REPO, "show", &format!("{head}:{path}")])
             .stdout(std::process::Stdio::piped())
             .stderr(std::process::Stdio::piped())
-            .spawn()
+            .spawn_locked()
             .unwrap()
     };
     let mut slow = read("slow.txt");

@@ -1502,6 +1502,7 @@ impl Read for Output {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use eevee_sandbox::spawn::Spawn;
 
     #[test]
     fn a_steps_copy_links_packages_but_keeps_workspace_links_leading_into_the_copy() {
@@ -1527,7 +1528,7 @@ mod tests {
                 .args(args)
                 .env("PATH", &path)
                 .current_dir(dir.path())
-                .output()
+                .output_locked()
                 .unwrap();
             assert!(
                 out.status.success(),
@@ -1654,7 +1655,7 @@ mod tests {
                 .current_dir(dir.path())
                 .stdout(std::process::Stdio::null())
                 .stderr(std::process::Stdio::piped())
-                .spawn()
+                .spawn_locked()
                 .unwrap()
         };
         let ok = |child: std::process::Child| {

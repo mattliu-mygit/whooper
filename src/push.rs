@@ -16,6 +16,7 @@ use serde_json::{Value, json};
 
 use crate::diff::{self, FileDiff};
 use crate::fsx::{Exit, Result};
+use eevee_sandbox::spawn::Spawn;
 
 /// What a push of the fixes came to.
 pub enum Pushed {
@@ -70,7 +71,7 @@ fn git_fed(
     if let Some(index) = index {
         command.env("GIT_INDEX_FILE", index);
     }
-    let mut child = command.spawn().map_err(|e| e.to_string())?;
+    let mut child = command.spawn_locked().map_err(|e| e.to_string())?;
     // Each command fed here reads all its input before it prints much, so writing it first cannot
     // block on output.
     if let (Some(text), Some(mut stdin)) = (input, child.stdin.take()) {

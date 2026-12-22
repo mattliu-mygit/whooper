@@ -49,6 +49,7 @@ use super::{ASK_TOOLS, Event, Job, Start, answered, file, home, stream, tools_pa
 use crate::config::Whooper;
 use crate::fsx::{self, Result};
 use crate::proc::Ended;
+use eevee_sandbox::spawn::Spawn;
 
 /// The settings every sandboxed run gets: no approval asked for, which nobody would give, so a command
 /// the sandbox blocks fails.
@@ -124,7 +125,10 @@ fn git_common_dir(worktree: &Path) -> Option<PathBuf> {
         .arg(worktree)
         .args(["rev-parse", "--path-format=absolute", "--git-common-dir"])
         .stderr(Stdio::null())
-        .output()
+        .stdin(std::process::Stdio::null())
+        .stdout(std::process::Stdio::piped())
+        .spawn_locked()
+        .and_then(std::process::Child::wait_with_output)
         .ok()?;
     let dir = String::from_utf8_lossy(&out.stdout).trim().to_string();
     (out.status.success() && !dir.is_empty()).then(|| PathBuf::from(dir))
@@ -472,7 +476,7 @@ pub(super) fn forget(whooper: &Whooper, id: &str) {
         .stderr(Stdio::null());
     // The environment an agent gets, without GitHub credentials, which deleting a session needs none of.
     super::github::seal(&mut command, whooper, None);
-    let _ = command.status();
+    let _ = command.status_locked();
 }
 
 /// A shell command as the run wrote it, without the shell Codex runs it in: `cat calc.py` for

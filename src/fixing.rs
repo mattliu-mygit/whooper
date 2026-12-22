@@ -83,6 +83,7 @@ pub fn ended(state: &Path, run_id: &str, ask: u64) {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use eevee_sandbox::spawn::Spawn;
     use serde_json::Value;
 
     #[test]
@@ -109,7 +110,7 @@ mod tests {
         // A process whose command line names whooper-ask, as an ask's does.
         let asker = std::process::Command::new("sh")
             .args(["-c", "sleep 30; :", "whooper-ask"])
-            .spawn()
+            .spawn_locked()
             .unwrap();
         let ask = |run_id: &str, n: u64, record: Value| {
             let asks = state.path().join("runs").join(run_id).join("asks");
@@ -138,7 +139,7 @@ mod tests {
         // A review about to start its fix agent, and one that ended before it did.
         let reviewer = std::process::Command::new("sh")
             .args(["-c", "sleep 30; :", "whooper-review"])
-            .spawn()
+            .spawn_locked()
             .unwrap();
         for (run_id, pid) in [("held", reviewer.id()), ("gone", 999_999_999)] {
             fs::write(

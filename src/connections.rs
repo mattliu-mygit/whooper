@@ -28,6 +28,7 @@ use crate::fsx::{self, Result, limit_text, listed, plural, read_object};
 use crate::proc;
 use crate::review::env_step;
 use eevee_sandbox::client::Running;
+use eevee_sandbox::spawn::Spawn;
 
 /// The step runs beside the review's run, so a limit the run outlasts holds no review up; at 120 s, 6
 /// of 14 reviews run 3 at once on 2026-11-30 stopped at the limit.
@@ -239,7 +240,7 @@ pub fn committed(tree: &Path, commit: &str, path: &str) -> Option<String> {
             &format!("{commit}:{path}"),
         ])
         .stdin(Stdio::null())
-        .output()
+        .output_locked()
         .ok()?;
     out.status
         .success()
@@ -276,7 +277,7 @@ pub fn name_search(
         ])
         .args(spec.extensions.iter().map(|e| format!("*{e}")))
         .stdin(Stdio::null())
-        .output()
+        .output_locked()
         .map_err(|e| e.to_string())?;
     if out.status.code().unwrap_or(2) > 1 {
         return Err(format!(
@@ -316,7 +317,7 @@ pub fn edited_files(tree: &Path, extensions: &[&str]) -> std::result::Result<Vec
             "--untracked-files=all",
         ])
         .stdin(Stdio::null())
-        .output()
+        .output_locked()
         .map_err(|e| e.to_string())?;
     if !out.status.success() {
         return Err(format!(
@@ -428,7 +429,7 @@ pub fn find_go_tool(name: &str) -> (Option<PathBuf>, Option<String>) {
         None => Command::new("go")
             .args(["env", "GOBIN", "GOPATH"])
             .stdin(Stdio::null())
-            .output()
+            .output_locked()
             .map(|o| String::from_utf8_lossy(&o.stdout).into_owned())
             .unwrap_or_default(),
     };

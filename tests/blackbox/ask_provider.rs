@@ -19,6 +19,7 @@ use serde_json::{Value, json};
 
 use crate::common::*;
 use crate::env_reviews::{OnProvider, devin_acp, environment, reviewed};
+use eevee_sandbox::spawn::Spawn;
 
 /// A claude that reviews as env_reviews' agent does, and Devin answering the asks (DEVIN_ACP).
 fn asker(w: &Whooper) {
@@ -76,7 +77,7 @@ fn ask(p: &OnProvider, run: &Path, question: &str, thread: Option<u64>) -> Outpu
     if let Some(t) = &thread {
         args.extend(["--thread", t.as_str()]);
     }
-    whooper(p, &args).output().unwrap()
+    whooper(p, &args).output_locked().unwrap()
 }
 
 /// The record whooper ask --json printed, failing the test unless the ask was answered.
@@ -411,11 +412,11 @@ fn two_follow_ups_at_once_run_in_order() {
     let id = run_id(&run);
     let mut slow = whooper(&p, &["ask", &id, "SLOW second.", "--thread", "1", "--json"])
         .stdout(Stdio::null())
-        .spawn()
+        .spawn_locked()
         .unwrap();
     std::thread::sleep(Duration::from_millis(300));
     let third = whooper(&p, &["ask", &id, "Third.", "--thread", "1", "--json"])
-        .output()
+        .output_locked()
         .unwrap();
     assert!(slow.wait().unwrap().success());
     let third = answered(&third);
@@ -438,7 +439,7 @@ fn stop_on_an_ask_deletes_its_environment() {
     let mut asking = whooper(&p, &["ask", &id, "SLEEP now.", "--thread", "1", "--json"])
         .stdout(Stdio::null())
         .stderr(Stdio::null())
-        .spawn()
+        .spawn_locked()
         .unwrap();
     let pid = p.w.fakes.join("asleep.pid");
     wait_for("the agent to start", || {
@@ -446,7 +447,9 @@ fn stop_on_an_ask_deletes_its_environment() {
     });
     assert_eq!(p.left().0.len(), 1);
     let host_pid = host(&run, 1).unwrap();
-    let out = whooper(&p, &["ask", &id, "--stop", "2"]).output().unwrap();
+    let out = whooper(&p, &["ask", &id, "--stop", "2"])
+        .output_locked()
+        .unwrap();
     assert!(
         out.status.success(),
         "{}",
@@ -480,12 +483,14 @@ fn a_follow_up_sent_as_a_stop_closes_the_host_waits_for_it() {
     let mut asking = whooper(&p, &["ask", &id, "SLEEP now.", "--thread", "1", "--json"])
         .stdout(Stdio::null())
         .stderr(Stdio::null())
-        .spawn()
+        .spawn_locked()
         .unwrap();
     wait_for("the agent to start", || {
         p.w.fakes.join("asleep.pid").is_file()
     });
-    let out = whooper(&p, &["ask", &id, "--stop", "2"]).output().unwrap();
+    let out = whooper(&p, &["ask", &id, "--stop", "2"])
+        .output_locked()
+        .unwrap();
     assert!(out.status.success());
     let _ = asking.wait();
     // At once, while the host may still be saving and deleting.
@@ -509,13 +514,13 @@ fn resume_restarts_a_turn_in_the_live_session() {
     let asking = whooper(&p, &["ask", &id, "SLEEP now.", "--thread", "1", "--json"])
         .stdout(Stdio::piped())
         .stderr(Stdio::piped())
-        .spawn()
+        .spawn_locked()
         .unwrap();
     wait_for("the agent to start", || {
         p.w.fakes.join("asleep.pid").is_file()
     });
     let out = whooper(&p, &["ask", &id, "--resume", "2"])
-        .output()
+        .output_locked()
         .unwrap();
     assert!(
         out.status.success(),
@@ -557,7 +562,7 @@ fn a_provider_without_room_at_resume_keeps_the_archive_for_the_next_message() {
         ],
     )
     .env("FAKE_PROVIDER_QUOTA", &quota)
-    .output()
+    .output_locked()
     .unwrap();
     assert_eq!(out.status.code(), Some(75));
     let err = String::from_utf8_lossy(&out.stderr);
@@ -584,7 +589,7 @@ fn fixes_on_a_provider_is_refused() {
     let (p, run) = provider_review();
     p.place("review = \"fake\"\nask = \"fake\"\n");
     let out = whooper(&p, &["ask", &run_id(&run), "--fixes", "1"])
-        .output()
+        .output_locked()
         .unwrap();
     assert!(!out.status.success());
     let err = String::from_utf8_lossy(&out.stderr);
@@ -704,7 +709,7 @@ fn a_provider_review_deletes_its_snapshot_and_the_first_ask_sets_up_again_keepin
         "{created:?}"
     );
     // whooper clean --yes leaves a young one alone.
-    let out = whooper(&p, &["clean", "--yes"]).output().unwrap();
+    let out = whooper(&p, &["clean", "--yes"]).output_locked().unwrap();
     assert!(
         out.status.success(),
         "{}",
@@ -717,7 +722,9 @@ fn a_provider_review_deletes_its_snapshot_and_the_first_ask_sets_up_again_keepin
 fn remove_deletes_the_snapshot() {
     let (p, run) = asked_review();
     assert_eq!(p.left().1.len(), 1);
-    let out = whooper(&p, &["remove", &run_id(&run)]).output().unwrap();
+    let out = whooper(&p, &["remove", &run_id(&run)])
+        .output_locked()
+        .unwrap();
     assert!(
         out.status.success(),
         "{}",
@@ -742,11 +749,11 @@ fn remove_during_an_ask_leaves_the_ask_to_answer() {
     let asking = whooper(&p, &["ask", &id, "WAIT for it.", "--json"])
         .stdout(Stdio::piped())
         .stderr(Stdio::piped())
-        .spawn()
+        .spawn_locked()
         .unwrap();
     // Once the ask set the review's environment up again, and its agent's environment started.
     wait_for("the ask's environment", || !ask_creates(&p).is_empty());
-    let out = whooper(&p, &["remove", &id]).output().unwrap();
+    let out = whooper(&p, &["remove", &id]).output_locked().unwrap();
     assert!(
         out.status.success(),
         "{}",
@@ -767,7 +774,7 @@ fn clean_deletes_snapshots_older_than_the_setting() {
     ran["place"]["snapshot_at"] = json!(days_ago(3));
     fs::write(&file, ran.to_string()).unwrap();
     let clean = |args: &[&str]| {
-        let out = whooper(&p, args).output().unwrap();
+        let out = whooper(&p, args).output_locked().unwrap();
         assert!(
             out.status.success(),
             "{}",
@@ -812,7 +819,7 @@ fn clean_deletes_an_old_snapshot_on_a_provider_reviews_no_longer_run_on() {
     let mut ran = read_json(&file);
     ran["place"]["snapshot_at"] = json!(jiff::Timestamp::now().as_second() - 30 * 24 * 3600);
     fs::write(&file, ran.to_string()).unwrap();
-    let out = whooper(&p, &["clean", "--yes"]).output().unwrap();
+    let out = whooper(&p, &["clean", "--yes"]).output_locked().unwrap();
     let said = String::from_utf8_lossy(&out.stdout);
     assert!(
         out.status.success(),
@@ -832,7 +839,7 @@ fn a_follow_up_whose_snapshot_is_gone_sets_the_environment_up_again() {
     answered(&ask(&p, &run, "First.", None));
     stop_host(&p, &run, 1);
     let out = whooper(&p, &["clean", "--run", &run_id(&run), "--snapshot"])
-        .output()
+        .output_locked()
         .unwrap();
     assert!(
         out.status.success(),
@@ -870,7 +877,7 @@ fn a_follow_up_after_a_pause_with_no_room_ends_as_no_room() {
     answered(
         &whooper(&p, &["ask", &run_id(&run), "EDIT a.txt, please.", "--json"])
             .env("FAKE_PROVIDER_QUOTA", &quota)
-            .output()
+            .output_locked()
             .unwrap(),
     );
     paused(&p);
@@ -887,7 +894,7 @@ fn a_follow_up_after_a_pause_with_no_room_ends_as_no_room() {
         ],
     )
     .env("FAKE_PROVIDER_QUOTA", &quota)
-    .output()
+    .output_locked()
     .unwrap();
     let err = String::from_utf8_lossy(&out.stderr);
     assert_eq!(out.status.code(), Some(75), "{err}");
@@ -932,7 +939,7 @@ fn a_follow_up_waiting_behind_a_stopped_one_goes_to_the_next_host() {
     let mut asking = whooper(&p, &["ask", &id, "SLEEP now.", "--thread", "1", "--json"])
         .stdout(Stdio::null())
         .stderr(Stdio::null())
-        .spawn()
+        .spawn_locked()
         .unwrap();
     wait_for("the agent to start", || {
         p.w.fakes.join("asleep.pid").is_file()
@@ -940,14 +947,16 @@ fn a_follow_up_waiting_behind_a_stopped_one_goes_to_the_next_host() {
     let queued = whooper(&p, &["ask", &id, "Still there?", "--thread", "1", "--json"])
         .stdout(Stdio::piped())
         .stderr(Stdio::piped())
-        .spawn()
+        .spawn_locked()
         .unwrap();
     // Until the follow-up waits in the host's queue.
     wait_for("the follow-up to start", || {
         run.join("asks/3.json").is_file()
     });
     std::thread::sleep(Duration::from_secs(2));
-    let out = whooper(&p, &["ask", &id, "--stop", "2"]).output().unwrap();
+    let out = whooper(&p, &["ask", &id, "--stop", "2"])
+        .output_locked()
+        .unwrap();
     assert!(out.status.success());
     let _ = asking.wait();
     let next = answered(&queued.wait_with_output().unwrap());
@@ -979,7 +988,7 @@ fn a_turn_whose_devin_gave_up_on_the_model_resumes_once_online_not_as_no_room() 
         ],
     )
     .env("WHOOPER_NET_CHECK", &online)
-    .output()
+    .output_locked()
     .unwrap();
     assert!(p.w.fakes.join("dropped").is_file());
     answered(&out);
@@ -1000,12 +1009,14 @@ fn a_stop_while_an_ask_waits_to_be_online_stops_it_and_its_host() {
     .env("WHOOPER_NET_CHECK", &offline)
     .stdout(Stdio::null())
     .stderr(Stdio::null())
-    .spawn()
+    .spawn_locked()
     .unwrap();
     wait_for("the drop", || p.w.fakes.join("dropped").is_file());
     std::thread::sleep(Duration::from_secs(2));
     let host_pid = host(&run, 1).unwrap();
-    let out = whooper(&p, &["ask", &id, "--stop", "2"]).output().unwrap();
+    let out = whooper(&p, &["ask", &id, "--stop", "2"])
+        .output_locked()
+        .unwrap();
     assert!(
         out.status.success(),
         "{}",
@@ -1041,7 +1052,7 @@ fn an_ask_whose_limit_passes_while_it_waits_to_be_online_times_out_on_time_and_s
         ],
     )
     .env("WHOOPER_NET_CHECK", &offline)
-    .output()
+    .output_locked()
     .unwrap();
     let took = started.elapsed();
     assert!(p.w.fakes.join("dropped").is_file());
@@ -1081,7 +1092,7 @@ fn an_ask_whose_limit_passes_during_the_online_check_still_times_out_and_stops_i
         ],
     )
     .env("WHOOPER_NET_CHECK", &slow)
-    .output()
+    .output_locked()
     .unwrap();
     let err = String::from_utf8_lossy(&out.stderr);
     assert!(err.contains("passed its 0.25-minute limit"), "{err}");
@@ -1107,7 +1118,7 @@ fn the_store_budget_counts_the_snapshots_asks_keep_and_deletes_one_nothing_uses(
     };
     fs::write(&eevee, text).unwrap();
     let sync = || {
-        let out = whooper(&p, &["store", "sync"]).output().unwrap();
+        let out = whooper(&p, &["store", "sync"]).output_locked().unwrap();
         assert!(
             out.status.success(),
             "{}",

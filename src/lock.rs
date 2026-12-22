@@ -13,6 +13,7 @@ use std::process::Command;
 use std::time::{Duration, Instant};
 
 use crate::fsx;
+use eevee_sandbox::spawn::Spawn;
 
 /// The command lines of live processes, as ps prints them, read with one ps call for every process ID
 /// a command checks, so whooper status starts ps twice rather than once a lock.
@@ -41,7 +42,7 @@ impl Processes {
         // ps exits 1 when one of the processes is gone, and still prints the others.
         let Ok(out) = Command::new("/bin/ps")
             .args(["-o", "pid=,command=", "-p", &joined.join(",")])
-            .output()
+            .output_locked()
         else {
             return Processes(HashMap::new());
         };

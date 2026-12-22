@@ -12,6 +12,7 @@ use serde_json::{Value, json};
 use sha2::Digest;
 
 use crate::common::*;
+use eevee_sandbox::spawn::Spawn;
 
 /// The findings each stand-in writes, which fit Whooper's findings schema.
 fn findings(w: &Whooper) {
@@ -1006,7 +1007,7 @@ done"#,
     let out = w
         .command(&["review", item.to_str().unwrap()])
         .env("WHOOPER_NET_CHECK", &check)
-        .output()
+        .output_locked()
         .unwrap();
     reviewed(&out);
     let stderr = String::from_utf8_lossy(&out.stderr);
@@ -1053,7 +1054,7 @@ done"#,
     let out = w
         .command(&["review", item.to_str().unwrap()])
         .env("WHOOPER_NET_CHECK", &check)
-        .output()
+        .output_locked()
         .unwrap();
     let err = String::from_utf8_lossy(&out.stderr).to_string();
     assert!(!out.status.success(), "{err}");

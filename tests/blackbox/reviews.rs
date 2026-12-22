@@ -8,6 +8,7 @@ use std::process::Output;
 use std::time::{Duration, SystemTime};
 
 use crate::common::*;
+use eevee_sandbox::spawn::Spawn;
 use jiff::{Timestamp, tz::TimeZone};
 use serde_json::{Value, json};
 
@@ -96,7 +97,7 @@ impl Reviews {
         self.w
             .command(args)
             .env("TZ", "America/Los_Angeles")
-            .output()
+            .output_locked()
             .unwrap()
     }
 
@@ -459,7 +460,7 @@ fn a_review_runs_while_a_live_review_holds_its_prs_lock_for_it() {
     let fetching = r.make_run(MIN, 20, false, "");
     r.hold(&fetching, None);
     // A review killed with kill -9 leaves its lock, whose process is gone, and no failure.txt.
-    let mut gone = std::process::Command::new("true").spawn().unwrap();
+    let mut gone = std::process::Command::new("true").spawn_locked().unwrap();
     gone.wait().unwrap();
     let killed = r.run(3 * HOUR, 21);
     r.fetched(&killed);
@@ -498,7 +499,7 @@ fn a_lock_whose_process_is_now_another_program_is_stale() {
     r.fetched(&reused);
     let mut other = std::process::Command::new("sleep")
         .arg("30")
-        .spawn()
+        .spawn_locked()
         .unwrap();
     r.hold(&reused, Some(other.id()));
     let reviews = r.reviews();
@@ -1401,7 +1402,9 @@ fn parking_a_review_still_running_stops_its_review() {
             root.join("ready").display()
         ),
     );
-    let mut review = std::process::Command::new(&stand_in).spawn().unwrap();
+    let mut review = std::process::Command::new(&stand_in)
+        .spawn_locked()
+        .unwrap();
     for _ in 0..200 {
         if root.join("ready").exists() {
             break;
@@ -1453,7 +1456,7 @@ fn park_refuses_an_unknown_run_and_signals_no_other_program() {
     // gets no signal.
     let mut other = std::process::Command::new("sleep")
         .arg("30")
-        .spawn()
+        .spawn_locked()
         .unwrap();
     r.hold(&run, Some(other.id()));
     let pr = "example-org/example-repo#12";

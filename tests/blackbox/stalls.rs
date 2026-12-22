@@ -9,6 +9,7 @@ use std::path::{Path, PathBuf};
 use std::process::Command;
 
 use crate::common::*;
+use eevee_sandbox::spawn::Spawn;
 use serde_json::{Value, json};
 
 const RUN_ID: &str = "20310727T010246Z-12";
@@ -50,7 +51,7 @@ fn start(w: &Whooper, args: &[&str], log: &Path) -> Started {
 fn run(w: &Whooper, args: &[&str]) -> std::process::Output {
     let mut command: Command = w.command(args);
     command.env("WHOOPER_NET_CHECK", net_check(w));
-    command.output().unwrap()
+    command.output_locked().unwrap()
 }
 
 fn notifications(w: &Whooper) -> Vec<String> {

@@ -24,6 +24,7 @@ use crate::config;
 use crate::fsx::{Exit, Result};
 use crate::gh_reads::{self, refuse};
 use crate::proc;
+use eevee_sandbox::spawn::Spawn;
 
 fn die(message: impl Into<String>) -> Exit {
     Exit::new(1, format!("whooper-ask-read: {}", message.into()))
@@ -311,7 +312,7 @@ fn github(args: &[String]) -> Result<()> {
         .env_remove("GH_REPO")
         .env_remove("GH_HOST")
         .stdin(Stdio::null())
-        .status()
+        .status_locked()
         .map_err(|e| die(format!("could not start gh: {e}")))?;
     exit_like(status)
 }
@@ -385,7 +386,10 @@ fn pr(repo: &str, n: &str) -> Result<()> {
     let head = git_in(&clone)
         .args(["rev-parse", &target])
         .stderr(Stdio::null())
-        .output()?;
+        .stdin(std::process::Stdio::null())
+        .stdout(std::process::Stdio::piped())
+        .spawn_locked()
+        .and_then(std::process::Child::wait_with_output)?;
     let sha = String::from_utf8_lossy(&head.stdout).trim().to_string();
     println!("{sha}");
     // The commit, printed first, stays usable with git below should the checkout fail.

@@ -8,6 +8,7 @@ use std::path::Path;
 use std::process::Output;
 
 use crate::common::*;
+use eevee_sandbox::spawn::Spawn;
 
 /// The user's own credentials, as the user's shell has them.
 const USER_TOKEN: &str = "user-full-token";
@@ -117,7 +118,7 @@ fn a_whooper_inside_another_whoopers_agent_keeps_the_users_zsh_startup_files() {
         ])
         .env("ZDOTDIR", &outer)
         .env("WHOOPER_USER_ZDOTDIR", &user)
-        .output()
+        .output_locked()
         .unwrap();
     let printed = String::from_utf8_lossy(&out.stdout);
     assert!(
@@ -134,7 +135,7 @@ fn agent_env(w: &Whooper, script: &str) -> Output {
         .env("GITHUB_TOKEN", USER_TOKEN)
         .env("SSH_AUTH_SOCK", w.root().join("user-agent.sock"))
         .env("W", env!("CARGO_BIN_EXE_whooper"))
-        .output()
+        .output_locked()
         .unwrap()
 }
 
@@ -170,7 +171,7 @@ fn a_reviews_agent_reads_github_through_whooper_and_its_setup_script_gets_no_git
         .env("GITHUB_TOKEN", USER_TOKEN)
         .env("GH_ENTERPRISE_TOKEN", USER_TOKEN)
         .env("SSH_AUTH_SOCK", root.join("user-agent.sock"))
-        .output()
+        .output_locked()
         .unwrap();
     let stdout = String::from_utf8_lossy(&out.stdout);
     assert!(
@@ -348,7 +349,7 @@ fn the_broker_answers_only_its_jobs_pass_and_is_gone_once_its_job_ends() {
     let late = w
         .command(&["ask-read", "github", "pr", "view", "12", "-R", REPO])
         .env("WHOOPER_GITHUB_READER", &value)
-        .output()
+        .output_locked()
         .unwrap();
     assert_eq!(late.status.code(), Some(1));
     assert!(
@@ -400,7 +401,7 @@ fn a_read_whose_agent_is_gone_is_stopped_by_the_broker() {
     let real = String::from_utf8(
         std::process::Command::new("sh")
             .args(["-c", "command -v git"])
-            .output()
+            .output_locked()
             .unwrap()
             .stdout,
     )
@@ -498,7 +499,7 @@ pub(crate) fn with_credentials(w: &Whooper, args: &[&str]) -> Output {
         .env("GITHUB_TOKEN", USER_TOKEN)
         .env("GH_ENTERPRISE_TOKEN", USER_TOKEN)
         .env("SSH_AUTH_SOCK", w.root().join("user-agent.sock"))
-        .output()
+        .output_locked()
         .unwrap()
 }
 

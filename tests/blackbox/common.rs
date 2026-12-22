@@ -9,6 +9,7 @@ use std::path::{Path, PathBuf};
 use std::process::{Child, Command, Output};
 use std::time::{Duration, Instant};
 
+use eevee_sandbox::spawn::Spawn;
 use serde_json::{Value, json};
 
 pub const LOGIN: &str = "sam-example";
@@ -360,7 +361,7 @@ impl Whooper {
     }
 
     pub fn run(&self, args: &[&str]) -> Output {
-        self.command(args).output().unwrap()
+        self.command(args).output_locked().unwrap()
     }
 
     /// Runs args and returns stdout, failing the test unless it exits 0.
@@ -506,7 +507,7 @@ done"#
                 None => command.env_remove(k),
             };
         }
-        let out = command.output().unwrap();
+        let out = command.output_locked().unwrap();
         assert!(
             out.status.success(),
             "git {args:?}: {}",
@@ -597,7 +598,11 @@ done"#
                 None => command.env_remove(k),
             };
         }
-        fs::write(run.join("diff.patch"), command.output().unwrap().stdout).unwrap();
+        fs::write(
+            run.join("diff.patch"),
+            command.output_locked().unwrap().stdout,
+        )
+        .unwrap();
         run
     }
 
@@ -620,7 +625,7 @@ done"#
         let args: Vec<&str> = args.iter().map(String::as_str).collect();
         let mut command = self.command(&args);
         command.envs(env.iter().copied());
-        command.output().unwrap()
+        command.output_locked().unwrap()
     }
 
     /// Runs step name on run as step does, failing the test unless it exits 0, and returns the JSON in
@@ -650,7 +655,7 @@ done"#
             Command::new("sleep")
                 .arg0(command)
                 .arg("30")
-                .spawn()
+                .spawn_locked()
                 .unwrap(),
         )
     }
@@ -764,7 +769,7 @@ impl Drop for Whooper {
             let pids: Vec<String> = left.iter().map(i32::to_string).collect();
             let named = Command::new("ps")
                 .args(["-ww", "-o", "pid=,command=", "-p", &pids.join(",")])
-                .output()
+                .output_locked()
                 .unwrap();
             for &pid in &left {
                 unsafe { libc::kill(pid, libc::SIGKILL) };
@@ -783,7 +788,7 @@ impl Drop for Whooper {
                 .arg("-R")
                 .arg("u+w")
                 .arg(&trees)
-                .status();
+                .status_locked();
         }
     }
 }
@@ -796,7 +801,7 @@ impl Drop for Whooper {
 fn running_in(folder: &Path) -> Vec<i32> {
     let out = Command::new("ps")
         .args(["axeww", "-o", "pid=,command="])
-        .output()
+        .output_locked()
         .unwrap();
     // A ps that refuses its flags would print nothing and so pass every test.
     assert!(
@@ -837,14 +842,14 @@ kill -KILL "-$1" 2>/dev/null"#;
 
 impl Started {
     pub fn spawn(command: &mut Command) -> Started {
-        let child = command.process_group(0).spawn().unwrap();
+        let child = command.process_group(0).spawn_locked().unwrap();
         let watchdog = Command::new("sh")
             .args(["-c", WATCHDOG, "watchdog", &child.id().to_string()])
             .stdin(std::process::Stdio::piped())
             .stdout(std::process::Stdio::null())
             .stderr(std::process::Stdio::null())
             .process_group(0)
-            .spawn()
+            .spawn_locked()
             .unwrap();
         Started(child, watchdog)
     }
@@ -909,7 +914,7 @@ pub fn go_cache() -> PathBuf {
         .get_or_init(|| {
             let cache = Command::new("go")
                 .args(["env", "GOCACHE"])
-                .output()
+                .output_locked()
                 .ok()
                 .map(|o| String::from_utf8_lossy(&o.stdout).trim().to_string())
                 .filter(|p| !p.is_empty())
@@ -935,7 +940,7 @@ pub fn go_cache() -> PathBuf {
                     .env("GOTELEMETRY", "off")
                     .stdout(std::process::Stdio::null())
                     .stderr(std::process::Stdio::null())
-                    .status();
+                    .status_locked();
             }
             cache
         })
@@ -1052,7 +1057,7 @@ pub fn running(pid: i32) -> bool {
     alive(pid)
         && Command::new("/bin/ps")
             .args(["-o", "stat=", "-p", &pid.to_string()])
-            .output()
+            .output_locked()
             .is_ok_and(|out| {
                 let stat = String::from_utf8_lossy(&out.stdout);
                 !stat.trim().is_empty() && !stat.trim_start().starts_with('Z')

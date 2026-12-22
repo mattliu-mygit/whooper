@@ -5,6 +5,7 @@ use std::fs;
 use std::path::PathBuf;
 
 use crate::common::*;
+use eevee_sandbox::spawn::Spawn;
 use serde_json::{Value, json};
 
 /// The user's checkout of sample-org/plain-repo on branch feature: a commit that changes a.txt, then
@@ -742,7 +743,7 @@ fn two_local_reviews_started_at_once_each_get_a_run_of_their_own() {
                 .env("WHOOPER_RUN_CLOCK", "2031-07-27T01:02:46.123Z")
                 .stdout(std::process::Stdio::piped())
                 .stderr(std::process::Stdio::piped())
-                .spawn()
+                .spawn_locked()
                 .unwrap()
         })
         .collect();

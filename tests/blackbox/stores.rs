@@ -15,6 +15,7 @@ use crate::common::*;
 use crate::env_reviews::{
     GO_MOD, OnProvider, PRICES, PRICES_PR, agent, environment, environment_path, reviewed, rooted,
 };
+use eevee_sandbox::spawn::Spawn;
 
 const REPO: &str = "sample-org/plain-repo";
 
@@ -55,7 +56,7 @@ pub(crate) fn stores(p: &OnProvider) -> Vec<Value> {
 pub(crate) fn build(p: &OnProvider) -> Value {
     let out = p
         .whooper(&["eevee-env", "store", "build", REPO])
-        .output()
+        .output_locked()
         .unwrap();
     assert!(
         out.status.success(),
@@ -219,7 +220,7 @@ fn a_review_whose_lockfiles_match_a_store_starts_from_it_without_a_setup() {
     assert!(usage["used"][snapshot.as_str()].as_i64() >= store["built_at"].as_i64());
 
     // whooper clean and the review's end leave the store, which the index keeps.
-    let out = p.whooper(&["clean", "--yes"]).output().unwrap();
+    let out = p.whooper(&["clean", "--yes"]).output_locked().unwrap();
     assert!(
         out.status.success(),
         "{}",
@@ -228,7 +229,7 @@ fn a_review_whose_lockfiles_match_a_store_starts_from_it_without_a_setup() {
     assert_eq!(p.left(), (vec![], vec![snapshot.clone()]));
     assert_eq!(stores(&p).len(), 1);
 
-    let out = p.whooper(&["store", "status"]).output().unwrap();
+    let out = p.whooper(&["store", "status"]).output_locked().unwrap();
     let status = String::from_utf8_lossy(&out.stdout);
     assert!(
         status.contains(&format!("store of {}", &main[..12])),
@@ -313,7 +314,7 @@ fn a_pr_that_changes_a_lockfile_or_an_invalidated_file_tops_up_the_newest_store_
             log.contains("so the repo's setup ran on top of the newest"),
             "{log}"
         );
-        let out = p.whooper(&["store", "status"]).output().unwrap();
+        let out = p.whooper(&["store", "status"]).output_locked().unwrap();
         let status = String::from_utf8_lossy(&out.stdout);
         assert!(
             status.contains("0 of 1 started from a store, 1 topped one up"),
@@ -404,7 +405,7 @@ fn a_store_that_prunes_drops_what_no_review_runs_before_archiving() {
     let listed = std::process::Command::new("tar")
         .arg("-tf")
         .arg(kept.join(".eevee-store/1.tar"))
-        .output()
+        .output_locked()
         .unwrap();
     let listed = String::from_utf8_lossy(&listed.stdout);
     assert!(listed.contains("deps/pkg/index.js\n"), "{listed}");
@@ -518,7 +519,7 @@ fn build_log(p: &OnProvider) -> PathBuf {
 }
 
 fn building(p: &OnProvider) -> bool {
-    let out = p.whooper(&["store", "status"]).output().unwrap();
+    let out = p.whooper(&["store", "status"]).output_locked().unwrap();
     String::from_utf8_lossy(&out.stdout).contains("building")
 }
 
@@ -532,7 +533,7 @@ fn a_sync_builds_a_store_when_the_default_branchs_lockfiles_match_none() {
     let p = store_pr(&[("a.txt", "2\n")], &["db/**"]);
     let origin = p.w.root().join("origin");
     let sync = || {
-        let out = p.whooper(&["store", "sync"]).output().unwrap();
+        let out = p.whooper(&["store", "sync"]).output_locked().unwrap();
         assert!(
             out.status.success(),
             "{}",
@@ -598,7 +599,7 @@ fn a_sync_deletes_the_stores_of_a_repo_whose_environment_file_names_none_but_not
         let out = p
             .whooper(&["store", "sync"])
             .env("WHOOPER_STORE_RECENT_SECONDS", "0")
-            .output()
+            .output_locked()
             .unwrap();
         String::from_utf8_lossy(&out.stdout).into_owned()
     };
@@ -639,7 +640,7 @@ fn a_changed_recipe_whose_build_fails_keeps_the_repos_last_store_until_one_of_it
         let out = p
             .whooper(&["store", "sync"])
             .env("WHOOPER_STORE_RECENT_SECONDS", "0")
-            .output()
+            .output_locked()
             .unwrap();
         String::from_utf8_lossy(&out.stdout).into_owned()
     };
@@ -680,7 +681,7 @@ fn a_changed_recipe_whose_build_fails_keeps_the_repos_last_store_until_one_of_it
     let out = p
         .whooper(&["eevee-env", "store", "build", REPO])
         .env("WHOOPER_STORE_RECENT_SECONDS", "0")
-        .output()
+        .output_locked()
         .unwrap();
     let said = String::from_utf8_lossy(&out.stdout);
     assert!(out.status.success(), "{said}");
@@ -700,7 +701,7 @@ fn a_snapshot_the_provider_has_no_room_for_deletes_an_older_store_and_is_taken_a
     commit_on_main(&origin, &p, "app/deps.lock", "v2\n");
     let out = p
         .whooper(&["eevee-env", "store", "build", REPO])
-        .output()
+        .output_locked()
         .unwrap();
     assert!(
         out.status.success(),
@@ -714,7 +715,7 @@ fn a_snapshot_the_provider_has_no_room_for_deletes_an_older_store_and_is_taken_a
     let out = p
         .command()
         .env("WHOOPER_STORE_RECENT_SECONDS", "0")
-        .output()
+        .output_locked()
         .unwrap();
     let run = reviewed(&out);
     let err = String::from_utf8_lossy(&out.stderr);
@@ -792,16 +793,19 @@ fn migrate_moves_whoopers_stores_and_environment_file_to_eevee_keeping_each_stor
         json!({"format": 1, "stores": []}).to_string(),
     )
     .unwrap();
-    let out = p.whooper(&["store", "rebuild", REPO]).output().unwrap();
+    let out = p
+        .whooper(&["store", "rebuild", REPO])
+        .output_locked()
+        .unwrap();
     assert!(!out.status.success());
-    let out = p.whooper(&["store", "sync"]).output().unwrap();
+    let out = p.whooper(&["store", "sync"]).output_locked().unwrap();
     assert!(
         String::from_utf8_lossy(&out.stdout).contains("run `whooper store migrate`"),
         "{}",
         String::from_utf8_lossy(&out.stdout)
     );
 
-    let out = p.whooper(&["store", "migrate"]).output().unwrap();
+    let out = p.whooper(&["store", "migrate"]).output_locked().unwrap();
     let said = String::from_utf8_lossy(&out.stdout);
     assert!(
         out.status.success(),
@@ -830,7 +834,7 @@ fn migrate_moves_whoopers_stores_and_environment_file_to_eevee_keeping_each_stor
     assert!(eevee.contains("[stores]\nbuild = \"fake\""), "{eevee}");
     assert!(eevee.contains("budget_gb = 20"), "{eevee}");
     // The store still fits the moved file's recipe.
-    let out = p.whooper(&["store", "status"]).output().unwrap();
+    let out = p.whooper(&["store", "status"]).output_locked().unwrap();
     assert!(
         String::from_utf8_lossy(&out.stdout).contains("snapshot snap-old"),
         "{}",
@@ -839,7 +843,7 @@ fn migrate_moves_whoopers_stores_and_environment_file_to_eevee_keeping_each_stor
     let (file, _) = parse_new(&moved);
     assert_eq!(eevee_env_key(&file), stores(&p)[0]["recipe"]);
     // Again, it moves nothing more.
-    let out = p.whooper(&["store", "migrate"]).output().unwrap();
+    let out = p.whooper(&["store", "migrate"]).output_locked().unwrap();
     assert!(out.status.success());
     assert_eq!(stores(&p).len(), 1);
 }

@@ -33,6 +33,7 @@ use crate::config::Whooper;
 use crate::fsx::{self, Exit, Result};
 use crate::lock::{self, Flock};
 use crate::proc::{self, Ended};
+use eevee_sandbox::spawn::Spawn;
 
 /// How many conversations of one repo have a checkout folder at once. Each holds two worktrees, about
 /// 840 MB for example-org/widgets, and possibly its setup script's databases. A constant; make it a setting
@@ -194,7 +195,7 @@ impl Workspace {
                 .env_remove("GIT_WORK_TREE")
                 .env_remove("GIT_INDEX_FILE")
                 .stdin(Stdio::null())
-                .output()
+                .output_locked()
                 .map_err(|e| e.to_string())?;
             if out.status.success() {
                 Ok(String::from_utf8_lossy(&out.stdout).trim().to_string())

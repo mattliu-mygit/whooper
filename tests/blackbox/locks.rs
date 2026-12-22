@@ -9,6 +9,7 @@ use std::process::{Child, Stdio};
 use std::time::Duration;
 
 use crate::common::*;
+use eevee_sandbox::spawn::Spawn;
 
 /// An exclusive flock on <state>/locks, held while the value lives, as a command holds it while it
 /// makes its lock.
@@ -126,7 +127,7 @@ fn a_copy_that_comes_while_another_makes_the_lock_waits_for_it_and_refuses() {
 #[test]
 fn of_two_copies_that_find_the_same_stale_lock_one_takes_it_over_and_the_other_refuses() {
     let (w, item) = waiting_whooper();
-    let mut gone = std::process::Command::new("true").spawn().unwrap();
+    let mut gone = std::process::Command::new("true").spawn_locked().unwrap();
     let gone = {
         gone.wait().unwrap();
         gone.id()
@@ -193,7 +194,7 @@ fn status_reads_a_lock_another_command_is_making_once_it_is_made() {
     let status = w
         .command(&["status"])
         .stdout(Stdio::piped())
-        .spawn()
+        .spawn_locked()
         .unwrap();
     std::thread::sleep(Duration::from_millis(300));
     fs::write(lock.join("pid"), format!("{}\n", holder.id())).unwrap();

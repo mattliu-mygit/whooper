@@ -9,6 +9,7 @@ use std::path::{Path, PathBuf};
 use std::time::{Duration, Instant};
 
 use crate::common::*;
+use eevee_sandbox::spawn::Spawn;
 use serde_json::{Value, json};
 
 const AND_LINES: &str = "Go counts a line as run when any part of it ran: in `a && b`, the line counts as run even when b never ran.";
@@ -135,7 +136,7 @@ fn warm_go() {
             .current_dir(module.path())
             .env("GOCACHE", go_cache())
             .env("GOTELEMETRY", "off")
-            .output();
+            .output_locked();
     });
 }
 
@@ -495,7 +496,7 @@ fn page_vitest() -> PathBuf {
 fn connections_node() -> bool {
     std::process::Command::new("node")
         .arg("--version")
-        .output()
+        .output_locked()
         .is_ok_and(|o| o.status.success())
 }
 

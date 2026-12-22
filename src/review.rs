@@ -76,6 +76,7 @@ use crate::proc::{self, Ended};
 use crate::status::{NOT_REVIEWED, PROGRESS, STOPPED_BY_USER, failure_cause};
 use crate::work::{list_failed, mark_new_commits, write_record};
 use crate::{agent, checkouts, lock, prompt};
+use eevee_sandbox::spawn::Spawn;
 
 pub mod env_place;
 pub mod env_step;
@@ -235,7 +236,7 @@ fn git(folder: &Path) -> Command {
 /// failure with its exit code.
 fn checked(command: &mut Command) -> Result<String> {
     command.stdin(Stdio::null()).stderr(to_stderr());
-    let out = command.output()?;
+    let out = command.output_locked()?;
     proc::check()?;
     if !out.status.success() {
         return Err(Exit::new(proc::code(out.status), ""));
@@ -927,7 +928,7 @@ pub fn review(item_path: &Path, as_of: Option<&str>) -> Result<()> {
     let valid = Command::new("git")
         .args(["check-ref-format", "--branch", &base_ref])
         .stdout(Stdio::null())
-        .status()?
+        .status_locked()?
         .success();
     if !valid {
         return Err(die(format!(
@@ -1765,7 +1766,7 @@ impl Review {
                 .arg(format!("{base_source}:refs/whooper/{}/base", self.run_id))
                 .stdin(Stdio::null())
                 .stderr(fs::File::create(&log)?)
-                .status()?;
+                .status_locked()?;
             let printed = fsx::read_text(&log).unwrap_or_default();
             eprint!("{printed}");
             proc::check()?;
@@ -1980,7 +1981,9 @@ impl Review {
                 ])
                 .stdin(Stdio::null())
                 .stderr(to_stderr())
-                .output()?;
+                .stdout(std::process::Stdio::piped())
+                .spawn_locked()
+                .and_then(std::process::Child::wait_with_output)?;
             proc::check()?;
             let github = fetched
                 .status
@@ -2771,7 +2774,9 @@ impl Review {
             ])
             .stdin(Stdio::null())
             .stderr(Stdio::null())
-            .output()
+            .stdout(std::process::Stdio::piped())
+            .spawn_locked()
+            .and_then(std::process::Child::wait_with_output)
             .ok()
             .filter(|o| o.status.success())
             .map(|o| String::from_utf8_lossy(&o.stdout).trim().to_string())
@@ -2825,7 +2830,7 @@ impl Review {
                 .args(["merge-base", "--is-ancestor", commit, &head])
                 .stdin(Stdio::null())
                 .stderr(Stdio::null())
-                .status()
+                .status_locked()
                 .is_ok_and(|s| s.success())
         };
         if has(&base) || !has(&pinned) {
@@ -3403,7 +3408,7 @@ impl Review {
                     .args(args)
                     .stdin(Stdio::null())
                     .stderr(Stdio::null())
-                    .status();
+                    .status_locked();
             }
         }
         let text = format!(
@@ -3707,7 +3712,7 @@ impl Review {
                 ])
                 .stdin(Stdio::null())
                 .stderr(Stdio::null())
-                .status();
+                .status_locked();
         }
         // tmp/, and the folders the agent made for scratch, such as a Terraform provider cache.
         let sessions = fsx::entries(&self.run.join(crate::sessions::DIR));
@@ -3780,7 +3785,7 @@ fn fetch_stack(core: &Path, run: &Path, pr: i64) -> Result<bool> {
         .args(&refspecs)
         .stdin(Stdio::null())
         .stderr(to_stderr())
-        .status()?;
+        .status_locked()?;
     proc::check()?;
     if !fetched.success() {
         eprintln!(

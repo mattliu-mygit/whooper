@@ -8,6 +8,7 @@ use std::path::PathBuf;
 use std::process::Output;
 
 use crate::common::*;
+use eevee_sandbox::spawn::Spawn;
 use serde_json::{Value, json};
 
 const RUN_ID: &str = "20310727T010246Z-12";
@@ -389,7 +390,7 @@ fn a_lock_whose_process_is_another_program_does_not_stop_an_ask_but_a_live_revie
     let lock = a.w.state.join("locks/example-org-example-repo-12");
     let mut other = std::process::Command::new("sleep")
         .arg("30")
-        .spawn()
+        .spawn_locked()
         .unwrap();
     a.w.hold(&lock, other.id());
     fs::write(lock.join("run_id"), format!("{RUN_ID}\n")).unwrap();
@@ -533,7 +534,7 @@ fn a_devin_ask_runs_on_its_acp_server_with_the_users_config_and_streams_its_step
         .env("WINDSURF_EXT_HOST_PID", "1")
         .stdout(std::process::Stdio::piped())
         .stderr(std::process::Stdio::piped());
-    let child = command.spawn().unwrap();
+    let child = command.spawn_locked().unwrap();
     // The answer so far grows as the server sends its chunks: the first message's text, then the
     // answer's, which replaces it once it has text.
     let seen = a.partials_until(1, &DELTAS.concat());
@@ -1071,7 +1072,7 @@ impl Ask {
             .command(&all)
             .stdout(std::process::Stdio::piped())
             .stderr(std::process::Stdio::piped())
-            .spawn()
+            .spawn_locked()
             .unwrap()
     }
 
@@ -1099,7 +1100,9 @@ impl Ask {
     /// Stops the slow claude a killed ask left running.
     fn stop_claude(&self) {
         if let Ok(pid) = fs::read_to_string(self.w.fakes.join("claude.pid")) {
-            let _ = std::process::Command::new("kill").arg(pid.trim()).status();
+            let _ = std::process::Command::new("kill")
+                .arg(pid.trim())
+                .status_locked();
         }
     }
 }
@@ -1322,7 +1325,7 @@ fn an_ask_stopped_by_a_signal_leaves_its_record_asking_which_show_reports_as_int
     // As Prompting Time stops the commands it runs when it quits.
     std::process::Command::new("kill")
         .args(["-TERM", &child.id().to_string()])
-        .status()
+        .status_locked()
         .unwrap();
     let out = child.wait_with_output().unwrap();
     a.stop_claude();
@@ -1338,7 +1341,7 @@ fn an_asking_record_counts_only_while_a_live_whooper_ask_holds_its_pid_for_less_
     let mut ask = a.w.holder("whooper-ask");
     let mut other = std::process::Command::new("sleep")
         .arg("30")
-        .spawn()
+        .spawn_locked()
         .unwrap();
     let now = jiff::Timestamp::now();
     let write = |n: u32, pid: u32, started: jiff::Timestamp| {
@@ -1857,7 +1860,7 @@ fn stop_ends_only_the_asks_process_tree_and_keeps_its_answer_so_far_and_steps_un
     fs::write(&fake, script).unwrap();
     let mut bystander = std::process::Command::new("sleep")
         .arg("60")
-        .spawn()
+        .spawn_locked()
         .unwrap();
     let child = a.start(&[RUN_ID, QUESTION, "--json"]);
     a.partials_while(1, |t| !t.starts_with("They "));
@@ -1974,7 +1977,7 @@ fn stop_refuses_an_ask_it_cannot_name_one_not_being_answered_and_a_process_that_
         .unwrap();
     };
     // A record whose process is gone is interrupted.
-    let mut gone = std::process::Command::new("true").spawn().unwrap();
+    let mut gone = std::process::Command::new("true").spawn_locked().unwrap();
     gone.wait().unwrap();
     write(2, gone.id(), now);
     refused(
@@ -1992,7 +1995,7 @@ fn stop_refuses_an_ask_it_cannot_name_one_not_being_answered_and_a_process_that_
     let mut later = std::process::Command::new("/bin/sh")
         .arg0("whooper-ask")
         .args(["-c", "sleep 30; :", RUN_ID])
-        .spawn()
+        .spawn_locked()
         .unwrap();
     write(
         4,
@@ -2029,7 +2032,7 @@ while :; do sleep 0.05; done"#,
             RUN_ID,
             &agent_pid.display().to_string(),
         ])
-        .spawn()
+        .spawn_locked()
         .unwrap();
     wait_for("the agent's pid", || agent_pid.exists());
     let agent: i32 = fs::read_to_string(&agent_pid)
@@ -2049,7 +2052,7 @@ while :; do sleep 0.05; done"#,
     let out =
         a.w.command(&["ask", RUN_ID, "--stop", "1"])
             .env("WHOOPER_WAIT_SCALE", "1")
-            .output()
+            .output_locked()
             .unwrap();
     assert_eq!(
         text(&out),

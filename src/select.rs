@@ -418,6 +418,7 @@ mod tests {
     use serde_json::json;
 
     use super::*;
+    use eevee_sandbox::spawn::Spawn;
 
     fn repos() -> crate::config::Reviewed {
         crate::config::Reviewed {
@@ -698,11 +699,11 @@ mod tests {
     fn a_running_record_whose_review_is_gone_counts_as_a_failure() {
         let state = State::new();
         let lock = state.path().join("locks/example-org-example-repo-12");
-        let mut gone = std::process::Command::new("true").spawn().unwrap();
+        let mut gone = std::process::Command::new("true").spawn_locked().unwrap();
         gone.wait().unwrap();
         let mut other = std::process::Command::new("sleep")
             .arg("30")
-            .spawn()
+            .spawn_locked()
             .unwrap();
         let path = state
             .path()
@@ -750,7 +751,7 @@ mod tests {
             0o755,
         );
         fs::set_permissions(&holder, std::os::unix::fs::PermissionsExt::from_mode(0o755)).unwrap();
-        let mut live = std::process::Command::new(&holder).spawn().unwrap();
+        let mut live = std::process::Command::new(&holder).spawn_locked().unwrap();
         let lock = state.path().join("locks/example-org-example-repo-12");
         fs::create_dir_all(&lock).unwrap();
         fs::write(lock.join("pid"), format!("{}\n", live.id())).unwrap();

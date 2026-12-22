@@ -9,6 +9,7 @@ use std::process::{Command, Stdio};
 use std::time::Instant;
 
 use crate::common::*;
+use eevee_sandbox::spawn::Spawn;
 use serde_json::{Value, json};
 
 /// Makes PRs prs of sample-org/plain-repo, all at the head of the PR pull_request makes, and has gh
@@ -432,7 +433,10 @@ fn reviews_running_at_once_take_turns_at_the_clones_fetches_and_checkouts() {
     let real = Command::new("/bin/sh")
         .args(["-c", "command -v git"])
         .stderr(Stdio::null())
-        .output()
+        .stdin(std::process::Stdio::null())
+        .stdout(std::process::Stdio::piped())
+        .spawn_locked()
+        .and_then(std::process::Child::wait_with_output)
         .unwrap();
     let real = PathBuf::from(String::from_utf8_lossy(&real.stdout).trim());
     let calls = w.root().join("git");

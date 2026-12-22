@@ -7,6 +7,7 @@
 //! seconds later, a SIGKILL to whatever is left of it and of every group below it, so no part of a
 //! review, such as a server a probe started, keeps running.
 
+use eevee_sandbox::spawn::Spawn;
 use std::collections::BTreeSet;
 use std::os::unix::process::{CommandExt, ExitStatusExt};
 use std::process::{Child, Command, ExitStatus, Stdio};
@@ -93,7 +94,7 @@ pub fn spawn(command: &mut Command) -> std::io::Result<Child> {
             Ok(())
         });
     }
-    command.spawn()
+    command.spawn_locked()
 }
 
 /// Starts command in this command's process group, with the default signal handlers, so a signal to
@@ -108,7 +109,7 @@ pub fn spawn_in_group(command: &mut Command) -> std::io::Result<Child> {
             Ok(())
         });
     }
-    command.spawn()
+    command.spawn_locked()
 }
 
 /// How a wait ended.
@@ -279,7 +280,7 @@ fn alive(groups: &BTreeSet<i32>) -> bool {
     }
     let Ok(out) = Command::new("/bin/ps")
         .args(["-A", "-o", "pgid=", "-o", "stat="])
-        .output()
+        .output_locked()
     else {
         return true;
     };
@@ -298,7 +299,7 @@ fn alive(groups: &BTreeSet<i32>) -> bool {
 fn below(groups: &BTreeSet<i32>) -> BTreeSet<i32> {
     let Ok(out) = Command::new("/bin/ps")
         .args(["-A", "-o", "pid=", "-o", "ppid=", "-o", "pgid="])
-        .output()
+        .output_locked()
     else {
         return groups.clone();
     };
@@ -414,7 +415,7 @@ pub fn stop_process(pid: i32) {
     let tree = || {
         let Ok(out) = Command::new("/bin/ps")
             .args(["-A", "-o", "pid=", "-o", "ppid=", "-o", "stat="])
-            .output()
+            .output_locked()
         else {
             return vec![pid];
         };

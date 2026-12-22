@@ -7,6 +7,7 @@ use std::os::unix::process::CommandExt;
 use std::path::{Path, PathBuf};
 
 use crate::common::*;
+use eevee_sandbox::spawn::Spawn;
 use serde_json::{Value, json};
 
 fn root() -> &'static Path {
@@ -75,10 +76,10 @@ fn the_example_config_loads_with_every_value_whooper_reads() {
     let example = root().join("examples/config.example.toml");
     let mut status = w.command(&["status"]);
     status.env("WHOOPER_CONFIG", &example);
-    assert!(status.output().unwrap().status.success());
+    assert!(status.output_locked().unwrap().status.success());
     let mut get = w.command(&["settings", "get"]);
     get.env("WHOOPER_CONFIG", &example);
-    let got: Value = serde_json::from_slice(&get.output().unwrap().stdout).unwrap();
+    let got: Value = serde_json::from_slice(&get.output_locked().unwrap().stdout).unwrap();
     assert_eq!(got["ai"]["use"], "Devin");
     assert_eq!(
         got["runs_on"],
@@ -592,11 +593,11 @@ fn two_saves_at_once_both_change_the_file() {
                 "set",
                 r#"{"schedule": {"interval_minutes": 30}}"#,
             ])
-            .spawn()
+            .spawn_locked()
             .unwrap();
         let mut terminal = w
             .command(&["settings", "set", r#"{"ask": {"timeout_minutes": 15}}"#])
-            .spawn()
+            .spawn_locked()
             .unwrap();
         assert!(form.wait().unwrap().success());
         assert!(terminal.wait().unwrap().success());
@@ -785,7 +786,7 @@ fn a_failed_write_leaves_the_old_file_and_no_temporary_file() {
             Ok(())
         });
     }
-    let out = settings.output().unwrap();
+    let out = settings.output_locked().unwrap();
     assert_eq!(out.status.code(), Some(1), "{}", err(&out));
     assert!(err(&out).contains("/config/.config.toml."), "{}", err(&out));
     assert_eq!(config_text(&w), example());

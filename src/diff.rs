@@ -12,6 +12,7 @@ use serde_json::{Value, json};
 
 use crate::config::repo_clone;
 use crate::fsx::local_time;
+use eevee_sandbox::spawn::Spawn;
 
 /// One file a patch git diff wrote changes.
 pub struct FileDiff {
@@ -1213,7 +1214,7 @@ pub fn read_clone_bytes(repo: &str, args: &[&str]) -> Option<Vec<u8>> {
         .args(args)
         .env_remove("GIT_EXTERNAL_DIFF")
         .env_remove("GIT_DIFF_OPTS")
-        .output()
+        .output_locked()
         .ok()?;
     out.status.success().then_some(out.stdout)
 }

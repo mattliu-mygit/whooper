@@ -8,6 +8,7 @@ use std::process::Stdio;
 use std::time::{Duration, Instant};
 
 use crate::common::*;
+use eevee_sandbox::spawn::Spawn;
 use serde_json::{Value, json};
 
 const REPO: &str = "example-org/example-repo";
@@ -430,7 +431,7 @@ fn syncs_never_overlap_each_other_or_a_select() {
         s.w.command(&["sync"])
             .stdout(Stdio::null())
             .stderr(Stdio::null())
-            .spawn()
+            .spawn_locked()
             .unwrap()
     };
     let (mut a, mut b) = (spawn(), spawn());

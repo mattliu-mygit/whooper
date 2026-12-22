@@ -9,6 +9,7 @@ use std::process::Command;
 use std::time::{Duration, Instant};
 
 use crate::common::*;
+use eevee_sandbox::spawn::Spawn;
 
 const REPO: &str = "sample-org/plain-repo";
 
@@ -57,7 +58,7 @@ fn commit_at(w: &Whooper, folder: &Path, days: i64, files: &[(&str, Option<&[u8]
         .args(["commit", "--quiet", "-m", "change"])
         .env("GIT_AUTHOR_DATE", &when)
         .env("GIT_COMMITTER_DATE", &when)
-        .output()
+        .output_locked()
         .unwrap();
     assert!(
         out.status.success(),
@@ -142,7 +143,7 @@ fn has(w: &Whooper, clone: &Path, object: &str) -> bool {
     git_in(w, clone)
         .env("GIT_NO_LAZY_FETCH", "1")
         .args(["cat-file", "-e", object])
-        .status()
+        .status_locked()
         .unwrap()
         .success()
 }
@@ -423,7 +424,7 @@ fn a_backfill_holds_no_lock_reviews_and_asks_wait_for_and_says_when_origin_fails
     let out = w
         .command(&["backfill", "--quiet"])
         .env("ORIGIN_FAILS", "1")
-        .output()
+        .output_locked()
         .unwrap();
     assert!(out.status.success());
     assert!(

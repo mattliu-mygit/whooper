@@ -24,6 +24,7 @@ use serde_json::{Value, json};
 
 use crate::config::{self, Whooper};
 use crate::fsx::{self, Result};
+use eevee_sandbox::spawn::Spawn;
 
 /// The image a starter file names when the config's [review] default_image names none.
 const IMAGE: &str = "registry.example.com/example-org/review-image:1";
@@ -198,7 +199,7 @@ fn make_clone(repo: &str, clone: &Path) -> Result<()> {
         .arg(&into)
         .env("GIT_TERMINAL_PROMPT", "0")
         .stdin(Stdio::null())
-        .output()?;
+        .output_locked()?;
     if !out.status.success() {
         crate::fail!(
             "whooper: couldn't clone {repo} from GitHub to {}: {}",

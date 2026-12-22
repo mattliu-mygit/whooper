@@ -18,6 +18,7 @@ use std::time::{Duration, Instant};
 use serde_json::{Value, json};
 
 use crate::common::*;
+use eevee_sandbox::spawn::Spawn;
 
 const REPO: &str = "sample-org/plain-repo";
 
@@ -297,7 +298,7 @@ impl OnProvider {
     }
 
     pub(crate) fn review(&self) -> Output {
-        self.command().output().unwrap()
+        self.command().output_locked().unwrap()
     }
 
     /// Every message whooper sent the provider, or the provider sent back, as JSON.
@@ -695,7 +696,12 @@ fn a_review_on_a_provider_records_its_sandboxs_peak_memory_at_teardown() {
         "low 0\nhigh 0\nmax 4\noom 1\noom_kill 1\n",
     )
     .unwrap();
-    let run = reviewed(&p.command().env("WHOOPER_CGROUP", &cgroup).output().unwrap());
+    let run = reviewed(
+        &p.command()
+            .env("WHOOPER_CGROUP", &cgroup)
+            .output_locked()
+            .unwrap(),
+    );
 
     let place = &read_json(&run.join("run.json"))["place"];
     assert_eq!(
@@ -1038,7 +1044,7 @@ fn whooper_clean_deletes_what_a_killed_review_left_on_its_provider() {
                         .get_envs()
                         .filter_map(|(k, v)| Some((k.to_owned(), v?.to_owned()))),
                 )
-                .output()
+                .output_locked()
                 .unwrap();
         assert!(
             out.status.success(),
@@ -1108,7 +1114,7 @@ echo '{"session_id": "s", "steps": []}' > "$FAKE_PROVIDER_ROOT$export""#,
                 "FAKE_PROVIDER_SECRET_CODEX_AUTH_JSON",
                 "{\"OPENAI_API_KEY\": \"codex-5ecret-1\"}",
             )
-            .output()
+            .output_locked()
             .unwrap();
         let run = reviewed(&out);
         assert_eq!(
@@ -1138,7 +1144,7 @@ echo '{"session_id": "s", "steps": []}' > "$FAKE_PROVIDER_ROOT$export""#,
         let id = run.file_name().unwrap().to_str().unwrap();
         assert!(
             p.whooper(&["clean", "--run", id])
-                .status()
+                .status_locked()
                 .unwrap()
                 .success()
         );
@@ -1224,7 +1230,7 @@ fn a_repository_over_one_puts_64_mib_goes_in_parts_that_the_checkouts_join() {
     let out = p
         .command()
         .env("WHOOPER_PUT_PART_BYTES", PART.to_string())
-        .output()
+        .output_locked()
         .unwrap();
     let err = String::from_utf8_lossy(&out.stderr);
     assert!(
@@ -1259,7 +1265,7 @@ fn a_setup_environment_the_provider_didnt_start_is_created_again_with_the_same_k
     let out = p
         .command()
         .env("FAKE_PROVIDER_NO_START", &no_start)
-        .output()
+        .output_locked()
         .unwrap();
     let run = reviewed(&out);
     let err = String::from_utf8_lossy(&out.stderr);
@@ -1548,7 +1554,7 @@ fn stop_tree(group: i32) {
     std::thread::sleep(Duration::from_secs(4));
     let out = std::process::Command::new("/bin/ps")
         .args(["-A", "-o", "pid=", "-o", "ppid="])
-        .output()
+        .output_locked()
         .unwrap();
     let rows: Vec<(i32, i32)> = String::from_utf8_lossy(&out.stdout)
         .lines()
@@ -1752,7 +1758,7 @@ fn a_review_at_full_on_a_provider_warns_that_an_allowed_host_could_receive_the_m
             "FAKE_PROVIDER_SECRET_CODEX_AUTH_JSON",
             "{\"OPENAI_API_KEY\": \"codex-5ecret-1\"}",
         )
-        .output()
+        .output_locked()
         .unwrap();
     reviewed(&out);
     let err = String::from_utf8_lossy(&out.stderr);
@@ -1775,7 +1781,7 @@ fn a_command_that_starts_no_review_prints_no_provider_warning() {
     let out =
         p.w.command(&["status"])
             .env("EEVEE_CONFIG", p.w.root().join("eevee.toml"))
-            .output()
+            .output_locked()
             .unwrap();
     assert!(out.status.success());
     let err = String::from_utf8_lossy(&out.stderr);
@@ -1998,7 +2004,7 @@ fn whooper_clean_reports_a_provider_it_cant_reach_after_the_rest_of_its_summary(
     let out =
         p.w.command(&["clean"])
             .env("EEVEE_CONFIG", p.w.root().join("eevee.toml"))
-            .output()
+            .output_locked()
             .unwrap();
     assert_eq!(out.status.code(), Some(1));
     let printed = String::from_utf8_lossy(&out.stdout);
@@ -2306,7 +2312,7 @@ fn a_round_on_a_provider_runs_provider_parallel_reviews_at_once_whatever_the_mac
     // slots: a review about to start one holds its marker while its process runs.
     let mut reviewer = std::process::Command::new("sh")
         .args(["-c", "sleep 120; :", "whooper-review"])
-        .spawn()
+        .spawn_locked()
         .unwrap();
     fs::create_dir_all(w.state.join("fixing")).unwrap();
     fs::write(
@@ -2345,7 +2351,7 @@ fn a_provider_with_no_room_holds_the_round_and_a_later_round_reviews_without_a_f
     provider_round(&w, &[12, 13], 1, "true");
     let quota = w.root().join("quota");
     fs::write(&quota, "").unwrap();
-    let out = provider_round_command(&w).output().unwrap();
+    let out = provider_round_command(&w).output_locked().unwrap();
     let text =
         String::from_utf8_lossy(&out.stdout).into_owned() + &String::from_utf8_lossy(&out.stderr);
     assert!(out.status.success(), "{text}");
@@ -2398,7 +2404,7 @@ fn a_provider_with_no_room_holds_the_round_and_a_later_round_reviews_without_a_f
     }
     // The provider has room again: the next round reviews both.
     fs::remove_file(&quota).unwrap();
-    let out = provider_round_command(&w).output().unwrap();
+    let out = provider_round_command(&w).output_locked().unwrap();
     let text =
         String::from_utf8_lossy(&out.stdout).into_owned() + &String::from_utf8_lossy(&out.stderr);
     assert!(out.status.success(), "{text}");
@@ -2421,7 +2427,7 @@ fn an_agent_step_the_provider_has_no_room_for_waits_instead_of_failing() {
     let out = p
         .command()
         .env("FAKE_PROVIDER_QUOTA", p.w.root().join("quota"))
-        .output()
+        .output_locked()
         .unwrap();
     let err = String::from_utf8_lossy(&out.stderr);
     assert_eq!(out.status.code(), Some(75), "{err}");
@@ -2548,7 +2554,7 @@ fn a_swarm_on_a_provider_runs_each_agent_from_one_snapshot_that_stays_for_their_
     let run_id = run.file_name().unwrap().to_str().unwrap();
     let asks = swarm_asks(
         &p.whooper(&["swarm", run_id, "--angles", "inputs,failures", "--json"])
-            .output()
+            .output_locked()
             .unwrap(),
     );
     assert_eq!(asks.len(), 2);
@@ -2648,7 +2654,7 @@ fn a_swarm_starts_from_the_snapshot_a_local_review_on_its_provider_keeps() {
             "--wait",
             "--json",
         ])
-        .output()
+        .output_locked()
         .unwrap();
     assert!(
         out.status.success(),
@@ -2696,7 +2702,7 @@ fn a_swarm_of_a_repo_on_a_provider_without_an_environment_file_is_refused_at_onc
     let run = reviewed(&p.review());
     let out = p
         .whooper(&["swarm", run.file_name().unwrap().to_str().unwrap()])
-        .output()
+        .output_locked()
         .unwrap();
     assert_eq!(out.status.code(), Some(1));
     let err = String::from_utf8_lossy(&out.stderr);
@@ -2719,7 +2725,7 @@ fn a_swarm_at_ask_on_a_provider_is_refused_and_devin_at_full_warns_of_the_model_
     );
     let out = p
         .whooper(&["swarm", run_id, "--ai", "codex"])
-        .output()
+        .output_locked()
         .unwrap();
     assert_eq!(out.status.code(), Some(1));
     let err = String::from_utf8_lossy(&out.stderr);
@@ -2732,13 +2738,13 @@ fn a_swarm_at_ask_on_a_provider_is_refused_and_devin_at_full_warns_of_the_model_
     // swarm warns as it starts.
     let warning =
         "whooper: warning: swarms run on provider fake at [agents.devin] review_level full";
-    let out = p.whooper(&["status"]).output().unwrap();
+    let out = p.whooper(&["status"]).output_locked().unwrap();
     assert!(out.status.success());
     let err = String::from_utf8_lossy(&out.stderr);
     assert!(!err.contains("run on provider"), "{err}");
     let out = p
         .whooper(&["swarm", run_id, "--angles", "trust", "--json"])
-        .output()
+        .output_locked()
         .unwrap();
     let err = String::from_utf8_lossy(&out.stderr).into_owned();
     for n in swarm_asks(&out) {
@@ -2758,7 +2764,7 @@ fn stopping_a_swarm_agent_deletes_its_environment_within_30_seconds() {
     let run_id = run.file_name().unwrap().to_str().unwrap();
     let asks = swarm_asks(
         &p.whooper(&["swarm", run_id, "--angles", "trust", "--json"])
-            .output()
+            .output_locked()
             .unwrap(),
     );
     wait_for("the agent to start", || {
@@ -2767,7 +2773,10 @@ fn stopping_a_swarm_agent_deletes_its_environment_within_30_seconds() {
     assert_eq!(p.left().1.len(), 1);
     let stopped = Instant::now();
     let n = asks[0].to_string();
-    let out = p.whooper(&["ask", run_id, "--stop", &n]).output().unwrap();
+    let out = p
+        .whooper(&["ask", run_id, "--stop", &n])
+        .output_locked()
+        .unwrap();
     assert!(
         out.status.success(),
         "{}",
@@ -2800,7 +2809,7 @@ fn whooper_clean_leaves_a_running_swarm_alone_and_deletes_what_a_killed_one_left
     let run_id = run.file_name().unwrap().to_str().unwrap();
     let asks = swarm_asks(
         &p.whooper(&["swarm", run_id, "--angles", "trust", "--json"])
-            .output()
+            .output_locked()
             .unwrap(),
     );
     let pid = root.join("setup.pid");
@@ -2812,7 +2821,7 @@ fn whooper_clean_leaves_a_running_swarm_alone_and_deletes_what_a_killed_one_left
         if yes {
             args.push("--yes");
         }
-        let out = p.whooper(&args).output().unwrap();
+        let out = p.whooper(&args).output_locked().unwrap();
         assert!(
             out.status.success(),
             "{}",
@@ -2874,7 +2883,7 @@ fn a_swarm_agents_that_waited_for_a_setup_that_failed_fail_with_its_error_withou
     let run_id = run.file_name().unwrap().to_str().unwrap();
     let asks = swarm_asks(
         &p.whooper(&["swarm", run_id, "--angles", "inputs,failures", "--json"])
-            .output()
+            .output_locked()
             .unwrap(),
     );
     for n in &asks {
@@ -2900,7 +2909,7 @@ fn a_swarm_agents_that_waited_for_a_setup_that_failed_fail_with_its_error_withou
     // A later swarm tries the setup again.
     let asks = swarm_asks(
         &p.whooper(&["swarm", run_id, "--angles", "trust", "--json"])
-            .output()
+            .output_locked()
             .unwrap(),
     );
     p.ended_ask(&run, asks[0]);
@@ -2930,7 +2939,7 @@ fn a_snapshot_a_review_left_without_its_path_is_deleted_and_the_swarm_makes_its_
     let run_id = run.file_name().unwrap().to_str().unwrap();
     let asks = swarm_asks(
         &p.whooper(&["swarm", run_id, "--angles", "inputs", "--json"])
-            .output()
+            .output_locked()
             .unwrap(),
     );
     let record = p.ended_ask(&run, asks[0]);

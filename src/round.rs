@@ -80,6 +80,7 @@ use crate::config::{self, Whooper};
 use crate::fsx::{self, Object, Result, read_object, str_of};
 use crate::proc::{self, Ended};
 use crate::{clean, lock, status, sync, work};
+use eevee_sandbox::spawn::Spawn;
 
 /// Runs whooper <args> in a session of its own with no input, and returns its exit code; a stop of
 /// this command stops it.
@@ -245,7 +246,7 @@ pub fn run_notify(script: &Path, title: &str, message: &str) -> bool {
         .stdin(Stdio::null())
         .stdout(Stdio::null())
         .stderr(Stdio::null())
-        .status()
+        .status_locked()
         .is_ok_and(|s| s.success())
 }
 

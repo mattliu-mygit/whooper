@@ -14,6 +14,7 @@ use std::process::{Child, Stdio};
 use std::time::{Duration, SystemTime};
 
 use crate::common::*;
+use eevee_sandbox::spawn::Spawn;
 
 /// Processes a test started, killed when it ends, even after a failed assertion.
 struct Kill(Vec<Child>, Vec<i32>);
@@ -49,7 +50,7 @@ fn start_review(w: &Whooper, item: &Path, agents: usize) -> (Child, PathBuf) {
         .command(&["review", item.to_str().unwrap()])
         .stdout(fs::File::create(&out).unwrap())
         .stderr(Stdio::null())
-        .spawn()
+        .spawn_locked()
         .unwrap();
     wait_for("the review's agent", || {
         lines(&w.fakes.join("claude-pids")).len() == agents
@@ -567,7 +568,7 @@ fn clean_devin_sessions_deletes_only_whoopers_sessions_from_the_users_store() {
     let made = std::process::Command::new("sqlite3")
         .arg(store.join("sessions.db"))
         .arg(sql)
-        .status()
+        .status_locked()
         .unwrap();
     assert!(made.success());
     // A review's exported transcript names old-review, and an ask's ACP transcript an-ask.

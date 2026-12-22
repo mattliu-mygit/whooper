@@ -3,6 +3,7 @@
 use std::path::{Path, PathBuf};
 
 use crate::fsx;
+use eevee_sandbox::spawn::Spawn;
 
 /// Ask n's own error output, which a swarm's or capture's ask, started in the background, keeps
 /// (swarm::start_ask): read_ask quotes its last lines when the ask's process ended without an answer.
@@ -844,7 +845,7 @@ fn started_for(pid: i64, run_id: &str, record: &Value) -> bool {
     };
     let Ok(out) = std::process::Command::new("/bin/ps")
         .args(["-o", "etime=", "-o", "command=", "-p", &pid.to_string()])
-        .output()
+        .output_locked()
     else {
         return false;
     };
@@ -877,7 +878,7 @@ fn elapsed_seconds(etime: &str) -> Option<i64> {
 pub(crate) fn child_groups(pid: i64) -> Vec<i32> {
     let Ok(out) = std::process::Command::new("/bin/ps")
         .args(["-A", "-o", "pid=", "-o", "ppid=", "-o", "pgid="])
-        .output()
+        .output_locked()
     else {
         return Vec::new();
     };

@@ -27,6 +27,7 @@ use crate::diff;
 use crate::fsx::{self, Object, Result, read_object, str_of};
 use crate::status::{findings_schema, read_review, running_runs};
 use crate::work::{newest_run, record_path};
+use eevee_sandbox::spawn::Spawn;
 
 /// The file in a run folder that says the run's review carries forward to a newer head of its PR.
 pub const REBASED: &str = "rebased.json";
@@ -92,7 +93,7 @@ pub(crate) fn git(clone: &Path, args: &[&str]) -> std::result::Result<String, St
         .env_remove("GIT_EXTERNAL_DIFF")
         .env_remove("GIT_DIFF_OPTS")
         .stdin(Stdio::null())
-        .output()
+        .output_locked()
         .map_err(|e| e.to_string())?;
     if out.status.success() {
         Ok(String::from_utf8_lossy(&out.stdout).into_owned())
@@ -174,7 +175,7 @@ pub(crate) fn delete_refs(clone: &Path, refs: impl IntoIterator<Item = String>) 
         .stdin(Stdio::piped())
         .stdout(Stdio::null())
         .stderr(Stdio::null())
-        .spawn()
+        .spawn_locked()
     {
         if let Some(mut input) = child.stdin.take() {
             let _ = std::io::Write::write_all(&mut input, deletes.as_bytes());

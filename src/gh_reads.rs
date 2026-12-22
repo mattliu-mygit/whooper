@@ -17,6 +17,7 @@
 //! No --jq expression may read the environment, as gh's jq can with $ENV and env.
 
 use crate::fsx::{Exit, Result};
+use eevee_sandbox::spawn::Spawn;
 
 /// The exit code of a read ask-read refuses, which src/agent/broker.rs logs as refused.
 pub const REFUSED: i32 = 2;
@@ -461,7 +462,9 @@ pub fn with_repo(args: &[String]) -> Vec<String> {
         .args(["remote", "get-url", "origin"])
         .stdin(std::process::Stdio::null())
         .stderr(std::process::Stdio::null())
-        .output();
+        .stdout(std::process::Stdio::piped())
+        .spawn_locked()
+        .and_then(std::process::Child::wait_with_output);
     let url = out
         .ok()
         .filter(|o| o.status.success())

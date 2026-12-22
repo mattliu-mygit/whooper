@@ -26,6 +26,7 @@ use serde_json::Value;
 use super::devin::{self, SESSIONS_DIR};
 use crate::config::{self, Whooper};
 use crate::fsx::{self, Result};
+use eevee_sandbox::spawn::Spawn;
 
 /// The opening words of each prompt Whooper starts a session with, by the job that sends it, before
 /// the first value it fills in.
@@ -118,7 +119,7 @@ fn sessions(db: &Path) -> Result<Vec<Session>> {
         .arg(db)
         .arg(QUERY)
         .stdin(Stdio::null())
-        .output();
+        .output_locked();
     let out = match out {
         Ok(out) if out.status.success() => out,
         Ok(out) => crate::fail!(
@@ -245,7 +246,7 @@ pub fn clean(yes: bool) -> Result<()> {
             .stderr(Stdio::null());
         // Without GitHub credentials, as an agent's environment.
         super::github::seal(&mut command, &whooper, None);
-        let removed = command.status().is_ok_and(|status| status.success());
+        let removed = command.status_locked().is_ok_and(|status| status.success());
         if !removed {
             failed.push(s.id.as_str());
         }

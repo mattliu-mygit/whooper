@@ -14,6 +14,7 @@ use serde_json::{Value, json};
 use crate::config::{config_path, table, xdg_dir};
 use crate::fail;
 use crate::fsx::{self, Object, Result};
+use eevee_sandbox::spawn::Spawn;
 
 /// The repository [skills] repo names when the config leaves it out.
 pub const REPO: &str = "mattliu-mygit/skills";
@@ -123,7 +124,7 @@ fn git(dir: &Path) -> Command {
 
 /// Runs command and returns its output, or its error output's last line.
 fn run(command: &mut Command) -> std::result::Result<String, String> {
-    let out = command.output().map_err(|e| e.to_string())?;
+    let out = command.output_locked().map_err(|e| e.to_string())?;
     if out.status.success() {
         return Ok(String::from_utf8_lossy(&out.stdout).into_owned());
     }
@@ -249,7 +250,7 @@ fn fetch_commit(
         .args(["archive", "--format=tar", &commit, "skills"])
         .stdout(Stdio::piped())
         .stderr(Stdio::null())
-        .spawn()
+        .spawn_locked()
         .map_err(|e| e.to_string())?;
     let untar = Command::new("tar")
         .arg("-x")
@@ -257,7 +258,7 @@ fn fetch_commit(
         .arg(temporary.path())
         .stdin(archive.stdout.take().ok_or("git archive gave no output")?)
         .stderr(Stdio::null())
-        .status()
+        .status_locked()
         .map_err(|e| e.to_string())?;
     let archived = archive.wait().map_err(|e| e.to_string())?;
     if !archived.success() || !untar.success() || !temporary.path().join("skills").is_dir() {

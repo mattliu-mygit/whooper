@@ -21,6 +21,7 @@ use serde_json::Value;
 
 use crate::connections::committed;
 use crate::gaps::normalize;
+use eevee_sandbox::spawn::Spawn;
 
 /// The tests that import a changed file through other files run only while that file's tests number
 /// at most this many, nearest first, as one change in a large app can reach most of its tests that way:
@@ -257,7 +258,7 @@ fn git(tree: &Path, args: &[&str], search: bool) -> std::result::Result<String, 
         .arg(tree)
         .args(args)
         .stdin(Stdio::null())
-        .output()
+        .output_locked()
         .map_err(|e| e.to_string())?;
     match out.status.code() {
         Some(0) => Ok(String::from_utf8_lossy(&out.stdout).into_owned()),

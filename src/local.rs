@@ -16,6 +16,7 @@ use serde_json::{Value, json};
 use crate::config::{self, Whooper};
 use crate::fsx::{self, Exit, Result};
 use crate::proc::{self, Ended};
+use eevee_sandbox::spawn::Spawn;
 
 fn die(message: impl Into<String>) -> Exit {
     Exit::new(1, format!("whooper-review-local: {}", message.into()))
@@ -145,7 +146,7 @@ fn git(folder: &Path) -> Command {
 
 /// What git printed, trimmed, or why it failed.
 fn output(command: &mut Command) -> Result<String> {
-    let out = command.output()?;
+    let out = command.output_locked()?;
     if !out.status.success() {
         return Err(die(String::from_utf8_lossy(&out.stderr).trim().to_string()));
     }
@@ -336,7 +337,7 @@ pub fn review_local(args: &[String]) -> Result<()> {
         .args(["check-ref-format", "--branch", &base_ref])
         .stdout(Stdio::null())
         .stderr(Stdio::null())
-        .status()
+        .status_locked()
         .is_ok_and(|s| s.success());
     let item = json!({
         "repo": repo,

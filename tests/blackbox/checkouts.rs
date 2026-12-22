@@ -9,6 +9,7 @@ use std::path::{Path, PathBuf};
 
 use crate::common::*;
 use crate::parallel::{fake_prs, lines};
+use eevee_sandbox::spawn::Spawn;
 
 fn checkout_folder(w: &Whooper, n: usize) -> PathBuf {
     w.root()
@@ -173,7 +174,7 @@ fn a_checkout_folder_drops_packages_installed_over_a_day_ago_but_not_the_ones_th
         let out = std::process::Command::new("touch")
             .args(["-t", "202001010000"])
             .arg(head.join(folder))
-            .status()
+            .status_locked()
             .unwrap();
         assert!(out.success());
     }

@@ -16,6 +16,7 @@
 //! path too, it answers each `snapshot` with a `quota` error while the file holds a number above 0,
 //! which each such answer counts down, as a provider out of room for snapshots.
 
+use eevee_sandbox::spawn::Spawn;
 use std::io::{BufRead, BufReader, Write};
 use std::path::Path;
 use std::process::{Command, ExitCode, Stdio};
@@ -63,7 +64,7 @@ fn recorded(log: &Path) -> std::io::Result<ExitCode> {
         .env_remove("FAKE_PROVIDER_LOG")
         .stdin(Stdio::piped())
         .stdout(Stdio::piped())
-        .spawn()?;
+        .spawn_locked()?;
     let to_child = Arc::new(Mutex::new(child.stdin.take().expect("stdin is piped")));
     // FAKE_PROVIDER_DELETE_SECONDS holds back each delete that long, as a slow provider's.
     let delay = std::env::var("FAKE_PROVIDER_DELETE_SECONDS")

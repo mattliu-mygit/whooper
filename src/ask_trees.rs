@@ -19,6 +19,7 @@ use std::time::{Duration, SystemTime};
 
 use crate::config;
 use crate::fsx::{self, Exit, Result};
+use eevee_sandbox::spawn::Spawn;
 
 /// The folder of every ask checkout, whooper/ask-trees under $XDG_CACHE_HOME (default ~/.cache).
 pub fn dir() -> PathBuf {
@@ -47,7 +48,10 @@ pub fn checkout(repo: &str, clone: &Path, commit: &str) -> Result<(PathBuf, Stri
         .args(["rev-parse", "--verify", "--quiet", "--end-of-options"])
         .arg(format!("{commit}^{{commit}}"))
         .stderr(Stdio::null())
-        .output()?;
+        .stdin(std::process::Stdio::null())
+        .stdout(std::process::Stdio::piped())
+        .spawn_locked()
+        .and_then(std::process::Child::wait_with_output)?;
     let sha = String::from_utf8_lossy(&sha.stdout).trim().to_string();
     if sha.is_empty() {
         return Err(die(format!(
@@ -86,7 +90,7 @@ fn make(clone: &Path, parent: &Path, sha: &str) -> Result<()> {
         .arg(&partial)
         .args(["read-tree", "--reset", "-u", sha])
         .stdout(Stdio::null())
-        .status();
+        .status_locked();
     let _ = fs::remove_file(&index);
     crate::proc::check()?;
     if !status.is_ok_and(|s| s.success()) {

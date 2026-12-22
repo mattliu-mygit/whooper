@@ -39,6 +39,7 @@ use super::{
 use crate::config::Whooper;
 use crate::fsx::{self, Result};
 use crate::proc::{self, Ended};
+use eevee_sandbox::spawn::Spawn;
 
 /// What `devin -p` prints on its error output as it exits 1 once it gave up reaching the model, as
 /// Devin 3000.11.234 did after 49 minutes without a connection: "Error: Agent error: Connection error,
@@ -681,7 +682,7 @@ pub(super) fn forget(whooper: &Whooper, id: &str) {
         .stderr(Stdio::null());
     // The environment an agent gets, without GitHub credentials, which deleting a session needs none of.
     super::github::seal(&mut command, whooper, None);
-    let _ = command.status();
+    let _ = command.status_locked();
 }
 
 /// What one message of an ask's ACP server says the agent did: a chunk of its reply's text, or a tool

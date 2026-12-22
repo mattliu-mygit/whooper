@@ -30,6 +30,7 @@ use std::process::{Command, Stdio};
 use super::broker::{self, Broker};
 use crate::config::Whooper;
 use crate::fsx::Result;
+use eevee_sandbox::spawn::Spawn;
 
 /// What git's credential helper prints in an agent's program, which holds no GitHub login. The
 /// script quotes it in single quotes, so it holds none.
@@ -199,7 +200,9 @@ fn prepare(gh: &Path, gitconfig: &Path) -> std::io::Result<()> {
                 .args(["config", "--global", "--get", &format!("user.{key}")])
                 .stdin(Stdio::null())
                 .stderr(Stdio::null())
-                .output()
+                .stdout(std::process::Stdio::piped())
+                .spawn_locked()
+                .and_then(std::process::Child::wait_with_output)
                 .ok()?;
             let value = String::from_utf8_lossy(&out.stdout).trim().to_string();
             (out.status.success() && !value.is_empty())
@@ -254,7 +257,7 @@ pub fn agent_env(args: &[String]) -> Result<()> {
     command.args(rest);
     seal(&mut command, &whooper, Some(&broker));
     let status = command
-        .status()
+        .status_locked()
         .map_err(|e| crate::fsx::Exit::new(127, format!("whooper-agent-env: {program}: {e}")))?;
     drop(broker);
     match status.code() {

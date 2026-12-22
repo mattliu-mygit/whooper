@@ -53,6 +53,7 @@ use std::process::{Command, Stdio};
 use serde_json::{Value, json};
 
 use crate::fsx::{self, Object, Result, read_object, str_of};
+use eevee_sandbox::spawn::Spawn;
 
 /// A follow-up's kind of work, which its records are named by: <head>.follow_up.json.
 pub const KIND: &str = "follow_up";
@@ -419,7 +420,9 @@ pub fn git(clone: &Path, args: &[&str]) -> Option<String> {
         .env_remove("GIT_DIFF_OPTS")
         .stdin(Stdio::null())
         .stderr(Stdio::null())
-        .output()
+        .stdout(std::process::Stdio::piped())
+        .spawn_locked()
+        .and_then(std::process::Child::wait_with_output)
         .ok()?;
     out.status
         .success()

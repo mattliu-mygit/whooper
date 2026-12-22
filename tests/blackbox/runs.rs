@@ -7,6 +7,7 @@ use std::process::Stdio;
 use std::time::{Duration, Instant};
 
 use crate::common::*;
+use eevee_sandbox::spawn::Spawn;
 use serde_json::{Value, json};
 
 fn review(w: &Whooper, item: &std::path::Path) -> (std::process::Output, PathBuf) {
@@ -433,7 +434,7 @@ fn a_review_counts_as_reviewed_once_its_findings_are_written_while_its_teardown_
         .command(&["review", item.to_str().unwrap()])
         .stdout(Stdio::piped())
         .stderr(Stdio::null())
-        .spawn()
+        .spawn_locked()
         .unwrap();
     wait_for("the teardown script", || tearing.exists());
     let run_id = fs::read_dir(w.state.join("runs"))

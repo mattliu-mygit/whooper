@@ -47,6 +47,7 @@ use std::time::{Duration, SystemTime};
 use crate::config::{self, Whooper};
 use crate::fsx::{self, Result};
 use crate::{checkouts, lock, proc};
+use eevee_sandbox::spawn::Spawn;
 
 /// The folders of a run folder that stay once its review ended: whooper ask's saved asks, the PR's
 /// description with its images (src/description.rs), the captures of what the change does
@@ -245,7 +246,10 @@ pub fn sweep(state: &Path, remove: bool) -> Result<Swept> {
         let refs = git(&clone)
             .args(["for-each-ref", "--format=%(refname)", "refs/whooper/"])
             .stderr(Stdio::null())
-            .output()?;
+            .stdin(std::process::Stdio::null())
+            .stdout(std::process::Stdio::piped())
+            .spawn_locked()
+            .and_then(std::process::Child::wait_with_output)?;
         let stale: Vec<String> = String::from_utf8_lossy(&refs.stdout)
             .lines()
             .filter(|r| {
@@ -260,7 +264,7 @@ pub fn sweep(state: &Path, remove: bool) -> Result<Swept> {
                 .args(["update-ref", "--stdin"])
                 .stdin(Stdio::piped())
                 .stderr(Stdio::null())
-                .spawn()?;
+                .spawn_locked()?;
             if let Some(mut input) = child.stdin.take() {
                 use std::io::Write;
                 for r in &stale {
@@ -277,7 +281,12 @@ pub fn sweep(state: &Path, remove: bool) -> Result<Swept> {
         if !remove {
             prune.arg("--dry-run");
         }
-        let pruned = prune.stdout(Stdio::null()).output()?;
+        let pruned = prune
+            .stdout(Stdio::null())
+            .stdin(std::process::Stdio::null())
+            .stderr(std::process::Stdio::piped())
+            .spawn_locked()
+            .and_then(std::process::Child::wait_with_output)?;
         swept.entries += String::from_utf8_lossy(&pruned.stderr)
             .lines()
             .filter(|l| l.starts_with("Removing "))

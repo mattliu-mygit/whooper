@@ -24,6 +24,7 @@ use serde_json::{Value, json};
 
 use crate::config::Whooper;
 use crate::fsx::{self, Exit, Object, Result};
+use eevee_sandbox::spawn::Spawn;
 
 /// The folder of a run's fix generations, each in a numbered folder of its own.
 pub const DIR: &str = "fixes";
@@ -384,7 +385,7 @@ fn git(folder: &Path, args: &[&str], index: Option<&Path>) -> std::result::Resul
     if let Some(index) = index {
         command.env("GIT_INDEX_FILE", index);
     }
-    let out = command.output().map_err(|e| e.to_string())?;
+    let out = command.output_locked().map_err(|e| e.to_string())?;
     if out.status.success() {
         Ok(String::from_utf8_lossy(&out.stdout).into_owned())
     } else {

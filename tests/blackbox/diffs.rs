@@ -6,6 +6,7 @@ use std::fs;
 use std::path::PathBuf;
 
 use crate::common::*;
+use eevee_sandbox::spawn::Spawn;
 use serde_json::json;
 
 fn app(changed: bool) -> String {
@@ -253,7 +254,7 @@ fn the_kept_diff_is_a_plain_patch_whatever_the_git_config_or_gits_diff_variables
         .command(&["review", item.to_str().unwrap()])
         .env("GIT_EXTERNAL_DIFF", w.root().join("external"))
         .env("GIT_DIFF_OPTS", "--unified=10")
-        .output()
+        .output_locked()
         .unwrap();
     assert!(
         out.status.success(),

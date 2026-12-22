@@ -2988,7 +2988,7 @@ mod tests {
             let out = std::process::Command::new("sh")
                 .args(["-c", super::PEAK_MEMORY, "sh"])
                 .arg(dir)
-                .output()
+                .output_locked()
                 .unwrap();
             assert!(out.status.success());
             super::read_peak(&String::from_utf8_lossy(&out.stdout))
@@ -3009,6 +3009,7 @@ mod tests {
     }
 
     use super::*;
+    use eevee_sandbox::spawn::Spawn;
 
     #[test]
     fn a_sandbox_is_gone_when_the_provider_says_its_container_stopped_or_it_doesnt_exist() {
@@ -3050,7 +3051,7 @@ mod tests {
             .env("EEVEE_SHM", shm)
             .env("FAKE_PROVIDER_ROOT", shm.join("root"))
             .env("PATH", path)
-            .output()
+            .output_locked()
             .unwrap();
         assert!(
             out.status.success(),
@@ -3105,7 +3106,7 @@ mod tests {
             .args(&args)
             .current_dir(&work)
             .env("PATH", path)
-            .output()
+            .output_locked()
             .unwrap();
         assert!(
             out.status.success(),

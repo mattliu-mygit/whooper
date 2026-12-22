@@ -7,6 +7,7 @@ use std::fs;
 use std::path::PathBuf;
 
 use crate::common::*;
+use eevee_sandbox::spawn::Spawn;
 use serde_json::{Value, json};
 
 pub const RUN_ID: &str = "20310727T010246Z-12";
@@ -306,7 +307,7 @@ pub fn submit_run(w: &Whooper, run_id: &str, args: &[&str]) -> std::process::Out
     ] {
         command.env_remove(name);
     }
-    command.output().unwrap()
+    command.output_locked().unwrap()
 }
 
 /// The fingerprint whooper submit --print printed last, after what it printed before it.
@@ -793,7 +794,7 @@ fn submit_with_fixes_says_each_step_in_prompting_times_progress_file() {
         }
         command
             .env("PROMPTING_TIME_PROGRESS", &progress)
-            .output()
+            .output_locked()
             .unwrap()
     };
     let (_, fingerprint) = printed(&printed_out(&["--with-fixes", "--print"]));

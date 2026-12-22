@@ -21,6 +21,7 @@ use crate::connections::{committed, definitions, edited_files, find};
 use crate::diff::{diff_files, json_lines};
 use crate::fsx::{self, Result, limit_text, listed, plural, read_object};
 use crate::gaps::{Limit, TimeLimit, build_error, first_panic, go_env_in, normalize, pairs};
+use eevee_sandbox::spawn::Spawn;
 
 pub const SECONDS: f64 = 300.0;
 const EXAMPLE_TIMEOUT: &str = "60s";
@@ -198,7 +199,7 @@ pub fn examples_within(run: &Path, seconds: f64) -> Result<()> {
         } else {
             ".".into()
         })
-        .output()
+        .output_locked()
         .map(|o| String::from_utf8_lossy(&o.stdout).into_owned())
         .unwrap_or_default();
     let mut at_base = HashSet::new();

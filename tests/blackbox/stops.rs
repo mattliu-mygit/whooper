@@ -8,6 +8,7 @@ use std::path::{Path, PathBuf};
 use std::time::{Duration, Instant};
 
 use crate::common::*;
+use eevee_sandbox::spawn::Spawn;
 use serde_json::{Value, json};
 
 /// Less than a stop takes that waits out proc::TERM_GRACE twice, one after another (8 s), and more
@@ -313,7 +314,7 @@ fn a_killed_review_leaves_its_files_in_its_lock_for_the_next_review_not_in_tmpdi
         let out =
             s.w.command(&["review", s.item.to_str().unwrap()])
                 .env("TMPDIR", s.w.root().join("tmp"))
-                .output()
+                .output_locked()
                 .unwrap();
         assert!(
             out.status.success(),
@@ -725,7 +726,7 @@ fn whooper_restart_waits_for_the_sync_of_a_run_that_takes_the_request_only_once_
         .command(&["restart"])
         .stdout(std::process::Stdio::piped())
         .stderr(fs::File::create(&err).unwrap())
-        .spawn()
+        .spawn_locked()
         .unwrap();
     wait_for("restart to say it waits for the sync", || {
         fs::read_to_string(&err)

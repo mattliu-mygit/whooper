@@ -26,6 +26,7 @@ use serde_json::{Value, json};
 use crate::config;
 use crate::fsx::{self, Exit, Result};
 use crate::lock::{self, Flock};
+use eevee_sandbox::spawn::Spawn;
 
 /// The folders a JavaScript package manager installs packages in, which a worktree keeps from one
 /// review to the next (reset): deleting and reinstalling some 2,800 packages each review took about
@@ -113,7 +114,10 @@ fn of_clone(clone: &Path, tree: &Path) -> bool {
             "--git-common-dir",
         ])
         .stderr(Stdio::null())
-        .output()
+        .stdin(std::process::Stdio::null())
+        .stdout(std::process::Stdio::piped())
+        .spawn_locked()
+        .and_then(std::process::Child::wait_with_output)
     else {
         return false;
     };
@@ -138,7 +142,7 @@ fn reset(tree: &Path, commit: &str, keep_packages: bool) -> bool {
         command
             .stdout(Stdio::null())
             .stderr(Stdio::null())
-            .status()
+            .status_locked()
             .is_ok_and(|s| s.success())
     };
     if !ok(git(tree).args(["checkout", "--quiet", "--force", "--detach", commit])) {
@@ -173,7 +177,7 @@ pub fn restore(tree: &Path, commit: &str) -> bool {
             .args(args)
             .stdout(Stdio::null())
             .stderr(Stdio::null())
-            .status()
+            .status_locked()
             .is_ok_and(|s| s.success())
     };
     ok(&["checkout", "--quiet", "--force", "--detach", commit]) && ok(&["clean", "--quiet", "-ffd"])
@@ -190,7 +194,10 @@ fn hides_files(tree: &Path) -> bool {
     let sparse = git(tree)
         .args(["config", "--type=bool", "--get", "core.sparseCheckout"])
         .stderr(Stdio::null())
-        .output();
+        .stdin(std::process::Stdio::null())
+        .stdout(std::process::Stdio::piped())
+        .spawn_locked()
+        .and_then(std::process::Child::wait_with_output);
     if sparse.is_ok_and(|out| String::from_utf8_lossy(&out.stdout).trim() == "true") {
         return true;
     }
@@ -198,7 +205,10 @@ fn hides_files(tree: &Path) -> bool {
     let Ok(out) = git(tree)
         .args(["ls-files", "-v"])
         .stderr(Stdio::null())
-        .output()
+        .stdin(std::process::Stdio::null())
+        .stdout(std::process::Stdio::piped())
+        .spawn_locked()
+        .and_then(std::process::Child::wait_with_output)
     else {
         return true;
     };
@@ -227,7 +237,10 @@ pub fn put(clone: &Path, tree: &Path, commit: &str, keep_packages: bool) -> Resu
         .arg(tree)
         .arg(commit)
         .stderr(crate::review::to_stderr())
-        .output()?;
+        .stdin(std::process::Stdio::null())
+        .stdout(std::process::Stdio::piped())
+        .spawn_locked()
+        .and_then(std::process::Child::wait_with_output)?;
     crate::proc::check()?;
     if !out.status.success() {
         return Err(Exit::new(crate::proc::code(out.status), ""));
@@ -256,7 +269,7 @@ pub fn move_tree(clone: &Path, tree: &Path, to: &Path) -> Result<()> {
                 .args(["worktree", "remove", "--force", "--force"])
                 .arg(to)
                 .stderr(Stdio::null())
-                .status();
+                .status_locked();
         } else if let Some(other) = common_dir(to) {
             return Err(Exit::new(
                 1,
@@ -277,7 +290,10 @@ pub fn move_tree(clone: &Path, tree: &Path, to: &Path) -> Result<()> {
         .arg(tree)
         .arg(to)
         .stderr(crate::review::to_stderr())
-        .output()?;
+        .stdin(std::process::Stdio::null())
+        .stdout(std::process::Stdio::piped())
+        .spawn_locked()
+        .and_then(std::process::Child::wait_with_output)?;
     if !out.status.success() {
         return Err(Exit::new(crate::proc::code(out.status), ""));
     }
@@ -292,7 +308,10 @@ fn common_dir(tree: &Path) -> Option<PathBuf> {
     git(tree)
         .args(["rev-parse", "--path-format=absolute", "--git-common-dir"])
         .stderr(Stdio::null())
-        .output()
+        .stdin(std::process::Stdio::null())
+        .stdout(std::process::Stdio::piped())
+        .spawn_locked()
+        .and_then(std::process::Child::wait_with_output)
         .ok()
         .filter(|out| out.status.success())
         .map(|out| PathBuf::from(String::from_utf8_lossy(&out.stdout).trim()))
@@ -316,7 +335,7 @@ pub fn remove_tree(tree: &Path) -> bool {
             .arg(tree)
             .stdout(Stdio::null())
             .stderr(Stdio::null())
-            .status();
+            .status_locked();
     }
     // What git left, such as a folder no clone knows.
     let _ = fs::remove_dir_all(tree);
@@ -359,7 +378,7 @@ mod tests {
         let dir = tempfile::tempdir().unwrap();
         let root = dir.path();
         let run = |folder: &Path, args: &[&str]| {
-            let out = git(folder).args(args).output().unwrap();
+            let out = git(folder).args(args).output_locked().unwrap();
             assert!(out.status.success(), "{out:?}");
         };
         for name in ["a", "b"] {

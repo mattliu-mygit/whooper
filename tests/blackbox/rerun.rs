@@ -6,6 +6,7 @@ use std::path::PathBuf;
 use std::process::Output;
 
 use crate::common::*;
+use eevee_sandbox::spawn::Spawn;
 use serde_json::{Value, json};
 
 const RUN_ID: &str = "20310727T010246Z-12";
@@ -223,7 +224,7 @@ fn a_review_that_left_its_record_running_is_reviewed_again_once_no_live_review_h
     assert_eq!(read_json(&r.record("h1")), running);
     holder.kill().unwrap();
     holder.wait().unwrap();
-    let mut gone = std::process::Command::new("true").spawn().unwrap();
+    let mut gone = std::process::Command::new("true").spawn_locked().unwrap();
     gone.wait().unwrap();
     r.w.hold(&lock, gone.id());
     assert_eq!(r.select(), std::slice::from_ref(&r.work));

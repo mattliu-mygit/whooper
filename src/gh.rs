@@ -6,13 +6,14 @@ use std::process::{Command, Stdio};
 use serde_json::Value;
 
 use crate::fsx::Result;
+use eevee_sandbox::spawn::Spawn;
 
 /// The head commit of repo's pull request pr now.
 pub fn head(repo: &str, pr: &str) -> Result<String> {
     let path = format!("repos/{repo}/pulls/{pr}");
     let out = Command::new("gh")
         .args(["api", &path, "--jq", ".head.sha"])
-        .output()?;
+        .output_locked()?;
     if !out.status.success() {
         // gh's own words, such as an HTTP 401, which a batch of reruns reports per run.
         let said = String::from_utf8_lossy(&out.stderr).trim().to_string();
@@ -60,7 +61,7 @@ pub fn exists(path: &str) -> std::result::Result<bool, String> {
     let out = Command::new("gh")
         .args(["api", "-i", path])
         .stdin(Stdio::null())
-        .output()
+        .output_locked()
         .map_err(|e| format!("cannot run gh: {e}"))?;
     if out.status.success() {
         return Ok(true);
@@ -215,7 +216,7 @@ fn send(args: &[&str], input: Option<&Value>) -> std::result::Result<Value, Stri
     }
     let out = command
         .stdin(Stdio::null())
-        .output()
+        .output_locked()
         .map_err(|e| e.to_string())?;
     drop(file);
     let (stdout, stderr) = (
@@ -265,7 +266,7 @@ pub fn pull_requests(urls: &[&str]) -> Result<Vec<Lookup>> {
         for (i, url) in chunk.iter().enumerate() {
             command.args(["-f", &format!("u{i}={url}")]);
         }
-        let out = command.stdin(Stdio::null()).output()?;
+        let out = command.stdin(Stdio::null()).output_locked()?;
         crate::proc::check()?;
         // gh prints GitHub's answer even when it exits 1 for an error inside it, such as one lookup.
         let answer: Value = serde_json::from_slice(&out.stdout).unwrap_or(Value::Null);

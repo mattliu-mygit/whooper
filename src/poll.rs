@@ -27,6 +27,7 @@ use crate::config::{self, Whooper, table};
 use crate::fail;
 use crate::fsx::{self, Exit, Object, Result, str_of};
 use crate::proc::{self, Ended};
+use eevee_sandbox::spawn::Spawn;
 
 /// An untagged team ask leaves a PR to whoever else reviewed it in the last 8 hours.
 const CLAIM_HOURS: i64 = 8;
@@ -554,7 +555,10 @@ pub fn fetch(whooper: &Whooper) -> Result<()> {
                 ".[].url",
             ])
             .stderr(Stdio::inherit())
-            .output()?;
+            .stdin(std::process::Stdio::null())
+            .stdout(std::process::Stdio::piped())
+            .spawn_locked()
+            .and_then(std::process::Child::wait_with_output)?;
         proc::check()?;
         if !out.status.success() {
             return Err(Exit::new(out.status.code().unwrap_or(1), ""));
@@ -629,7 +633,7 @@ fn slackdump(command: &mut Command, log: &Path) -> Result<std::result::Result<()
         .stdin(Stdio::null())
         .stdout(out.try_clone()?)
         .stderr(out)
-        .status()?
+        .status_locked()?
         .success();
     proc::check()?;
     if ok {
@@ -1027,7 +1031,7 @@ mod tests {
             .arg(work.join("slackdump.sqlite"))
             .stdin(Stdio::piped())
             .stdout(Stdio::piped())
-            .spawn()
+            .spawn_locked()
             .unwrap();
         let mut stdin = writer.stdin.take().unwrap();
         stdin

@@ -10,6 +10,7 @@ use std::path::PathBuf;
 use std::process::Output;
 
 use crate::common::*;
+use eevee_sandbox::spawn::Spawn;
 use serde_json::{Value, json};
 use sha2::{Digest, Sha256};
 
@@ -691,8 +692,8 @@ fn a_submit_that_finds_another_claimed_the_run_meanwhile_posts_nothing() {
 fn of_two_submits_at_once_only_one_posts() {
     let s = Submit::new();
     s.draft(&["include", "1"]);
-    let one = s.w.command(&["submit", RUN_ID]).spawn().unwrap();
-    let two = s.w.command(&["submit", RUN_ID]).spawn().unwrap();
+    let one = s.w.command(&["submit", RUN_ID]).spawn_locked().unwrap();
+    let two = s.w.command(&["submit", RUN_ID]).spawn_locked().unwrap();
     let ended = [
         one.wait_with_output().unwrap(),
         two.wait_with_output().unwrap(),
@@ -1284,11 +1285,11 @@ fn two_changes_to_the_drafts_at_once_both_stay() {
         s.leave_all_out();
         let page =
             s.w.command(&["draft", RUN_ID, "include", "2"])
-                .spawn()
+                .spawn_locked()
                 .unwrap();
         let agent =
             s.w.command(&["draft", RUN_ID, "message", "Thanks!"])
-                .spawn()
+                .spawn_locked()
                 .unwrap();
         assert!(page.wait_with_output().unwrap().status.success());
         assert!(agent.wait_with_output().unwrap().status.success());
@@ -1929,7 +1930,7 @@ fn a_submit_posts_with_the_users_login() {
     let result =
         s.w.command(&["submit", RUN_ID])
             .env("GH_TOKEN", "user-full-token")
-            .output()
+            .output_locked()
             .unwrap();
     assert_eq!(code(&result), Some(0), "{}", err(&result));
     assert_eq!(s.posted().len(), 1);

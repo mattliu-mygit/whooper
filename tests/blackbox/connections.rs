@@ -10,6 +10,7 @@ use std::process::{Command, Stdio};
 use std::time::{Duration, Instant};
 
 use crate::common::*;
+use eevee_sandbox::spawn::Spawn;
 use serde_json::{Value, json};
 
 const ONE_LEVEL: &str =
@@ -469,7 +470,7 @@ fn page_modules() -> PathBuf {
         && Command::new("node")
             .arg("--version")
             .stdout(Stdio::null())
-            .status()
+            .status_locked()
             .is_ok_and(|s| s.success());
     assert!(
         ok,
@@ -676,7 +677,7 @@ fn a_stopped_step_leaves_no_typescript_running() {
     let mut step = command
         .stdout(Stdio::null())
         .stderr(Stdio::null())
-        .spawn()
+        .spawn_locked()
         .unwrap();
     wait_for("TypeScript to start", || {
         fs::read_to_string(&pid).is_ok_and(|t| !t.is_empty())

@@ -6,6 +6,7 @@ use std::fs;
 use std::path::PathBuf;
 
 use crate::common::*;
+use eevee_sandbox::spawn::Spawn;
 use serde_json::{Value, json};
 
 const RUN_ID: &str = "20310727T010246Z-12";
@@ -365,7 +366,7 @@ fn a_rewrite_shows_its_steps_while_it_runs_and_stop_ends_it_with_the_places_as_t
         r.w.command(&["rewrite-places", RUN_ID])
             .stdout(std::process::Stdio::piped())
             .stderr(std::process::Stdio::piped())
-            .spawn()
+            .spawn_locked()
             .unwrap();
     wait_for("the step", || {
         r.run.join("places-rewrite.json").exists()
@@ -397,7 +398,9 @@ fn a_rewrite_shows_its_steps_while_it_runs_and_stop_ends_it_with_the_places_as_t
         before
     );
     if let Ok(pid) = fs::read_to_string(r.w.fakes.join("claude.pid")) {
-        let _ = std::process::Command::new("kill").arg(pid.trim()).status();
+        let _ = std::process::Command::new("kill")
+            .arg(pid.trim())
+            .status_locked();
     }
     let (code, _, stderr) = out(&r.w.run(&["rewrite-places", RUN_ID, "--stop"]));
     assert_eq!(code, Some(1));
@@ -483,7 +486,7 @@ fn a_queued_rewrite_that_is_stopped_never_starts() {
         r.w.command(&["rewrite-places", "--item", RUN_ID, "--item", second])
             .stdout(std::process::Stdio::piped())
             .stderr(std::process::Stdio::piped())
-            .spawn()
+            .spawn_locked()
             .unwrap();
     // One runs at a time, so the second waits, queued.
     wait_for("the first rewrite", || r.record()["status"] == "rewriting");

@@ -11,6 +11,7 @@ use serde_json::Value;
 
 use crate::common::*;
 use crate::env_reviews::{OnProvider, agent, reviewed};
+use eevee_sandbox::spawn::Spawn;
 
 const REPO: &str = "sample-org/plain-repo";
 const IMAGE: &str = "registry.example.com/whooper-review:1";
@@ -264,7 +265,7 @@ fn a_review_that_waited_while_another_wrote_the_repos_file_sets_up_by_it() {
         .command()
         .stdout(std::process::Stdio::piped())
         .stderr(std::process::Stdio::piped())
-        .spawn()
+        .spawn_locked()
         .unwrap();
     let runs = p.w.state.join("runs");
     wait_for("the review's run folder", || {
@@ -295,7 +296,7 @@ fn a_review_that_waited_while_another_wrote_the_repos_file_sets_up_by_it() {
 
 /// The PRs whooper select picks, in order, as a round with p's provider would.
 fn selected(p: &OnProvider) -> Vec<i64> {
-    let out = p.whooper(&["select"]).output().unwrap();
+    let out = p.whooper(&["select"]).output_locked().unwrap();
     assert!(out.status.success(), "{}", err(&out));
     String::from_utf8_lossy(&out.stdout)
         .lines()

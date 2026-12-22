@@ -278,7 +278,7 @@ dependencies = [
 [[package]]
 name = "eevee"
 version = "0.1.0"
-source = "git+https://github.com/mattliu-mygit/rust-eevee?rev=068982ab707feabbd7672d7b573d230861f632e5#068982ab707feabbd7672d7b573d230861f632e5"
+source = "git+https://github.com/mattliu-mygit/rust-eevee?rev=22d8d50ff5c0e39bc31948552634f228327a6900#22d8d50ff5c0e39bc31948552634f228327a6900"
 dependencies = [
  "base64",
  "eevee-sandbox",
@@ -295,7 +295,7 @@ dependencies = [
 [[package]]
 name = "eevee-env"
 version = "0.1.0"
-source = "git+https://github.com/mattliu-mygit/rust-eevee?rev=068982ab707feabbd7672d7b573d230861f632e5#068982ab707feabbd7672d7b573d230861f632e5"
+source = "git+https://github.com/mattliu-mygit/rust-eevee?rev=22d8d50ff5c0e39bc31948552634f228327a6900#22d8d50ff5c0e39bc31948552634f228327a6900"
 dependencies = [
  "eevee-sandbox",
  "libc",
@@ -308,7 +308,7 @@ dependencies = [
 [[package]]
 name = "eevee-sandbox"
 version = "0.1.0"
-source = "git+https://github.com/mattliu-mygit/rust-eevee?rev=068982ab707feabbd7672d7b573d230861f632e5#068982ab707feabbd7672d7b573d230861f632e5"
+source = "git+https://github.com/mattliu-mygit/rust-eevee?rev=22d8d50ff5c0e39bc31948552634f228327a6900#22d8d50ff5c0e39bc31948552634f228327a6900"
 dependencies = [
  "base64",
  "jsonschema 0.65.0",

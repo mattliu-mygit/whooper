@@ -6,6 +6,7 @@ use std::fs;
 use std::path::PathBuf;
 
 use crate::common::*;
+use eevee_sandbox::spawn::Spawn;
 use serde_json::{Value, json};
 
 const REPO: &str = "example-org/example-repo";
@@ -271,7 +272,7 @@ fn a_descriptions_lookup_searches_prs_through_whooper_with_the_users_login() {
     let out: Value = serde_json::from_str(&String::from_utf8_lossy(
         &w.command(&["request", "the", "ledger", "rows", "stack"])
             .env("GH_TOKEN", "user-full-token")
-            .output()
+            .output_locked()
             .unwrap()
             .stdout,
     ))
@@ -850,7 +851,7 @@ fn a_descriptions_lookup_reads_through_whooper_when_the_users_zsh_startup_files_
         .command(&["request", "the", "ledger", "rows", "stack"])
         .env_remove("ZDOTDIR")
         .env_remove("WHOOPER_USER_ZDOTDIR")
-        .output()
+        .output_locked()
         .unwrap();
     let out: Value = serde_json::from_slice(&ran.stdout)
         .unwrap_or_else(|e| panic!("{e}: {}", String::from_utf8_lossy(&ran.stderr)));

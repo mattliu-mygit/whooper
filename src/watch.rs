@@ -34,6 +34,7 @@ use serde_json::{Value, json};
 
 use crate::fsx;
 use crate::proc;
+use eevee_sandbox::spawn::Spawn;
 
 /// How many times a review or an ask restarts its stalled agent on its own.
 pub const MAX_RECOVERIES: usize = 2;
@@ -451,7 +452,7 @@ fn processes() -> Vec<Process> {
             "-A", children, "-o", "pid=", "-o", "ppid=", "-o", "pgid=", "-o", "time=", "-o",
             "etime=", "-o", "command=",
         ])
-        .output()
+        .output_locked()
     else {
         return Vec::new();
     };
@@ -551,7 +552,7 @@ fn online(hosts: &[String]) -> bool {
             .stdin(std::process::Stdio::null())
             .stdout(std::process::Stdio::null())
             .stderr(std::process::Stdio::null())
-            .status()
+            .status_locked()
             .is_ok_and(|s| s.success());
     }
     hosts.iter().all(|host| {
@@ -561,7 +562,7 @@ fn online(hosts: &[String]) -> bool {
             .stdin(std::process::Stdio::null())
             .stdout(std::process::Stdio::null())
             .stderr(std::process::Stdio::null())
-            .status()
+            .status_locked()
             .is_ok_and(|s| s.success())
     })
 }

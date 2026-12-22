@@ -168,6 +168,7 @@ pub fn first(mut command: EnvCommand, memory: &str) -> EnvCommand {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use eevee_sandbox::spawn::Spawn;
     use std::fs;
     use std::os::unix::fs::PermissionsExt;
     use std::path::Path;
@@ -208,7 +209,7 @@ mod tests {
             .env_remove("GOMEMLIMIT")
             .env_remove("WHOOPER_GO_HELD")
             .stdin(Stdio::null())
-            .output()
+            .output_locked()
             .unwrap()
     }
 
@@ -234,7 +235,7 @@ mod tests {
                 "env",
             ])
             .stdin(Stdio::null())
-            .output()
+            .output_locked()
             .unwrap();
         assert!(out.status.success() && out.stderr.is_empty(), "{out:?}");
         let want = match Path::new("/proc/self/oom_score_adj").exists() {

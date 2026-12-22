@@ -7,6 +7,7 @@ use std::os::unix::process::CommandExt;
 use std::process::{Command, Stdio};
 
 use crate::common::*;
+use eevee_sandbox::spawn::Spawn;
 
 /// The file in which starts_whooper_run_and_waits says the whooper run it started, and its folder.
 const SAY: &str = "WHOOPER_TEST_STARTED_SAY";
@@ -60,7 +61,7 @@ fn whooper_run_ends_with_its_test(end: End) {
     if matches!(end, End::Fails) {
         test.env(FAIL, "1");
     }
-    let mut test = test.spawn().unwrap();
+    let mut test = test.spawn_locked().unwrap();
     wait_for("the test to start whooper run", || {
         say.exists() || test.try_wait().unwrap().is_some()
     });
