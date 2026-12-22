@@ -79,6 +79,7 @@ use crate::{agent, checkouts, lock, prompt};
 
 pub mod env_place;
 pub mod env_step;
+pub mod go_lock;
 
 /// The steps whose names the steps that run the PR's code run under, which on a provider run in
 /// environments of their own (src/review/env_step.rs), as the connections step does.

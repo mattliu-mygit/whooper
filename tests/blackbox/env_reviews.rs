@@ -673,6 +673,62 @@ fn start_runs_before_each_agent_step() {
 }
 
 #[test]
+fn heavy_go_commands_in_the_reviews_sandbox_run_one_at_a_time_with_gomemlimit() {
+    let Some(flock) = [
+        "/usr/bin/flock",
+        "/opt/homebrew/bin/flock",
+        "/usr/local/bin/flock",
+    ]
+    .into_iter()
+    .find(|p| Path::new(p).exists()) else {
+        eprintln!("no flock here, so the sandbox's go lock isn't tried");
+        return;
+    };
+    let p = OnProvider::new(Some(environment("true", "true")));
+    std::os::unix::fs::symlink(flock, p.w.fakes.join("flock")).unwrap();
+    let log = p.w.root().join("go.log");
+    // The image's go logs its first argument and GOMEMLIMIT as it starts and ends, taking 0.3 s.
+    p.w.fake(
+        "go",
+        &format!(
+            "echo \"start $1 $GOMEMLIMIT\" >> '{log}'; sleep 0.3; echo \"end $1\" >> '{log}'",
+            log = log.display()
+        ),
+    );
+    let fakes = p.w.fakes.display().to_string();
+    agent(
+        &p.w,
+        &format!(
+            "go test ./a 2> '{fakes}/waited' & go build ./b & wait; go run . 2>> '{fakes}/waited';"
+        ),
+    );
+    reviewed(&p.review());
+    // The sandbox's go is Whooper's, which ran the agent's go test and go build one at a time,
+    // and go run after them, each with a quarter of the sandbox's 32 GiB.
+    let go = fs::read_to_string(p.w.fakes.join("go")).unwrap();
+    assert!(go.contains("WHOOPER_GO_HELD"), "{go}");
+    let lines = fs::read_to_string(&log).unwrap();
+    // The setup's `go env`, which checks where Go's caches are, ran before it, with neither.
+    assert_eq!(
+        lines.lines().take(2).collect::<Vec<_>>(),
+        ["start env ", "end env"]
+    );
+    let lines: Vec<&str> = lines.lines().skip(2).collect();
+    assert_eq!(lines.len(), 6, "{lines:?}");
+    for pair in lines.chunks(2) {
+        let name = pair[0].split(' ').nth(1).unwrap();
+        assert_eq!(pair[0], format!("start {name} 8GiB"), "{lines:?}");
+        assert_eq!(pair[1], format!("end {name}"), "one at a time: {lines:?}");
+    }
+    assert_eq!(lines[4], "start run 8GiB");
+    let waited = fs::read_to_string(p.w.fakes.join("waited")).unwrap_or_default();
+    assert!(
+        !waited.contains("run") && waited.matches("whooper: waiting").count() <= 1,
+        "{waited}"
+    );
+}
+
+#[test]
 fn what_start_leaves_running_in_the_background_is_still_running_when_the_agent_step_runs() {
     let p = OnProvider::new(Some(environment(
         "true",

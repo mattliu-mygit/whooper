@@ -1093,6 +1093,12 @@ impl Place {
                 crate::review::env_step::ASK_LIMIT,
             ),
         };
+        // One heavy go command at a time in the sandbox, which the agent and the steps share.
+        let memory = &self.environment.file.work_resources.memory;
+        let checkout = (
+            crate::review::go_lock::first(checkout.0, memory),
+            checkout.1,
+        );
         let open = runner::Open {
             request,
             puts,
