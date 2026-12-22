@@ -372,26 +372,7 @@ pub(super) fn command(s: &mut Start, job: &Job) -> Result<Command> {
 pub(super) fn finish(s: &Start, job: &Job, status: i32) -> Result<Ended> {
     match *job {
         Job::Review { run, .. } => {
-            let lines = stream(&run.join("transcript.jsonl"));
-            let tokens = |key: &str| -> u64 {
-                lines
-                    .iter()
-                    .filter(|l| l["type"] == "turn.completed")
-                    .filter_map(|l| l["usage"][key].as_u64())
-                    .sum()
-            };
-            let commands = lines
-                .iter()
-                .filter(|l| {
-                    l["type"] == "item.completed" && l["item"]["type"] == "command_execution"
-                })
-                .count();
-            eprintln!(
-                "whooper-review: {} input and {} output tokens in {} minutes, {commands} commands",
-                tokens("input_tokens"),
-                tokens("output_tokens"),
-                s.started.elapsed().as_secs() / 60,
-            );
+            log_cost(s, run);
             Ok(Ended::Exited(status))
         }
         Job::Judge { .. } | Job::Ask { .. } => {
@@ -409,6 +390,60 @@ pub(super) fn finish(s: &Start, job: &Job, status: i32) -> Result<Ended> {
             Ok(answered(status, ok))
         }
     }
+}
+
+/// Says what a review in run used: its tokens and commands, from `codex exec`'s events or, for a
+/// session, the app-server's.
+pub(super) fn log_cost(s: &Start, run: &Path) {
+    let lines = stream(&run.join("transcript.jsonl"));
+    let tokens = |exec: &str, server: &str| -> u64 {
+        lines
+            .iter()
+            .filter_map(|l| match (l["type"].as_str(), l["method"].as_str()) {
+                (Some("turn.completed"), _) => l["usage"][exec].as_u64(),
+                // Each model call's own, as eevee adds them up.
+                (_, Some("thread/tokenUsage/updated")) => {
+                    l["params"]["tokenUsage"]["last"][server].as_u64()
+                }
+                _ => None,
+            })
+            .sum()
+    };
+    let commands = lines
+        .iter()
+        .flat_map(item)
+        .filter(|(kind, item)| *kind == "item.completed" && item["type"] == "command_execution")
+        .count();
+    eprintln!(
+        "whooper-review: {} input and {} output tokens in {} minutes, {commands} commands",
+        tokens("input_tokens", "inputTokens"),
+        tokens("output_tokens", "outputTokens"),
+        s.started.elapsed().as_secs() / 60,
+    );
+}
+
+/// The item a line says started or completed, as `codex exec --json` names it: `item.started`
+/// with a `command_execution` item, say; the app-server's `item/started` with a
+/// `commandExecution` item becomes the same, its item's type in exec's words.
+fn item(line: &Value) -> Option<(&'static str, Value)> {
+    let (kind, item) = match (line["type"].as_str(), line["method"].as_str()) {
+        (Some("item.started"), _) => ("item.started", &line["item"]),
+        (Some("item.completed"), _) => ("item.completed", &line["item"]),
+        (_, Some("item/started")) => ("item.started", &line["params"]["item"]),
+        (_, Some("item/completed")) => ("item.completed", &line["params"]["item"]),
+        _ => return None,
+    };
+    let mut item = item.clone();
+    let exec = match item["type"].as_str()? {
+        "commandExecution" => "command_execution",
+        "mcpToolCall" => "mcp_tool_call",
+        "fileChange" => "file_change",
+        "webSearch" => "web_search",
+        "agentMessage" => "agent_message",
+        _ => return Some((kind, item)),
+    };
+    item["type"] = json!(exec);
+    Some((kind, item))
 }
 
 /// The thread_id of thread.started in an ask's transcript, or the thread the app-server's answer to
@@ -458,15 +493,18 @@ fn unwrapped(command: &str) -> String {
 
 /// What one event says the run did, in Claude Code's names of the tools: a shell command and an MCP
 /// tool call as they start, each file of a file change as it starts, a web search once it has its
-/// query, and a message once it is whole.
+/// query, and a message once it is whole; `codex exec`'s events or, for a session (session.rs),
+/// the app-server's notifications of the same items.
 pub(super) fn events(line: &Value) -> Vec<Event> {
-    let item = &line["item"];
+    let Some((kind, item)) = item(line) else {
+        return Vec::new();
+    };
     let text = |key: &str| item[key].as_str().unwrap_or_default().to_string();
     let tool = |name: &str, input: Value| Event::Tool {
         name: name.into(),
         input,
     };
-    match (line["type"].as_str(), item["type"].as_str()) {
+    match (Some(kind), item["type"].as_str()) {
         (Some("item.started"), Some("command_execution")) => {
             vec![tool(
                 "Bash",
@@ -482,7 +520,8 @@ pub(super) fn events(line: &Value) -> Vec<Event> {
             .into_iter()
             .flatten()
             .map(|change| {
-                let name = if change["kind"] == "add" {
+                // exec's kind is "add"; the app-server's {"type": "add"}.
+                let name = if change["kind"] == "add" || change["kind"]["type"] == "add" {
                     "Write"
                 } else {
                     "Edit"
@@ -509,13 +548,7 @@ pub(super) fn wording(findings: &Path) -> Vec<(&'static str, String)> {
             "the shell returns only part of a long output".into(),
         ),
         ("probe_rule", String::new()),
-        (
-            "answer",
-            format!(
-                "Then write the findings to `findings.json` in the run directory, as JSON that fits the JSON Schema in `{}`. A file that does not fit fails the run.",
-                findings.display()
-            ),
-        ),
+        ("answer", super::findings_file(findings)),
         (
             "file_tools",
             "`cat`, `sed -n`, and `rg` in your shell".into(),
@@ -572,6 +605,69 @@ mod tests {
         assert_eq!(texts.len(), 2);
         assert!(texts[1].starts_with("No. In PR `example-org/example-repo#12`"));
         assert_eq!(events.iter().filter(|e| **e == Event::Message).count(), 2);
+    }
+
+    #[test]
+    fn the_app_servers_notifications_say_the_same_steps_as_execs_events() {
+        let note = |method: &str, item: Value| json!({"method": method, "params": {"threadId": "t", "turnId": "u", "item": item}});
+        let lines = [
+            note(
+                "item/started",
+                json!({"type": "commandExecution", "id": "1", "command": "/bin/bash -lc 'cat a.go'"}),
+            ),
+            note(
+                "item/started",
+                json!({"type": "fileChange", "id": "2", "changes": [
+                    {"path": "/w/new.go", "kind": {"type": "add"}},
+                    {"path": "/w/a.go", "kind": {"type": "update", "move_path": null}}]}),
+            ),
+            note(
+                "item/started",
+                json!({"type": "mcpToolCall", "id": "3", "server": "s", "tool": "t", "arguments": {"q": 1}}),
+            ),
+            note(
+                "item/completed",
+                json!({"type": "webSearch", "id": "4", "query": "go release"}),
+            ),
+            note(
+                "item/completed",
+                json!({"type": "agentMessage", "id": "5", "text": "Done."}),
+            ),
+            // Started commands complete too, and other notifications say nothing.
+            note(
+                "item/completed",
+                json!({"type": "commandExecution", "id": "1", "command": "cat a.go"}),
+            ),
+            json!({"method": "turn/completed", "params": {"threadId": "t", "turn": {"id": "u"}}}),
+        ];
+        let events: Vec<Event> = lines.iter().flat_map(events).collect();
+        assert_eq!(
+            events,
+            [
+                Event::Tool {
+                    name: "Bash".into(),
+                    input: json!({"command": "cat a.go"})
+                },
+                Event::Tool {
+                    name: "Write".into(),
+                    input: json!({"file_path": "/w/new.go"})
+                },
+                Event::Tool {
+                    name: "Edit".into(),
+                    input: json!({"file_path": "/w/a.go"})
+                },
+                Event::Tool {
+                    name: "mcp__s__t".into(),
+                    input: json!({"q": 1})
+                },
+                Event::Tool {
+                    name: "WebSearch".into(),
+                    input: json!({"query": "go release"})
+                },
+                Event::Message,
+                Event::Text("Done.".into()),
+            ]
+        );
     }
 
     #[test]

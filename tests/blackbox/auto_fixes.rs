@@ -326,18 +326,20 @@ fn a_review_on_a_provider_starts_its_fixes_in_a_swarm_folder_on_this_mac() {
         "[agents.claude]\n",
         "[agents.claude]\nfixes_level = \"auto\"\n",
     );
-    p.w.fake_claude("");
+    p.w.fake_claude(r#"cat > /dev/null; echo '# Log' > "$FAKE_PROVIDER_ROOT$WHOOPER_RUN/log.md";"#);
     let mut result = read_json(&p.w.fakes.join("result.json"));
     result["structured_output"]["findings"] = json!([finding("1", 1, "nit")]);
     fs::write(p.w.fakes.join("result.json"), result.to_string()).unwrap();
-    // The review on the provider, and the fix agent, which records where it runs.
+    // The review on the provider, as a session in its sandbox, and the fix agent, which records
+    // where it runs.
     p.w.fake(
         "claude",
-        r#"fakes="${0%/*}"
+        &(CLAUDE_SESSION_FIRST.to_string()
+            + r#"fakes="${0%/*}"
 case "$*" in
   *--json-schema*) cat > /dev/null; echo '# Log' > "$FAKE_PROVIDER_ROOT$WHOOPER_RUN/log.md"; cat "$fakes/result.json" ;;
   *) pwd >> "$fakes/cwds"; echo '{"type": "result", "subtype": "success", "result": "Checked."}' ;;
-esac"#,
+esac"#),
     );
     let out = p.review();
     let run = crate::env_reviews::reviewed(&out);

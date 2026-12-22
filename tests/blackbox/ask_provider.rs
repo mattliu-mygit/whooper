@@ -22,14 +22,7 @@ use crate::env_reviews::{OnProvider, devin_acp, environment, reviewed};
 
 /// A claude that reviews as env_reviews' agent does, and Devin answering the asks (DEVIN_ACP).
 fn asker(w: &Whooper) {
-    w.fake_claude("");
-    w.fake(
-        "claude",
-        r#"case "$*" in
-  *--json-schema*) cat > /dev/null; echo '# Log' > "$FAKE_PROVIDER_ROOT$WHOOPER_RUN/log.md"; cat "${0%/*}/result.json" ;;
-  *) cat > /dev/null; echo '{"type":"result","subtype":"success","result":"claude"}' ;;
-esac"#,
-    );
+    w.fake_claude(r#"cat > /dev/null; echo '# Log' > "$FAKE_PROVIDER_ROOT$WHOOPER_RUN/log.md";"#);
     devin_acp(w);
     w.set_config(
         "review = \"claude\"\n",

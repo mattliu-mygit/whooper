@@ -1085,13 +1085,7 @@ esac; shift; done
 cp "${0%/*}/findings.json" "$FAKE_PROVIDER_ROOT$WHOOPER_RUN/findings.json"
 echo '{"session_id": "s", "steps": []}' > "$FAKE_PROVIDER_ROOT$export""#,
     );
-    p.w.fake(
-        "codex",
-        r#"cat > /dev/null
-cp "${0%/*}/findings.json" "$FAKE_PROVIDER_ROOT$WHOOPER_RUN/findings.json"
-echo '{"type":"thread.started","thread_id":"t"}'
-echo '{"type":"turn.completed","usage":{"input_tokens":1,"output_tokens":1}}'"#,
-    );
+    p.w.fake_codex(r#"cp "${0%/*}/findings.json" "$FAKE_PROVIDER_ROOT$WHOOPER_RUN/findings.json""#);
     // Devin runs on a provider only at full: at auto it writes only where it starts.
     p.w.set_config(
         "[agents.devin]\n",
@@ -1749,12 +1743,8 @@ fn a_review_at_full_on_a_provider_warns_that_an_allowed_host_could_receive_the_m
         "[review]\n",
         "[agents.codex]\nreview_model = \"m\"\nreview_level = \"full\"\n\n[review]\n",
     );
-    p.w.fake(
-        "codex",
-        r#"cat > /dev/null
-echo '{"status": "reviewed", "skip_reason": "", "findings": [], "approval": {"verdict": "approve_once_ci_passes", "reason": "r"}}' > "$FAKE_PROVIDER_ROOT$WHOOPER_RUN/findings.json"
-echo '{"type":"thread.started","thread_id":"t"}'
-echo '{"type":"turn.completed","usage":{"input_tokens":1,"output_tokens":1}}'"#,
+    p.w.fake_codex(
+        r#"echo '{"status": "reviewed", "skip_reason": "", "findings": [], "approval": {"verdict": "approve_once_ci_passes", "reason": "r"}}' > "$FAKE_PROVIDER_ROOT$WHOOPER_RUN/findings.json""#,
     );
     let out = p
         .command()
@@ -2508,13 +2498,7 @@ impl OnProvider {
 /// first running ask, a line of sh, and keeping where it ran, its prompt, and what /workspace held in
 /// <fakes>/swarm/<pid>/ (DEVIN_ACP).
 fn swarm_agent(w: &Whooper, ask: &str) {
-    w.fake_claude("");
-    w.fake(
-        "claude",
-        r#"case "$*" in
-  *--json-schema*) cat > /dev/null; echo '# Log' > "$FAKE_PROVIDER_ROOT$WHOOPER_RUN/log.md"; cat "${0%/*}/result.json" ;;
-esac"#,
-    );
+    w.fake_claude(r#"cat > /dev/null; echo '# Log' > "$FAKE_PROVIDER_ROOT$WHOOPER_RUN/log.md";"#);
     devin_acp(w);
     fs::write(w.fakes.join("swarm-ask"), ask).unwrap();
     w.set_config("[jobs]\n", "[jobs]\nswarm = \"devin\"\n");
@@ -3574,6 +3558,93 @@ fn a_devin_review_in_the_providers_sandbox_runs_as_a_session_whose_tool_calls_sh
         "{owners:?}"
     );
     left_nothing(&p, &run);
+}
+
+/// Runs p's review until its activity holds line, which its agent shows while it waits for
+/// <fakes>/go, then lets it end, and returns the run directory and what the review printed.
+fn live_review(
+    p: &OnProvider,
+    command: &mut std::process::Command,
+    line: &str,
+) -> (PathBuf, String) {
+    let out = fs::File::create(p.w.root().join("out")).unwrap();
+    let log = fs::File::create(p.w.root().join("log")).unwrap();
+    let mut review = Started::spawn(command.stdout(out).stderr(log));
+    let until = Instant::now() + Duration::from_secs(40);
+    while !activity_lines(&p.w).contains(&line.to_string()) {
+        assert!(
+            Instant::now() < until,
+            "no tool call in activity: {:?}\n{}",
+            activity_lines(&p.w),
+            fs::read_to_string(p.w.root().join("log")).unwrap()
+        );
+        std::thread::sleep(Duration::from_millis(50));
+    }
+    fs::write(p.w.fakes.join("go"), "").unwrap();
+    let ended = ends(&mut review, 120);
+    let printed = fs::read_to_string(p.w.root().join("log")).unwrap();
+    assert_eq!(ended, Some(0), "{printed}");
+    let run = PathBuf::from(fs::read_to_string(p.w.root().join("out")).unwrap().trim());
+    assert_eq!(
+        read_json(&run.join("findings.json"))["approval"]["verdict"],
+        "approve_once_ci_passes",
+        "{printed}"
+    );
+    left_nothing(p, &run);
+    (run, printed)
+}
+
+/// A Claude review in the provider's sandbox runs as a session too, so its tool calls show while it
+/// runs; a session has no structured output, so its prompt has it write findings.json in the run
+/// directory there, which comes back, and its cost line comes from each turn's result.
+#[test]
+fn a_claude_review_in_the_providers_sandbox_shows_its_tool_calls_as_it_runs() {
+    let p = OnProvider::new(Some(environment("true", "true")));
+    agent(&p.w, r#"until [ -e "${0%/*}/go" ]; do sleep 0.05; done;"#);
+    let (run, printed) = live_review(&p, &mut p.command(), "Reading diff.patch");
+    let prompt = fs::read_to_string(p.w.fakes.join("prompt-seen")).unwrap();
+    assert!(
+        prompt.contains("write the findings to `findings.json` in the run directory, as JSON that fits the JSON Schema in `/whooper/schemas/findings.json`"),
+        "{prompt}"
+    );
+    assert!(!prompt.contains("structured output"), "{prompt}");
+    let args = fs::read_to_string(p.w.fakes.join("claude-session-args")).unwrap();
+    assert!(!args.contains("--json-schema"), "{args}");
+    assert!(args.contains("auto"), "{args}");
+    assert!(
+        printed.contains("whooper-review: $0 in 0 minutes, 1 turns"),
+        "{printed}"
+    );
+    assert!(
+        fs::read_to_string(run.join("log.md"))
+            .unwrap()
+            .starts_with("# Log\n")
+    );
+}
+
+/// So does a Codex review, on Codex's app-server, whose notifications the activity reads; its
+/// tokens and commands come from them too.
+#[test]
+fn a_codex_review_in_the_providers_sandbox_shows_its_tool_calls_as_it_runs() {
+    let p = OnProvider::new(Some(environment("true", "true")));
+    p.w.set_config("review = \"claude\"", "review = \"codex\"");
+    p.w.fake_codex(
+        r#"until [ -e "${0%/*}/go" ]; do sleep 0.05; done
+cp "${0%/*}/findings.json" "$FAKE_PROVIDER_ROOT$WHOOPER_RUN/findings.json""#,
+    );
+    let findings = json!({"status": "reviewed", "skip_reason": "", "findings": [],
+        "approval": {"verdict": "approve_once_ci_passes", "reason": "Read the diff."}});
+    fs::write(p.w.fakes.join("findings.json"), findings.to_string()).unwrap();
+    let mut command = p.command();
+    command.env(
+        "FAKE_PROVIDER_SECRET_CODEX_AUTH_JSON",
+        "{\"OPENAI_API_KEY\": \"codex-5ecret-1\"}",
+    );
+    let (_, printed) = live_review(&p, &mut command, "Running cat /whooper/run/diff.patch");
+    assert!(
+        printed.contains("whooper-review: 7 input and 3 output tokens in 0 minutes, 1 commands"),
+        "{printed}"
+    );
 }
 
 /// A Devin review's session on a provider runs its agent as eevee's agent user (uid 10001), which

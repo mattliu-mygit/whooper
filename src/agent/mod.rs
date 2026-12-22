@@ -378,15 +378,18 @@ pub fn run_watched(
         // and so does a fix agent's ask at fixes_level ask or full, on any CLI, whose
         // answer is its last message.
         // A review on a provider runs as one too where it shows as it goes (live_on_provider).
-        let (raw, export) = (once.raw.clone(), once.export.clone());
+        let fallback = once.clone();
         let approvals = match *job {
             Job::Review { run, approvals, .. }
                 if match place {
                     None => session::needed(&once),
-                    Some(step) => live_on_provider(agent_name, step),
+                    Some(step) => live_on_provider(step),
                 } =>
             {
                 once.raw = Some(run.join("transcript.jsonl"));
+                if place.is_some() && matches!(agent, Agent::Claude) {
+                    claude::as_session(&mut once);
+                }
                 Some(approvals)
             }
             Job::Ask {
@@ -411,12 +414,11 @@ pub fn run_watched(
                 },
             )?;
             let ran = match run {
-                Ok(ran) => ran,
+                Some(ran) => ran,
                 // A session that couldn't start on a provider: the review runs once there, as
                 // before, within what is left of its time.
-                Err(back) => {
-                    once = *back;
-                    (once.raw, once.export) = (raw, export);
+                None => {
+                    once = fallback;
                     let left = limit.saturating_sub(s.started.elapsed());
                     let ran = once::run(&s, agent_name, once, left, broker.as_ref(), watch, place)?;
                     drop(broker);
@@ -431,8 +433,12 @@ pub fn run_watched(
                 (Ended::Exited(status), Job::Ask { .. }) => {
                     once::answered_with(job, status, &ran.answer)
                 }
-                (Ended::Exited(_), Job::Review { run, .. }) if matches!(agent, Agent::Devin) => {
-                    devin::log_cost(&s, run);
+                (Ended::Exited(_), Job::Review { run, .. }) => {
+                    match agent {
+                        Agent::Claude => claude::log_cost(run),
+                        Agent::Devin => devin::log_cost(&s, run),
+                        Agent::Codex => codex::log_cost(&s, run),
+                    }
                     Ok(ran.ended)
                 }
                 (ended, _) => Ok(ended),
@@ -464,13 +470,13 @@ pub fn run_watched(
 }
 
 /// Whether a review's agent on a provider runs as a session (session.rs), whose transcript comes
-/// back as it goes, so its tool calls show in the review's activity (activity::Follow): Devin's, in
-/// the review's sandbox. Claude's findings are its structured output, which a session has none
-/// of, and activity doesn't read Codex's app-server stream, so theirs run once, which also gives
-/// Codex's cost line; and eevee's sessions run on a provider without session carry only in the
-/// product's own environment, so Devin's in an environment of its own runs once too.
-pub fn live_on_provider(agent: &str, step: &crate::review::env_place::Step) -> bool {
-    step.sandbox.is_some() && Agent::from_name(agent) == Some(Agent::Devin)
+/// back as it goes, so its tool calls show in the review's activity (activity::Follow): in the
+/// review's sandbox, on every CLI. Claude's there writes its findings to findings.json rather than
+/// as its structured output, which a session has none of (claude::as_session). eevee's sessions run
+/// on a provider without session carry only in the product's own environment, so an agent in an
+/// environment of its own runs once.
+pub fn live_on_provider(step: &crate::review::env_place::Step) -> bool {
+    step.sandbox.is_some()
 }
 
 /// Saves what a job that eevee ran once and that exited with status returned, its answer among it.
@@ -685,6 +691,15 @@ pub fn wording(agent: &str) -> BTreeMap<&'static str, String> {
     }
     .into_iter()
     .collect()
+}
+
+/// How a prompt tells an agent that writes its findings itself to do so, findings being the JSON
+/// Schema they fit.
+fn findings_file(findings: &Path) -> String {
+    format!(
+        "Then write the findings to `findings.json` in the run directory, as JSON that fits the JSON Schema in `{}`. A file that does not fit fails the run.",
+        findings.display()
+    )
 }
 
 /// Writes a script in folder/bin for each of tools, such as ask-read, that runs whooper <tool>, and

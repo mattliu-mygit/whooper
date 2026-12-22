@@ -25,6 +25,21 @@ use crate::proc::Ended;
 /// Every tool of Claude's Slack connector, which every run but an ask is denied, as Devin's are.
 const SLACK: &str = "mcp__claude_ai_Slack__*";
 
+/// How a review's prompt tells Claude to return its findings (wording).
+const ANSWER: &str =
+    "Return the findings as your structured output, in the JSON format this run requires.";
+
+/// once, a review's run in a provider's sandbox, as a session runs it (super::live_on_provider):
+/// a session has no structured output, so the prompt has Claude write findings.json in the run
+/// directory there, as Devin's and Codex's say, which comes back as theirs does; and it keeps its
+/// session, which each turn's Claude resumes, for as long as the session lives.
+pub(super) fn as_session(once: &mut Once) {
+    let schema = Path::new(crate::review::env_place::SCHEMAS_AT).join("findings.json");
+    once.prompt = once.prompt.replace(ANSWER, &super::findings_file(&schema));
+    once.answer_schema = None;
+    once.profile.keep_session = true;
+}
+
 /// A review's, a judgment's, and an ask's run, as eevee runs it (super::once).
 pub(super) fn once(s: &mut Start, job: &Job, folder: Option<&Path>) -> Result<Once> {
     let whooper = s.whooper;
@@ -353,15 +368,7 @@ pub(super) fn finish(_: &Start, job: &Job, status: i32) -> Result<Ended> {
             } else {
                 fs::write(run.join("findings.json"), outputs.concat())?;
             }
-            for l in lines.iter().filter(|l| l["type"] == "result") {
-                let minutes = l["duration_ms"].as_f64().map(|m| (m / 60000.0).floor());
-                eprintln!(
-                    "whooper-review: ${} in {} minutes, {} turns",
-                    jq_number(&l["total_cost_usd"]),
-                    minutes.map(fsx::number).unwrap_or("null".into()),
-                    jq_number(&l["num_turns"])
-                );
-            }
+            log_cost(run);
             Ok(Ended::Exited(status))
         }
         Job::Judge { answer, prefix, .. } => {
@@ -387,6 +394,23 @@ pub(super) fn finish(_: &Start, job: &Job, status: i32) -> Result<Ended> {
             }
             Ok(answered(status, !outputs.is_empty()))
         }
+    }
+}
+
+/// Says what a review in run cost, a line for each result in its transcript: one for a run, one a
+/// turn for a session.
+pub(super) fn log_cost(run: &Path) {
+    for l in stream(&run.join("transcript.jsonl"))
+        .iter()
+        .filter(|l| l["type"] == "result")
+    {
+        let minutes = l["duration_ms"].as_f64().map(|m| (m / 60000.0).floor());
+        eprintln!(
+            "whooper-review: ${} in {} minutes, {} turns",
+            jq_number(&l["total_cost_usd"]),
+            minutes.map(fsx::number).unwrap_or("null".into()),
+            jq_number(&l["num_turns"])
+        );
     }
 }
 
@@ -447,11 +471,7 @@ pub(super) fn wording() -> Vec<(&'static str, String)> {
             "the transcript keeps only a 2 KB preview of an output over 30,000 characters".into(),
         ),
         ("probe_rule", String::new()),
-        (
-            "answer",
-            "Return the findings as your structured output, in the JSON format this run requires."
-                .into(),
-        ),
+        ("answer", ANSWER.into()),
         // A review's Claude has Read but not Grep or Glob, which Claude Code 2.1.314 leaves out unless
         // --tools names them, so it searches a checkout with grep in its shell.
         ("file_tools", "Read, and `grep -rn` in Bash".into()),

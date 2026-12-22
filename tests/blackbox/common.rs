@@ -165,6 +165,96 @@ fn stand_in(name: &str, body: &str) -> String {
     }
 }
 
+/// The first line of a claude stand-in after fake_claude, which has a session run CLAUDE_SESSION.
+pub const CLAUDE_SESSION_FIRST: &str = "case \" $* \" in *' --input-format '*) exec perl \"${0%/*}/claude-session.pl\" \"$@\" ;; esac\n";
+
+/// A stand-in for Claude Code's session (`claude --print --input-format stream-json ...`), which a
+/// review in a provider's sandbox runs as: it answers every control request, and each user message
+/// with an init line, a Read of the run directory's diff.patch, then claude-review.sh beside it,
+/// given the message's text on its stdin and Claude's arguments; then it writes result.json's structured_output, if any,
+/// to findings.json in the run directory there, as the prompt asks, and ends the turn with the
+/// rest of result.json. Its arguments go in claude-session-args beside it.
+pub const CLAUDE_SESSION: &str = r#"use strict;
+use JSON::PP;
+$| = 1;
+my $json = JSON::PP->new->canonical;
+(my $fakes = $0) =~ s{/[^/]*$}{};
+my $root = defined $ENV{FAKE_PROVIDER_ROOT} ? $ENV{FAKE_PROVIDER_ROOT} : '';
+my ($sid) = map { /^--(?:session-id|resume)=(.*)/ ? $1 : () } @ARGV;
+sub out { print $json->encode($_[0]) . "\n"; }
+sub slurp { open(my $f, '<', $_[0]) or return ''; local $/; my $t = <$f>; return $t; }
+open(my $args, '>', "$fakes/claude-session-args"); print $args join("\n", @ARGV) . "\n"; close $args;
+while (my $line = <STDIN>) {
+  my $m = eval { $json->decode($line) } or next;
+  my $type = defined $m->{type} ? $m->{type} : '';
+  if ($type eq 'control_request') {
+    out({type => 'control_response', response => {subtype => 'success', request_id => $m->{request_id}, response => {}}});
+    next;
+  }
+  next unless $type eq 'user';
+  my $content = $m->{message}{content};
+  my $text = ref $content ? join('', map { defined $_->{text} ? $_->{text} : '' } @$content) : $content;
+  my $run = defined $ENV{WHOOPER_RUN} ? $ENV{WHOOPER_RUN} : '';
+  out({type => 'system', subtype => 'init', session_id => $sid});
+  out({type => 'assistant', parent_tool_use_id => undef, session_id => $sid,
+       message => {role => 'assistant', content => [{type => 'tool_use', id => 'read-1', name => 'Read', input => {file_path => "$run/diff.patch"}}]}});
+  open(my $sh, '|-', 'sh', "$fakes/claude-review.sh", @ARGV) or die "claude-review.sh: $!";
+  print $sh $text;
+  close $sh;
+  my $result = $json->decode(slurp("$fakes/result.json"));
+  my $found = delete $result->{structured_output};
+  if (defined $found && length $run) {
+    open(my $f, '>', "$root$run/findings.json") or die "findings.json: $!";
+    print $f $json->encode($found);
+    close $f;
+  }
+  $result->{result} = 'Done.';
+  $result->{session_id} = $sid;
+  out($result);
+}
+"#;
+
+/// A stand-in for `codex app-server`: it answers initialize and thread/start, and each turn/start
+/// with the turn's start, a command that reads the run directory's diff.patch, which runs
+/// codex-review.sh beside it, then the command's end, 7 input and 3 output tokens, a message, and
+/// the turn's end. Its arguments go in codex-args beside it.
+pub const CODEX_APP_SERVER: &str = r#"use strict;
+use JSON::PP;
+$| = 1;
+my $json = JSON::PP->new->canonical;
+(my $fakes = $0) =~ s{/[^/]*$}{};
+sub out { print $json->encode($_[0]) . "\n"; }
+open(my $args, '>', "$fakes/codex-args"); print $args join("\n", @ARGV) . "\n"; close $args;
+my $n = 0;
+while (my $line = <STDIN>) {
+  my $m = eval { $json->decode($line) } or next;
+  my $method = defined $m->{method} ? $m->{method} : '';
+  if ($method eq 'initialize') {
+    out({id => $m->{id}, result => {userAgent => 'codex-cli/0.162.1', platformFamily => 'unix', platformOs => 'linux', codexHome => '/codex'}});
+  } elsif ($method eq 'thread/start') {
+    out({id => $m->{id}, result => {thread => {id => 'thread-1', status => {type => 'idle'}, turns => []}, model => 'm', cwd => '/'}});
+  } elsif ($method eq 'turn/start') {
+    $n++;
+    my %at = (threadId => 'thread-1', turnId => "turn-$n");
+    my $turn = {id => "turn-$n", items => [], status => 'inProgress'};
+    out({method => 'turn/started', params => {threadId => 'thread-1', turn => $turn}});
+    out({id => $m->{id}, result => {turn => $turn}});
+    my $read = {type => 'commandExecution', id => "read-$n", command => "/bin/bash -lc 'cat $ENV{WHOOPER_RUN}/diff.patch'",
+                commandActions => [], cwd => '/', status => 'inProgress'};
+    out({method => 'item/started', params => {%at, item => $read}});
+    system('sh', "$fakes/codex-review.sh");
+    out({method => 'item/completed', params => {%at, item => {%$read, status => 'completed', exitCode => 0}}});
+    out({method => 'thread/tokenUsage/updated', params => {%at, tokenUsage => {
+      last => {inputTokens => 7, cachedInputTokens => 0, outputTokens => 3},
+      total => {inputTokens => 7, cachedInputTokens => 0, outputTokens => 3}}}});
+    out({method => 'item/completed', params => {%at, item => {type => 'agentMessage', id => "message-$n", text => 'Done.'}}});
+    out({method => 'turn/completed', params => {threadId => 'thread-1', turn => {%$turn, status => 'completed'}}});
+  } elsif (defined $m->{id} && $method ne '') {
+    out({id => $m->{id}, result => {}});
+  }
+}
+"#;
+
 pub fn read_json(path: &Path) -> Value {
     serde_json::from_str(
         &fs::read_to_string(path).unwrap_or_else(|e| panic!("{}: {e}", path.display())),
@@ -325,17 +415,37 @@ impl Whooper {
     }
 
     /// Has claude answer a review run, which alone passes --json-schema, by running review, a line of
-    /// sh, then printing a result with findings; and any other run with "It stopped.".
+    /// sh, then printing a result with findings; and any other run with "It stopped.". A review as a
+    /// session, in a provider's sandbox, runs CLAUDE_SESSION instead, with review.
     pub fn fake_claude(&self, review: &str) {
         let result = json!({"type": "result", "subtype": "success", "total_cost_usd": 0, "duration_ms": 0,
             "num_turns": 1, "structured_output": {"status": "reviewed", "skip_reason": "", "findings": [],
             "approval": {"verdict": "approve_once_ci_passes", "reason": "Read the diff."}}});
         fs::write(self.fakes.join("result.json"), result.to_string()).unwrap();
+        fs::write(self.fakes.join("claude-session.pl"), CLAUDE_SESSION).unwrap();
+        fs::write(self.fakes.join("claude-review.sh"), review).unwrap();
         self.fake(
             "claude",
             &format!(
-                "case \"$*\" in\n  *--json-schema*) {review}\n    cat \"${{0%/*}}/result.json\" ;;\n  *) echo '{{\"type\": \"result\", \"subtype\": \"success\", \"result\": \"It stopped.\"}}' ;;\nesac"
+                "{CLAUDE_SESSION_FIRST}case \"$*\" in\n  *--json-schema*) {review}\n    cat \"${{0%/*}}/result.json\" ;;\n  *) echo '{{\"type\": \"result\", \"subtype\": \"success\", \"result\": \"It stopped.\"}}' ;;\nesac"
             ),
+        );
+    }
+
+    /// Has codex answer a review run by running review, a line of sh beside it as codex-review.sh,
+    /// which writes the findings: `codex exec` with its events, and `codex app-server`, which a
+    /// review in a provider's sandbox runs as a session, as CODEX_APP_SERVER.
+    pub fn fake_codex(&self, review: &str) {
+        fs::write(self.fakes.join("codex-app-server.pl"), CODEX_APP_SERVER).unwrap();
+        fs::write(self.fakes.join("codex-review.sh"), review).unwrap();
+        self.fake(
+            "codex",
+            r#"fakes="${0%/*}"
+case "$1" in app-server) exec perl "$fakes/codex-app-server.pl" "$@" ;; esac
+cat > /dev/null
+sh "$fakes/codex-review.sh"
+echo '{"type":"thread.started","thread_id":"t"}'
+echo '{"type":"turn.completed","usage":{"input_tokens":1,"output_tokens":1}}'"#,
         );
     }
 

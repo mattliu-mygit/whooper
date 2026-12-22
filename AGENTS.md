@@ -92,7 +92,8 @@ refuses the call and lets the agent go on, and the agent's prompt names the same
 review on this Mac runs as an ACP session in Devin's `bypass` mode (`agent::session`), so its
 activity shows each tool call, with the same deny rules, reject hook, and note; on a provider it
 runs that way in the review's sandbox too (`agent::live_on_provider`), with only `review_deny`, and
-`devin -p` in an environment of its own or when the session can't start there. On a provider (reviews, swarm agents, asks) Whooper's list is
+`devin -p` in an environment of its own or when the session can't start there; Claude's and Codex's
+reviews run as sessions there too, at their `review_level`, declining what their mode asks about. On a provider (reviews, swarm agents, asks) Whooper's list is
 dropped and only the config's `<job>_deny` rules hold: it guards this Mac's keys, settings,
 processes, and Whooper's state, which the environment doesn't hold; the environment has no GitHub
 login and reaches only `review_network`, so it is the boundary there. Codex has no rules by name, so its fix agent defaults to `auto`,

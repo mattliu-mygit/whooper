@@ -46,7 +46,10 @@
 //! connections and test-gaps steps, which run beside the agent, and the run directory, in Whooper's
 //! mount, which eevee leaves root's, goes to the agent's user then, so it can write its findings
 //! there. A session that can't start there, as when Devin's
-//! ACP server offers no bypass mode, leaves the review to run once, saying so.
+//! ACP server offers no bypass mode, leaves the review to run once, saying so. Claude's and Codex's
+//! reviews there run this way too, at their review_level (Claude's session, Codex's app-server):
+//! Claude's writes findings.json, as the others do, since a session has no structured output
+//! (claude::as_session), and what either asks to run there is declined, nobody answering (turn).
 
 use std::path::Path;
 use std::sync::Arc;
@@ -85,7 +88,7 @@ pub(super) fn needed(once: &Once) -> bool {
 /// telling watch it started and when it shows activity, and returns how it ended with its answer, the
 /// last message of its last turn. A signal that stops this command, or the watchdog, interrupts it.
 /// On a provider, in the review's sandbox of place (a review's step), its files come back as it
-/// ends; Err gives back once when the session couldn't start there for a reason of the
+/// ends; None when the session couldn't start there for a reason of the
 /// environment's or the CLI's mode, not a stop, a restart, the time limit, or an exit eevee gives the
 /// agent's status for, for the review to run once instead.
 #[allow(clippy::too_many_arguments)]
@@ -99,7 +102,7 @@ pub(super) fn run(
     watch: Option<&crate::watch::Watch>,
     place: Option<&Step>,
     review: Option<(&Path, Option<&Path>)>,
-) -> Result<std::result::Result<Ran, Box<Once>>> {
+) -> Result<Option<Ran>> {
     once.export = None;
     let transcripts = tempfile::tempdir()?;
     let spec = match place {
@@ -161,9 +164,9 @@ pub(super) fn run(
                     step.command(),
                     step.what()
                 );
-                return Ok(Err(Box::new(once)));
+                return Ok(None);
             }
-            return Ok(Ok(Ran {
+            return Ok(Some(Ran {
                 ended: ended_by(name, &e, &cancel),
                 answer: String::new(),
             }));
@@ -194,8 +197,16 @@ pub(super) fn run(
     let mut prompt = Some(once.prompt.clone());
     // The job's turn, then a turn for guidance that came after a turn ended.
     while let Some(text) = prompt.take() {
-        let (ended, answer, guidance) =
-            turn(&session, &text, approvals, &cancel, &active, name, deadline);
+        let (ended, answer, guidance) = turn(
+            &session,
+            &text,
+            approvals,
+            place.is_some(),
+            &cancel,
+            &active,
+            name,
+            deadline,
+        );
         ran.ended = ended;
         if !answer.is_empty() {
             ran.answer = answer;
@@ -247,7 +258,7 @@ pub(super) fn run(
     {
         super::recover::take(run, &findings)?;
     }
-    Ok(Ok(ran))
+    Ok(Some(ran))
 }
 
 /// Finds the findings of a review's agent that ended its turn, as ran says, without findings.json
@@ -365,7 +376,16 @@ fn recover(
             );
             recover::follow_up(&at)
         };
-        let (ended, answer, _) = turn(session, &prompt, approvals, cancel, active, name, deadline);
+        let (ended, answer, _) = turn(
+            session,
+            &prompt,
+            approvals,
+            place.is_some(),
+            cancel,
+            active,
+            name,
+            deadline,
+        );
         ran.ended = ended;
         if !answer.is_empty() {
             ran.answer = answer;
@@ -385,11 +405,15 @@ enum Asked {
 
 /// Runs a turn of the session with prompt, and those steered after it, answering its approvals from
 /// the approvals folder until deadline, and says how it ended, with its last message and the
-/// guidance the user gave once it could no longer be steered in, which the next turn sends.
+/// guidance the user gave once it could no longer be steered in, which the next turn sends. On a
+/// provider (remote), where reviews run at auto or full, nobody answers: what Claude's auto mode or
+/// Codex's sandbox asks about is declined at once, as their run_once there refuses it.
+#[allow(clippy::too_many_arguments)]
 fn turn(
     session: &Session,
     prompt: &str,
     place: &crate::approvals::Place,
+    remote: bool,
     cancel: &AtomicBool,
     active: &dyn Fn(),
     name: &str,
@@ -414,6 +438,14 @@ fn turn(
             Ok(event) => {
                 active();
                 match event {
+                    Event::ApprovalRequested {
+                        request_id, title, ..
+                    } if remote => {
+                        eprintln!(
+                            "{command}: the agent asked to run what its mode doesn't on its own, which nobody answers on a provider, so it is declined: {title}"
+                        );
+                        let _ = turn.respond(&request_id, Answer::Cancel);
+                    }
                     Event::ApprovalRequested {
                         request_id,
                         title,

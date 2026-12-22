@@ -1129,7 +1129,7 @@ pub(super) fn wording(findings: &Path) -> Vec<(&'static str, String)> {
         ("shell", "exec".into()),
         ("output_limit", "exec shows only the start and end of a long output and saves the rest to a file".into()),
         ("probe_rule", " Pass `timeout: 280000`, exec's longest, on every probe's exec call, so the probe finishes inside that call: a call that exec moves to the background does not count.".into()),
-        ("answer", format!("Then write the findings to `findings.json` in the run directory, as JSON that fits the JSON Schema in `{}`. A file that does not fit fails the run.", findings.display())),
+        ("answer", super::findings_file(findings)),
         ("file_tools", "your file-reading and search tools".into()),
         ("web_tools", "your web fetch tool".into()),
     ]

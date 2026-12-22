@@ -1223,12 +1223,11 @@ seconds>, "step": "<step>", "event": "start" | "end" | "fail" | "skip", "summary
 result>"}`, with the steps named as in `progress.json`, and a log line is `{"at": ..., "step":
 "<step>", "line": "<text>"}`. The agent step has a line per tool call of the agent, in the words an
 ask's steps use ("Reading diff.patch", "Searching for readConfig in head"), read from its transcript
-as it grows: Claude's at every level, Devin's at every level, where its review runs as an ACP
-session, on a provider too in the review's sandbox, whose redactor sends each line back as the agent
-prints it, and Codex's at `auto`. Codex at `full` speaks its app server's protocol, which these
-words don't read, and every other agent on a provider, Devin's in an environment of its own
-included, runs once and sends its transcript back only once it ends, so those reviews show no tool
-calls. With several sessions, each line starts with its session, `Session 2: `, and so does each
+as it grows: Claude's, Devin's, and Codex's at every level, `codex exec`'s events and its app
+server's alike; on a provider too in the review's sandbox, where every agent runs as an eevee
+session whose redactor sends each line back as the agent prints it. An agent on a provider in an
+environment of its own runs once and sends its transcript back only once it ends, so those reviews
+show no tool calls. With several sessions, each line starts with its session, `Session 2: `, and so does each
 line of the examples step, which each session runs, one with the session's summary
 (`Session 2: 4 examples`); each line of the check step, which checks every disputed finding, starts
 with the finding's id (`Check s1-f2: it holds`). Other
@@ -3455,7 +3454,7 @@ whooper-show prints that log's path as `failure_log`, and the review screen show
 repo the config lists but the cache has no clone of fails the review once its run directory exists,
 so the failure shows in whooper-status.
 
-Whooper's claude review run (`src/agent/claude.rs`) runs `claude -p`, which returns the findings as structured output and writes
+Whooper's claude review run (`src/agent/claude.rs`) runs `claude -p` (in a provider's sandbox, a session, which writes `findings.json` instead), which returns the findings as structured output and writes
 `log.md` and `overview.json` in the run directory, which `--add-dir` opens to its file edits, as it
 opens the merge base's worktree (the run starts in the head's), and
 reports the run's cost in dollars, capped by `[agents.claude] budget_usd` when the config sets one.
@@ -3797,7 +3796,13 @@ the sandbox as an eevee session (`src/agent/session.rs`), whose output eevee's r
 back a line at a time, so the review's activity shows its tool calls as it runs
 ([A review's steps and their logs](#a-reviews-steps-and-their-logs)), and whose files in `/whooper/run` come back as
 it ends through the same redaction as a one-shot run's; one that can't start, as when Devin's ACP
-server offers no bypass mode, leaves the review to `devin -p`, saying so in the review's log. For
+server offers no bypass mode, leaves the review to `devin -p`, saying so in the review's log. A
+Claude or Codex agent runs there as a session too, at its `review_level`: Claude's in auto mode by
+default, Codex's on its app server in its sandbox, where what either asks to run beyond what its
+mode allows is declined at once, as their one-shot runs refuse it, since nobody answers there.
+A session has no structured output, so Claude's prompt there has it write `findings.json` in the
+run directory, as Devin's and Codex's do; its cost line is one per turn, from each turn's result,
+and Codex's tokens and commands come from the app server's notifications. For
 the session eevee gives `/workspace` to its agent's user, uid 10001; each step's copies go back to
 that step's user as it starts, before its prompt, and once it ends, which stops every process of
 that user, root takes `/workspace` back (Linux clears any setuid bit as a file's owner changes),

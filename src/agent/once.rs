@@ -41,6 +41,7 @@ use crate::proc::{self, Ended};
 use crate::review::env_place::{Step, StepKind};
 
 /// One job's run as eevee takes it, and where its transcript files go once it ends.
+#[derive(Clone)]
 pub(super) struct Once {
     pub agent: eevee::spec::Agent,
     pub profile: Profile,

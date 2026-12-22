@@ -118,6 +118,8 @@ pub const BASE_AT: &str = "/workspace/base";
 /// Where Whooper's inputs go in a step's environment, and the run directory among them.
 const MOUNT_AT: &str = "/whooper";
 pub const RUN_AT: &str = "/whooper/run";
+/// Where Whooper's schemas are in a step's environment.
+pub const SCHEMAS_AT: &str = "/whooper/schemas";
 /// The socket the agent's gh and ask-read reach the broker at, beside their folder.
 const SOCKET_AT: &str = "/whooper/github.sock";
 /// The files the agent writes in its run directory, which come back once it ends: the examples step
@@ -2872,7 +2874,7 @@ pub fn shown(text: &str, run: &Path, head: &Path, base: &Path) -> String {
         (base.display().to_string(), BASE_AT.into()),
         (
             crate::config::root().join("schemas").display().to_string(),
-            format!("{MOUNT_AT}/schemas"),
+            SCHEMAS_AT.into(),
         ),
     ];
     if let Ok(me) = fsx::me() {

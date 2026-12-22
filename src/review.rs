@@ -2459,13 +2459,12 @@ impl Review {
             step
         });
         self.act(|a| a.start("agent"));
-        // An agent on a provider that runs once sends its transcript back only once it ends, so its
-        // review shows none of its tool calls (activity::Follow); one that runs as a session there
-        // shows them as it goes (agent::live_on_provider).
-        let activity = (self.activity.as_ref()).filter(|_| {
-            step.as_ref()
-                .is_none_or(|step| agent::live_on_provider(&agent_name, step))
-        });
+        // An agent on a provider that runs once, in an environment of its own, sends its transcript
+        // back only once it ends, so its review shows none of its tool calls (activity::Follow); one
+        // that runs as a session in the review's sandbox shows them as it goes
+        // (agent::live_on_provider).
+        let activity =
+            (self.activity.as_ref()).filter(|_| step.as_ref().is_none_or(agent::live_on_provider));
         let mut ends: Vec<Ended> = if seats.len() == 1 {
             if let Some(watch) = &self.watch {
                 watch.phase("agent", true);
@@ -2558,11 +2557,8 @@ impl Review {
                         let _ = fs::remove_file(run.join(cut));
                     }
                     let again = self.place.as_ref().map(|p| p.step(&run, &skills.all()));
-                    let activity = (self.activity.as_ref()).filter(|_| {
-                        again
-                            .as_ref()
-                            .is_none_or(|step| agent::live_on_provider(&agent_name, step))
-                    });
+                    let activity = (self.activity.as_ref())
+                        .filter(|_| again.as_ref().is_none_or(agent::live_on_provider));
                     *ended = run_agent(
                         &self.whooper,
                         &agent_name,

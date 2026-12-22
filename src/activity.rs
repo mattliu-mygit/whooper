@@ -303,9 +303,10 @@ pub fn setup_tail(run: &Path) -> Option<String> {
 
 /// The thread that adds a line to the agent step for each tool call the review's agent makes, in the
 /// words of an ask's steps (ask::AnswerSoFar), read from its transcript as it grows: Claude's
-/// stream-json, Codex's events, and Devin's ACP messages, as its review runs as a session on this Mac
-/// at every level, on a provider too in the review's sandbox (agent::live_on_provider). Any other
-/// agent on a provider runs once and sends its transcript back only once it ends, so it adds none.
+/// stream-json, Codex's events or app-server notifications, and Devin's ACP messages, as its review
+/// runs as a session on this Mac at every level; on a provider every agent runs as one in the
+/// review's sandbox (agent::live_on_provider). An agent on a provider in an environment of its own
+/// runs once and sends its transcript back only once it ends, so it adds none.
 /// An agent started again writes a new transcript, which the thread reads from its start. Stops,
 /// with one more look, when dropped.
 pub struct Follow {
