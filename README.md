@@ -3775,7 +3775,8 @@ and under test fixtures, test data, and examples: a folder whose name holds `fix
   that rule a store out as a hit when they differ from the store's, such as migrations the store's
   setup applied, so the review's setup runs on top of it instead and must bring them up to date
   (a near miss); `archive`, folders under `/workspace` the setup fills with many small files, such
-  as `head/app/node_modules` or a Go module cache, which the store keeps as one archive each; and
+  as `head/app/node_modules` or a Go module cache, which the store keeps together as one compressed
+  archive; and
   `prune`, `true` to drop from those folders, before archiving, what no review runs: JavaScript and
   CSS source maps, packages' `__tests__` and `__fixtures__`, Go modules' `_test.go` files and
   `testdata` in the module cache (Go never builds them for a module that imports them), and Mach-O
@@ -4165,7 +4166,9 @@ for their asks (`<eevee state>/stores/usage/whooper.json`).
 A provider restores a snapshot file by file: on CoreWeave a 4.5 GB store whose `node_modules` and
 Go module cache held 540,000 files took 3.5 to 7 minutes to restore, where one file of the same
 size took 32 seconds, and a review makes several environments from it. So the store's build keeps
-each folder `archive` names as one tar, and each environment unpacks them first, into a folder of
+the folders `archive` names as one tar, compressed with zstd when the image has it, else gzip, as
+eevee-env does (a store built before eevee compressed them keeps one plain tar a folder until it is
+rebuilt), and each environment unpacks them first, into a folder of
 its own in `/dev/shm`, which is in memory, linked from where they were, when it has room for them
 with a quarter to spare: 3.7 GB took 4 seconds there, and 192 seconds unpacked in place. Without
 that room it unpacks them in place. git in the head's checkout ignores the links. The unpacked
@@ -4178,8 +4181,9 @@ and the agent's and the steps' builds there can take most of its memory (a large
 compile took 14 to 20 GB of 32 GiB; they run one at a time, each with GOMEMLIMIT a quarter of the
 sandbox's memory). The test-gaps step and the agent start once the sandbox opens, which waits for
 the unpack: a work repo's 4.7 GB of archives took 88 to 237 seconds on the sandbox's disk. So the
-sandbox unpacks them, and the merge base, in memory too when the archives take at most a quarter of
-its `work_resources` memory; larger ones unpack in a folder of their own in `/var/tmp`, on its disk,
+sandbox unpacks them, and the merge base, in memory too when the archives' folders, unpacked, take
+at most a quarter of its `work_resources` memory (eevee-env notes their size beside a compressed
+archive); larger ones unpack in a folder of their own in `/var/tmp`, on its disk,
 linked from where they were (in place when `/var/tmp` isn't there), with the merge base in
 `/workspace/base`: the sandbox opens more slowly, and its memory goes to the builds. The test-gaps
 step's activity says how long the review waited for its sandbox, when a second or more. git in the head's repository compares only a file's size and modification

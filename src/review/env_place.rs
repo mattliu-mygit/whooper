@@ -2763,7 +2763,7 @@ impl RunPut {
 /// memory, as no snapshot is taken of it, which is quicker. The review's sandbox, with sandbox, the
 /// memory its environment file gives it, lives the whole review, and its memory goes to the agent's
 /// and the steps' builds, one heavy Go build at a time (src/review/go_lock.rs), whose GOMEMLIMIT is
-/// a quarter of it. It puts them in memory too when the archives take at most a quarter of it:
+/// a quarter of it. It puts them in memory too when the archives, unpacked (ARCHIVES_KIB), take at most a quarter of it:
 /// opening the sandbox waits for the unpack, and the test-gaps step and the agent wait for the
 /// sandbox, and on CoreWeave a work repo's 4.7 GB of archives took 88 to 237 seconds on its disk.
 /// Larger archives unpack in a folder of their own in SANDBOX_DISK, on the sandbox's disk, linked
@@ -2775,11 +2775,11 @@ pub fn store_checkout(pack_at: &str, checkout: &StoreCheckout, sandbox: Option<&
     let [pack, head, base] = checkout.args(pack_at);
     let (disk, memory, note) = match sandbox {
         Some(size) => {
-            // KiB, as du gives the archives' size; with no size known, on disk.
+            // KiB, as ARCHIVES_KIB gives the archives' unpacked size; with no size known, on disk.
             let room = crate::review::go_lock::bytes(size).map_or(0, |b| (b / 4.0 / 1024.0) as u64);
             (
                 format!(
-                    "memory=\nif [ \"$(du -sk .whooper-store 2>/dev/null | cut -f1)\" -le {room} ] 2>/dev/null; then memory=memory\nelse EEVEE_SHM=${{FAKE_PROVIDER_ROOT-}}{SANDBOX_DISK}; fi\n"
+                    "{ARCHIVES_KIB}memory=\nif [ \"$need\" -le {room} ] 2>/dev/null; then memory=memory\nelse EEVEE_SHM=${{FAKE_PROVIDER_ROOT-}}{SANDBOX_DISK}; fi\n"
                 ),
                 " $memory",
                 format!("\n{}", crate::review::env_step::NOTE_UNTRACKED),
@@ -2796,6 +2796,23 @@ pub fn store_checkout(pack_at: &str, checkout: &StoreCheckout, sandbox: Option<&
         store_layout().checkout()
     )
 }
+
+/// Sets need to the KiB the store's archives in .whooper-store take unpacked, as eevee-env's
+/// checkout counts them: each group's `<n>.kib`, which eevee writes beside its compressed
+/// `<n>.tar.zst` or `<n>.tar.gz`, else the size of a plain `<n>.tar` from a store archived before
+/// archives were compressed. The compressed size alone would be a third of the room a checkout
+/// needs. With no archives' folder, need is empty, so the checkout goes on disk.
+const ARCHIVES_KIB: &str = r#"need=
+if [ -d .whooper-store ]; then
+  need=0
+  for f in .whooper-store/*.path; do
+    [ -f "$f" ] || continue
+    n=${f%.path}
+    if [ -f "$n.kib" ]; then k=$(cat "$n.kib"); else k=$(du -sk "$n.tar" 2>/dev/null | cut -f1); fi
+    need=$((need + ${k:-0}))
+  done
+fi
+"#;
 
 /// Where the review's sandbox unpacks the store's archives (store_checkout): /var/tmp, which is on
 /// the root's disk, never in memory as /dev/shm is and /tmp may be, below the root the fake
@@ -3133,7 +3150,7 @@ mod tests {
     #[test]
     fn a_checkout_from_a_store_in_the_reviews_sandbox_stays_on_disk_and_notes_what_git_doesnt_track()
      {
-        let (work, shm, _dirs) = sandbox_checkout("16Ki");
+        let (work, shm, _dirs) = sandbox_checkout("16Ki", PLAIN_TAR);
         let (work, shm) = (work.as_path(), shm.as_path());
         // The head in place, the merge base a worktree named base beside it, and the archive
         // unpacked in a folder of its own on the sandbox's disk, linked from where it was: the
@@ -3193,27 +3210,67 @@ mod tests {
         assert!(store_checkout("none", &checkout, None).contains(" memory\n"));
         // The review's sandbox does when the archive, a few KiB, takes at most a quarter of its
         // memory, and the archive goes there too, so the sandbox opens in seconds.
-        let (work, shm, _dirs) = sandbox_checkout("1Gi");
-        assert_eq!(fs::read_to_string(work.join("base/a")).unwrap(), "base\n");
-        for linked in ["base", "head/node_modules"] {
-            let link = fs::read_link(work.join(linked)).unwrap();
-            assert!(
-                link.starts_with(&shm) && !link.starts_with(shm.join("root")),
-                "{link:?}"
+        // A store archived before eevee compressed its archives, a plain tar, and one archived now.
+        for archive in [PLAIN_TAR, &compressed(None)] {
+            let (work, shm, _dirs) = sandbox_checkout("1Gi", archive);
+            assert_eq!(fs::read_to_string(work.join("base/a")).unwrap(), "base\n");
+            for linked in ["base", "head/node_modules"] {
+                let link = fs::read_link(work.join(linked)).unwrap();
+                assert!(
+                    link.starts_with(&shm) && !link.starts_with(shm.join("root")),
+                    "{link:?}"
+                );
+            }
+            assert_eq!(
+                fs::read_to_string(work.join("head/node_modules/p")).unwrap(),
+                "pad\n"
             );
+            assert!(work.join(".whooper-steps/untracked-head").is_file());
         }
+    }
+
+    #[test]
+    fn a_compressed_store_goes_in_memory_by_the_size_its_folders_take_unpacked() {
+        // The archive takes a few KiB, but its folders would take 1,000,000 KiB unpacked, as its
+        // deps.kib says, more than a quarter of 1 GiB, so they unpack on the sandbox's disk.
+        let (work, shm, _dirs) = sandbox_checkout("1Gi", &compressed(Some(1_000_000)));
+        let link = fs::read_link(work.join("head/node_modules")).unwrap();
+        assert!(link.starts_with(shm.join("root/var/tmp")), "{link:?}");
+        assert!(
+            !fs::symlink_metadata(work.join("base"))
+                .unwrap()
+                .is_symlink()
+        );
         assert_eq!(
             fs::read_to_string(work.join("head/node_modules/p")).unwrap(),
             "pad\n"
         );
-        assert!(work.join(".whooper-steps/untracked-head").is_file());
+    }
+
+    /// Archives head/node_modules, from /workspace, as a store archived before eevee compressed
+    /// its archives: a plain tar of the folder from its parent.
+    const PLAIN_TAR: &str = "mkdir .whooper-store && tar -cf .whooper-store/1.tar -C head node_modules && \
+         rm -r head/node_modules && echo head/node_modules > .whooper-store/1.path";
+
+    /// Archives head/node_modules, from /workspace, as eevee-env does now (Layout::archive), one
+    /// compressed tar beside deps.kib, which kib, when given, replaces.
+    fn compressed(kib: Option<u64>) -> String {
+        let quote = |s: &str| format!("'{}'", s.replace('\'', "'\\''"));
+        let mut script = format!(
+            "sh -c {} sh head/node_modules && ls .whooper-store/deps.tar.* >/dev/null",
+            quote(&store_layout().archive())
+        );
+        if let Some(kib) = kib {
+            script.push_str(&format!(" && echo {kib} > .whooper-store/deps.kib"));
+        }
+        script
     }
 
     /// Runs the review's sandbox's store checkout, for a sandbox of memory, of a repository at head
     /// checked out at the store's commit, with a dependency folder git doesn't track kept as an
-    /// archive; returns the workspace, the memory folder (EEVEE_SHM, with the fake provider's root
-    /// in it), and what holds them.
-    fn sandbox_checkout(memory: &str) -> (PathBuf, PathBuf, [tempfile::TempDir; 2]) {
+    /// archive by archive, run in the workspace; returns the workspace, the memory folder
+    /// (EEVEE_SHM, with the fake provider's root in it), and what holds them.
+    fn sandbox_checkout(memory: &str, archive: &str) -> (PathBuf, PathBuf, [tempfile::TempDir; 2]) {
         let dir = tempfile::tempdir().unwrap();
         let shm = tempfile::tempdir().unwrap();
         let (work, shm_at) = (dir.path().to_path_buf(), shm.path().to_path_buf());
@@ -3227,9 +3284,7 @@ mod tests {
                 "git init -q head && cd head && echo store > a && git add a && {commit} store && \
                  echo base > a && {commit} base -a && echo head > a && {commit} head -a && \
                  git rev-parse HEAD HEAD~1 && git checkout -q HEAD~2 && \
-                 mkdir node_modules && echo pad > node_modules/p && mkdir ../.whooper-store && \
-                 tar -cf ../.whooper-store/1.tar node_modules && rm -r node_modules && \
-                 echo head/node_modules > ../.whooper-store/1.path"
+                 mkdir node_modules && echo pad > node_modules/p && cd .. && {archive}"
             ),
             &[],
         );
