@@ -3957,7 +3957,10 @@ store. Whooper decides when to build, builds, and says what each review found.
   a migration the PR edits, so check an environment file's setup for this when it names `invalidate`. A setup that fails on top of the store runs
   again from the image, and the review's log says why (`store: the top-up failed, so the setup runs
   from the image: ...`) in what is left of the setup's 20 minutes, so such a setup costs the
-  top-up's time but no review. A repo with no store of the recipe yet sets up from the image, as before
+  top-up's time but no review. A repo with no store of the recipe yet, as after you change the
+  environment file's store setup or while that recipe's first build fails, tops up its newest store
+  of an earlier recipe of the same image (`store: near miss, no store of the environment file's
+  recipe is built yet, ...`); one with none sets up from the image, as before
   (`store: miss, none is built yet`).
 - **Evicting.** After each sync and build, Whooper deletes a repo's stores beyond `keep`, least
   recently used first, and those of an old recipe, of a repo the config no longer names or names
@@ -3970,7 +3973,9 @@ store. Whooper decides when to build, builds, and says what each review found.
   room. A snapshot whose size wasn't measured counts as the largest one known. A repo whose environment file doesn't read, as while you edit it or after it moved,
   keeps its stores, which still count against the budget, until the file reads again or the
   config no longer names it. It never deletes a store a running review, swarm agent, or ask started from, one
-  used in the last 10 minutes, or a repo's newest. `whooper clean` and Remove never delete a store.
+  used in the last 10 minutes, or a repo's last good store: its newest, and, until a store of its
+  recipe now is built and recorded, its newest of an earlier recipe, so a rebuild that fails leaves
+  its reviews that store to top up. `whooper clean` and Remove never delete a store.
 - `whooper store status` lists each repo's stores (commit, provider, size, when built and last
   used, snapshot), its build, and how many of its reviews in the last 7 days started from a store
   and how many topped one up.

@@ -345,12 +345,13 @@ fn a_setup_that_fails_on_top_of_the_store_runs_again_from_the_image() {
 }
 
 #[test]
-fn a_store_of_another_recipe_leaves_the_review_to_set_up_from_the_image() {
+fn a_store_of_another_image_leaves_the_review_to_set_up_from_the_image() {
     let p = store_pr(&[("a.txt", "2\n")], &[]);
     build(&p);
-    // Another lockfile list is another recipe, whose store isn't built yet.
+    // Another image is another recipe, whose store isn't built yet, and one whose work can't
+    // start from the earlier recipe's store.
     let mut env = with_store(&[]);
-    env["store"]["lockfiles"] = json!(["**/other.lock"]);
+    env["image"] = json!("registry.example.com/whooper-review:2");
     fs::write(
         p.w.config.parent().unwrap().join("env.json"),
         env.to_string(),
@@ -658,6 +659,18 @@ fn a_changed_recipe_whose_build_fails_keeps_the_repos_last_store_until_one_of_it
     assert_eq!(left.len(), 1, "{left:?}");
     assert_eq!(left[0]["snapshot"], snapshot.as_str());
     assert_eq!(p.left().1, vec![snapshot.clone()]);
+    // A review meanwhile tops it up rather than setting up from the image.
+    seeing(&p);
+    let out = p.review();
+    let run = reviewed(&out);
+    let err = String::from_utf8_lossy(&out.stderr);
+    assert!(
+        err.contains("store: near miss, no store of the environment file's recipe is built yet"),
+        "{err}"
+    );
+    assert_eq!(seen(&p), "installed\nby-review\n2\n1\n");
+    let place = read_json(&run.join("run.json"))["place"].clone();
+    assert_eq!(place["store"]["snapshot"], snapshot.as_str(), "{place}");
     // Its replacement, once built and recorded, is the one kept.
     with_setup("echo fixed > head/installed.txt; mkdir -p head/app/deps");
     let out = p

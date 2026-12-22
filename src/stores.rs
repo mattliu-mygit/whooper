@@ -18,7 +18,8 @@
 //! repo, least recently used first, and past [review] store_budget_gb, which also counts the setup
 //! snapshots runs keep for their asks (run_snapshots), stores across repos and then those snapshots,
 //! but never a store a running review, swarm agent, or ask uses, one used in the last RECENT_USE, a
-//! repo's newest, or a snapshot an ask uses. A snapshot the provider has no room for evicts the same
+//! repo's last good store (its newest, of an earlier recipe too until one of its recipe is
+//! recorded, so a rebuild that fails leaves reviews a store), or a snapshot an ask uses. A snapshot the provider has no room for evicts the same
 //! way, as much as it needs (make_room). `whooper store rebuild <repo>` builds now; `whooper store
 //! status` lists the stores, the builds, and how many recent reviews started from one.
 //!
@@ -27,8 +28,10 @@
 //! made here from the clone (env_place's store checkout). A NEAR MISS, when a store of the recipe
 //! exists but none fits, has the review's setup environment start from the newest and run the repo's
 //! setup on top, which installs only the difference, before the review's own snapshot
-//! (env_place::Place::prepare_near); the store itself is never written. With no store of the recipe,
-//! a MISS, the review sets up from the image. run.json's place.store and the review's log say which,
+//! (env_place::Place::prepare_near); the store itself is never written. With no store of the recipe
+//! yet, as after the environment file changed it or while its build fails, a near miss starts from
+//! the repo's newest store of an earlier recipe of the same image, which eviction keeps until one of
+//! the recipe is recorded. With neither, a MISS, the review sets up from the image. run.json's place.store and the review's log say which,
 //! and why.
 
 use std::collections::{BTreeMap, BTreeSet};
