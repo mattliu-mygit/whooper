@@ -1205,3 +1205,59 @@ fn review_allow_adds_to_a_devin_reviews_rules_and_review_allow_replace_drops_the
     assert!(has(&asked, "Exec(ask-read)"), "{asked:#?}");
     assert_eq!(writes, Vec::<PathBuf>::new());
 }
+
+/// A Devin review's session on this Mac whose agent writes findings.json that doesn't fit the
+/// schema, a finding without its kind, is asked once, in the same session, to fix it, with every place
+/// it breaks the schema; the review takes the fixed findings, and fails only when they still don't fit.
+#[test]
+fn a_local_review_session_asks_its_agent_once_to_fix_findings_that_dont_fit() {
+    let review = |fixes: bool| {
+        let (w, item) = on_devin();
+        fs::copy(w.fakes.join("findings.json"), w.fakes.join("good.json")).unwrap();
+        let bad = json!({"status": "reviewed", "skip_reason": "", "findings": [
+                {"id": "f1", "path": "a.txt", "line": 1, "side": "RIGHT", "title": "t", "draft": "d"}],
+            "approval": {"verdict": "look_first", "reason": "r"}});
+        fs::write(w.fakes.join("bad.json"), bad.to_string()).unwrap();
+        let fixed = if fixes { "good" } else { "bad" };
+        w.fake_devin_acp(&format!(
+            r#"n=$((${{n:-0}} + 1)); printf '%s\n' "$line" > "$fakes/prompt$n"; if [ "$n" = 1 ]; then cp "$fakes/bad.json" "$fakes/findings.json"; else cp "$fakes/{fixed}.json" "$fakes/findings.json"; fi"#
+        ));
+        let out = w.run(&["review", item.to_str().unwrap()]);
+        (w, out)
+    };
+    let (w, out) = review(true);
+    reviewed(&out);
+    let err = String::from_utf8_lossy(&out.stderr);
+    let asked = fs::read_to_string(w.fakes.join("prompt2")).unwrap();
+    assert!(
+        asked.contains("findings.json.findings[0] lacks kind"),
+        "{asked}"
+    );
+    assert!(!w.fakes.join("prompt3").exists(), "{err}");
+    // On this Mac the log says what breaks the schema, as the file never left it.
+    assert!(
+        err.contains("the devin agent's findings.json doesn't fit the schema, so Whooper asks it once to fix it: findings.json.findings[0] lacks kind"),
+        "{err}"
+    );
+    assert!(
+        err.contains("the devin agent fixed its findings once asked"),
+        "{err}"
+    );
+    let run = PathBuf::from(String::from_utf8_lossy(&out.stdout).trim());
+    let findings: Value =
+        serde_json::from_str(&fs::read_to_string(run.join("findings.json")).unwrap()).unwrap();
+    assert_eq!(findings["approval"]["verdict"], "approve_once_ci_passes");
+
+    let (w, out) = review(false);
+    let err = String::from_utf8_lossy(&out.stderr);
+    assert!(!out.status.success(), "{err}");
+    assert!(!w.fakes.join("prompt3").exists(), "{err}");
+    assert!(
+        err.contains("still doesn't fit the schema once asked to fix it: findings.json.findings[0] lacks kind"),
+        "{err}"
+    );
+    assert!(
+        err.contains("the review run's findings.json does not fit the schema"),
+        "{err}"
+    );
+}
