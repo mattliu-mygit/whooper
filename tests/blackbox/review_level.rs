@@ -1096,7 +1096,7 @@ fn has(allow: &[String], rule: &str) -> bool {
 }
 
 #[test]
-fn a_smart_mode_devin_review_allows_reads_git_reads_its_gh_builds_and_writes_in_its_folders() {
+fn a_smart_mode_devin_review_allows_reads_git_reads_and_writes_in_its_folders_but_no_git_dir() {
     let (w, item) = smart();
     let save = r#"pwd > "$fakes/cwd""#;
     let (mut review, log, run_id, id) = waiting_review_at_level(&w, &item, save);
@@ -1109,26 +1109,30 @@ fn a_smart_mode_devin_review_allows_reads_git_reads_its_gh_builds_and_writes_in_
             .is_some_and(|deny| deny.iter().any(|r| r == "Exec(sudo)")),
         "{config}"
     );
+    // Writing a .git anywhere is rejected, so git's reads run no config the agent wrote.
+    let rejected = config["hooks"]["PreToolUse"].to_string();
+    assert!(rejected.contains("'Write(/**/.git)'"), "{config}");
     for rule in [
         "Exec(cat)",
         "Exec(grep)",
         "Exec(git status)",
         "Exec(git merge-base)",
         "Exec(git cat-file)",
-        "Exec(gh)",
         "Exec(ask-read)",
+    ] {
+        assert!(has(&allow, rule), "no {rule} in {allow:#?}");
+    }
+    // Network tools, installs, git's writes, commands that write or run another through an option,
+    // builds and tests, which run what the agent writes in its checkout, gh, which only PATH makes
+    // Whooper's, and rules wider than a command still go to smart mode.
+    for rule in [
+        "Exec(gh)",
         "Exec(go test)",
         "Exec(cargo clippy)",
         "Exec(npm run)",
         "Exec(npx vitest)",
         "Exec(python -m pytest)",
         "Exec(make test)",
-    ] {
-        assert!(has(&allow, rule), "no {rule} in {allow:#?}");
-    }
-    // Network tools, installs, git's writes, commands that write or run another through an option,
-    // and rules wider than a command still ask.
-    for rule in [
         "Exec(echo)",
         "Exec(find)",
         "Exec(sed -n)",
@@ -1181,7 +1185,7 @@ fn review_allow_adds_to_a_devin_reviews_rules_and_review_allow_replace_drops_the
         (allow, writes)
     };
     let (added, writes) = allow_with("review_allow = [\"Exec(docker compose ps)\"]\n", "auto");
-    for rule in ["Exec(docker compose ps)", "Exec(cat)", "Exec(go test)"] {
+    for rule in ["Exec(docker compose ps)", "Exec(cat)", "Exec(git status)"] {
         assert!(has(&added, rule), "no {rule} in {added:#?}");
     }
     assert_eq!(writes.len(), 2, "{added:#?}");
@@ -1193,13 +1197,13 @@ fn review_allow_adds_to_a_devin_reviews_rules_and_review_allow_replace_drops_the
     for rule in ["Exec(docker compose ps)", "Exec(ask-read)"] {
         assert!(has(&replaced, rule), "no {rule} in {replaced:#?}");
     }
-    for rule in ["Exec(cat)", "Exec(git status)", "Exec(gh)", "Exec(go test)"] {
+    for rule in ["Exec(cat)", "Exec(git status)"] {
         assert!(!has(&replaced, rule), "{rule} in {replaced:#?}");
     }
     assert_eq!(writes, Vec::<PathBuf>::new());
     // At ask, where you chose to be asked, neither the defaults nor review_allow apply.
     let (asked, writes) = allow_with("review_allow = [\"Exec(docker compose ps)\"]\n", "ask");
-    for rule in ["Exec(docker compose ps)", "Exec(cat)", "Exec(go test)"] {
+    for rule in ["Exec(docker compose ps)", "Exec(cat)", "Exec(git status)"] {
         assert!(!has(&asked, rule), "{rule} in {asked:#?}");
     }
     assert!(has(&asked, "Exec(ask-read)"), "{asked:#?}");

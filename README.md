@@ -259,40 +259,48 @@ allows every command that starts with the words `git status`, whatever follows. 
 shell line: a chain or pipe (`;`, `&&`, `|`) runs only if each of its commands is allowed, and a
 redirect (`cat a > b`), a `$(...)`, a `VAR=x` before the command, or a path such as `/bin/cat` goes
 to smart mode. It doesn't read the arguments, so the list holds only commands that no option makes
-write a file or run another.
+write a file or run another, and none that runs code the agent can write.
 
 - **Reading and searching**: `cat`, `head`, `tail`, `grep`, `ls`, `wc`, `jq`, `diff`, `stat`,
   `pwd`. Devin's own file, search, and glob tools read without asking too.
 - **git's reads**: `git status`, `blame`, `rev-parse`, `ls-files`, `merge-base`, `cat-file`. None
   of them reaches GitHub; `git fetch`, `git push`, and the other git commands still ask.
-- **Whooper's reader**: `gh` and `ask-read`. Both are Whooper's own scripts first on the review's
-  PATH, which send the read to Whooper; Whooper runs only its allowlisted reads of the repos it
-  reviews. `ask-read` is allowed at every level, as before.
-- **Builds and tests in the checkout**: `go build`, `go test`, `go vet`; `cargo build`, `cargo test`,
-  `cargo check`, `cargo clippy`; `npm test`, `npm run`, `npx vitest`, `pnpm test`, `pnpm run`;
-  `python -m pytest`, `pytest`; `make test`.
+- **Whooper's reader**: `ask-read`, Whooper's own script first on the review's PATH, which sends
+  the read to Whooper; Whooper runs only its allowlisted reads of the repos it reviews. It is
+  allowed at every level. `gh` is not: only PATH makes it Whooper's reader rather than
+  the real `gh`, and a review doesn't call it.
 - **Its folders**: `Write` and `Read` of the head's checkout, where it starts, and the run folder,
   where it writes `findings.json`, notes, and scratch files (`TMPDIR`); `Read` of the merge base's
   checkout, the asks' checkouts that `ask-read pr` fetches, and Whooper's `schemas/`. Whooper's state,
   where your approvals wait, is in neither writable folder.
 
+It may not write a `.git` file or folder, or anything in one, anywhere (`Write(/**/.git)`, refused
+by a hook that lets the review go on). git's reads run commands only from a git config, such as
+`core.fsmonitor`, hooks, or a filter; a `.git` the agent wrote in its checkout, such as a file
+pointing git at a config it wrote, would make the allowed `git status` run them.
+
 Everything else still goes to smart mode, which asks you about what it won't run on its own:
-network tools such as `curl` and `wget`, installs (`npm install`, `pip install`), git's writes such
-as `git commit` and `git push`, writes outside the two folders, and any command not listed. That
+builds and tests (`go test`, `cargo test`, `npm run`, `make test`, `pytest`, and the rest), network
+tools such as `curl` and `wget`, installs (`npm install`, `pip install`), git's writes such as
+`git commit` and `git push`, `gh`, writes outside the two folders, and any command not listed. That
 includes reads with an option that writes or runs: `echo`, `find` (`-exec`, `-delete`), `sed`
 (`w <file>`), `sort` (`-o`), `uniq` (an output file), `tree` (`-o`), `file` (`-C`), `rg` (`--pre
 <command>`), `git diff`, `git log`, and `git show` (`--output=<file>`), `git grep` (`-O<command>`),
 and `git remote` and `git branch` (`git remote -v add`, `git branch -a -m` change the shared
 clone). Smart mode still runs these when it judges the call safe.
 
-Why this is acceptable: the reads and git's reads change nothing, and the broker reads only. The
-builds and tests are the real risk: running a PR's tests runs the PR's code, as you, on this Mac,
-with your files and the network. Its `go test`, `npm run`, or `make test` can do anything a program
-you start can, including what the rules above keep asking about, and the agent can write the
-checkout's scripts before it runs them. That is what `review_level = "full"` (Devin's dangerous
-mode, the default) does for every command; here it is limited to the listed build and test
-commands, and only reviews of the repos in your config run them. Take the defaults off with
-`review_allow_replace` if your repos' tests shouldn't run unattended.
+Why builds and tests aren't on the list: smart mode writes in its workspace, the head's checkout,
+without judging the write (Devin 3000.11.234, 2026-12-22), and a build or test runs the checkout's
+code, so an allowed `go test` would run whatever the agent just wrote, with no judgment at either
+step. A prompt injection in the PR could use that to run anything as you, Whooper's state included.
+Smart mode now judges each build and test, and runs the routine ones on its own. It judges the
+command, not the code the command runs: running a PR's tests still runs the PR's code, as you, on
+this Mac, with your files and the network, as `review_level = "full"` (Devin's dangerous mode, the
+default) does for every command. Add a build or test with `review_allow` if your repos' tests
+should run without that judgment, knowing it runs what the agent writes.
+
+Why the rest is acceptable: the reads and git's reads change nothing, run nothing the agent can
+write, and the broker reads only.
 
 `[agents.devin] review_allow` adds rules in the same syntax, such as
 `review_allow = ["Exec(docker compose ps)", "Exec(make lint)"]`; with `review_allow_replace = true`

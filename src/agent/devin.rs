@@ -56,9 +56,12 @@ const SLACK: [&str; 2] = ["mcp__slack-remote__*", "mcp__slack__*"];
 /// as /bin/cat still asks (seen with Devin 3000.11.234 on 2026-12-22); but it doesn't read the
 /// arguments, so no command here may write or run another through an option, as `find
 /// -exec`, `sed -n 'w <file>'`, `sort -o`, `rg --pre`, `git diff --output`, `git grep -O`, and
-/// `git branch -a -m` do (tests::NEVER). Network tools, installs, git writes, and writes outside
-/// the review's folders still ask.
-pub const REVIEW_ALLOW: [&str; 32] = [
+/// `git branch -a -m` do (tests::NEVER). Nor may one run the checkout's code: smart mode writes in
+/// its workspace, the head's checkout, without judging (seen 2026-12-22), so a build or test, which
+/// would run what the agent just wrote, goes to smart mode. Nor `gh`, which only PATH makes
+/// Whooper's; a review doesn't call it. Network tools, installs, git writes, and writes outside the
+/// review's folders still ask.
+pub const REVIEW_ALLOW: [&str; 16] = [
     // Reading and searching.
     "Exec(cat)",
     "Exec(head)",
@@ -70,33 +73,21 @@ pub const REVIEW_ALLOW: [&str; 32] = [
     "Exec(diff)",
     "Exec(stat)",
     "Exec(pwd)",
-    // git's reads that take no option to write a file, run a command, or change a ref.
+    // git's reads that take no option to write a file, run a command, or change a ref. They run a
+    // command only from a git config, which REVIEW_REJECT keeps the agent from writing.
     "Exec(git status)",
     "Exec(git blame)",
     "Exec(git rev-parse)",
     "Exec(git ls-files)",
     "Exec(git merge-base)",
     "Exec(git cat-file)",
-    // Whooper's gh, which reads GitHub through Whooper (github::seal); ask-read is allowed at every
-    // level (review_allow).
-    "Exec(gh)",
-    // Builds and tests in the checkout, which run the PR's code.
-    "Exec(go build)",
-    "Exec(go test)",
-    "Exec(go vet)",
-    "Exec(cargo build)",
-    "Exec(cargo test)",
-    "Exec(cargo check)",
-    "Exec(cargo clippy)",
-    "Exec(npm test)",
-    "Exec(npm run)",
-    "Exec(npx vitest)",
-    "Exec(pnpm test)",
-    "Exec(pnpm run)",
-    "Exec(python -m pytest)",
-    "Exec(pytest)",
-    "Exec(make test)",
 ];
+
+/// What a Devin review at auto is refused to write, through eevee's reject hook, in any folder:
+/// a `.git` file or folder, or anything in one. A `.git` it wrote in its checkout, a file that
+/// points git at a config of its own or a folder that holds one, would make the git reads it runs
+/// without asking run that config's commands (`core.fsmonitor`, hooks, filters).
+const REVIEW_REJECT: &str = "Write(/**/.git)";
 
 /// The rules a Devin review at level allows without asking, added to the user's own: `ask-read`,
 /// Whooper's reader of the stack's other PRs, at every level; and at auto (smart mode), whose calls
@@ -266,8 +257,8 @@ pub(super) fn once(s: &mut Start, job: &Job, folder: Option<&Path>) -> Result<On
             // mode. On this Mac each runs on its ACP server (session.rs), where at auto and ask the
             // calls the mode won't run on its own wait on the review's page; on a provider, as
             // `devin -p`. Every Slack tool and the deny rules are denied, and ask-read allowed, at
-            // each; at auto, the reads, builds, and writes a review routinely makes are allowed too
-            // (review_allow). Since a denied call ends a `devin -p` run with no answer, the command
+            // each; at auto, the reads and writes a review routinely makes are allowed too
+            // (review_allow), and writing a `.git` is rejected (REVIEW_REJECT). Since a denied call ends a `devin -p` run with no answer, the command
             // and path rules go to eevee's reject hook, which refuses the call and lets the run go
             // on, and the prompt names the rules. On a provider only the config's deny rules hold
             // (super::deny). The user's config is as it is otherwise.
@@ -278,7 +269,10 @@ pub(super) fn once(s: &mut Start, job: &Job, folder: Option<&Path>) -> Result<On
             let trees = crate::ask_trees::dir();
             let allow = review_allow(s.whooper, level, &workdir, run, &[base, &trees, &s.schemas]);
             let on_provider = place.is_some();
-            let rules = super::deny::devin(s.whooper, "review", on_provider);
+            let mut rules = super::deny::devin(s.whooper, "review", on_provider);
+            if level == Level::Auto {
+                rules.reject.push(REVIEW_REJECT.to_string());
+            }
             Ok(Once {
                 agent: eevee::spec::Agent::Devin {
                     model: Some(model),
@@ -1140,9 +1134,10 @@ mod tests {
     use super::*;
 
     /// Commands REVIEW_ALLOW must not cover, since an option of theirs writes a file, runs a
-    /// command, or changes the shared clone, and Devin's rule matches any arguments; and `echo`,
-    /// which reads nothing.
-    const NEVER: [&str; 14] = [
+    /// command, or changes the shared clone, and Devin's rule matches any arguments; `echo`, which
+    /// reads nothing; the builds and tests, which run the code the agent writes in its checkout
+    /// without smart mode's judgment; and `gh`, which only PATH makes Whooper's.
+    const NEVER: [&str; 27] = [
         "echo",
         "find",
         "sed",
@@ -1157,6 +1152,19 @@ mod tests {
         "git grep",
         "git remote",
         "git branch",
+        "go",
+        "cargo",
+        "npm",
+        "npx",
+        "pnpm",
+        "yarn",
+        "python",
+        "python3",
+        "pytest",
+        "make",
+        "node",
+        "bash",
+        "gh",
     ];
 
     /// Whether the words of `a` start with all the words of `b`.
@@ -1166,7 +1174,7 @@ mod tests {
     }
 
     #[test]
-    fn a_devin_review_at_auto_runs_no_command_that_writes_or_runs_another_through_an_option() {
+    fn a_devin_review_at_auto_runs_no_command_that_writes_runs_another_or_runs_its_checkout() {
         for rule in REVIEW_ALLOW {
             let prefix = rule.strip_prefix("Exec(").and_then(|r| r.strip_suffix(')'));
             let prefix = prefix.unwrap_or_else(|| panic!("{rule} is not an Exec rule"));
@@ -1177,16 +1185,8 @@ mod tests {
                 );
             }
         }
-        // Reads, git's reads, the broker, and builds and tests stay.
-        for rule in [
-            "cat",
-            "grep",
-            "git status",
-            "git cat-file",
-            "gh",
-            "go test",
-            "npm run",
-        ] {
+        // Reads and git's reads stay.
+        for rule in ["cat", "grep", "git status", "git cat-file"] {
             assert!(
                 REVIEW_ALLOW.contains(&&*format!("Exec({rule})")),
                 "no {rule}"

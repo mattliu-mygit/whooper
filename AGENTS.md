@@ -67,14 +67,18 @@ that could write an answer file could approve itself.
 ## What a Devin review at `auto` allows without asking
 
 `REVIEW_ALLOW` in `src/agent/devin.rs` lists the commands a Devin review at `review_level = "auto"`
-runs without smart mode's judgment, so Matt isn't asked about routine reads, git reads, the read
-broker, and builds and tests, and `review_allow` writes and reads only the review's own folders;
+runs without smart mode's judgment, so Matt isn't asked about routine reads and git reads, and
+`review_allow` writes and reads only the review's own folders;
 README.md's "What a Devin review runs without asking" says why each group is acceptable. Keep
 network tools, installs, git writes, and writes outside the head's checkout and the run folder out
 of the defaults, and never let a Write rule reach Whooper's state, where approvals wait. Devin
 matches a rule against the command's first words, not its options, so keep out any command an
 option makes write a file, run another, or change the shared clone, such as `echo`, `find -exec`,
-`rg --pre`, `git diff --output`, and `git branch` (`tests::NEVER` checks it). Devin asks
+`rg --pre`, `git diff --output`, and `git branch` (`tests::NEVER` checks it). Smart mode writes in
+its workspace, the head's checkout, without judging, so keep out every command that runs the
+checkout's code, such as builds and tests, and `gh`, which only PATH makes Whooper's; and keep
+`REVIEW_REJECT` refusing writes to any `.git`, from whose config the allowed git reads would run
+commands. Devin asks
 refuse what smart mode won't run (`Talk::take`), so they ask no one and take none of these rules.
 
 ## Why reviews and fixes run at `full` by default
