@@ -695,7 +695,7 @@ impl Remote {
                         .map_err(|e| format!("couldn't read the store checkout's pack: {e}"))?,
                     None => Vec::new(),
                 };
-                let (puts, command) = env_place::store_ready(checkout, pack, false);
+                let (puts, command) = env_place::store_ready(checkout, pack, None);
                 (
                     puts,
                     Some((

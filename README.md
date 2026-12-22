@@ -4056,10 +4056,14 @@ goes in `/dev/shm` too, linked from `/workspace/base`, when what is left there h
 quarter to spare: 30,000 files took 1.3 seconds there and 11.6 in `/workspace`, and take about
 0.5 GB of the environment's memory. Those live minutes; the review's sandbox lives the whole review,
 and the agent's and the steps' builds there can take most of its memory (a large Go package's
-compile took 14 to 20 GB of 32 GiB, and the store's archives of a work repo held 4.7 GB in
-`/dev/shm` the whole time), so it unpacks the archives in a folder of its own in `/var/tmp`, on its
-disk, linked from where they were (in place when `/var/tmp` isn't there), and keeps the merge base
-in `/workspace/base`: the sandbox opens more slowly, and its memory goes to the builds. git in the head's repository compares only a file's size and modification
+compile took 14 to 20 GB of 32 GiB; they run one at a time, each with GOMEMLIMIT a quarter of the
+sandbox's memory). The test-gaps step and the agent start once the sandbox opens, which waits for
+the unpack: a work repo's 4.7 GB of archives took 88 to 237 seconds on the sandbox's disk. So the
+sandbox unpacks them, and the merge base, in memory too when the archives take at most a quarter of
+its `work_resources` memory; larger ones unpack in a folder of their own in `/var/tmp`, on its disk,
+linked from where they were (in place when `/var/tmp` isn't there), with the merge base in
+`/workspace/base`: the sandbox opens more slowly, and its memory goes to the builds. The test-gaps
+step's activity says how long the review waited for its sandbox, when a second or more. git in the head's repository compares only a file's size and modification
 time with its index (`core.checkStat=minimal`, `core.trustctime=false`), since a restore gives every
 file a new inode and change time and git would otherwise read all of them again to check out over
 them (0.6 seconds against about 10). It would miss an edit made in the same second as the file's

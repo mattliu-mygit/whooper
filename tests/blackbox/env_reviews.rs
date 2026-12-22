@@ -3850,3 +3850,34 @@ fn a_sandbox_the_provider_stops_twice_fails_the_review_saying_so() {
     );
     left_nothing(&p, &run);
 }
+
+#[test]
+fn the_agent_starts_within_seconds_of_the_setup_when_the_stores_archives_fit_the_sandboxs_memory() {
+    // A review from a dependency store, whose sandbox unpacks the store's archives before the agent
+    // and the steps beside it start there: on its disk, here 8 s, as 4.7 GB of a work repo's took
+    // 88 to 237 s on CoreWeave, against seconds in memory.
+    let p = OnProvider::of(
+        &[("a.txt", "1\n"), ("app/deps.lock", "v1\n")],
+        &[("a.txt", "2\n")],
+        Some(crate::stores::with_store(&[])),
+    );
+    crate::stores::build(&p);
+    p.w.fake(
+        "tar",
+        "case \" $* \" in *\"/var/tmp/\"*) sleep 8 ;; esac\nexec /usr/bin/tar \"$@\"",
+    );
+    agent(&p.w, "true;");
+    let run = reviewed(&p.review());
+    let at = |step: &str, event: &str| -> i64 {
+        fs::read_to_string(run.join("activity.jsonl"))
+            .unwrap()
+            .lines()
+            .map(|l| serde_json::from_str::<Value>(l).unwrap())
+            .find(|e| e["step"] == step && e["event"] == event)
+            .and_then(|e| e["at"].as_i64())
+            .unwrap_or_else(|| panic!("no {step} {event}"))
+    };
+    // The archives, a few bytes, fit a quarter of the sandbox's 32 GiB, so they unpack in memory.
+    let waited = at("agent", "start") - at("setup", "end");
+    assert!(waited <= 4, "the agent started {waited} s after the setup");
+}

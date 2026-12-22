@@ -118,9 +118,8 @@ WHOOPER_GO
     )
 }
 
-/// GOMEMLIMIT for a sandbox of memory, a Kubernetes quantity such as `32Gi`: a quarter of it, in
-/// GiB when whole, else MiB; None when memory isn't a quantity.
-pub fn limit(memory: &str) -> Option<String> {
+/// The bytes of memory, a Kubernetes quantity such as `32Gi`; None when it isn't one.
+pub fn bytes(memory: &str) -> Option<f64> {
     let units: [(&str, f64); 11] = [
         ("Ki", 1024f64),
         ("Mi", 1024f64.powi(2)),
@@ -134,12 +133,18 @@ pub fn limit(memory: &str) -> Option<String> {
         ("P", 1e15),
         ("", 1.0),
     ];
-    let bytes = units.iter().find_map(|(unit, times)| {
+    units.iter().find_map(|(unit, times)| {
         memory
             .strip_suffix(unit)
             .and_then(|n| n.parse::<f64>().ok())
             .map(|n| n * times)
-    })?;
+    })
+}
+
+/// GOMEMLIMIT for a sandbox of memory, a Kubernetes quantity such as `32Gi`: a quarter of it, in
+/// GiB when whole, else MiB; None when memory isn't a quantity.
+pub fn limit(memory: &str) -> Option<String> {
+    let bytes = bytes(memory)?;
     let mib = (bytes / 4.0 / 1024f64.powi(2)).floor() as u64;
     match mib {
         0 => None,

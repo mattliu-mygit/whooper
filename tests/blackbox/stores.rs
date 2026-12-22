@@ -180,8 +180,9 @@ fn a_review_whose_lockfiles_match_a_store_starts_from_it_without_a_setup() {
         "{created:?}"
     );
     assert_eq!(p.sent("snapshot").len(), 1);
-    // The sandbox, which lives the whole review, unpacked the store's archives on its disk, in
-    // /var/tmp, and checked the merge base out there too, leaving its memory to the builds.
+    // The sandbox, which lives the whole review, unpacks the store's archives and the merge base
+    // in memory when the archives take at most a quarter of its 32 GiB, else on its disk, in
+    // /var/tmp, leaving its memory to the builds.
     let checkouts: Vec<String> = p
         .sent("exec")
         .iter()
@@ -190,8 +191,8 @@ fn a_review_whose_lockfiles_match_a_store_starts_from_it_without_a_setup() {
         .collect();
     assert_eq!(checkouts.len(), 1, "{checkouts:?}");
     assert!(
-        checkouts[0].contains("\nEEVEE_SHM=${FAKE_PROVIDER_ROOT-}/var/tmp\nset -- ")
-            && !checkouts[0].contains(" memory\n"),
+        checkouts[0].contains(" -le 8388608 ] 2>/dev/null; then memory=memory\nelse EEVEE_SHM=${FAKE_PROVIDER_ROOT-}/var/tmp; fi\nset -- ")
+            && checkouts[0].contains(" $memory\n"),
         "{}",
         checkouts[0]
     );

@@ -1437,11 +1437,13 @@ impl Review {
     /// agent on this Mac reads it; to sessions, the sessions' folders; and, with put, to the agent's
     /// run directory in the review's sandbox, trying again while that isn't there yet, until the agent
     /// ends (the flag in self.gaps). A file that lands after the agent ended still goes in the run,
-    /// for the review screen, but no finding of the run's reads it.
+    /// for the review screen, but no finding of the run's reads it. When the review waited a second
+    /// or more, opening, for its sandbox to open, the step's lines say so.
     fn start_test_gaps(
         &mut self,
         sessions: Vec<PathBuf>,
         put: Option<env_place::RunPut>,
+        opening: Duration,
     ) -> Result<()> {
         let name = "test-gaps";
         let folder = self.work.join(name);
@@ -1467,6 +1469,13 @@ impl Review {
         let exclude = self.watch.as_ref().map(|w| w.excluder());
         let (run, work) = (self.run.clone(), self.work.clone());
         self.act(|a| a.start(name));
+        if opening >= Duration::from_secs(1) {
+            let line = format!(
+                "waited {} s for the review's sandbox to open",
+                opening.as_secs()
+            );
+            self.act(|a| a.line(name, &line));
+        }
         let activity = self.activity.clone();
         let thread = std::thread::spawn(move || {
             use std::sync::atomic::Ordering::SeqCst;
@@ -2202,10 +2211,13 @@ impl Review {
         // file reaches once it started. Then it runs first, as it did before. The run may change
         // test_gaps.json, so a copy outside the run directory replaces it once the run ends.
         let measures_gaps = !self.skips("gaps");
+        // run_put waits for the review's sandbox to open, which the step then says it waited for.
+        let opening = std::time::Instant::now();
         let put = match &self.place {
             Some(place) if measures_gaps && crate::gaps::measures(&run) => Some(place.run_put()),
             _ => None,
         };
+        let opening = opening.elapsed();
         let gaps_beside = match &put {
             Some(put) => put.is_some(),
             None => measures_gaps && self.place.is_none() && crate::gaps::measures(&run),
@@ -2409,7 +2421,7 @@ impl Review {
                 .map(|s| s.folder.clone())
                 .filter(|f| *f != run)
                 .collect();
-            self.start_test_gaps(sessions, put.flatten())?;
+            self.start_test_gaps(sessions, put.flatten(), opening)?;
         }
         let minutes = self.whooper.limits.review;
         // On a provider the setup and the agent share the review's time limit.
