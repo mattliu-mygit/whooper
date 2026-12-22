@@ -71,15 +71,16 @@ pub(super) struct Ran {
 /// The effort [agents.<agent>] effort names, medium by default, as eevee takes it.
 pub(super) fn effort(whooper: &Whooper, agent: &str) -> Result<Effort> {
     Ok(match whooper.effort(agent).as_str() {
-        // Codex's alone; eevee refuses it for Claude, naming it.
+        // Codex's alone, as is ultra; eevee refuses both for Claude, naming them.
         "minimal" => Effort::Minimal,
         "low" => Effort::Low,
         "medium" => Effort::Medium,
         "high" => Effort::High,
         "xhigh" => Effort::XHigh,
         "max" => Effort::Max,
+        "ultra" => Effort::Ultra,
         other => crate::fail!(
-            "whooper: [agents.{agent}] effort is {other}, but Whooper runs minimal (Codex only), low, medium, high, xhigh, or max"
+            "whooper: [agents.{agent}] effort is {other}, but Whooper runs minimal (Codex only), low, medium, high, xhigh, max, or ultra (Codex only)"
         ),
     })
 }

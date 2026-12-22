@@ -3453,7 +3453,8 @@ refuses a Claude Code older than 2.1.314, a Codex older than 0.153.4, or a Devin
 does not start ([Ask about a review](#ask-about-a-review)). A review, a poll, or an ask also fails as
 its agent would start, saying why, when
 `[agents.claude] effort` or `[agents.codex] effort` is not `minimal`, `low`, `medium`, `high`,
-`xhigh`, or `max` (only Codex takes `minimal`, and Codex takes no `max`), or when
+`xhigh`, `max`, or `ultra` (only Codex takes `minimal` and `ultra`; Codex runs `max` and `ultra`
+without an error even on a model whose efforts don't list them, so check the model's), or when
 `[agents.claude] budget_usd` is not a number.
 
 The run holds no GitHub login and reads GitHub through Whooper, and the repo's setup and teardown
