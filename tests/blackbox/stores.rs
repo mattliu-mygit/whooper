@@ -180,6 +180,21 @@ fn a_review_whose_lockfiles_match_a_store_starts_from_it_without_a_setup() {
         "{created:?}"
     );
     assert_eq!(p.sent("snapshot").len(), 1);
+    // The sandbox, which lives the whole review, unpacked the store's archives on its disk, in
+    // /var/tmp, and checked the merge base out there too, leaving its memory to the builds.
+    let checkouts: Vec<String> = p
+        .sent("exec")
+        .iter()
+        .filter_map(|e| e["argv"][2].as_str().map(str::to_string))
+        .filter(|script| script.contains("\nset -- '"))
+        .collect();
+    assert_eq!(checkouts.len(), 1, "{checkouts:?}");
+    assert!(
+        checkouts[0].contains("\nEEVEE_SHM=${FAKE_PROVIDER_ROOT-}/var/tmp\nset -- ")
+            && !checkouts[0].contains(" memory\n"),
+        "{}",
+        checkouts[0]
+    );
     let place = read_json(&run.join("run.json"))["place"].clone();
     assert_eq!(place["store"]["hit"], true, "{place}");
     assert_eq!(place["store"]["snapshot"], snapshot.as_str());

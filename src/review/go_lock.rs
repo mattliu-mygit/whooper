@@ -15,6 +15,12 @@
 //! lock. Every Go command gets GOMEMLIMIT, a quarter of the sandbox's memory, unless its caller set
 //! one: at 8 GiB a compile of that package peaked near 11 GB rather than 18, in about twice the time.
 //! `go run` isn't serialized, since it holds whatever it runs, such as a server left running.
+//! Every Go command also sets its `oom_score_adj` to 1000, the most, which needs no privilege and
+//! what it starts inherits (compilers, linkers, test binaries), so if the sandbox runs out of memory
+//! anyway the kernel's OOM killer takes a Go build or test before the agent, the databases, or the
+//! provider's own agent; nothing else's is lowered. Where there is no /proc it does nothing. Whether
+//! the OOM killer acts before a provider stops a sandbox that ran out, as a CoreWeave VM restarts
+//! whole, isn't measured.
 //!
 //! The test-gaps step, which starts beside the agent and whose test_gaps.json the agent reads, goes
 //! first: it holds the lock (HOLD) from before its first Go command until its `go test` ends, its
@@ -28,7 +34,8 @@ use eevee_env::runner::Command as EnvCommand;
 const LIBEXEC: &str = "/usr/local/libexec/whooper-go";
 
 /// The wrapper's body, after install's lines setting `real`, `lock`, `flock`, and `limit`.
-const WRAPPER: &str = r#"[ -n "${GOMEMLIMIT-}" ] || { GOMEMLIMIT=$limit; export GOMEMLIMIT; }
+const WRAPPER: &str = r#"{ echo 1000 > /proc/self/oom_score_adj; } 2>/dev/null || :
+[ -n "${GOMEMLIMIT-}" ] || { GOMEMLIMIT=$limit; export GOMEMLIMIT; }
 heavy=
 if [ -z "${WHOOPER_GO_HELD-}" ]; then
   skip=
@@ -198,6 +205,38 @@ mod tests {
             .stdin(Stdio::null())
             .output()
             .unwrap()
+    }
+
+    /// Every go command asks the kernel's OOM killer to take it, and what it starts, first; where
+    /// there is no /proc, as on macOS, it runs as before, saying nothing.
+    #[test]
+    fn go_offers_itself_to_the_oom_killer_first_where_it_can() {
+        assert!(
+            WRAPPER.starts_with("{ echo 1000 > /proc/self/oom_score_adj; } 2>/dev/null || :\n")
+        );
+        let dir = tempfile::tempdir().unwrap();
+        script(
+            dir.path(),
+            "go",
+            "cat /proc/self/oom_score_adj 2>/dev/null || echo none",
+        );
+        let real = dir.path().join("go").display().to_string();
+        let out = Command::new("sh")
+            .args([
+                "-c",
+                &format!("real='{real}' limit=8GiB\n{WRAPPER}"),
+                "sh",
+                "env",
+            ])
+            .stdin(Stdio::null())
+            .output()
+            .unwrap();
+        assert!(out.status.success() && out.stderr.is_empty(), "{out:?}");
+        let want = match Path::new("/proc/self/oom_score_adj").exists() {
+            true => "1000\n",
+            false => "none\n",
+        };
+        assert_eq!(String::from_utf8_lossy(&out.stdout), want);
     }
 
     /// The installed wrapper runs heavy go commands one at a time, the rest at once, every one with

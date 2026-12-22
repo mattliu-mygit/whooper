@@ -2495,18 +2495,27 @@ impl RunPut {
 }
 
 /// The command that runs the store checkout (store_layout) for checkout in /workspace, from the head's checkout, where
-/// before commands start, with the pack, if any, at pack_at, relative to /workspace, and the merge
-/// base in memory, as no snapshot is taken of the environment; then, with note, as the review's
-/// sandbox opens, NOTE_UNTRACKED, in the same command, which saves a command's round trip.
-pub fn store_checkout(pack_at: &str, checkout: &StoreCheckout, note: bool) -> String {
+/// before commands start, with the pack, if any, at pack_at, relative to /workspace. An environment
+/// that lives minutes, a step's own or an ask's, puts the store's archives and the merge base in
+/// memory, as no snapshot is taken of it, which is quicker. The review's sandbox, with sandbox,
+/// lives the whole review, and its memory goes to the agent's and the steps' builds, which can take
+/// most of it: the archives (4.7 GB of a work repo's store) unpack in a folder of its own in
+/// SANDBOX_DISK, on the sandbox's disk, linked from where they were (eevee-env's checkout reads
+/// EEVEE_SHM), or in place when it isn't there, and the merge base stays in /workspace; then it runs
+/// NOTE_UNTRACKED, in the same command, which saves a command's round trip.
+pub fn store_checkout(pack_at: &str, checkout: &StoreCheckout, sandbox: bool) -> String {
     let quote = |s: &str| format!("'{}'", s.replace('\'', "'\\''"));
     let [pack, head, base] = checkout.args(pack_at);
-    let note = match note {
-        true => format!("\n{}", crate::review::env_step::NOTE_UNTRACKED),
-        false => String::new(),
+    let (disk, memory, note) = match sandbox {
+        true => (
+            format!("EEVEE_SHM=${{FAKE_PROVIDER_ROOT-}}{SANDBOX_DISK}\n"),
+            "",
+            format!("\n{}", crate::review::env_step::NOTE_UNTRACKED),
+        ),
+        false => (String::new(), " memory", String::new()),
     };
     format!(
-        "cd .. || exit 1\n{}set -- {} {} {} memory\n{}{note}",
+        "cd .. || exit 1\n{}{disk}set -- {} {} {}{memory}\n{}{note}",
         adopt_store(),
         quote(&pack),
         quote(&head),
@@ -2515,18 +2524,30 @@ pub fn store_checkout(pack_at: &str, checkout: &StoreCheckout, note: bool) -> St
     )
 }
 
+/// Where the review's sandbox unpacks the store's archives (store_checkout): /var/tmp, which is on
+/// the root's disk, never in memory as /dev/shm is and /tmp may be, below the root the fake
+/// provider's commands get (FAKE_PROVIDER_ROOT), which a real sandbox doesn't set.
+const SANDBOX_DISK: &str = "/var/tmp";
+
 /// What an environment from a dependency store puts in and runs first, as eevee-env's runner
 /// readies it (Env::ready): the pack in parts at STORE_PARTS_AT, and store_checkout, from the head's
-/// checkout, with note as store_checkout says.
-pub fn store_ready(checkout: &StoreCheckout, pack: Vec<u8>, note: bool) -> (Vec<Put>, EnvCommand) {
+/// checkout, with sandbox as store_checkout says.
+pub fn store_ready(
+    checkout: &StoreCheckout,
+    pack: Vec<u8>,
+    sandbox: bool,
+) -> (Vec<Put>, EnvCommand) {
     let rel = STORE_PARTS_AT.trim_start_matches("/workspace/");
     let puts = vec![Put {
         at: STORE_PARTS_AT.into(),
         bytes: pack,
         doing: "put the store checkout's pack".into(),
     }];
-    let command =
-        EnvCommand::sh(&store_checkout(rel, checkout, note), Vec::<String>::new()).cwd(HEAD_AT);
+    let command = EnvCommand::sh(
+        &store_checkout(rel, checkout, sandbox),
+        Vec::<String>::new(),
+    )
+    .cwd(HEAD_AT);
     (puts, command)
 }
 
@@ -2706,6 +2727,7 @@ mod tests {
             .args(args)
             .current_dir(dir)
             .env("EEVEE_SHM", shm)
+            .env("FAKE_PROVIDER_ROOT", shm.join("root"))
             .env("PATH", path)
             .output()
             .unwrap();
@@ -2787,12 +2809,15 @@ mod tests {
     }
 
     #[test]
-    fn a_checkout_from_a_store_puts_the_merge_base_in_memory_and_notes_what_git_doesnt_track() {
+    fn a_checkout_from_a_store_in_the_reviews_sandbox_stays_on_disk_and_notes_what_git_doesnt_track()
+     {
         let dir = tempfile::tempdir().unwrap();
         let shm = tempfile::tempdir().unwrap();
         let (work, shm) = (dir.path(), shm.path());
+        let disk = shm.join("root/var/tmp");
+        fs::create_dir_all(&disk).unwrap();
         // The store's commit, then the merge base's, then the head's, in a repository at head
-        // checked out at the store's, with a dependency folder git doesn't track.
+        // checked out at the store's, with a dependency folder git doesn't track, kept as an archive.
         let commit = "git -c user.name=t -c user.email=t@t commit -qm";
         let revs = run_sh(
             work,
@@ -2801,27 +2826,40 @@ mod tests {
                 "git init -q head && cd head && echo store > a && git add a && {commit} store && \
                  echo base > a && {commit} base -a && echo head > a && {commit} head -a && \
                  git rev-parse HEAD HEAD~1 && git checkout -q HEAD~2 && \
-                 mkdir node_modules && echo pad > node_modules/p"
+                 mkdir node_modules && echo pad > node_modules/p && mkdir ../.whooper-store && \
+                 tar -cf ../.whooper-store/1.tar node_modules && rm -r node_modules && \
+                 echo head/node_modules > ../.whooper-store/1.path"
             ),
             &[],
         );
         let (head, base_commit) = revs.split_once('\n').unwrap();
-        let (head, base_commit) = (head.to_string(), base_commit.to_string());
-        let script = store_checkout(
-            "none",
-            &StoreCheckout::Checkout {
-                pack: PathBuf::from("none"),
-                head: head.clone(),
-                base: base_commit.clone(),
-            },
-            true,
-        );
+        let checkout = StoreCheckout::Checkout {
+            pack: PathBuf::from("none"),
+            head: head.to_string(),
+            base: base_commit.to_string(),
+        };
+        // A step's own environment, which lives minutes, keeps the merge base in memory.
+        assert!(store_checkout("none", &checkout, false).contains(" memory\n"));
+        let script = store_checkout("none", &checkout, true);
         run_sh(&work.join("head"), shm, &script, &[]);
-        // The head in place, the merge base a worktree named base in memory, linked from base.
+        // The head in place, the merge base a worktree named base beside it, and the archive
+        // unpacked in a folder of its own on the sandbox's disk, linked from where it was: the
+        // sandbox lives the whole review, and its memory goes to the agent's and the steps' builds.
         assert_eq!(fs::read_to_string(work.join("head/a")).unwrap(), "head\n");
-        let link = fs::read_link(work.join("base")).unwrap();
-        assert!(link.starts_with(shm) && link.ends_with("base"), "{link:?}");
+        assert!(fs::symlink_metadata(work.join("base")).unwrap().is_dir());
         assert_eq!(fs::read_to_string(work.join("base/a")).unwrap(), "base\n");
+        let link = fs::read_link(work.join("head/node_modules")).unwrap();
+        assert!(link.starts_with(&disk), "{link:?}");
+        assert_eq!(
+            fs::read_to_string(work.join("head/node_modules/p")).unwrap(),
+            "pad\n"
+        );
+        let in_memory: Vec<_> = fs::read_dir(shm)
+            .unwrap()
+            .map(|e| e.unwrap().file_name())
+            .filter(|n| n != ".bin" && n != "root")
+            .collect();
+        assert!(in_memory.is_empty(), "{in_memory:?}");
         assert!(work.join("head/.git/worktrees/base").is_dir());
         assert_eq!(
             run_sh(work, shm, "git -C head config core.checkStat", &[]),
@@ -2829,15 +2867,9 @@ mod tests {
         );
         // Noted with the checkout: the dependency folder, and no change to tracked files.
         let untracked = fs::read_to_string(work.join(".whooper-steps/untracked-head")).unwrap();
-        assert_eq!(untracked, "node_modules/\n");
+        assert_eq!(untracked, "node_modules\n");
         assert!(work.join(".whooper-steps/untracked-base").is_file());
-        // Every user reads the merge base in memory, and a step's copy of it, made through the
-        // link, holds its commit.
-        let mode = fs::metadata(link.parent().unwrap())
-            .unwrap()
-            .permissions()
-            .mode();
-        assert_eq!(mode & 0o777, 0o755);
+        // A step's copy of the merge base holds its commit.
         run_sh(
             work,
             shm,

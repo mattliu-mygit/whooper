@@ -3774,7 +3774,7 @@ of root's, and a home of its own, made afresh as the step starts,
 `/tmp/whooper-step-<uid>-<sandbox>`, with Go's build cache, npm's and Bun's caches, and its temporary folder
 (`HOME`, `XDG_CACHE_HOME`, `GOCACHE`, `npm_config_cache`, `BUN_INSTALL_CACHE_DIR`, `TMPDIR`, unless
 the step sets them), which no other step shares; it reads the installed dependencies, which stay
-root's (the folders a store's archives unpack to in `/dev/shm` included), and reaches the
+root's (the folders a store's archives unpack to in `/var/tmp` included), and reaches the
 databases the `start` command left running over their ports. Before a step's first copy, nothing
 in `/workspace` down to three folders deep but the steps' copies stays writable by others, which
 a provider may make `/workspace` itself, so the PR's code can't replace a folder the agent, as
@@ -3803,8 +3803,13 @@ holds the lock or says it won't, or after 30 seconds. If the lock stays busy for
 Go commands wait for it in turn, and its time limit includes the wait. Every Go
 command there gets `GOMEMLIMIT`, a quarter of `work_resources`' memory (8 GiB of 32 GiB), unless its
 caller set one, the tests it runs included: at 8 GiB that package's compile peaked near 11 GB rather
-than 18, in about twice the time. A sandbox without `flock`, or whose commands don't run as root,
-keeps its `go`, with neither.
+than 18, in about twice the time. Every Go command there also sets its `oom_score_adj` to 1000, the
+most, which needs no privilege and which the compilers, linkers, and test binaries it starts inherit,
+so if the sandbox runs out of memory anyway the kernel's OOM killer takes a Go build or test rather
+than the agent, the `start` command's databases, or the provider's own processes; nothing else's is
+lowered. Whether the OOM killer acts before the provider stops the sandbox isn't known: on
+CoreWeave, a sandbox that ran out restarted its whole VM, with no OOM kill recorded inside it. A
+sandbox without `flock`, or whose commands don't run as root, keeps its `go`, with neither.
 
 The agent runs at the `review_level` its table says, as here (`full` on Devin when left out). At
 `auto`, Claude Code's and Codex's default, it starts in
@@ -4040,12 +4045,16 @@ each folder `archive` names as one tar, and each environment unpacks them first,
 its own in `/dev/shm`, which is in memory, linked from where they were, when it has room for them
 with a quarter to spare: 3.7 GB took 4 seconds there, and 192 seconds unpacked in place. Without
 that room it unpacks them in place. git in the head's checkout ignores the links. The unpacked
-folders take that much of the environment's memory, once a review in its sandbox, so size
-`work_resources` for it, and `resources` for a near miss's setup. In an environment of which no
-snapshot is taken, the review's sandbox and a step's own, the merge base's worktree goes in
-`/dev/shm` too, linked from `/workspace/base`, when what is left there holds it with a quarter to
-spare: 30,000 files took 1.3 seconds there and 11.6 in `/workspace`, and take about 0.5 GB of the
-environment's memory. git in the head's repository compares only a file's size and modification
+folders take that much of the environment's memory, so size `resources` for a near miss's setup.
+In a step's own environment and an ask's, of which no snapshot is taken, the merge base's worktree
+goes in `/dev/shm` too, linked from `/workspace/base`, when what is left there holds it with a
+quarter to spare: 30,000 files took 1.3 seconds there and 11.6 in `/workspace`, and take about
+0.5 GB of the environment's memory. Those live minutes; the review's sandbox lives the whole review,
+and the agent's and the steps' builds there can take most of its memory (a large Go package's
+compile took 14 to 20 GB of 32 GiB, and the store's archives of a work repo held 4.7 GB in
+`/dev/shm` the whole time), so it unpacks the archives in a folder of its own in `/var/tmp`, on its
+disk, linked from where they were (in place when `/var/tmp` isn't there), and keeps the merge base
+in `/workspace/base`: the sandbox opens more slowly, and its memory goes to the builds. git in the head's repository compares only a file's size and modification
 time with its index (`core.checkStat=minimal`, `core.trustctime=false`), since a restore gives every
 file a new inode and change time and git would otherwise read all of them again to check out over
 them (0.6 seconds against about 10). It would miss an edit made in the same second as the file's
