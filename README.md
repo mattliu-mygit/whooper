@@ -1695,11 +1695,24 @@ fixes did not apply. Those no longer count as fixed, in `whooper show` or for su
 older generation's `result.json` still lists them (`fixes/unrestored.json` records each, until its
 generation collects again or a newer one makes the fix), and the next Generate fixes asks about them.
 
+A re-review that carries drafts in from the PR's earlier review ([Drafts carried into the next
+review](#drafts-carried-into-the-next-review)) carries their fixes too, so the fixer doesn't make them
+again: each carried comment's current fix there (fixed, not stale, for the same text) whose patch
+applies on the new head, checked in a throwaway index of the head, after the fixes it depends on,
+which must carry too, and after every fix carried before it. A rebase with no code change carries
+every one; a fix the new head changed under is not carried, and its comment is fixed again. They are
+saved as a generation of their own with no ask, `fixes/<n>/`, whose `result.json` names the earlier
+run in `carried_from`, as each fix's `carried_from` names the run, generation, and comment it came
+from. The automatic fixer and Generate fixes count them as fixed, submit pushes them in order on the
+new head, and the fix conversation's checkout has them committed on top of the head, so a fix the
+agent lists again unchanged stays carried.
+
 `whooper show <run-id>` lists them as `fixes`: `jobs`, each generation's `id`, `ask`, `status`
 (`fixing`, `done`, or `failed` with `problem`), `dropped`, and `approvals`, those a fixing agent
 waits on, which `bin/whooper approval <run-id> <id> <option-id>` answers as a review's; and `comments`, by comment ID, the
 newest fix of each, with `status`, `reason`, `commit`, `tests_run`, `patch` (its text),
-`applies_alone`, `depends_on`, `stale` (your comment's text changed since), and `included`: your
+`applies_alone`, `depends_on`, `stale` (your comment's text changed since), `carried_from` (above),
+and `included`: your
 choice (`whooper draft <run-id> include-fix|leave-out-fix <id>`, saved as `fix_included` in
 drafts.json), else whether it is fixed, current, and either applies alone or depends only on fixes
 that are included, by your choice or this same rule. So a fix that needs another starts included with
@@ -1708,7 +1721,8 @@ it, and leaving that one out leaves it out too.
 **On the page.** The decision bars offer Generate fixes, and say while the agent runs, or that it
 waits on your approval, whose request shows at the top of the review with Approve, Reject, and
 Guide, as a review's does. Under each
-comment with a fix, its status and reason, and for a fixed one its diff with an Include fix box,
+comment with a fix, its status and reason, "carried from the earlier review" for a carried one, and
+for a fixed one its diff with an Include fix box,
 which, with Commit N fixes, follows your drafts the moment each change is saved.
 
 ### Submit with the fixes committed

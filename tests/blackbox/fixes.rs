@@ -231,6 +231,15 @@ fn generated() -> (Whooper, PathBuf, PathBuf, String) {
     );
     let patch = w.git(&origin, &["diff", "--no-color", base, head]);
     fs::write(run.join("diff.patch"), patch + "\n").unwrap();
+    let bare = github(&w, head);
+    (w, run, bare, head.to_string())
+}
+
+/// A bare repository standing in for GitHub's, cloned from the PR's origin, with the user's git
+/// identity, and a fake gh that reads the PR at head and takes the review's post. Returns the bare
+/// repository.
+pub fn github(w: &Whooper, head: &str) -> PathBuf {
+    let origin = w.root().join("origin");
     let github = w.root().join("github");
     let bare = github.join("sample-org/plain-repo.git");
     w.git(
@@ -278,12 +287,17 @@ case "$*" in
   *) echo "fake gh: unexpected call: gh $*" >&2; exit 1 ;;
 esac"#,
     );
-    (w, run, bare, head.to_string())
+    bare
 }
 
 /// whooper submit with args, as the user runs it: git's identity from the tests' git config alone.
 fn submit(w: &Whooper, args: &[&str]) -> std::process::Output {
-    let mut command = w.command(&[&["submit", RUN_ID][..], args].concat());
+    submit_run(w, RUN_ID, args)
+}
+
+/// whooper submit of run_id with args, as submit runs it.
+pub fn submit_run(w: &Whooper, run_id: &str, args: &[&str]) -> std::process::Output {
+    let mut command = w.command(&[&["submit", run_id][..], args].concat());
     for name in [
         "GIT_AUTHOR_NAME",
         "GIT_AUTHOR_EMAIL",
@@ -296,7 +310,7 @@ fn submit(w: &Whooper, args: &[&str]) -> std::process::Output {
 }
 
 /// The fingerprint whooper submit --print printed last, after what it printed before it.
-fn printed(out: &std::process::Output) -> (String, String) {
+pub fn printed(out: &std::process::Output) -> (String, String) {
     assert!(
         out.status.success(),
         "{}",

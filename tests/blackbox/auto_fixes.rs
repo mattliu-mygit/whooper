@@ -21,7 +21,8 @@ fn finding(id: &str, line: i64, kind: &str) -> Value {
 }
 
 /// Reviews PR 12 with [fixes] auto as auto and a review that finds findings and changes its checkout;
-/// the fix agent waits while the fakes' folder holds `hold`, and fails to start when the test's folder
+/// the fix agent logs its checkout's commits, fixes line 1, and line 2 on top of it when the fakes'
+/// folder holds `chain`, and lists those with the fixes it found listed; it waits while it holds `hold`, and fails to start when the test's folder
 /// holds `no-asks`, whose setup script leaves a file where the run's asks folder goes. Returns the review's output, its run folder, and the scripts' log.
 fn reviewed(w: &Whooper, auto: bool, findings: Value) -> (Output, PathBuf, PathBuf) {
     if auto {
@@ -70,11 +71,20 @@ esac
 case "$PWD" in
   */swarm-*/head)
     pwd >> "$fakes/cwds"
+    git log --format=%s >> "$fakes/logs"
     while [ -f "$fakes/hold" ]; do sleep 0.05; done
     perl -pi -e 's/^one$/ONE/' a.txt
     git -c user.name=t -c user.email=t@example.com commit -qam "Fix: Line 1"
+    fixes='{"comment": "1", "status": "fixed", "reason": "Capitalized it.", "commit": "'$(git rev-parse HEAD)'", "tests_run": []}'
+    if [ -f "$fakes/chain" ]; then
+      perl -pi -e 's/^two$/TWO/' a.txt
+      git -c user.name=t -c user.email=t@example.com commit -qam "Fix: Line 2"
+      fixes="$fixes"', {"comment": "2", "status": "fixed", "reason": "Capitalized it.", "commit": "'$(git rev-parse HEAD)'"}'
+    fi
+    # The fixes Whooper restored, listed again as they are.
+    [ -f .whooper-fixes/fixes.json ] && fixes="$(tr -d '\n' < .whooper-fixes/fixes.json | sed -e 's/^\[//' -e 's/\]$//'), $fixes"
     mkdir -p .whooper-fixes
-    printf '[{"comment": "1", "status": "fixed", "reason": "Capitalized it.", "commit": "%s", "tests_run": []}]' "$(git rev-parse HEAD)" > .whooper-fixes/fixes.json ;;
+    printf '[%s]' "$fixes" > .whooper-fixes/fixes.json ;;
 esac
 echo '{"type": "result", "subtype": "success", "result": "Fixed 1."}'"#,
     );
@@ -350,4 +360,214 @@ esac"#,
         .unwrap()
         .to_string_lossy();
     assert!(folder.starts_with("swarm-"), "{cwds}");
+}
+
+/// Moves PR 12 to a new head, as its author does: with rebase, onto a main that added b.txt, the PR's
+/// change the same; else with a commit on the branch that replaces line `at` of a.txt with `text`.
+/// Then reviews it again, finding findings, once the first review's fixer ended. Returns the review's
+/// output and run folder.
+fn reviewed_again(
+    w: &Whooper,
+    first: &Path,
+    (rebase, at, text): (bool, usize, &str),
+    findings: Value,
+) -> (Output, PathBuf) {
+    crate::fixes::answered(first, 1);
+    let origin = w.root().join("origin");
+    if rebase {
+        fs::write(origin.join("b.txt"), "b\n").unwrap();
+        w.git(&origin, &["add", "b.txt"]);
+        w.git(&origin, &["commit", "--quiet", "-m", "main moves"]);
+        w.git(&origin, &["checkout", "--quiet", "pr-12"]);
+        w.git(&origin, &["rebase", "--quiet", "main"]);
+    } else {
+        w.git(&origin, &["checkout", "--quiet", "pr-12"]);
+        let mut lines: Vec<String> = fs::read_to_string(origin.join("a.txt"))
+            .unwrap()
+            .lines()
+            .map(String::from)
+            .collect();
+        lines[at - 1] = text.to_string();
+        fs::write(origin.join("a.txt"), lines.join("\n") + "\n").unwrap();
+        w.git(&origin, &["commit", "--quiet", "-am", "more"]);
+    }
+    let head = w.git(&origin, &["rev-parse", "HEAD"]);
+    w.git(&origin, &["checkout", "--quiet", "main"]);
+    let item = w.root().join("item2.json");
+    fs::write(
+        &item,
+        work_item("sample-org/plain-repo", 12, &head).to_string(),
+    )
+    .unwrap();
+    let mut result = read_json(&w.fakes.join("result.json"));
+    result["structured_output"]["findings"] = findings;
+    fs::write(w.fakes.join("result.json"), result.to_string()).unwrap();
+    let out = w.run(&["review", item.to_str().unwrap()]);
+    assert!(out.status.success(), "{}", err(&out));
+    let second = PathBuf::from(String::from_utf8_lossy(&out.stdout).trim());
+    assert_ne!(second, first);
+    (out, second)
+}
+
+#[test]
+fn a_re_review_after_a_rebase_carries_the_fixes_in_order_and_submit_pushes_them() {
+    let w = Whooper::new();
+    fs::write(w.fakes.join("chain"), "").unwrap();
+    let (out, first, _) = reviewed(
+        &w,
+        true,
+        json!([finding("1", 1, "nit"), finding("2", 2, "nit")]),
+    );
+    assert!(out.status.success(), "{}", err(&out));
+    let (out, second) = reviewed_again(&w, &first, (true, 0, ""), json!([]));
+    // Both fixes still apply, so no fixer starts: every included comment has its fix.
+    assert!(
+        err(&out).contains("carried in 2 fixes from review"),
+        "{}",
+        err(&out)
+    );
+    assert!(!err(&out).contains("started fixing"), "{}", err(&out));
+    assert_eq!(
+        fs::read_to_string(w.fakes.join("cwds"))
+            .unwrap()
+            .lines()
+            .count(),
+        1
+    );
+    let shown: Value = serde_json::from_str(&w.ok(&["show", &run_id(&second)])).unwrap();
+    let fixes = &shown["fixes"];
+    assert_eq!(fixes["jobs"], json!([]), "{fixes}");
+    for (id, from, line) in [("carried-1", "1", "+ONE"), ("carried-2", "2", "+TWO")] {
+        let fix = &fixes["comments"][id];
+        assert_eq!(fix["status"], "fixed", "{fix}");
+        assert_eq!(fix["stale"], false, "{fix}");
+        assert_eq!(fix["included"], true, "{fix}");
+        assert_eq!(fix["carried_from"]["run_id"], run_id(&first), "{fix}");
+        assert_eq!(fix["carried_from"]["generation"], 1, "{fix}");
+        assert_eq!(fix["carried_from"]["comment"], from, "{fix}");
+        assert!(fix["patch"].as_str().unwrap().contains(line), "{fix}");
+    }
+    // 2's fix still needs 1's, under its comment's ID in this review.
+    assert_eq!(
+        fixes["comments"]["carried-2"]["depends_on"],
+        json!(["carried-1"])
+    );
+    assert_eq!(fixes["comments"]["carried-2"]["applies_alone"], false);
+
+    // Submit pushes both on the new head, 1's first, with the messages the fixer gave them.
+    let head = read_json(&second.join("run.json"))["head_sha"]
+        .as_str()
+        .unwrap()
+        .to_string();
+    let bare = crate::fixes::github(&w, &head);
+    let (_, fingerprint) = crate::fixes::printed(&crate::fixes::submit_run(
+        &w,
+        &run_id(&second),
+        &["--with-fixes", "--print"],
+    ));
+    let out = crate::fixes::submit_run(
+        &w,
+        &run_id(&second),
+        &["--with-fixes", "--expect", &fingerprint],
+    );
+    assert!(out.status.success(), "{}", err(&out));
+    let pushed = w.git(
+        &bare,
+        &["log", "--reverse", "--format=%s", &format!("{head}..pr-12")],
+    );
+    assert_eq!(pushed, "Fix: Line 1\nFix: Line 2");
+    assert_eq!(
+        w.git(&bare, &["show", "pr-12:a.txt"]),
+        "ONE\nTWO\nthree\nfour"
+    );
+}
+
+#[test]
+fn a_fix_that_no_longer_applies_is_not_carried_and_is_fixed_again() {
+    let w = Whooper::new();
+    let (out, first, _) = reviewed(&w, true, nit_and_question());
+    assert!(out.status.success(), "{}", err(&out));
+    // The author changed a line of 1's fix's context.
+    let (out, second) = reviewed_again(&w, &first, (false, 3, "THREE"), json!([]));
+    assert!(
+        err(&out).contains("started fixing as ask 1"),
+        "{}",
+        err(&out)
+    );
+    let sent = read_json(&second.join("fixes/1/comments.json"));
+    assert_eq!(sent.as_array().unwrap().len(), 1, "{sent}");
+    assert_eq!(sent[0]["id"], "carried-1");
+    crate::fixes::answered(&second, 1);
+    let shown: Value = serde_json::from_str(&w.ok(&["show", &run_id(&second)])).unwrap();
+    assert!(
+        shown["fixes"]["comments"]["carried-1"]["carried_from"].is_null(),
+        "{shown}"
+    );
+}
+
+#[test]
+fn a_fix_whose_dependency_no_longer_applies_is_not_carried() {
+    let w = Whooper::new();
+    fs::write(w.fakes.join("chain"), "").unwrap();
+    let (out, first, _) = reviewed(
+        &w,
+        true,
+        json!([finding("1", 1, "nit"), finding("2", 2, "nit")]),
+    );
+    assert!(out.status.success(), "{}", err(&out));
+    // The author made 1's fix: 2's would now apply alone, but not after 1's, which it needs.
+    let (out, second) = reviewed_again(&w, &first, (false, 1, "ONE"), json!([]));
+    assert!(!err(&out).contains("fixes from review"), "{}", err(&out));
+    assert!(
+        err(&out).contains("started fixing as ask 1"),
+        "{}",
+        err(&out)
+    );
+    let sent = read_json(&second.join("fixes/1/comments.json"));
+    assert_eq!(sent.as_array().unwrap().len(), 1, "{sent}");
+    assert_eq!(sent[0]["id"], "carried-2", "{sent}");
+    crate::fixes::answered(&second, 1);
+    let shown: Value = serde_json::from_str(&w.ok(&["show", &run_id(&second)])).unwrap();
+    for id in ["carried-1", "carried-2"] {
+        assert!(
+            shown["fixes"]["comments"][id]["carried_from"].is_null(),
+            "{shown}"
+        );
+    }
+}
+
+#[test]
+fn the_fixer_of_a_re_review_starts_on_the_carried_fixes_and_keeps_them_carried() {
+    let w = Whooper::new();
+    let (out, first, _) = reviewed(&w, true, nit_and_question());
+    assert!(out.status.success(), "{}", err(&out));
+    let (out, second) = reviewed_again(&w, &first, (true, 0, ""), json!([finding("3", 4, "nit")]));
+    // Only the new finding has no fix, in the checkout the review handed over, with 1's fix committed.
+    assert!(
+        err(&out).contains("started fixing as ask 1"),
+        "{}",
+        err(&out)
+    );
+    let sent = read_json(&second.join("fixes/2/comments.json"));
+    assert_eq!(sent.as_array().unwrap().len(), 1, "{sent}");
+    assert_eq!(sent[0]["id"], "3");
+    let ask = crate::fixes::answered(&second, 1);
+    assert!(
+        ask["question"]
+            .as_str()
+            .unwrap()
+            .contains("carried from the PR's earlier review committed on top"),
+        "{ask}"
+    );
+    let logs = fs::read_to_string(w.fakes.join("logs")).unwrap();
+    assert!(
+        logs.ends_with("Fix: Line 1\nthe PR\nmain moves\nbase\n"),
+        "{logs}"
+    );
+    // The fixer listed 1's fix again unchanged, so it stays carried, in the fixer's generation now.
+    let shown: Value = serde_json::from_str(&w.ok(&["show", &run_id(&second)])).unwrap();
+    let fix = &shown["fixes"]["comments"]["carried-1"];
+    assert_eq!(fix["generation"], 2, "{fix}");
+    assert_eq!(fix["carried_from"]["run_id"], run_id(&first), "{fix}");
+    assert_eq!(fix["included"], true, "{fix}");
 }

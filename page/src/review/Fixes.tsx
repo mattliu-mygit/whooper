@@ -81,7 +81,8 @@ export function FixesLine(props: { store: PageStore }) {
 
 /**
  * The fix of one comment, under the comment: its status and reason, and when the comment changed
- * since, it needs other fixes, or it doesn't apply alone, that too; for a fixed one, an Include fix box
+ * since, it needs other fixes, it doesn't apply alone, or a re-review carried it from the PR's earlier
+ * review, that too; for a fixed one, an Include fix box
  * (whooper draft include-fix or leave-out-fix) and its diff.
  */
 export function FixUnder(props: { store: PageStore; findingId: string }) {
@@ -120,6 +121,7 @@ export function FixUnder(props: { store: PageStore; findingId: string }) {
       f.stale && "the comment changed since this fix",
       f.depends_on?.length && `needs the fix for ${f.depends_on.join(", ")}`,
       f.status === "fixed" && f.applies_alone === false && !f.depends_on?.length && "doesn't apply alone on the head",
+      f.carried_from && "carried from the earlier review",
     ].filter(Boolean);
   };
   return (

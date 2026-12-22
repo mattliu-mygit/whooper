@@ -92,8 +92,9 @@ pub struct Workspace {
     /// The folder, with no symbolic link in its path.
     pub folder: PathBuf,
     _flock: Flock,
-    /// Whether take checked the conversation's commits out in it afresh (prepare), with none of the
-    /// commits its agent made before.
+    /// Whether take checked the conversation's commits out in it afresh (prepare), or took the review's
+    /// checkout handed over to it, at the head: with none of the commits its agent made before, nor the
+    /// fixes carried from an earlier review (fixes::carry).
     fresh: bool,
     /// The fixes restore_fixes could not commit again, each a patch's subject and file.
     unrestored: Vec<String>,
@@ -347,7 +348,7 @@ pub fn take(
                 return Ok(Workspace {
                     folder: fs::canonicalize(folder)?,
                     _flock: flock,
-                    fresh: false,
+                    fresh: true,
                     unrestored: Vec::new(),
                     why_unrestored: String::new(),
                 });

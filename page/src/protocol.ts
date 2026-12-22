@@ -1048,8 +1048,9 @@ export interface FixJob {
 
 /** The newest fix of one comment, as the fix agent listed it in fixes.json (schemas/fixes.json), with
  * what Whooper found: its patch, whether it applies alone on the head, the fixes it depends on, whether
- * the comment's text changed since (stale), and whether submitting with fixes committed pushes it
- * (included). */
+ * the comment's text changed since (stale), whether submitting with fixes committed pushes it
+ * (included), and, for one a re-review carried from the PR's earlier review because it still applies
+ * on the new head, the run, generation, and comment there it came from (carried_from). */
 export interface Fix {
   comment: string;
   status: "fixed" | "declined" | "doesnt_hold";
@@ -1062,6 +1063,8 @@ export interface Fix {
   stale: boolean;
   included: boolean;
   generation: number;
+  /** An older Whooper leaves it out. */
+  carried_from?: { run_id: string; generation: number; comment: string } | null;
 }
 
 /** Whether the fix of comment id, among fixes by comment ID, is included, as fix_included in

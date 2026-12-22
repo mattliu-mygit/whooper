@@ -185,6 +185,19 @@ describe("fixes", () => {
     expect(within(line).getByRole("button", { name: "Generate fixes again" })).toHaveClass("w-link");
   }, 30_000);
 
+  it("shows a fix carried from the earlier review as fixed, with a note, and no fix job", async () => {
+    const carried: Fix = { ...fixed, carried_from: { run_id: "20310726T010246Z-12", generation: 1, comment: "3" } };
+    openReview(RUN, { findings: findings(), fixes: { jobs: [], comments: { "1": carried } } });
+    await walkthrough();
+    const found = await card();
+    expect(found.querySelector(".w-fix .w-hint")).toHaveTextContent(/^Fix: Saturates the power\. · carried from the earlier review$/);
+    expect(within(found).getByRole("checkbox", { name: "Include fix" })).toBeChecked();
+    // Its comment has a current fix, so there is nothing to generate, and no job to tell of.
+    fireEvent.click(screen.getByRole("button", { name: /^Decide / }));
+    expect(screen.queryByRole("group", { name: "Fixes" })).toBeNull();
+    expect(screen.getByRole("checkbox", { name: "Commit 1 fix" })).toBeInTheDocument();
+  }, 30_000);
+
   it("says Fixes: none made when the agent made no fix", async () => {
     openReview(RUN, { findings: findings(), fixes: { jobs: [{ id: 1, ask: 3, status: "done", problem: null }], comments: {} } });
     await walkthrough();

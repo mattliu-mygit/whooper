@@ -5,7 +5,8 @@
 //! and its tests, one commit per comment, and lists what it did in .whooper-fixes/fixes.json
 //! (schemas/fixes.json). When its ask ends, Whooper saves each commit as a patch in fixes/<n>/ in the
 //! run folder, with whether it applies alone on the review's head. Running it again asks the same
-//! conversation about the comments that have no fix yet.
+//! conversation about the comments that have no fix yet. A re-review that carries drafts in from the
+//! PR's earlier review carries their fixes that still apply on its head too (carry).
 //!
 //! The agent runs at [agents.<agent>] fixes_level: by default full on Devin and Claude Code, which
 //! runs every command, such as installing dependencies, running tests, or committing, without asking
@@ -14,6 +15,7 @@
 //! review's page for the user's answer, as a review's does at review_level ask (src/approvals.rs);
 //! auto on Devin and Claude, the mode every other ask runs in, refuses those.
 
+use std::collections::BTreeMap;
 use std::fs;
 use std::path::{Path, PathBuf};
 use std::process::{Command, Stdio};
@@ -75,12 +77,19 @@ fn generations(run: &Path) -> Vec<u64> {
 }
 
 /// The question a fix generation's ask asks: the rule, the steps, and fixes.json's shape, then the
-/// comments; `again` for a generation after the first, in the same conversation.
-pub fn brief(comments: &[Value], again: bool) -> String {
-    let opening = if again {
-        "Fixes again: the comments below have no fix yet. Fix them as before, on top of your earlier commits."
-    } else {
-        "Fixes: make the fix for each review comment below that has one clear answer, one commit per comment, so the reviewer can push them with the review. Your workspace has the review's head checked out and the merge base beside it."
+/// comments; `again` for a generation after the first, in the same conversation, and `carried` for a
+/// first one whose checkout has the fixes carried from the PR's earlier review committed (carry).
+pub fn brief(comments: &[Value], again: bool, carried: bool) -> String {
+    let opening = match (again, carried) {
+        (true, _) => {
+            "Fixes again: the comments below have no fix yet. Fix them as before, on top of your earlier commits."
+        }
+        (false, true) => {
+            "Fixes: make the fix for each review comment below that has one clear answer, one commit per comment, so the reviewer can push them with the review. Your workspace has the review's head checked out, with the fixes Whooper carried from the PR's earlier review committed on top, which your fixes.json lists already, and the merge base beside it."
+        }
+        (false, false) => {
+            "Fixes: make the fix for each review comment below that has one clear answer, one commit per comment, so the reviewer can push them with the review. Your workspace has the review's head checked out and the merge base beside it."
+        }
     };
     let listed: Vec<String> = comments
         .iter()
@@ -168,6 +177,17 @@ pub fn reserve(run: &Path, comments: Vec<Value>) -> Result<(u64, usize)> {
     if comments.is_empty() {
         return Err(die("no included comment needs a fix"));
     }
+    let n = next_generation(run)?;
+    fsx::write_file(
+        &folder(run, n).join(SENT),
+        &fsx::pretty(&json!(comments)),
+        false,
+    )?;
+    Ok((n, comments.len()))
+}
+
+/// Makes run's next generation's folder, under the next free number, and returns that number.
+fn next_generation(run: &Path) -> Result<u64> {
     fs::create_dir_all(run.join(DIR))?;
     let mut n: u64 = 1;
     while let Err(e) = fs::create_dir(folder(run, n)) {
@@ -176,12 +196,115 @@ pub fn reserve(run: &Path, comments: Vec<Value>) -> Result<(u64, usize)> {
         }
         n += 1;
     }
-    fsx::write_file(
-        &folder(run, n).join(SENT),
-        &fsx::pretty(&json!(comments)),
-        false,
-    )?;
-    Ok((n, comments.len()))
+    Ok(n)
+}
+
+/// For whooper-review, once it carried drafts in from the earlier review from (src/carried.rs): carries
+/// into run the current fix there of each comment it carried, so the fixer doesn't make it again. A fix
+/// carries when it is fixed and not stale there, its comment's text is the same here, each fix it
+/// depends on carries too, and it applies on run's head after those and after every fix carried before
+/// it, as submit and a fresh checkout of the fix conversation commit them, in order (in_order); git
+/// checks that in clone, the repo's clone, which holds the head, in a throwaway index (applies). A
+/// rebase with no code change carries every one; one the new head changed under is fixed again.
+/// Saves them as a new generation with no ask, whose result.json's carried_from names the earlier run:
+/// each fix with its patch copied, its comment's ID and dependencies by the IDs here, whether it applies
+/// alone on the head, and carried_from, the run, generation, and comment it came from. Returns how many
+/// it carried.
+pub fn carry(clone: &Path, run: &Path, from: &Path) -> Result<usize> {
+    let ran = fsx::read_json(&run.join("run.json")).unwrap_or_default();
+    let Some(head) = ran["head_sha"].as_str().filter(|h| is_sha(h)) else {
+        return Ok(0);
+    };
+    let now = crate::prompt::draft_comments(run).unwrap_or_default();
+    // Each carried comment's ID here, by its ID in the earlier review.
+    let ids: BTreeMap<String, String> = crate::carried::comments(run)
+        .iter()
+        .filter_map(|c| {
+            let id = c["id"].as_str()?.to_string();
+            Some((c["carried"]["id"].as_str()?.to_string(), id))
+        })
+        .collect();
+    let shown = read_all(from)["comments"].clone();
+    let (ordered, _) = in_order(from, |old, n| {
+        let fix = &shown[old];
+        fix["generation"] == json!(n)
+            && fix["status"] == "fixed"
+            && fix["stale"] == false
+            && ids
+                .get(old)
+                .is_some_and(|id| now[id]["text"] == fix["text"])
+    });
+    // Each fix carried, with the earlier fixes it needs, by their IDs there.
+    let mut carried: Vec<(&Included, Vec<String>)> = Vec::new();
+    for fix in &ordered {
+        let needs: Vec<String> = shown[&fix.comment]["depends_on"]
+            .as_array()
+            .into_iter()
+            .flatten()
+            .filter_map(|d| d.as_str().map(String::from))
+            .collect();
+        if !needs
+            .iter()
+            .all(|d| carried.iter().any(|(c, _)| c.comment == *d))
+        {
+            continue;
+        }
+        // What it needs and what those need, in the order carried.
+        let mut under: Vec<&str> = needs.iter().map(String::as_str).collect();
+        for (c, its) in carried.iter().rev() {
+            if under.contains(&c.comment.as_str()) {
+                under.extend(its.iter().map(String::as_str));
+            }
+        }
+        let after = |only: bool| -> Vec<&Path> {
+            carried
+                .iter()
+                .filter(|(c, _)| !only || under.contains(&c.comment.as_str()))
+                .map(|(c, _)| c.patch.as_path())
+                .chain([fix.patch.as_path()])
+                .collect()
+        };
+        if applies(clone, head, &after(true)) && applies(clone, head, &after(false)) {
+            carried.push((fix, needs));
+        }
+    }
+    if carried.is_empty() {
+        return Ok(0);
+    }
+    let n = next_generation(run)?;
+    let into = folder(run, n);
+    let (mut fixes, mut sent) = (Vec::new(), Vec::new());
+    for (i, (fix, needs)) in carried.iter().enumerate() {
+        let (old, id) = (&fix.comment, &ids[&fix.comment]);
+        let was = &shown[old];
+        let name = format!("{i}.patch");
+        fs::copy(&fix.patch, into.join(&name))?;
+        let mut entry = json!({"comment": id, "status": "fixed", "reason": was["reason"],
+            "commit": was["commit"], "text": now[id]["text"], "patch": name,
+            "applies_alone": needs.is_empty() || applies(clone, head, &[&fix.patch]),
+            "carried_from": {"run_id": fsx::name_of(from), "generation": was["generation"], "comment": old}});
+        if was["tests_run"].is_array() {
+            entry["tests_run"] = was["tests_run"].clone();
+        }
+        if entry["applies_alone"] == false {
+            entry["depends_on"] = json!(needs.iter().map(|d| &ids[d]).collect::<Vec<_>>());
+        }
+        fixes.push(entry);
+        let c = &now[id];
+        sent.push(json!({"id": id, "at": c["at"], "label": c["label"], "text": c["text"]}));
+    }
+    fsx::write_file(&into.join(SENT), &fsx::pretty(&json!(sent)), false)?;
+    let result =
+        json!({"fixes": fixes, "dropped": [], "problem": null, "carried_from": fsx::name_of(from)});
+    fsx::write_file(&into.join(RESULT), &fsx::pretty(&result), false)?;
+    Ok(fixes.len())
+}
+
+/// Whether run has fixes carry carried in.
+fn has_carried(run: &Path) -> bool {
+    generations(run).into_iter().any(|n| {
+        fsx::read_json(&folder(run, n).join(RESULT)).is_some_and(|r| r["carried_from"].is_string())
+    })
 }
 
 /// Starts the ask of generation n of run, which reserve wrote; removes the generation when it fails to
@@ -234,7 +357,8 @@ pub fn question(run: &Path, n: u64) -> Result<(String, Option<String>)> {
         .find(|a| a["fixes"].is_u64() && a["id"] == a["thread"])
         .and_then(|a| a["id"].as_u64())
         .map(|id| id.to_string());
-    Ok((brief(&comments, thread.is_some()), thread))
+    let carried = thread.is_none() && has_carried(run);
+    Ok((brief(&comments, thread.is_some(), carried), thread))
 }
 
 /// The generation an ask of run collects into when it ends: its own, for a generation's ask, or else,
@@ -316,6 +440,22 @@ fn read_fixes(head: &Path, run: &Path, into: &Path) -> std::result::Result<Value
             sent.insert(c["id"].as_str().unwrap_or_default().to_string(), c);
         }
     }
+    // The fixes carry carried in, by comment ID, with their patches: one the agent lists again with the
+    // same change, as restore_list gave it, stays carried.
+    let mut carried = BTreeMap::new();
+    for k in generations(run) {
+        let result = fsx::read_json(&folder(run, k).join(RESULT)).unwrap_or_default();
+        for f in result["fixes"].as_array().into_iter().flatten() {
+            if let (true, Some(id), Some(name)) = (
+                result["carried_from"].is_string(),
+                f["comment"].as_str(),
+                f["patch"].as_str(),
+            ) {
+                let patch = fsx::read_text(&folder(run, k).join(name)).unwrap_or_default();
+                carried.insert(id.to_string(), (f["carried_from"].clone(), patch));
+            }
+        }
+    }
     let (mut fixes, mut dropped) = (Vec::new(), Vec::new());
     for (i, entry) in list.iter().enumerate() {
         let place = format!("{FILE}[{i}]");
@@ -368,6 +508,11 @@ fn read_fixes(head: &Path, run: &Path, into: &Path) -> std::result::Result<Value
             fs::write(into.join(&name), &patch).map_err(|e| e.to_string())?;
             fix["patch"] = json!(name);
             fix["applies_alone"] = json!(applies(head, &reviewed, &[&into.join(&name)]));
+            if let Some((from, before)) = carried.get(id)
+                && changes(before) == changes(&patch)
+            {
+                fix["carried_from"] = from.clone();
+            }
         }
         fixes.push(fix);
     }
@@ -423,6 +568,16 @@ fn read_fixes(head: &Path, run: &Path, into: &Path) -> std::result::Result<Value
     Ok(json!({"fixes": fixes, "dropped": dropped, "problem": null}))
 }
 
+/// The lines a patch adds and removes, file by file, without its header, line numbers, or blob IDs,
+/// which differ for the same change committed on another head.
+fn changes(patch: &str) -> Vec<&str> {
+    patch
+        .lines()
+        .skip_while(|l| !l.starts_with("diff --git "))
+        .filter(|l| l.starts_with(['+', '-']) || l.starts_with("diff --git "))
+        .collect()
+}
+
 /// Whether patches apply one after another on commit head, checked in a throwaway index, so no
 /// checkout changes.
 fn applies(folder: &Path, head: &str, patches: &[&Path]) -> bool {
@@ -455,7 +610,13 @@ pub fn read_all(run: &Path) -> Value {
     let lost = unrestored(run);
     let (mut jobs, mut comments) = (Vec::new(), Object::new());
     for n in generations(run) {
+        let into = folder(run, n);
+        let result = fsx::read_json(&into.join(RESULT));
         let Some(ask) = all.iter().find(|a| a["fixes"] == json!(n)) else {
+            // A generation carry made from an earlier review's fixes has no ask, and no job to show.
+            if let Some(r) = result.as_ref().filter(|r| r["carried_from"].is_string()) {
+                add_fixes(r, n, &into, &now, &lost, &mut comments);
+            }
             continue;
         };
         // The newest ask that collects into this generation: a follow-up in the fix conversation
@@ -467,8 +628,6 @@ pub fn read_all(run: &Path) -> Value {
                 collects_into(run, a, root) == Some(n)
             })
             .unwrap_or(ask);
-        let into = folder(run, n);
-        let result = fsx::read_json(&into.join(RESULT));
         let (status, problem) = match (&result, latest["status"].as_str()) {
             (_, Some("asking")) => ("fixing", Value::Null),
             // Whooper reads fixes.json just before the ask's record says it ended.
@@ -491,30 +650,8 @@ pub fn read_all(run: &Path) -> Value {
             _ => Vec::new(),
         };
         jobs.push(json!({"id": n, "ask": ask["id"], "status": status, "problem": problem, "dropped": result.as_ref().map(|r| r["dropped"].clone()), "approvals": approvals}));
-        for fix in result
-            .iter()
-            .flat_map(|r| r["fixes"].as_array().cloned().unwrap_or_default())
-        {
-            let id = fix["comment"].as_str().unwrap_or_default().to_string();
-            // A fix that did not restore is gone with an older one of its comment.
-            if lost.get(&id) == Some(&json!(n)) {
-                comments.remove(&id);
-                continue;
-            }
-            let mut fix = fix.clone();
-            let stale = now[&id]["text"] != fix["text"];
-            let patch = fix["patch"]
-                .as_str()
-                .and_then(|name| fsx::read_text(&into.join(name)));
-            fix["patch"] = json!(patch);
-            fix["stale"] = json!(stale);
-            fix["generation"] = json!(n);
-            if let Some(f) = fix.as_object_mut() {
-                for key in ["commit", "applies_alone", "depends_on"] {
-                    f.entry(key).or_insert(Value::Null);
-                }
-            }
-            comments.insert(id, fix);
+        if let Some(r) = &result {
+            add_fixes(r, n, &into, &now, &lost, &mut comments);
         }
     }
     let included: Vec<bool> = comments
@@ -525,6 +662,41 @@ pub fn read_all(run: &Path) -> Value {
         fix["included"] = json!(included);
     }
     json!({"jobs": jobs, "comments": comments})
+}
+
+/// Puts each fix of generation n's result, in folder into, in comments by comment ID, over an older one
+/// of its comment, as read_all shows it, with its patch's text, whether it is stale given the drafts'
+/// comments now, and its generation; a fix that did not restore (lost) takes its comment's out.
+fn add_fixes(
+    result: &Value,
+    n: u64,
+    into: &Path,
+    now: &Value,
+    lost: &Object,
+    comments: &mut Object,
+) {
+    for fix in result["fixes"].as_array().into_iter().flatten() {
+        let id = fix["comment"].as_str().unwrap_or_default().to_string();
+        // A fix that did not restore is gone with an older one of its comment.
+        if lost.get(&id) == Some(&json!(n)) {
+            comments.remove(&id);
+            continue;
+        }
+        let mut fix = fix.clone();
+        let stale = now[&id]["text"] != fix["text"];
+        let patch = fix["patch"]
+            .as_str()
+            .and_then(|name| fsx::read_text(&into.join(name)));
+        fix["patch"] = json!(patch);
+        fix["stale"] = json!(stale);
+        fix["generation"] = json!(n);
+        if let Some(f) = fix.as_object_mut() {
+            for key in ["commit", "applies_alone", "depends_on", "carried_from"] {
+                f.entry(key).or_insert(Value::Null);
+            }
+        }
+        comments.insert(id, fix);
+    }
 }
 
 /// Whether the newest fix of comment id, among fixes by comment ID, is included: the user's choice in
@@ -592,9 +764,15 @@ pub fn restore_list(run: &Path, head: &Path, restored: &[(PathBuf, String)]) {
                 };
                 fix["commit"] = json!(commit);
             }
-            // What collect added to the agent's entry.
+            // What collect, or carry, added to the agent's entry.
             if let Some(f) = fix.as_object_mut() {
-                for key in ["text", "patch", "applies_alone", "depends_on"] {
+                for key in [
+                    "text",
+                    "patch",
+                    "applies_alone",
+                    "depends_on",
+                    "carried_from",
+                ] {
                     f.remove(key);
                 }
             }
@@ -719,14 +897,15 @@ mod tests {
     fn the_brief_lists_each_comment_with_its_place_and_label() {
         let comments =
             [json!({"id": "2", "at": "a.txt:2", "label": "nit", "text": "Trim it.\nTwice."})];
-        let first = brief(&comments, false);
+        let first = brief(&comments, false, false);
         assert!(first.starts_with("Fixes: make the fix"), "{first}");
         assert!(
             first.contains("- 2 at a.txt:2 (nit):\n  Trim it.\n  Twice."),
             "{first}"
         );
         assert!(first.contains(".whooper-fixes/fixes.json"), "{first}");
-        assert!(brief(&comments, true).starts_with("Fixes again:"));
+        assert!(brief(&comments, true, false).starts_with("Fixes again:"));
+        assert!(brief(&comments, false, true).contains("carried from the PR's earlier review"));
     }
 
     #[test]

@@ -2718,11 +2718,28 @@ impl Review {
         }
         if let Some(carry) = &self.carry {
             match crate::carried::finish(carry, &run, written.as_ref().unwrap()) {
-                Ok(n) => eprintln!(
-                    "whooper-review: carried in {} from review {}",
-                    fsx::plural(n, "draft comment", "draft comments"),
-                    fsx::name_of(&carry.source)
-                ),
+                Ok(n) => {
+                    eprintln!(
+                        "whooper-review: carried in {} from review {}",
+                        fsx::plural(n, "draft comment", "draft comments"),
+                        fsx::name_of(&carry.source)
+                    );
+                    // With their fixes that still apply, which the fixer then doesn't make again.
+                    let clone = config::repo_clone(str_of(&self.item, "repo").unwrap_or_default());
+                    match crate::fixes::carry(&clone, &run, &carry.source) {
+                        Ok(0) => {}
+                        Ok(n) => eprintln!(
+                            "whooper-review: carried in {} from review {}",
+                            fsx::plural(n, "fix", "fixes"),
+                            fsx::name_of(&carry.source)
+                        ),
+                        Err(e) => eprintln!(
+                            "whooper-review: couldn't carry the fixes of review {}: {}",
+                            fsx::name_of(&carry.source),
+                            e.message
+                        ),
+                    }
+                }
                 Err(e) => eprintln!(
                     "whooper-review: couldn't save the drafts carried from review {}: {e}",
                     fsx::name_of(&carry.source)
