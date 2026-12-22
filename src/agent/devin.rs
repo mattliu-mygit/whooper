@@ -2,11 +2,13 @@
 //!
 //! An ask runs on Devin's ACP server (`devin acp`, the Agent Client Protocol: JSON-RPC lines over
 //! stdin and stdout), whose messages say what the agent does as it goes, so the ask shows its steps
-//! and its answer so far (converse). Every other job runs `devin -p`, which writes its answer as a file
-//! in the folder it starts in, and findings.json itself for a review; its transcript, exported once the
-//! run ends, has no answer to show as it is written. A review and a poll run `devin -p` through eevee
-//! (super::once), which writes the prompt and the config in a folder of the run's own and deletes
-//! the session once the run ends, but with `keep`. Devin Desktop sets ACP_BACKEND and
+//! and its answer so far (converse). A review on this Mac runs there too, as an eevee session
+//! (super::session), so its activity shows its tool calls as it runs. Every other job, and a review on
+//! a provider, runs `devin -p`, which writes its answer as a file in the folder it starts in, and
+//! findings.json itself for a review; its transcript, exported once the run ends, has no answer to
+//! show as it is written. A review and a poll run through eevee (super::once), which writes the prompt
+//! and the config in a folder of the run's own and deletes the session once the run ends, but with
+//! `keep`. Devin Desktop sets ACP_BACKEND and
 //! WINDSURF_EXT_HOST_PID in its shells; the CLI ignores its own login while ACP_BACKEND is set, and
 //! quits once the process WINDSURF_EXT_HOST_PID names exits, so Devin runs without both.
 //!
@@ -268,16 +270,16 @@ pub(super) fn once(s: &mut Start, job: &Job, folder: Option<&Path>) -> Result<On
             ..
         } => {
             // [agents.devin] review_level: dangerous mode by default, which approves every call but
-            // those the deny rules name (super::deny); smart mode, where a fast model runs the calls
-            // it judges safe; or ask, Devin's accept-edits mode; both on its ACP server, where the
-            // calls the mode won't run on its own wait on the review's page (session.rs). Every Slack
-            // tool and the deny rules are denied, and ask-read allowed, at each; at auto, the reads,
-            // builds, and writes a review routinely makes are allowed too (review_allow). Since a
-            // denied call ends the run with no answer, the command and path rules go to eevee's
-            // reject hook, which refuses the call and lets the run go on, and the prompt names the
-            // rules. On a provider
-            // only the config's deny rules hold (super::deny). The user's config is as it is
-            // otherwise.
+            // those the deny rules name (super::deny), its bypass mode on the ACP server; smart
+            // mode, where a fast model runs the calls it judges safe; or ask, Devin's accept-edits
+            // mode. On this Mac each runs on its ACP server (session.rs), where at auto and ask the
+            // calls the mode won't run on its own wait on the review's page; on a provider, as
+            // `devin -p`. Every Slack tool and the deny rules are denied, and ask-read allowed, at
+            // each; at auto, the reads, builds, and writes a review routinely makes are allowed too
+            // (review_allow). Since a denied call ends a `devin -p` run with no answer, the command
+            // and path rules go to eevee's reject hook, which refuses the call and lets the run go
+            // on, and the prompt names the rules. On a provider only the config's deny rules hold
+            // (super::deny). The user's config is as it is otherwise.
             let model = model("review_model")?;
             let (level, allow_full_locally) = super::once::review_level(s.whooper, "devin");
             s.path = Some(tools_path(review_work, s.env, &["ask-read"])?);
@@ -580,27 +582,59 @@ fn rm(whooper: &Whooper, transcript: &Path) {
     }
 }
 
+/// Logs a review's cost in ACUs and its agent's turns: from the transcript `devin -p` exported, or,
+/// for a review that ran as a session (session.rs), from the ACP messages of its transcript.jsonl,
+/// where Devin's `_cognition.ai/agent_stopped` gives each turn's ACUs and agent messages. Nothing
+/// when neither says, as when the agent stopped before a turn ended.
+pub(super) fn log_cost(s: &Start, run: &Path) {
+    let (acu, turns): (f64, u64) = if let Some(t) = fsx::read_json(&run.join("transcript.json")) {
+        let turns: Vec<&Value> = t["steps"]
+            .as_array()
+            .map(|s| s.iter().filter(|s| s["source"] == "agent").collect())
+            .unwrap_or_default();
+        let acu = turns
+            .iter()
+            .map(|s| s["extra"]["committed_acu_cost"].as_f64().unwrap_or(0.0))
+            .sum();
+        (acu, turns.len() as u64)
+    } else {
+        let lines = fsx::read_text(&run.join("transcript.jsonl"))
+            .map(|text| crate::diff::json_lines(&text))
+            .unwrap_or_default();
+        let stats: Vec<&Value> = lines
+            .iter()
+            .filter(|l| l["method"] == "_cognition.ai/agent_stopped")
+            .map(|l| &l["params"]["stats"])
+            .collect();
+        if stats.is_empty() {
+            return;
+        }
+        let messages = |stats: &Value| {
+            stats["responseDimensions"].as_array().and_then(|d| {
+                d.iter()
+                    .find(|d| d["uid"] == "agent_messages")
+                    .and_then(|d| d["kind"]["value"].as_f64())
+            })
+        };
+        let acu = stats
+            .iter()
+            .map(|s| s["acuCost"].as_f64().unwrap_or(0.0))
+            .sum();
+        let turns = stats.iter().filter_map(|s| messages(s)).sum::<f64>() as u64;
+        (acu, turns)
+    };
+    eprintln!(
+        "whooper-review: {} ACU in {} minutes, {turns} turns",
+        fsx::number((acu * 1000.0).round() / 1000.0),
+        s.started.elapsed().as_secs() / 60,
+    );
+}
+
 /// Logs a review's cost, or deletes another job's session and moves its answer file to its answer.
 pub(super) fn finish(s: &Start, job: &Job, status: i32) -> Result<Ended> {
     match *job {
         Job::Review { run, .. } => {
-            let transcript = run.join("transcript.json");
-            if let Some(t) = fsx::read_json(&transcript) {
-                let turns: Vec<&Value> = t["steps"]
-                    .as_array()
-                    .map(|s| s.iter().filter(|s| s["source"] == "agent").collect())
-                    .unwrap_or_default();
-                let acu: f64 = turns
-                    .iter()
-                    .map(|s| s["extra"]["committed_acu_cost"].as_f64().unwrap_or(0.0))
-                    .sum();
-                eprintln!(
-                    "whooper-review: {} ACU in {} minutes, {} turns",
-                    fsx::number((acu * 1000.0).round() / 1000.0),
-                    s.started.elapsed().as_secs() / 60,
-                    turns.len()
-                );
-            }
+            log_cost(s, run);
             // eevee deleted its session, but with `keep` (session_store).
             // `devin -p` that gave up reaching the model exits 1 and says so on its error output.
             let dropped = status != 0

@@ -1166,9 +1166,11 @@ writes a request. Once a stop or the watchdog interrupts the agent, the session 
 and what still waits is denied; the time limit denies it the same way. The files go once answered,
 and the review's folder once its agents end. A multi-session
 review's own watchdog sees only its files, so it may still notify that the review stalled while a
-session waits on you. A Devin review at `ask` runs on Devin's ACP server, which exports no
-`transcript.json`, so the review logs no cost in ACUs, and it doesn't tell a connection Devin gave up
-on (which `devin -p` reports and Whooper restarts once online) from any other failed turn. A stop, or
+session waits on you. A Devin review on this Mac runs on Devin's ACP server at every level, which
+exports no `transcript.json`: the review logs its cost in ACUs from the server's messages in
+`transcript.jsonl` instead (each turn's `_cognition.ai/agent_stopped`), and a turn the server ends
+having given up reaching the model ends as dropped, as `devin -p`'s does, so Whooper restarts it once
+online. A stop, or
 `[review] timeout_minutes`, reached while eevee opens the session takes effect once eevee's setup
 returns, which waits up to 180 seconds for each of Devin's or Codex's answers.
 
@@ -1206,11 +1208,10 @@ seconds>, "step": "<step>", "event": "start" | "end" | "fail" | "skip", "summary
 result>"}`, with the steps named as in `progress.json`, and a log line is `{"at": ..., "step":
 "<step>", "line": "<text>"}`. The agent step has a line per tool call of the agent, in the words an
 ask's steps use ("Reading diff.patch", "Searching for readConfig in head"), read from its transcript
-as it grows: Claude's at every level, Devin's when its review runs as an ACP session (at `auto` or
-`ask`), and Codex's at `auto`. A Devin review at `full` (`devin -p`, the default) exports its
-transcript only once it ends, Codex at `full` speaks its app server's protocol, which these words
-don't read, and an agent on a provider sends its transcript back only once it ends, so those reviews
-show no tool calls. With several sessions, each line starts with its session, `Session 2: `. Other
+as it grows: Claude's at every level, Devin's on this Mac at every level, where its review runs as
+an ACP session, and Codex's at `auto`. Codex at `full` speaks its app server's protocol, which these
+words don't read, and an agent on a provider sends its transcript back only once it ends, so those
+reviews show no tool calls. With several sessions, each line starts with its session, `Session 2: `. Other
 steps have the lines Whooper prints about them, such as a provider's dependency store, a step that
 failed, or the agent started again. Past 5,000 lines one more says `…more lines not shown` and the
 rest are left out; the step events are always written. The text comes from the agent's stream, so
@@ -3376,19 +3377,21 @@ Whooper's claude review run (`src/agent/claude.rs`) runs `claude -p`, which retu
 `log.md` and `overview.json` in the run directory, which `--add-dir` opens to its file edits, as it
 opens the merge base's worktree (the run starts in the head's), and
 reports the run's cost in dollars, capped by `[agents.claude] budget_usd` when the config sets one.
-Whooper's devin review run (`src/agent/devin.rs`) runs `devin -p` in `dangerous` mode by default
-(`review_level = "full"`); with `[agents.devin] review_level = "auto"` it runs on Devin's ACP server
+Whooper's devin review run (`src/agent/devin.rs`) runs on Devin's ACP server (`devin acp`) as an
+eevee session (`src/agent/session.rs`), so its tool calls show as it runs: in `bypass` mode, Devin's
+dangerous mode, by default (`review_level = "full"`); with `[agents.devin] review_level = "auto"`
 in smart mode, where a fast model runs the calls it judges safe and the rest wait on the review's
 page (`src/agent/session.rs`), with the rules of [What a Devin review runs without
-asking](#what-a-devin-review-runs-without-asking) allowed, and with `"ask"` there in accept-edits
-mode. The run writes `findings.json` and `overview.json` itself, and the cost line is in ACUs,
+asking](#what-a-devin-review-runs-without-asking) allowed, and with `"ask"` in accept-edits
+mode. On a provider it runs `devin -p` at its level. The run writes `findings.json` and `overview.json` itself, and the cost line is in ACUs,
 Devin's billing unit. Its config for the run, which eevee writes in a folder of the run's own, is
 your `~/.config/devin/config.json` plus Whooper's hook, deny rules for every Slack tool, and [the
 deny list](#what-reviews-and-fixes-may-not-do), which hold at every level. The run keeps its session in Whooper's own session store ([`[agents.devin]
 sessions`](#choosing-the-ai)), and when it ends, eevee deletes it with `devin rm`;
-`transcript.json` keeps the conversation. An ask's session stays
+`transcript.jsonl`, the session's ACP messages (`transcript.json`, the export, for `devin -p` on a
+provider), keeps the conversation. An ask's session stays
 until its conversation ends ([Ask about a review](#ask-about-a-review)). Whooper's devin poll run (`src/agent/devin.rs`)
-does the same for each poll.
+runs `devin -p` and deletes its session the same way for each poll.
 Whooper's codex review run (`src/agent/codex.rs`) runs `codex exec --json` in Codex's
 `workspace-write` sandbox with the network on and no approvals asked for: shell commands may write
 in the head worktree, the run directory, the merge base's worktree, the asks' read-only checkouts,
@@ -4558,8 +4561,8 @@ the recheck list while the commands above write to it.
   branches, reviewers, and CI checks as Whooper last read them ([PR details](#pr-details)), and
   `stack.json` the PR's stack ([A review's stack](#a-reviews-stack)). `diff.patch` is the PR's change,
   `git diff <merge base> HEAD`, as a plain patch. `prompt.md` is the prompt the run got.
-  The transcript (`transcript.jsonl` for Claude, the ATIF export `transcript.json` for Devin, with
-  `devin-config.json` and `stdout.log`) and `stderr.log` are the run, `findings.json` its result
+  The transcript (`transcript.jsonl` for Claude, and for Devin on this Mac its ACP messages; the
+  ATIF export `transcript.json` for Devin on a provider, with `devin-config.json` and `stdout.log`) and `stderr.log` are the run, `findings.json` its result
   (`findings.invalid.json` when it did not fit the schema), `overview.json` its overview of the PR
   (`overview.invalid.json`, with why, when whooper-review dropped it), `connections.json` how the
   code the diff changes connects, `test_gaps.json` the changed lines no test ran, `examples.json` the

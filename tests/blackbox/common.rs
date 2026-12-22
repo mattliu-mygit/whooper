@@ -331,6 +331,50 @@ impl Whooper {
         );
     }
 
+    /// Has `devin acp` answer a review run as a session, as at review_level full: it saves its
+    /// arguments in fakes/args, its config in fakes/config.json, the mode eevee sets in fakes/mode,
+    /// and each line eevee sends in fakes/received; each prompt runs prompt, a line of sh, reads
+    /// diff.patch, as an ACP tool call says, copies fakes/findings.json to the run's findings, and
+    /// ends its turn, as Devin's agent_stopped says, at 1.25 ACUs and 3 agent messages. `devin rm`
+    /// saves its arguments in fakes/removed.
+    pub fn fake_devin_acp(&self, prompt: &str) {
+        let read = json!({"jsonrpc": "2.0", "method": "session/update", "params": {"sessionId": "s1",
+            "update": {"sessionUpdate": "tool_call", "toolCallId": "t1", "title": "Read", "kind": "read",
+                "rawInput": {"file_path": "RUN/diff.patch"},
+                "_meta": {"cognition.ai/inferenceToolName": "read"}}}})
+        .to_string()
+        .replace("RUN", "'\"$WHOOPER_RUN\"'");
+        let stopped = json!({"jsonrpc": "2.0", "method": "_cognition.ai/agent_stopped",
+            "params": {"sessionId": "s1", "cause": "complete", "stats": {"acuCost": 1.25,
+                "responseDimensions": [{"uid": "agent_messages", "kind": {"value": 3.0}}]}}})
+        .to_string();
+        self.fake(
+            "devin",
+            &format!(
+                r#"fakes="${{0%/*}}"
+case "$1" in rm) echo "$@" >> "$fakes/removed"; exit 0 ;; esac
+printf '%s\n' "$@" > "$fakes/args"
+while [ $# -gt 1 ]; do case "$1" in --config) cp "$2" "$fakes/config.json" ;; esac; shift; done
+reply() {{ printf '{{"jsonrpc":"2.0","id":%s,"result":%s}}\n' "$1" "$2"; }}
+while IFS= read -r line; do
+  printf '%s\n' "$line" >> "$fakes/received"
+  id=$(printf '%s' "$line" | sed -n 's/.*"id":\([0-9][0-9]*\).*/\1/p')
+  case "$line" in
+    *'"method":"initialize"'*) reply "$id" '{{"protocolVersion":1}}' ;;
+    *'"method":"session/new"'*) reply "$id" '{{"sessionId":"s1"}}' ;;
+    *'"method":"session/set_mode"'*) printf '%s\n' "$line" > "$fakes/mode"; reply "$id" null ;;
+    *'"method":"session/prompt"'*)
+      {prompt}
+      printf '%s\n' '{read}'
+      cp "$fakes/findings.json" "$WHOOPER_RUN/findings.json"
+      printf '%s\n' '{stopped}'
+      reply "$id" '{{"stopReason":"end_turn"}}' ;;
+  esac
+done"#
+            ),
+        );
+    }
+
     /// Runs git in folder with the tests' environment and returns its output, failing the test unless
     /// it exits 0.
     pub fn git(&self, folder: &Path, args: &[&str]) -> String {

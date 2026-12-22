@@ -85,7 +85,10 @@ fixes may not do" says why each group is there. A denied call ends a `devin -p` 
 (exit 0, "without findings"; seen with `pkill` on 2026-12-19) rather than refusing that one call, so
 Devin gets the command and path rules as eevee's `reject` rules (`deny::DevinRules`), a hook that
 refuses the call and lets the agent go on, and the agent's prompt names the same list
-(`deny::note`); the rules and the note take the same switches, so they can't drift apart. On a provider (reviews, swarm agents, asks) Whooper's list is
+(`deny::note`); the rules and the note take the same switches, so they can't drift apart. A Devin
+review on this Mac runs as an ACP session in Devin's `bypass` mode (`agent::session`), so its
+activity shows each tool call, with the same deny rules, reject hook, and note; on a provider it
+still runs `devin -p`. On a provider (reviews, swarm agents, asks) Whooper's list is
 dropped and only the config's `<job>_deny` rules hold: it guards this Mac's keys, settings,
 processes, and Whooper's state, which the environment doesn't hold; the environment has no GitHub
 login and reaches only `review_network`, so it is the boundary there. Codex has no rules by name, so its fix agent defaults to `auto`,

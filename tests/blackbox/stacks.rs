@@ -571,19 +571,7 @@ fn a_review_in_a_stack_reads_its_other_prs_with_ask_read_on_any_ai_and_its_promp
     let findings = json!({"status": "reviewed", "skip_reason": "", "findings": [],
         "approval": {"verdict": "approve_once_ci_passes", "reason": "Read the diff."}});
     fs::write(w.fakes.join("findings.json"), findings.to_string()).unwrap();
-    w.fake(
-        "devin",
-        &format!(
-            r#"f="${{0%/*}}"
-if [ "$1" = rm ]; then exit 0; fi
-while [ $# -gt 1 ]; do case "$1" in --export) export="$2" ;; --config) config="$2" ;; esac; shift; done
-cp "$config" "$f/devin-config"
-{}
-cp "$f/findings.json" "$WHOOPER_RUN/findings.json"
-echo '{{"session_id": "s", "steps": []}}' > "$export""#,
-            read_the_stack("devin", &head_13)
-        ),
-    );
+    w.fake_devin_acp(&read_the_stack("devin", &head_13));
     let out = w.run(&["review", item.to_str().unwrap()]);
     assert!(
         out.status.success(),
@@ -591,7 +579,7 @@ echo '{{"session_id": "s", "steps": []}}' > "$export""#,
         String::from_utf8_lossy(&out.stderr)
     );
     checked_out("devin");
-    let config = read_json(&w.fakes.join("devin-config"));
+    let config = read_json(&w.fakes.join("config.json"));
     assert!(
         config["permissions"]["allow"]
             .as_array()

@@ -373,8 +373,8 @@ pub fn run_watched(
             let _ = fs::remove_file(&acp.transcript);
             let _ = fs::remove_file(&acp.answer);
         }
-        // A review at review_level ask, Devin's at auto, or Codex's at full, runs as a session
-        // (session.rs), and so does a fix agent's ask at fixes_level ask or full, on any CLI, whose
+        // A review at review_level ask or full, or Devin's at auto, runs as a session (session.rs),
+        // and so does a fix agent's ask at fixes_level ask or full, on any CLI, whose
         // answer is its last message.
         let approvals = match *job {
             Job::Review { run, approvals, .. } if place.is_none() && session::needed(&once) => {
@@ -401,6 +401,10 @@ pub fn run_watched(
             return match (ran.ended, job) {
                 (Ended::Exited(status), Job::Ask { .. }) => {
                     once::answered_with(job, status, &ran.answer)
+                }
+                (Ended::Exited(_), Job::Review { run, .. }) if matches!(agent, Agent::Devin) => {
+                    devin::log_cost(&s, run);
+                    Ok(ran.ended)
                 }
                 (ended, _) => Ok(ended),
             };

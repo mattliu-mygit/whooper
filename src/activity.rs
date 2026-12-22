@@ -287,9 +287,9 @@ pub fn setup_tail(run: &Path) -> Option<String> {
 
 /// The thread that adds a line to the agent step for each tool call the review's agent makes, in the
 /// words of an ask's steps (ask::AnswerSoFar), read from its transcript as it grows: Claude's
-/// stream-json, Codex's events, and Devin's ACP messages when its review runs as a session.
-/// `devin -p` exports its transcript only at its end, and an agent on a provider sends its
-/// transcript back only once it ends, so those add none. An agent started again writes a new
+/// stream-json, Codex's events, and Devin's ACP messages, as its review runs as a session on this Mac
+/// at every level. An agent on a provider, which for Devin runs `devin -p`, sends its transcript back
+/// only once it ends, so it adds none. An agent started again writes a new
 /// transcript, which the thread reads from its start. Stops, with one more look, when dropped.
 pub struct Follow {
     stop: Arc<AtomicBool>,

@@ -1,9 +1,12 @@
-//! A review eevee's run_once can't run: one at [agents.<agent>] review_level ask, which run_once
-//! refuses since nobody answers its approvals there; Devin's at auto, whose smart mode under
-//! `devin -p` rejects the first call it won't run on its own and so ends the review without findings;
-//! or Codex's at full, which run_once runs only on a provider. It runs as an eevee Session: Devin's ACP
-//! server (`devin acp`) or Codex's app-server, at the same level and with the same profile and options
-//! its one-shot run would have. At auto Devin's smart mode still runs on its own what it judges safe.
+//! A review eevee's run_once can't run, or can't show as it goes: one at [agents.<agent>] review_level
+//! ask, which run_once refuses since nobody answers its approvals there; Devin's at auto, whose smart
+//! mode under `devin -p` rejects the first call it won't run on its own and so ends the review without
+//! findings; Codex's at full, which run_once runs only on a provider; or Devin's at full, whose
+//! `devin -p` exports its transcript only once it ends, so the review's activity (src/activity.rs)
+//! would show none of its tool calls as it runs. It runs as an eevee Session: Devin's ACP server
+//! (`devin acp`) or Codex's app-server, at the same level and with the same profile and options its
+//! one-shot run would have: at full Devin's bypass mode, with the same deny rules and reject hook in
+//! its config. At auto Devin's smart mode still runs on its own what it judges safe.
 //! A fix agent's ask at [agents.<agent>] fixes_level ask or full (Devin's and Claude's default) runs
 //! the same way, on Claude's session too, and its answer is the last message of its last turn.
 //!
@@ -48,16 +51,15 @@ use crate::proc::{self, Ended};
 /// How often the session's events and the user's answers are read.
 const LOOK: Duration = Duration::from_millis(50);
 
-/// Whether eevee runs once as a session: at level ask, at auto on Devin, whose smart mode asks about
-/// what it won't run on its own, or at full on any CLI but Devin. Claude's and Codex's auto ask
-/// nothing, so they keep run_once.
+/// Whether eevee runs once as a session: at level ask or full, or at auto on Devin, whose smart mode
+/// asks about what it won't run on its own. Claude's and Codex's auto ask nothing, so they keep
+/// run_once.
 pub(super) fn needed(once: &Once) -> bool {
     use eevee::spec::Level;
     let devin = matches!(once.agent, eevee::spec::Agent::Devin { .. });
     match once.profile.level {
-        Level::Ask => true,
+        Level::Ask | Level::Full => true,
         Level::Auto => devin,
-        Level::Full => !devin,
         _ => false,
     }
 }

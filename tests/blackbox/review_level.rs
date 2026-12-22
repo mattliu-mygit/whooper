@@ -39,24 +39,6 @@ fn smart() -> (Whooper, PathBuf) {
     (w, item)
 }
 
-/// A `devin -p` that saves its arguments in fakes/args and its config in fakes/config.json, writes the
-/// findings, and exports its session.
-fn devin_print(w: &Whooper) {
-    w.fake(
-        "devin",
-        r#"fakes="${0%/*}"
-if [ "$1" = rm ]; then exit 0; fi
-printf '%s\n' "$@" > "$fakes/args"
-while [ $# -gt 1 ]; do case "$1" in
-  --export) export="$2" ;;
-  --config) cp "$2" "$fakes/config.json" ;;
-  --prompt-file) cp "$2" "$fakes/prompt.txt" ;;
-esac; shift; done
-cp "$fakes/findings.json" "$WHOOPER_RUN/findings.json"
-echo '{"session_id": "s", "steps": []}' > "$export""#,
-    );
-}
-
 /// The word after flag in the stand-in's saved arguments.
 fn after(w: &Whooper, flag: &str) -> String {
     let args = fs::read_to_string(w.fakes.join("args")).unwrap();
@@ -358,7 +340,7 @@ fn denied(w: &Whooper) -> Vec<String> {
 fn a_devin_review_defaults_to_dangerous_mode_with_the_deny_list_and_warns_once() {
     let review = |settings: &str| {
         let (w, item) = on_devin();
-        devin_print(&w);
+        w.fake_devin_acp(":");
         w.set_config(
             "[agents.devin]\n",
             &format!("[agents.devin]\nreview_deny = [\"Exec(terraform apply)\"]\n{settings}"),
@@ -368,8 +350,32 @@ fn a_devin_review_defaults_to_dangerous_mode_with_the_deny_list_and_warns_once()
         (w, out)
     };
     let (w, out) = review("");
-    // eevee runs Devin's dangerous mode on this Mac only with allow_full_locally.
-    assert_eq!(after(&w, "--permission-mode"), "dangerous");
+    // It runs as a session on Devin's ACP server, in bypass mode, which eevee runs on this Mac only
+    // with allow_full_locally, so the review's activity shows each tool call as it runs.
+    let args = fs::read_to_string(w.fakes.join("args")).unwrap();
+    assert!(args.lines().any(|a| a == "acp"), "{args}");
+    let mode = fs::read_to_string(w.fakes.join("mode")).unwrap();
+    assert!(mode.contains(r#""modeId":"bypass""#), "{mode}");
+    let run = PathBuf::from(String::from_utf8_lossy(&out.stdout).trim());
+    let activity = fs::read_to_string(run.join("activity.jsonl")).unwrap();
+    assert!(
+        activity.lines().any(|l| {
+            let l: Value = serde_json::from_str(l).unwrap();
+            l["step"] == "agent" && l["line"] == "Reading diff.patch"
+        }),
+        "{activity}"
+    );
+    // Its stream is the review's transcript, from which its cost comes, and eevee deletes its
+    // session once it stops.
+    let transcript = fs::read_to_string(run.join("transcript.jsonl")).unwrap();
+    assert!(transcript.contains("agent_stopped"), "{transcript}");
+    let stderr = String::from_utf8_lossy(&out.stderr);
+    assert!(
+        stderr.contains("whooper-review: 1.25 ACU in 0 minutes, 3 turns"),
+        "{stderr}"
+    );
+    let removed = fs::read_to_string(w.fakes.join("removed")).unwrap();
+    assert!(removed.starts_with("rm s1 --force"), "{removed}");
     // What would harm is denied, Whooper's rules with the config's, and every Slack tool.
     let deny = denied(&w);
     for rule in [
@@ -396,8 +402,8 @@ fn a_devin_review_defaults_to_dangerous_mode_with_the_deny_list_and_warns_once()
         assert!(hook.contains(rule), "no {rule} in {hook}");
     }
     assert!(!hook.contains("mcp__slack"), "{hook}");
-    // Its prompt names them too, since a denied call ends a `devin -p` run with no answer.
-    let prompt = fs::read_to_string(w.fakes.join("prompt.txt")).unwrap();
+    // Its prompt names them too.
+    let prompt = fs::read_to_string(w.fakes.join("received")).unwrap();
     for word in [
         "`pkill`",
         "`git push`",
