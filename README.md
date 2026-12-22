@@ -1228,7 +1228,10 @@ session, on a provider too in the review's sandbox, whose redactor sends each li
 prints it, and Codex's at `auto`. Codex at `full` speaks its app server's protocol, which these
 words don't read, and every other agent on a provider, Devin's in an environment of its own
 included, runs once and sends its transcript back only once it ends, so those reviews show no tool
-calls. With several sessions, each line starts with its session, `Session 2: `. Other
+calls. With several sessions, each line starts with its session, `Session 2: `, and so does each
+line of the examples step, which each session runs, one with the session's summary
+(`Session 2: 4 examples`); each line of the check step, which checks every disputed finding, starts
+with the finding's id (`Check s1-f2: it holds`). Other
 steps have the lines Whooper prints about them, such as a provider's dependency store, a step that
 failed, or the agent started again. Past 5,000 lines one more says `…more lines not shown` and the
 rest are left out; the step events are always written. The text comes from the agent's stream, so

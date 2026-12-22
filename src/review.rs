@@ -1282,12 +1282,13 @@ impl Review {
 
     /// Runs a step on the run directory (run_step_in).
     fn run_step(&self, name: &str, what: &str) -> Result<()> {
-        self.run_step_in(name, &self.run, what)
+        self.run_step_in(name, &self.run, what, "")
     }
 
     /// Runs a step (step_command) on folder in a session of its own and waits for it. Whatever it
-    /// finds, and even if it fails, the review goes on.
-    fn run_step_in(&self, name: &str, folder: &Path, what: &str) -> Result<()> {
+    /// finds, and even if it fails, the review goes on. A step each session runs, whose row folds
+    /// them all, starts its lines with label, such as "Session 2: ", and adds its summary as one.
+    fn run_step_in(&self, name: &str, folder: &Path, what: &str, label: &str) -> Result<()> {
         self.phase(name);
         self.act(|a| a.start(name));
         let mut env = self.env.clone();
@@ -1296,16 +1297,21 @@ impl Review {
         }
         let failed = self.run_script(self.step_command(name, folder)?, &env, None)? != 0;
         if PR_CODE_STEPS.contains(&name) {
-            self.sandbox_stopped(name, false);
+            self.sandbox_stopped_as(name, false, label);
         }
         if failed {
             self.note(
                 name,
-                &format!("the {name} step failed, so the review has no {what}"),
+                &format!("{label}the {name} step failed, so the review has no {what}"),
             );
             self.act(|a| a.fail(name, Some(format!("no {what}"))));
         } else {
-            self.act(|a| a.end(name, crate::activity::summary(name, folder)));
+            let summary = crate::activity::summary(name, folder);
+            if !label.is_empty() {
+                let found = summary.as_deref().unwrap_or("done");
+                self.act(|a| a.line(name, &format!("{label}{found}")));
+            }
+            self.act(|a| a.end(name, summary));
         }
         Ok(())
     }
@@ -1316,16 +1322,21 @@ impl Review {
     /// that, in environments of their own (false), but for the agent, whose review fails. None
     /// while the sandbox lives.
     fn sandbox_stopped(&self, step: &str, probe: bool) -> Option<(bool, String)> {
+        self.sandbox_stopped_as(step, probe, "")
+    }
+
+    /// sandbox_stopped, its line starting with label (run_step_in).
+    fn sandbox_stopped_as(&self, step: &str, probe: bool, label: &str) -> Option<(bool, String)> {
         let place = self.place.as_ref()?;
         let (opened, during) = place.recover(&self.whooper.agent("review"), probe)?;
         let during = during.unwrap_or_else(|| step.to_string());
         self.note(
             step,
             &match opened {
-                true => {
-                    format!("the provider's sandbox stopped during {during}; starting a new one")
-                }
-                false => env_place::stopped_during(&during),
+                true => format!(
+                    "{label}the provider's sandbox stopped during {during}; starting a new one"
+                ),
+                false => format!("{label}{}", env_place::stopped_during(&during)),
             },
         );
         Some((opened, during))
@@ -3217,7 +3228,12 @@ impl Review {
                         .collect();
                     scope.spawn(move || {
                         if !self.skips("examples") {
-                            self.run_step_in("examples", &seat.folder, "examples.json")?;
+                            // Each session's examples fold into one row, its lines labeled.
+                            let label = match seats.len() {
+                                1 => String::new(),
+                                _ => format!("Session {}: ", seat.n),
+                            };
+                            self.run_step_in("examples", &seat.folder, "examples.json", &label)?;
                         } else {
                             self.skipped("examples");
                         }
@@ -3422,10 +3438,10 @@ impl Review {
             Some(false) => "it does not hold",
             None => "the check could not tell",
         };
-        self.note(
-            "check",
-            &format!("checked the disputed finding {id}: {found}"),
-        );
+        // The check row folds every check, so its line starts with the finding's, as a session's
+        // agent lines start with the session's.
+        eprintln!("whooper-review: checked the disputed finding {id}: {found}");
+        self.act(|a| a.line("check", &format!("Check {id}: {found}")));
         self.act(|a| a.end("check", None));
         Ok(check)
     }
