@@ -190,36 +190,6 @@ fn no_automatic_fixes_when_off_or_nothing_to_fix() {
 }
 
 #[test]
-fn no_automatic_fixes_on_the_users_own_pr() {
-    // GitHub says the user, sam-example, wrote PR 12.
-    let w = Whooper::new();
-    w.fake(
-        "gh",
-        r#"case "$*" in
-  *conversation.graphql*) cat "${0%/*}/conversation.json" ;;
-  *) echo "fake gh: unexpected call: gh $*" >&2; exit 1 ;;
-esac"#,
-    );
-    let conversation = json!({"data": {"repository": {"pullRequest": {
-        "url": "https://github.com/sample-org/plain-repo/pull/12", "number": 12, "title": "t", "body": "",
-        "author": {"login": "sam-example"}, "userContentEdits": {"totalCount": 0, "nodes": []},
-        "reviews": {"totalCount": 0, "nodes": []}, "comments": {"totalCount": 0, "nodes": []}}}}});
-    fs::write(w.fakes.join("conversation.json"), conversation.to_string()).unwrap();
-    let (out, run, _) = reviewed(&w, true, nit_and_question());
-    assert!(out.status.success(), "{}", err(&out));
-    assert!(
-        err(&out).contains("no automatic fixes: the PR is yours"),
-        "{}",
-        err(&out)
-    );
-    assert_eq!(record(&w, &run)["status"], "done");
-    assert!(!run.join("fixes").exists());
-    // Generate fixes still starts them.
-    w.ok(&["fixes", &run_id(&run)]);
-    assert_eq!(crate::fixes::answered(&run, 1)["fixes"], 1);
-}
-
-#[test]
 fn generate_fixes_is_refused_while_the_automatic_fixer_runs() {
     let w = Whooper::new();
     fs::write(w.fakes.join("hold"), "").unwrap();

@@ -2983,11 +2983,8 @@ impl Review {
 
     /// Whether the review starts its first fix generation, as whooper fixes does, once its findings
     /// are final: not when [fixes] auto is off, the review is local work or a reply check, was
-    /// submitted, or no included comment takes a fix; nor, saying so, when the review is stopping or
-    /// the PR is the user's own, by github.json's author: its fixes reach the branch only by a submit,
-    /// and from 2026-12-19 to 12-22 the user submitted no review of their own PR, so its 22 fixers
-    /// pushed nothing for 55% of all fix agents' ACUs. Generate fixes still starts one. Returns the
-    /// comments it fixes (fixes::wanted).
+    /// submitted, or no included comment takes a fix; nor, saying so, when the review is stopping.
+    /// Returns the comments it fixes (fixes::wanted).
     fn wants_fixes(&self) -> Option<Vec<Value>> {
         let comments = (self.whooper.fixes_auto
             && self.local.is_none()
@@ -2997,13 +2994,6 @@ impl Review {
         .filter(|c| !c.is_empty())?;
         if proc::stopping() {
             eprintln!("whooper-review: no automatic fixes: the review is stopping");
-            return None;
-        }
-        let github = fsx::read_json(&self.run.join("github.json")).unwrap_or_default();
-        if github["pr"]["author"] == self.whooper.login.as_str() {
-            eprintln!(
-                "whooper-review: no automatic fixes: the PR is yours; Generate fixes starts them"
-            );
             return None;
         }
         Some(comments)
