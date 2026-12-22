@@ -2,6 +2,7 @@ import { createSignal, For, Show, untrack } from "solid-js";
 import { Button, Markdown, StatusDot, Textarea } from "solid-ditto";
 import { newestAtCause } from "./Causes";
 import { createFeedback, FeedbackLine } from "./feedback";
+import { ReviewSteps } from "./ReviewSteps";
 import { askStatus, type Shown, type StatusReview } from "./protocol";
 import type { PageStore } from "./store";
 import { answerMarkdown, shortSha, startedText, startOf, startWords, waitingText } from "./text";
@@ -115,6 +116,7 @@ export function FailedReview(props: { store: PageStore; shown: Shown }) {
             </p>
           )}
         </Show>
+        <ReviewSteps shown={props.shown} />
         <div class="w-thread-actions">
           <Button disabled={asking()} onClick={() => setAsking(true)}>
             Ask why
@@ -236,7 +238,7 @@ export function NothingToReview(props: { shown: Shown }) {
   );
 }
 
-/** The review that runs: its findings open here once it finishes. */
+/** The review that runs, with its steps so far: its findings open here once it finishes. */
 export function RunningReview(props: { shown: Shown }) {
   return (
     <section class="w-column">
@@ -250,6 +252,7 @@ export function RunningReview(props: { shown: Shown }) {
           Whooper is reviewing {reviewedWords(props.shown)}
           {props.shown.head_sha ? ` at ${shortSha(props.shown.head_sha)}` : ""}. Its findings open here when it finishes.
         </p>
+        <ReviewSteps shown={props.shown} />
       </section>
     </section>
   );

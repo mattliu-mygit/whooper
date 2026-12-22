@@ -61,6 +61,9 @@
 //   show-review <run-id> --asks
 //                              bin/whooper-show --asks: only the review's asks, for an answer
 //                              that streams in
+//   show-review <run-id> --activity
+//                              bin/whooper show --activity: only the review's steps and the end of
+//                              its setup.log, for a running review's step list
 //   show-review <run-id> --file <path> --side head --lines <first>-<last>
 //                              bin/whooper show --file: lines of a changed file at the review's head
 //                              commit, read from the repo's clone, for Show more lines; a FileLines
@@ -678,6 +681,22 @@ export interface ReviewScope {
 }
 
 /** `bin/whooper-show <run-id>`; its header describes each field. */
+/** One step of a review, as activity.jsonl lists it (src/activity.rs), such as Setup or Agent: its
+ * status, when it started and ended in Unix seconds, what it found, such as "12 of 40 changed lines
+ * untested", and its newest 300 lines, such as one per tool call of the agent. */
+export interface ActivityStep {
+  step: string;
+  label: string;
+  /** failed also for a step the review ended in, as when it was stopped. */
+  status: "running" | "done" | "failed" | "skipped";
+  started_at: number | null;
+  /** null while it runs. */
+  ended_at: number | null;
+  summary: string | null;
+  /** Text from the agent's stream among them, which the page shows as text. */
+  lines: { at: number | null; line: string }[];
+}
+
 export interface Shown {
   run_id: string;
   /** run.json, or null when whooper-review stopped before it wrote the file. */
@@ -714,6 +733,11 @@ export interface Shown {
   captures?: Capture[];
   /** The fixes made for the review's comments (whooper fixes); an older Whooper leaves it out. */
   fixes?: Fixes;
+  /** The review's steps, in the order they started; an older Whooper, and a review from before
+   * activity.jsonl, leave none. */
+  activity?: ActivityStep[];
+  /** The last 40 lines of setup.log, the Setup step's log, or null without one. */
+  setup_tail?: string | null;
   /** submit.json once whooper-submit posted. */
   submitted: Submitted | null;
   cause: Cause | null;

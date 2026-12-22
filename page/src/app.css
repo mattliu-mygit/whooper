@@ -2198,3 +2198,44 @@ ul {
   align-items: center;
   gap: var(--s-space-8);
 }
+
+/* A running or failed review's steps (ReviewSteps), a row each, whose log opens below it. */
+.w-steps {
+  display: grid;
+  gap: var(--s-space-4);
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+
+.w-step-row {
+  display: flex;
+  align-items: center;
+  gap: var(--s-space-4);
+  inline-size: 100%;
+  padding: var(--s-space-4);
+  border: 0;
+  border-radius: var(--s-radius-sm);
+  background: none;
+  color: var(--s-text);
+  font: inherit;
+  text-align: start;
+  cursor: pointer;
+}
+
+.w-step-row:hover {
+  background: var(--s-surface-sunken);
+}
+
+.w-step[data-status="skipped"] .w-step-row {
+  color: var(--s-text-muted);
+}
+
+.w-step-log {
+  max-block-size: 40vh;
+  margin-block-start: var(--s-space-4);
+}
+
+.w-step-time {
+  color: var(--s-text-muted);
+}
