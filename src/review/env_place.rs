@@ -1886,21 +1886,26 @@ exit 0"#;
 /// that user, root takes /workspace (Linux clears a setuid or setgid bit as the owner changes, so
 /// none becomes root's), so root's commands there, such as git in STEP_COPY, which refuses a
 /// repository another user owns, run as when the agent ran as root; with any other `$1`, as the
-/// session starts, before its prompt, root takes only the steps' folder. Then the step user `$2`
-/// (`uid:gid`) gets back each step's copies of the checkouts, git's folders of them that STEP_COPY
-/// noted in `.admin`, and its scratch folder, each folder after what is in it, as STEP_COPY gave
-/// them, for a step that runs beside the agent, as the connections step does. Never follows a link.
+/// session starts, before its prompt, root takes only the steps' folder. Then, for each pair of a
+/// step's name and its user (`uid:gid`) after `$1` (env_step::step_owners), that step's user gets
+/// back its copies of the checkouts, git's folders of them that STEP_COPY noted in `.admin`, and its
+/// scratch folder, each folder after what is in it, as STEP_COPY gave them, for a step that runs
+/// beside the agent, as the connections and test-gaps steps do. The owners come from Whooper, never
+/// from a file the agent's user could have written. Never follows a link.
 const GIVE_BACK: &str = r#"if [ "$1" = all ]; then chown -R -h 0:0 . || exit 1; fi
+shift
 s=.whooper-steps
 [ -d "$s" ] || exit 0
 chown -R -h 0:0 "$s" || exit 1
-for p in "$s"/*; do
+while [ $# -ge 2 ]; do
+  p=$s/$1 owner=$2
+  shift 2
   [ -f "$p/.admin" ] || continue
   for c in "$p/head" "$p/base" "$p.scratch"; do
-    if [ -d "$c" ] && [ ! -L "$c" ]; then find "$c" -depth -exec chown -h "$2" {} + || exit 1; fi
+    if [ -d "$c" ] && [ ! -L "$c" ]; then find "$c" -depth -exec chown -h "$owner" {} + || exit 1; fi
   done
   while IFS= read -r a; do
-    if [ -d "$a" ] && [ ! -L "$a" ]; then find "$a" -depth -exec chown -h "$2" {} + || exit 1; fi
+    if [ -d "$a" ] && [ ! -L "$a" ]; then find "$a" -depth -exec chown -h "$owner" {} + || exit 1; fi
   done < "$p/.admin"
 done
 exit 0"#;
@@ -2141,15 +2146,16 @@ impl Step {
         let Some(id) = &self.sandbox else {
             return;
         };
+        let mut argv: Vec<String> = vec![
+            "sh".into(),
+            "-c".into(),
+            GIVE_BACK.into(),
+            "sh".into(),
+            if all { "all" } else { "steps" }.into(),
+        ];
+        argv.extend(crate::review::env_step::step_owners());
         let request = eevee_sandbox::types::ExecRequest {
-            argv: vec![
-                "sh".into(),
-                "-c".into(),
-                GIVE_BACK.into(),
-                "sh".into(),
-                if all { "all" } else { "steps" }.into(),
-                format!("{0}:{0}", crate::review::env_step::STEP_USER),
-            ],
+            argv,
             cwd: Some(eevee::spec::SNAPSHOT_FOLDER.into()),
             env: BTreeMap::new(),
             timeout_seconds: GIVE_BACK_LIMIT.as_secs(),
@@ -2482,6 +2488,67 @@ mod tests {
             String::from_utf8_lossy(&out.stderr)
         );
         String::from_utf8_lossy(&out.stdout).trim().to_string()
+    }
+
+    #[test]
+    fn give_back_gives_each_steps_copies_to_that_steps_own_user() {
+        let dir = tempfile::tempdir().unwrap();
+        let work = dir.path().join("work");
+        let shm = dir.path().join("shm");
+        for step in ["connections", "test-gaps"] {
+            let copy = work.join(".whooper-steps").join(step);
+            fs::create_dir_all(copy.join("head/sub")).unwrap();
+            fs::create_dir_all(work.join(format!(".whooper-steps/{step}.scratch"))).unwrap();
+            let admin = work.join(format!("head/.git/worktrees/{step}"));
+            fs::create_dir_all(&admin).unwrap();
+            fs::write(copy.join(".admin"), format!("{}\n", admin.display())).unwrap();
+        }
+        // chown, which this test's user can't run as root's, logs each folder and its owner.
+        let log = dir.path().join("chowned");
+        let bin = shm.join(".bin");
+        fs::create_dir_all(&bin).unwrap();
+        fs::write(
+            bin.join("chown"),
+            format!(
+                "#!/bin/sh\n[ \"$1\" = -h ] && shift\n[ \"$1\" = -R ] && shift\n[ \"$1\" = -h ] && shift\nowner=$1; shift\nfor a; do echo \"$owner $a\"; done >> '{}'\n",
+                log.display()
+            ),
+        )
+        .unwrap();
+        fs::set_permissions(bin.join("chown"), fs::Permissions::from_mode(0o755)).unwrap();
+        let mut args = vec!["steps".to_string()];
+        args.extend(crate::review::env_step::step_owners());
+        let args: Vec<&str> = args.iter().map(String::as_str).collect();
+        let path = format!(
+            "{}:{}",
+            bin.display(),
+            std::env::var("PATH").unwrap_or_default()
+        );
+        let out = Command::new("sh")
+            .args(["-c", GIVE_BACK, "sh"])
+            .args(&args)
+            .current_dir(&work)
+            .env("PATH", path)
+            .output()
+            .unwrap();
+        assert!(
+            out.status.success(),
+            "{}",
+            String::from_utf8_lossy(&out.stderr)
+        );
+        let chowned = fs::read_to_string(&log).unwrap();
+        let owner = |path: &str| -> Vec<&str> {
+            chowned
+                .lines()
+                .filter(|l| l.ends_with(path))
+                .map(|l| l.split(' ').next().unwrap())
+                .collect()
+        };
+        assert_eq!(owner("connections/head/sub"), ["10002:10002"], "{chowned}");
+        assert_eq!(owner("test-gaps/head/sub"), ["10003:10003"], "{chowned}");
+        assert_eq!(owner("test-gaps.scratch"), ["10003:10003"], "{chowned}");
+        assert_eq!(owner("worktrees/test-gaps"), ["10003:10003"], "{chowned}");
+        assert_eq!(owner("worktrees/connections"), ["10002:10002"], "{chowned}");
     }
 
     #[test]

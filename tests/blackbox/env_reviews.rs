@@ -3279,6 +3279,23 @@ fn a_devin_review_in_the_providers_sandbox_runs_as_a_session_whose_tool_calls_sh
         .map(|e| e["argv"][4].as_str().unwrap_or_default().to_string())
         .collect();
     assert_eq!(gave, ["steps", "all"], "{printed}");
+    // Each step's copies go back to that step's own user.
+    let owners: Vec<Value> = p
+        .sent("exec")
+        .into_iter()
+        .filter(|e| {
+            e["argv"][2]
+                .as_str()
+                .is_some_and(|s| s.contains("chown -R -h 0:0"))
+        })
+        .map(|e| e["argv"].clone())
+        .collect();
+    assert!(
+        owners.iter().all(|a| a.as_array().unwrap()[5..]
+            .windows(2)
+            .any(|w| w[0] == "test-gaps" && w[1] == "10003:10003")),
+        "{owners:?}"
+    );
     left_nothing(&p, &run);
 }
 

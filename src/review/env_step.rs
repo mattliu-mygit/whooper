@@ -75,6 +75,18 @@ pub fn step_user(phase: &str) -> u32 {
             .unwrap_or(STEPS.len()) as u32
 }
 
+/// Each step's name, its copies' folder in STEPS_IN, and its user (`uid:gid`), in pairs, which
+/// env_place's GIVE_BACK takes to give each step's copies back to its own user.
+pub fn step_owners() -> Vec<String> {
+    STEPS
+        .iter()
+        .flat_map(|s| {
+            let user = step_user(s);
+            [s.to_string(), format!("{user}:{user}")]
+        })
+        .collect()
+}
+
 /// Every step's user but phase's, which phase's user is checked apart from.
 fn other_step_users(phase: &str) -> Vec<u32> {
     let own = step_user(phase);
@@ -713,8 +725,18 @@ impl Remote {
     /// argv as a step's command: in the review's sandbox, run as the step's user (step_user), with
     /// step_env's variables added to env where it hasn't them; elsewhere, argv as it is.
     fn as_step(&self, argv: Vec<String>, env: &mut BTreeMap<String, String>) -> Vec<String> {
-        let Some(home) = self.home.get().filter(|_| self.in_sandbox()) else {
+        if !self.in_sandbox() {
             return argv;
+        }
+        // Never as root: a step in the sandbox without its home runs nothing.
+        let Some(home) = self.home.get() else {
+            return [
+                "sh",
+                "-c",
+                "echo 'the step has no home of its own' >&2; exit 126",
+            ]
+            .map(String::from)
+            .to_vec();
         };
         for (k, v) in step_env(home) {
             env.entry(k).or_insert(v);
@@ -1526,6 +1548,10 @@ mod tests {
         assert_eq!(step_user("something-new"), 10006);
         assert_ne!(step_user("test-gaps"), eevee::user::AGENT_ID);
         assert_eq!(other_step_users("mutation"), [10002, 10003, 10005, 10006]);
+        assert_eq!(
+            step_owners()[..4],
+            ["connections", "10002:10002", "test-gaps", "10003:10003"]
+        );
         // Each sandbox's home is its own, a name with nothing but the sandbox's plain characters.
         assert_eq!(
             step_home(10003, "ab/../c d-1"),

@@ -3739,8 +3739,8 @@ back a line at a time, so the review's activity shows its tool calls as it runs
 ([A review's steps and their logs](#a-reviews-steps-and-their-logs)), and whose files in `/whooper/run` come back as
 it ends through the same redaction as a one-shot run's; one that can't start, as when Devin's ACP
 server offers no bypass mode, leaves the review to `devin -p`, saying so in the review's log. For
-the session eevee gives `/workspace` to its agent's user, uid 10001; the steps' copies go back to
-the steps' user as it starts, before its prompt, and once it ends, which stops every process of
+the session eevee gives `/workspace` to its agent's user, uid 10001; each step's copies go back to
+that step's user as it starts, before its prompt, and once it ends, which stops every process of
 that user, root takes `/workspace` back (Linux clears any setuid bit as a file's owner changes),
 which walks every file there, about 5 s per 100,000 files, so root's commands there, such as git's
 in a step's copy, which refuses a repository another user owns, run as they did when the agent ran
