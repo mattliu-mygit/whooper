@@ -7,7 +7,8 @@
 //! The provider is whooper-fake-provider, which runs each environment as a folder on this Mac, under
 //! $FAKE_PROVIDER_ROOT, and records every message in provider.log. Its commands see this Mac's paths,
 //! so a stand-in finds the environment's /workspace at $FAKE_PROVIDER_ROOT/workspace. PATH holds only
-//! the stand-ins and /usr/bin:/bin.
+//! the stand-ins, /usr/bin:/bin, and /sbin, where macOS keeps the sha256sum eevee's session save
+//! runs.
 
 use std::fs;
 use std::path::{Path, PathBuf};
@@ -273,7 +274,7 @@ impl OnProvider {
             .env(
                 "PATH",
                 format!(
-                    "{}:{}:/usr/bin:/bin",
+                    "{}:{}:/usr/bin:/bin:/sbin",
                     self.w.fakes.display(),
                     git_alone().display()
                 ),
