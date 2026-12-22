@@ -4,7 +4,9 @@
 //! of a review from before checkout folders go at the next round; whooper clean lists them and removes them only with
 //! --yes; and reviews build Go in Whooper's own GOCACHE, which a round trims above [review]
 //! go_cache_gb after each review, sparing what a running review may use; and a round and whooper clean
-//! --yes trim the checkout folders' node_modules above [review] node_modules_gb, sparing a held folder.
+//! --yes trim the checkout folders' node_modules above [review] node_modules_gb, sparing a held folder;
+//! and a round removes the worktrees of checkout folders unused for 3 days beyond local_parallel, the
+//! installs and Rust builds of those unused for a day, and old go-build folders in TMPDIR.
 
 use std::fs;
 use std::path::{Path, PathBuf};
@@ -646,4 +648,135 @@ fn clean_devin_sessions_deletes_only_whoopers_sessions_from_the_users_store() {
         fs::read_to_string(w.fakes.join("removed")).unwrap(),
         "rm old-review --force \nrm lost-poll --force \nrm stale-lock --force \n"
     );
+}
+
+/// Sets path's modification time to ago before now.
+fn age(path: &Path, ago: Duration) {
+    fs::File::open(path)
+        .unwrap()
+        .set_modified(SystemTime::now() - ago)
+        .unwrap();
+}
+
+/// Checks merge_base out as head/, a worktree of the clone, in checkout folder name, with an install
+/// and a Rust build in it, and marks the folder last used ago before now.
+fn checkout(w: &Whooper, merge_base: &str, name: &str, ago: Duration) -> PathBuf {
+    let folder = w.root().join(format!(
+        "cache/whooper/checkouts/sample-org-plain-repo/{name}"
+    ));
+    fs::create_dir_all(&folder).unwrap();
+    let head = folder.join("head");
+    w.git(
+        &clone_of(w),
+        &[
+            "worktree",
+            "add",
+            "--detach",
+            head.to_str().unwrap(),
+            merge_base,
+        ],
+    );
+    for build in ["web/node_modules/pkg", "target/debug"] {
+        fs::create_dir_all(head.join(build)).unwrap();
+        fs::write(head.join(build).join("a.out"), vec![7u8; 64 * 1024]).unwrap();
+    }
+    fs::write(
+        head.join("target/CACHEDIR.TAG"),
+        "Signature: 8a477f597d28d172789f06886806bc55",
+    )
+    .unwrap();
+    fs::write(folder.join("last-used"), "").unwrap();
+    age(&folder.join("last-used"), ago);
+    age(&folder, ago);
+    folder
+}
+
+#[test]
+fn a_round_removes_the_worktrees_of_checkout_folders_unused_for_3_days_beyond_local_parallel() {
+    let w = Whooper::new();
+    let (_, merge_base) = w.pull_request(&[("a.txt", "1\n")], &[("a.txt", "2\n")]);
+    w.set_config("[review]\n", "[review]\nlocal_parallel = 2\n");
+    let days = |n: u64| Duration::from_secs(n * 24 * 3600);
+    let kept = checkout(&w, &merge_base, "1", days(4));
+    let recent = checkout(&w, &merge_base, "2", days(2));
+    let idle = checkout(&w, &merge_base, "3", days(4));
+    let held = checkout(&w, &merge_base, "4", days(4));
+    let swarm = checkout(&w, &merge_base, "swarm-0", days(4));
+    let ask = checkout(&w, &merge_base, "ask-0", days(4));
+    fs::write(ask.join("ask.json"), r#"{"conversation": "run/1"}"#).unwrap();
+    age(&ask, days(4));
+    let lock = fs::File::open(&held).unwrap();
+    assert_eq!(
+        unsafe { libc::flock(std::os::fd::AsRawFd::as_raw_fd(&lock), libc::LOCK_EX) },
+        0
+    );
+
+    let out = w.run(&["round"]);
+    let printed = String::from_utf8_lossy(&out.stdout);
+    assert!(printed.contains("freed"), "{printed}");
+    assert!(
+        printed.contains("worktrees of checkout folders unused for 3 days"),
+        "{printed}"
+    );
+    // Folders up to local_parallel stay, as do one used lately, one a review holds, and an Ask
+    // conversation's; the others lose their worktrees, which the clone no longer lists.
+    for gone in [&idle, &swarm] {
+        assert!(!gone.join("head").exists(), "{}", gone.display());
+        assert!(gone.join("last-used").exists());
+    }
+    for stays in [&kept, &recent, &held, &ask] {
+        assert!(stays.join("head/a.txt").exists(), "{}", stays.display());
+    }
+    let listed = w.git(&clone_of(&w), &["worktree", "list"]);
+    assert!(!listed.contains(idle.to_str().unwrap()), "{listed}");
+    assert!(listed.contains(kept.to_str().unwrap()), "{listed}");
+}
+
+#[test]
+fn a_round_removes_installs_and_rust_builds_from_checkout_folders_unused_for_a_day() {
+    let w = Whooper::new();
+    let (_, merge_base) = w.pull_request(&[("a.txt", "1\n")], &[("a.txt", "2\n")]);
+    let idle = checkout(&w, &merge_base, "0", Duration::from_secs(25 * 3600));
+    let swarm = checkout(&w, &merge_base, "swarm-1", Duration::from_secs(25 * 3600));
+    let recent = checkout(&w, &merge_base, "1", Duration::from_secs(3600));
+    // A folder named target that no build made, such as a repo's own, stays.
+    fs::create_dir_all(idle.join("head/web/target")).unwrap();
+    age(&idle, Duration::from_secs(25 * 3600));
+
+    let out = w.run(&["round"]);
+    let printed = String::from_utf8_lossy(&out.stdout);
+    assert!(
+        printed.contains("node_modules and Rust target folders"),
+        "{printed}"
+    );
+    for gone in [&idle, &swarm] {
+        assert!(!gone.join("head/web/node_modules").exists());
+        assert!(!gone.join("head/target").exists());
+        assert!(gone.join("head/a.txt").exists());
+    }
+    assert!(idle.join("head/web/target").exists());
+    assert!(recent.join("head/web/node_modules").exists());
+    assert!(recent.join("head/target").exists());
+}
+
+#[test]
+fn a_round_removes_go_build_folders_over_a_day_old_from_tmpdir() {
+    let w = Whooper::new();
+    let tmp = w.temp.path();
+    let old = tmp.join("go-build2247255637");
+    let new = tmp.join("go-build3730292254");
+    let other = tmp.join("go-build-mine");
+    for folder in [&old, &new, &other] {
+        fs::create_dir_all(folder.join("b001")).unwrap();
+        fs::write(folder.join("b001/a.out"), vec![7u8; 64 * 1024]).unwrap();
+    }
+    for folder in [&old, &other] {
+        age(&folder.join("b001"), Duration::from_secs(25 * 3600));
+        age(folder, Duration::from_secs(25 * 3600));
+    }
+    let out = w.run(&["round"]);
+    let printed = String::from_utf8_lossy(&out.stdout);
+    assert!(printed.contains("go-build folders in TMPDIR"), "{printed}");
+    assert!(!old.exists());
+    assert!(new.exists() && other.exists());
 }

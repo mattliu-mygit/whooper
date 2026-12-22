@@ -279,6 +279,38 @@ fn trim_go_cache(whooper: &Whooper) {
     );
 }
 
+/// Deletes what idle checkout folders and killed go builds in TMPDIR hold (clean::trim_idle) and says
+/// how much of each, at the round's end.
+fn trim_idle(whooper: &Whooper) {
+    let freed = clean::trim_idle(whooper.limits.local_parallel, &std::env::temp_dir());
+    let parts: Vec<String> = [
+        (
+            freed.trees,
+            "the worktrees of checkout folders unused for 3 days",
+        ),
+        (
+            freed.builds,
+            "node_modules and Rust target folders in checkout folders unused for a day",
+        ),
+        (
+            freed.go_work,
+            "go-build folders in TMPDIR unchanged for a day",
+        ),
+    ]
+    .iter()
+    .filter(|(bytes, _)| *bytes > 0)
+    .map(|(bytes, what)| format!("{} of {what}", clean::size(*bytes)))
+    .collect();
+    if !parts.is_empty() {
+        println!(
+            "=== {} freed {}: {}",
+            local_clock(),
+            clean::size(freed.trees + freed.builds + freed.go_work),
+            parts.join(", ")
+        );
+    }
+}
+
 /// Trims the node_modules folders the checkout folders keep once they hold more than [review]
 /// node_modules_gb (clean::trim_node_modules) and says so, at the round's end.
 fn trim_node_modules(whooper: &Whooper) {
@@ -1394,6 +1426,7 @@ pub fn round(user: bool) -> Result<()> {
     })();
     // Before the signals are ignored, so a stop ends the trim.
     if !proc::stopping() {
+        trim_idle(&whooper);
         trim_go_cache(&whooper);
         trim_node_modules(&whooper);
     }

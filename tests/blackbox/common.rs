@@ -116,6 +116,9 @@ pub struct Whooper {
     /// The throwaway folder, kept only so TempDir deletes it when the test drops the Whooper.
     #[allow(dead_code)]
     pub tmp: tempfile::TempDir,
+    /// The commands' TMPDIR, beside the throwaway folder rather than in it, as the user's is: a round
+    /// deletes old go-build folders there.
+    pub temp: tempfile::TempDir,
     pub fakes: PathBuf,
     pub config: PathBuf,
     pub state: PathBuf,
@@ -199,6 +202,7 @@ impl Whooper {
         Whooper {
             state: root.join("whooper"),
             tmp,
+            temp: tempfile::tempdir().unwrap(),
             fakes,
             config,
             home,
@@ -229,6 +233,7 @@ impl Whooper {
             .env("XDG_STATE_HOME", self.root())
             .env("XDG_CACHE_HOME", self.root().join("cache"))
             .env("HOME", &self.home)
+            .env("TMPDIR", self.temp.path())
             .env("GIT_CONFIG_GLOBAL", self.home.join(".gitconfig"))
             .env("GIT_CONFIG_NOSYSTEM", "1")
             .env("GIT_AUTHOR_NAME", "Sam")

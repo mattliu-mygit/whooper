@@ -85,12 +85,14 @@ pub const SYNC_INTERVAL_MINUTES: i64 = 15;
 /// config's [sync] leaves out settle_minutes (src/settle.rs).
 pub const SETTLE_MINUTES: i64 = 5;
 /// The size in GB (1024^3 bytes) above which each round trims the reviews' Go build cache, when the
-/// config's [review] leaves out go_cache_gb (src/clean.rs).
-pub const GO_CACHE_GB: f64 = 20.0;
+/// config's [review] leaves out go_cache_gb (src/clean.rs). Reviews build Go on their provider, so the
+/// cache holds only what fix agents and asks on this Mac build.
+pub const GO_CACHE_GB: f64 = 8.0;
 /// The size in GB (1024^3 bytes) above which each round trims the node_modules folders the checkout
 /// folders keep from one review to the next, when the config's [review] leaves out node_modules_gb
-/// (src/clean.rs). One frontend install of a large repo takes about 3 GB.
-pub const NODE_MODULES_GB: f64 = 30.0;
+/// (src/clean.rs). One frontend install of a large repo takes about 3 GB, and a folder unused for a day
+/// loses its installs anyway (clean::trim_idle).
+pub const NODE_MODULES_GB: f64 = 8.0;
 /// How many days of each repo's default branch whooper backfill fills in the clone's file contents
 /// for, when the config's [cache] leaves out history_days (src/backfill.rs).
 pub const HISTORY_DAYS: i64 = 365;
@@ -2689,8 +2691,8 @@ mod tests {
                 json!({"jobs": {"review": "claude", "poll": "claude"}, "review": all}),
             ))
         };
-        assert_eq!(with(json!({})).unwrap().go_cache_gb, GO_CACHE_GB);
-        assert_eq!(with(json!({})).unwrap().node_modules_gb, NODE_MODULES_GB);
+        assert_eq!(with(json!({})).unwrap().go_cache_gb, 8.0);
+        assert_eq!(with(json!({})).unwrap().node_modules_gb, 8.0);
         assert_eq!(
             with(json!({"node_modules_gb": 2})).unwrap().node_modules_gb,
             2.0
@@ -2796,7 +2798,7 @@ mod tests {
                 provider_parallel: 5,
                 sessions: 1,
                 busy_load_per_cpu: 1.5,
-                go_cache_gb: 20.0,
+                go_cache_gb: GO_CACHE_GB,
                 node_modules_gb: NODE_MODULES_GB,
                 history_days: HISTORY_DAYS,
                 clone_gb: CLONE_GB,
@@ -2839,7 +2841,7 @@ mod tests {
                 provider_parallel: 5,
                 sessions: 1,
                 busy_load_per_cpu: 1.5,
-                go_cache_gb: 20.0,
+                go_cache_gb: GO_CACHE_GB,
                 node_modules_gb: NODE_MODULES_GB,
                 history_days: HISTORY_DAYS,
                 clone_gb: CLONE_GB,

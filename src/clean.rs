@@ -26,7 +26,10 @@
 //!
 //! Checkout folders keep the node_modules folders reviews' setup scripts install (src/checkouts.rs); at
 //! a round's end, trim_node_modules deletes the least recently used folders' installs once they hold
-//! more than [review] node_modules_gb, until they hold 3/4 of that.
+//! more than [review] node_modules_gb, until they hold 3/4 of that. Before that, trim_idle removes the
+//! worktrees of checkout folders unused for 3 days beyond the first [review] local_parallel, the
+//! installs and Rust builds of the others unused for a day, and killed go builds' work folders in
+//! TMPDIR.
 //!
 //! whooper clean prints what a sweep would remove, with sizes, and the sizes of the caches and the run
 //! folders; whooper clean --yes removes it, trims the Go build cache and the checkouts' node_modules
@@ -432,6 +435,121 @@ pub fn trim_node_modules(cap: u64, remove: bool) -> Trim {
         trim.held_back = None;
     }
     trim
+}
+
+/// How long a checkout folder goes unused before trim_idle deletes its installs and Rust builds: a
+/// review that takes it deletes installs a day old anyway (checkouts::PACKAGES_KEPT), and a swarm or
+/// ask folder, whose conversation let it go, keeps its builds until the next conversation takes it.
+const BUILDS_KEPT: Duration = Duration::from_secs(24 * 3600);
+
+/// How long a checkout folder goes unused before trim_idle removes its worktrees, but for the
+/// folders 0 to [review] local_parallel - 1, which the next reviews take first. A repo has as many
+/// folders as it ever had reviews at once, and each kept its two checkouts: example-org/widgets had
+/// 16 folders, 32 GB, of which 11 went unused for 4 days or more (2026-12-22).
+const TREES_KEPT: Duration = Duration::from_secs(3 * 24 * 3600);
+
+/// How long a go-build folder in TMPDIR goes unchanged before trim_idle deletes it. go deletes its
+/// work folder when it ends, so one that stays is a killed build's; go changes it as a build goes on.
+const GO_WORK_KEPT: Duration = Duration::from_secs(24 * 3600);
+
+/// What trim_idle deleted, in bytes.
+#[derive(Default)]
+pub struct Freed {
+    pub trees: u64,
+    pub builds: u64,
+    pub go_work: u64,
+}
+
+/// How long ago a review or a conversation last used folder, a checkout folder: when a review last
+/// took it (checkouts::LAST_USED), or a conversation's ask.json came or went, which changes the
+/// folder's own entries.
+fn unused_for(folder: &Path) -> Duration {
+    [folder.to_path_buf(), folder.join(checkouts::LAST_USED)]
+        .iter()
+        .filter_map(|p| fs::metadata(p).and_then(|m| m.modified()).ok())
+        .max()
+        .and_then(|t| t.elapsed().ok())
+        .unwrap_or_default()
+}
+
+/// Deletes what idle checkout folders and killed go builds hold, at a round's end: the worktrees of
+/// each folder unused for TREES_KEPT but the first local_parallel numbered ones (checkouts::remove_tree),
+/// the next review or conversation checking its commits out anew; the node_modules folders and Rust
+/// target folders in the worktrees of each other folder unused for BUILDS_KEPT; and the go-build
+/// folders of this user in temp unchanged for GO_WORK_KEPT. It holds each checkout folder's flock
+/// while it deletes and skips one a review or ask holds, and an Ask conversation's (ask.json), which
+/// ask_workspace::free_idle lets go first. The folders themselves stay, as a review's take could
+/// otherwise find one it just made gone. It walks the worktrees of each idle folder each round, well
+/// under a second for a dozen; keep a mark of what it trimmed should that grow slow. A stop ends it
+/// where it is.
+pub fn trim_idle(local_parallel: usize, temp: &Path) -> Freed {
+    let mut freed = Freed::default();
+    for repo in fsx::entries(&checkouts::checkouts_dir()) {
+        for folder in fsx::entries(&repo).into_iter().filter(|f| f.is_dir()) {
+            if proc::stopping() {
+                return freed;
+            }
+            let idle = || {
+                !folder.join(crate::ask_workspace::RECORD).exists()
+                    && unused_for(&folder) >= BUILDS_KEPT
+            };
+            // Looked at again once held, as a review may have taken the folder and ended meanwhile.
+            if !idle() {
+                continue;
+            }
+            let Ok(Some(_held)) = lock::try_exclusive(&folder) else {
+                continue;
+            };
+            if !idle() {
+                continue;
+            }
+            let reused = fsx::name_of(&folder)
+                .parse::<usize>()
+                .is_ok_and(|n| n < local_parallel);
+            let old = unused_for(&folder) >= TREES_KEPT && !reused;
+            for tree in ["head", "base"].map(|t| folder.join(t)) {
+                if old {
+                    let bytes = disk_usage(&tree);
+                    if bytes > 0 && checkouts::remove_tree(&tree) {
+                        freed.trees += bytes;
+                    }
+                    continue;
+                }
+                let mut builds = vec![];
+                find_node_modules(&tree, &mut builds);
+                // Cargo marks its target folder so, which a repo's own folder named target lacks.
+                if tree.join("target/CACHEDIR.TAG").is_file() {
+                    builds.push(tree.join("target"));
+                }
+                for build in builds {
+                    freed.builds += disk_usage(&build);
+                    let _ = fs::remove_dir_all(&build);
+                }
+            }
+        }
+    }
+    let me = unsafe { libc::geteuid() };
+    for folder in fsx::entries(temp) {
+        let go_work = fsx::name_of(&folder)
+            .strip_prefix("go-build")
+            .is_some_and(|n| !n.is_empty() && n.bytes().all(|b| b.is_ascii_digit()));
+        let mine = fs::symlink_metadata(&folder).is_ok_and(|m| m.is_dir() && m.uid() == me);
+        if !go_work || !mine || proc::stopping() {
+            continue;
+        }
+        // The folder, and its b001 and so on, each of which a build changes as it goes on.
+        let changed = std::iter::once(folder.clone())
+            .chain(fsx::entries(&folder))
+            .filter_map(|p| fs::symlink_metadata(p).and_then(|m| m.modified()).ok())
+            .max()
+            .and_then(|t| t.elapsed().ok())
+            .unwrap_or_default();
+        if changed >= GO_WORK_KEPT {
+            freed.go_work += disk_usage(&folder);
+            let _ = fs::remove_dir_all(&folder);
+        }
+    }
+    freed
 }
 
 /// Adds each node_modules folder under folder to found, without looking inside one, or inside .git.

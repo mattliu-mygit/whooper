@@ -14,6 +14,8 @@
 //! (NODE_MODULES); a tree git cannot reuse, as one the clone no longer knows, or one left sparse or with
 //! files git skips, is checked out anew. A review that ends cleans its trees the same way, so the folder
 //! holds no file the review made but the packages its setup script installed.
+//! A round removes the worktrees of a folder unused for 3 days but the first [review] local_parallel,
+//! and the packages of one unused for a day (clean::trim_idle).
 
 use std::fs;
 use std::path::{Path, PathBuf};
@@ -270,6 +272,40 @@ pub fn move_tree(clone: &Path, tree: &Path, to: &Path) -> Result<()> {
         return Err(Exit::new(crate::proc::code(out.status), ""));
     }
     Ok(())
+}
+
+/// How long removal waits for a clone's flock, which a review's fetch or checkout holds for seconds.
+const REMOVE_WAIT: std::time::Duration = std::time::Duration::from_secs(60);
+
+/// Removes tree, as git worktree remove does in the clone tree is a worktree of, under the clone's
+/// flock, or the folder alone when it is no worktree; false when the clone stayed busy for
+/// REMOVE_WAIT, leaving tree as it was. Run while holding the checkout folder's flock.
+pub fn remove_tree(tree: &Path) -> bool {
+    let common = tree.join(".git").is_file().then(|| {
+        git(tree)
+            .args(["rev-parse", "--path-format=absolute", "--git-common-dir"])
+            .stderr(Stdio::null())
+            .output()
+            .ok()
+            .filter(|out| out.status.success())
+            .map(|out| PathBuf::from(String::from_utf8_lossy(&out.stdout).trim()))
+    });
+    if let Some(Some(git_dir)) = common
+        && let Some(clone) = git_dir.parent()
+    {
+        let Some(_held) = lock::clone_write_for(&git_dir, REMOVE_WAIT) else {
+            return false;
+        };
+        let _ = git(clone)
+            .args(["worktree", "remove", "--force", "--force"])
+            .arg(tree)
+            .stdout(Stdio::null())
+            .stderr(Stdio::null())
+            .status();
+    }
+    // What git left, such as a folder no clone knows.
+    let _ = fs::remove_dir_all(tree);
+    true
 }
 
 /// Cleans tree, a worktree of clone, back to its commit as checked out, when it is one; what git fails

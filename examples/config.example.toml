@@ -91,10 +91,11 @@ test_gaps_minutes = 10
 # Reviews build Go in their own GOCACHE, ~/.cache/whooper/go-build unless go_cache names another
 # folder, and a round trims it to 3/4 of go_cache_gb once it holds more, after each review.
 # go_cache = "~/.cache/whooper/go-build"
-go_cache_gb = 20
+go_cache_gb = 8
 # Checkout folders keep the node_modules folders a setup script installs from one review to the next,
-# and a round deletes the least recently used ones once they hold more than node_modules_gb.
-node_modules_gb = 30
+# and a round deletes the least recently used ones once they hold more than node_modules_gb, and
+# those of a folder unused for a day.
+node_modules_gb = 8
 # Skills a review loads, by name, from the sources in [skills] below, for every file no
 # [[review.skill_sets]] rule below matches.
 skills = ["multi-angle-review", "code-shape-and-runtime-review"]

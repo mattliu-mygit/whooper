@@ -4406,7 +4406,7 @@ commit, so they go too, as they do when a new Ask conversation takes a folder. A
 package a PR's lockfile no longer lists can stay installed meanwhile, so a test importing it could
 pass; an install over a day old, by when its folder was made, goes, so that drift lasts a day at most. At its end, a round (one whose poll failed too) deletes the `node_modules` folders of the least
 recently used checkout folders, by when a review last took each, once all of them hold more than
-`[review] node_modules_gb` (30 by default; set it in the config file), until they hold 3/4 of that;
+`[review] node_modules_gb` (8 by default; set it in the config file), until they hold 3/4 of that;
 a folder a review holds keeps its packages, and so does an Ask conversation's folder, whose next ask
 needs them, until the conversation goes idle. `whooper clean` reports their size, and `--yes` trims them
 the same way. It cleans them
@@ -4414,6 +4414,22 @@ under the clone's lock, and when another command holds the lock for 5 minutes, w
 review that is done always ends. A review killed
 before then, as by a stop's SIGKILL, leaves its worktrees as they were, and the next review to take
 the folder cleans them.
+
+A repo keeps as many checkout folders as it ever had reviews at once, each with its two checkouts,
+and the next reviews take the lowest-numbered ones: on 2026-12-22 example-org/widgets had 16, 32 GB,
+of which 11 went unused for 4 days or more while at most 5 reviews ran at once. So at its end a round
+also removes the worktrees of each checkout folder unused for 3 days, by when a review last took it or
+a conversation let it go, but the folders `0` to `[review] local_parallel` - 1, with `git worktree
+remove` under the clone's lock; the next review or conversation to take the folder checks its commits
+out anew, about 6 s on example-org/widgets. In each other folder unused for a day, it deletes the
+`node_modules` folders, which a review taking it would delete anyway, and the Rust `target` folders
+Cargo marks with `CACHEDIR.TAG` at the top of `head` and `base`, which a swarm's or fix agent's builds
+leave (1.6 GB in each of Whooper's swarm folders). It skips a folder a review or ask holds and an Ask
+conversation's, holds each folder's lock while it deletes, and leaves the folders themselves. It also
+deletes the `go-build<digits>` folders of yours in `$TMPDIR` that nothing changed for a day: go's work
+folders, which go deletes when it ends, so one that stays is a killed build's. The `.tmp` folders
+there it leaves, since Whooper's look like any other program's. The round's line says how much each of
+these freed.
 
 Asks have checkout folders of their own beside the reviews', `ask-0` and `ask-1`, each kept for one
 conversation and reset for the next ([Ask about a review](#ask-about-a-review)), and a swarm's agents
@@ -4449,8 +4465,9 @@ files, added 204 MB and took 7 s the second time, against 604 MB and 10 s at ano
 commit built again added nothing and took 4 s, against 605 MB and 12 s. go itself deletes an entry only
 once it went unused for 5 days. After each review it sees end, and after its reviews, a round (one whose poll failed
 too) deletes the cache's least recently used files, oldest modification time first, once it holds
-more than `[review] go_cache_gb` (20 by default; set it in the config file, as the settings form does
-not show it), until it holds 3/4 of that, so the next reviews do not trim again at once. go marks an
+more than `[review] go_cache_gb` (8 by default, since reviews build Go on their provider, so only fix
+agents and asks build here; set it in the config file, as the settings form does not show it), until
+it holds 3/4 of that, so the next reviews do not trim again at once. go marks an
 entry used by setting its file's modification time, at most once an hour, and treats a missing file
 as an entry it never cached, so the trim keeps what recent reviews use, which `go clean -cache`
 would delete with the rest. While a review runs, the trim deletes only files unchanged for 2 hours,
@@ -4542,7 +4559,7 @@ Caches in ~/.cache/whooper:
     649 MB  ~/.cache/whooper/repos/example-org-widgets, the repo's clone, whose file contents whooper run fills in for the last [cache] history_days = 365 days of its default branch, and drops once it takes more than [cache] clone_gb = 2
     5.0 GB  ~/.cache/whooper/checkouts/example-org-widgets, 3 checkout folders of the repo's head and merge base, which later reviews reuse
     1.3 GB  ~/.cache/whooper/ask-trees, read-only checkouts of the commits asks read, which a new one trims to 5.0 GB; whooper clean --yes deletes those not used in the last hour
-    4.2 GB  ~/.cache/whooper/go-build, the reviews' Go build cache, which a round trims to 3/4 of [review] go_cache_gb = 20 once above it
+    4.2 GB  ~/.cache/whooper/go-build, the reviews' Go build cache, which a round trims to 3/4 of [review] go_cache_gb = 8 once above it
 
 Run folders in ~/.local/state/whooper/runs: 285, 5.4 GB; 0 last changed more than 30 days ago, 0 KB. They are the review history; whooper clean deletes none.
 Largest:
