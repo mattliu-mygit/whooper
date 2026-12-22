@@ -3252,10 +3252,15 @@ measured, as `limits` says, or `reason` when every changed package is that large
 statements the highest count any test package gave it, since `go test` writes a block once for each test
 package that covers it. A line counts when such a block covers it, and blank and comment lines, test
 files, generated files, files in `testdata`, and files the build on this Mac leaves out, such as files
-for Windows, do not. A test that fails still measures, but nothing is measured, and `reason` says why,
-without the `go` command, when the head does not build, when the step passes its time limit (below), and when a test
-binary ends without recording what it ran, as one does when a test panics, since the lines only its tests
-ran would read as not run, and when this Mac lacks the Go the code asks for. In a review's sandbox
+for Windows, do not. A test that fails still measures. A changed package that doesn't build, or whose
+test binary ends without recording what it ran, as one does when a test panics or runs past `go test`'s
+`-timeout`, measures nothing, since the lines only its tests ran would read as not run: its changed
+files aren't measured, the other packages' are, and `limits` says `Whooper measured the tests of N of
+M packages` and why each other didn't. `-timeout` is half of what is left of the step's limit as
+`go test` starts, from a minute to go's own 10 minutes, so a test that hangs ends its own package
+rather than, at the step's limit, the whole `go test`. Nothing is measured, and `reason` says why,
+without the `go` command, when no changed package builds or records what it ran, when the step passes
+its time limit (below), and when this Mac lacks the Go the code asks for. In a review's sandbox
 on a provider, whose Go build cache starts empty for each review, the step first compiles 8 at a
 time (`go build -p 8`, into the same cache) the packages go test would compile just as `go build`
 does: every package its build needs but the changed packages, those that import one, the packages
@@ -3897,9 +3902,28 @@ than 18, in about twice the time. Every Go command there also sets its `oom_scor
 most, which needs no privilege and which the compilers, linkers, and test binaries it starts inherit,
 so if the sandbox runs out of memory anyway the kernel's OOM killer takes a Go build or test rather
 than the agent, the `start` command's databases, or the provider's own processes; nothing else's is
-lowered. Whether the OOM killer acts before the provider stops the sandbox isn't known: on
-CoreWeave, a sandbox that ran out restarted its whole VM, with no OOM kill recorded inside it. A
-sandbox without `flock`, or whose commands don't run as root, keeps its `go`, with neither.
+lowered. On CoreWeave that isn't enough: a sandbox is a Kata VM whose kernel has about 1.4 GiB
+more memory than the sandbox's limit, and the host stops the whole VM, its container exiting 255 and
+later commands failing with `Container does not exist`, once the VM uses more than the host allows,
+with no OOM kill inside it. A heavy Go build fills the sandbox to its limit with page cache, of the
+build cache and test binaries it writes, beside a 10 to 13 GB compile, and the guest's own memory,
+which grows with the files it holds, likely tips it over: measured on 2026-12-22 on 32 GiB
+sandboxes, two of three that built Go or made files while at their limit died 12 and 15 minutes in,
+while two that only read or wrote big files there lived 20 minutes, and one with a million new files
+and memory to spare failed every command with `Too many open files in system` instead. So as the sandbox
+opens, root also starts a memory guard there (`GUARD` in `src/review/go_lock.rs`), which checks the
+sandbox's cgroup every 2 seconds: above three quarters of its limit it drops the page cache of
+every file of 64 KiB or more in `/tmp`, `/var/tmp`, `/root/.cache`, and `/workspace`, which the
+kernel reads again from disk when wanted (at most once per GiB the sandbox grows since), and above
+seven eighths after that it stops the Go process using the most memory, as the OOM killer would at
+the limit, when that holds a sixteenth of the limit or more (2 GiB of 32), such as a large
+package's compile, since stopping a small one frees little; the failed Go command it was part of,
+the agent's or a step's, says `whooper: the sandbox's memory guard stopped compile of <package>
+...` on stderr as it ends, and test-gaps leaves out the package whose build it stopped, saying so.
+Held to it, a whole build of that monorepo's main service, which reached the limit unguarded, peaked
+at 24.9 GiB. A sandbox
+without `flock`, or whose commands don't run as root, keeps its `go`, with neither; the guard needs
+only root and a cgroup memory limit.
 
 The agent runs at the `review_level` its table says, as here (`full` on Devin when left out). At
 `auto`, Claude Code's and Codex's default, it starts in

@@ -208,10 +208,37 @@ fn a_failing_test_still_measures_and_says_so() {
 }
 
 #[test]
-fn nothing_is_measured_when_a_test_binary_crashes_without_recording_what_it_ran() {
+fn a_package_whose_test_binary_crashes_is_left_out_and_the_others_are_measured() {
     let w = Whooper::new();
     let tests = gaps_tests("\tpanic(\"fails on purpose\")");
     let run = w.run_dir(GAPS, &over(&gaps_pr(), &[("calc/calc_test.go", &tests)]));
+    let gaps = gaps(&w, &run, None, &[]).unwrap();
+    // app's test still runs Shout's changed line; calc's lines go unmeasured, its failed tests unlisted.
+    assert_eq!(
+        pick(&gaps, &["measured", "reason", "lines", "summary", "limits"]),
+        json!({"measured": true, "reason": null, "lines": [],
+               "summary": {"changed_lines": 1, "run": 1, "not_run": 0},
+               "limits": [AND_LINES, CHECKED, OWN_TESTS,
+                   "Whooper measured the tests of 1 of 2 packages: the tests of example.com/gaps/calc stopped before Go recorded what they ran, as when a test panics: panic: fails on purpose [recovered, repanicked]. So it did not measure 1 changed Go file (calc/calc.go), and the other changed lines count only the tests that ran.",
+                   LEFT_OUT, OTHER_LANGUAGE]})
+    );
+}
+
+#[test]
+fn nothing_is_measured_when_every_test_binary_crashes_without_recording_what_it_ran() {
+    let w = Whooper::new();
+    let tests = gaps_tests("\tpanic(\"fails on purpose\")");
+    let app_tests = "package app\n\nimport \"testing\"\n\nfunc TestShout(t *testing.T) {\n\tpanic(\"app too\")\n}\n";
+    let run = w.run_dir(
+        GAPS,
+        &over(
+            &gaps_pr(),
+            &[
+                ("calc/calc_test.go", &tests),
+                ("app/app_test.go", app_tests),
+            ],
+        ),
+    );
     let gaps = gaps(&w, &run, None, &[]).unwrap();
     assert_eq!(
         pick(&gaps, &["measured", "lines", "summary", "limits"]),
@@ -220,7 +247,10 @@ fn nothing_is_measured_when_a_test_binary_crashes_without_recording_what_it_ran(
     );
     let reason = gaps["reason"].as_str().unwrap();
     assert!(
-        reason.starts_with("The tests of example.com/gaps/calc stopped before Go recorded what they ran, as when a test panics: panic: fails on purpose"),
+        reason.starts_with("The tests of example.com/gaps/")
+            && reason.contains(
+                " stopped before Go recorded what they ran, as when a test panics: panic: "
+            ),
         "{reason}"
     );
 }
@@ -776,6 +806,31 @@ fn a_module_the_root_go_work_leaves_out_runs_from_its_own_folder_with_gowork_off
             "summary": {"changed_lines": 4, "run": 2, "not_run": 2},
             "limits": [AND_LINES, CHECKED, OWN_TESTS],
         })
+    );
+}
+
+#[test]
+fn a_module_whose_tests_do_not_build_leaves_the_other_modules_measured() {
+    let w = Whooper::new();
+    let broken =
+        "package p\n\nimport \"testing\"\n\nfunc TestClamp(t *testing.T) {\n\tClamp(\"x\")\n}\n";
+    let run = w.run_dir(
+        NESTED,
+        &over(&nested_pr(), &[("svc/evals/calc/calc_test.go", broken)]),
+    );
+    let gaps = gaps(&w, &run, None, &[]).unwrap();
+    assert_eq!(
+        pick(&gaps, &["measured", "reason", "lines", "summary"]),
+        json!({"measured": true, "reason": null,
+               "lines": [{"path": "svc/a/a.go", "line": 5, "status": "not_run"}],
+               "summary": {"changed_lines": 2, "run": 1, "not_run": 1}})
+    );
+    let limits = gaps["limits"].as_array().unwrap();
+    let lost = limits[3].as_str().unwrap();
+    assert!(
+        lost.starts_with("Whooper measured the tests of 1 of 2 packages: example.com/svc/evals/calc did not build: ")
+            && lost.ends_with(". So it did not measure 1 changed Go file (svc/evals/calc/calc.go), and the other changed lines count only the tests that ran."),
+        "{lost}"
     );
 }
 

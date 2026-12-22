@@ -876,12 +876,114 @@ fn note_test_times(limit: &Limit, events: &[Value]) {
     ));
 }
 
+/// Why a tested package's tests measured nothing: it didn't build, with go's first error, or its
+/// tests stopped before Go recorded what they ran, said as "as when a test panics: ...".
+#[derive(Debug, PartialEq)]
+enum Lost {
+    Build(String),
+    Stopped(String),
+}
+
+/// The packages of a go test -json run whose tests measured nothing, in the order go said so, each
+/// with why: a build that failed, with what the sandbox's memory guard said of a compile it stopped
+/// (src/review/go_lock.rs) when it did, or tests that ended without Go's coverage line, as when a
+/// test panics or runs past go test's -timeout.
+fn lost_packages(events: &[Value], err: &str) -> Vec<(String, Lost)> {
+    let guard: Vec<&str> = err
+        .lines()
+        .filter_map(|l| l.strip_prefix("whooper: "))
+        .filter(|l| l.starts_with("the sandbox's memory guard stopped "))
+        .collect();
+    let failed_builds: HashSet<&str> = events
+        .iter()
+        .filter(|e| e["FailedBuild"].as_str().is_some_and(|f| !f.is_empty()))
+        .filter_map(|e| e["Package"].as_str())
+        .collect();
+    // What the guard said of package's build: the line naming it, as a compile's does, or a link's,
+    // which names none, when only that package didn't build.
+    let guard_for = |package: &str| -> Option<String> {
+        guard
+            .iter()
+            .find(|l| l.contains(&format!(" of {package} (")))
+            .or_else(|| {
+                guard
+                    .iter()
+                    .find(|l| l.starts_with("the sandbox's memory guard stopped link ("))
+                    .filter(|_| failed_builds.len() <= 1)
+            })
+            .map(|l| l.to_string())
+    };
+    let no_test = |e: &Value| e["Test"].as_str().is_none_or(str::is_empty);
+    let recorded: Vec<&Value> = events
+        .iter()
+        .filter(|e| {
+            e["Action"] == "output"
+                && no_test(e)
+                && e["Output"]
+                    .as_str()
+                    .is_some_and(|o| o.contains("coverage: "))
+        })
+        .map(|e| &e["Package"])
+        .collect();
+    let mut lost: Vec<(String, Lost)> = vec![];
+    for e in events {
+        let failed_build = !matches!(
+            e.get("FailedBuild"),
+            None | Some(Value::Null) | Some(Value::Bool(false))
+        ) && e["FailedBuild"] != "";
+        let package = e["Package"].as_str().unwrap_or("").to_string();
+        let why = if e["Action"] == "fail" && no_test(e) && failed_build {
+            Lost::Build(guard_for(&package).unwrap_or_else(|| build_error(events, err)))
+        } else if e["Action"] == "fail" && no_test(e) && !recorded.contains(&&e["Package"]) {
+            // A test binary the guard stopped is named for its package's last element: calc.test.
+            let binary = format!(
+                "the sandbox's memory guard stopped {}.test (",
+                package.rsplit('/').next().unwrap_or("")
+            );
+            let panic = first_panic(events, &e["Package"]);
+            Lost::Stopped(
+                match (guard.iter().find(|l| l.starts_with(&binary)), panic) {
+                    (Some(l), _) => format!("as {l}"),
+                    (None, Some(p)) => format!("as when a test panics: {p}"),
+                    (None, None) => "as when a test panics".into(),
+                },
+            )
+        } else {
+            continue;
+        };
+        if !lost.iter().any(|(p, _)| *p == package) {
+            lost.push((package, why));
+        }
+    }
+    if lost.is_empty() && events.iter().any(|e| e["Action"] == "build-fail") {
+        let package = events
+            .iter()
+            .find(|e| e["Action"] == "build-fail")
+            .and_then(|e| e["ImportPath"].as_str())
+            .unwrap_or("")
+            .to_string();
+        let why = guard_for(&package).unwrap_or_else(|| build_error(events, err));
+        lost.push((package, Lost::Build(why)));
+    }
+    lost
+}
+
+/// go test's -timeout for the test-gaps step's test binaries, in seconds, with left of the step's
+/// limit as go test starts: half of it, at least a minute and at most go's own 10 minutes, so a test
+/// that hangs panics, and loses only its own package, before the step's limit ends the whole go test.
+fn test_timeout(left: Duration) -> u64 {
+    (left.as_secs() / 2).clamp(60, 600)
+}
+
 /// What the test-gaps step measures of the changed Go lines: go test runs the changed packages' own
 /// tests with coverage of all of them, from their GoRoot, so a block counts as run when the tests of any
 /// of those packages ran it. A changed file the build on this Mac leaves out is not measured, and limits
-/// says so. Nothing is measured, and reason says why, without the go command, when the head does not
-/// build, when a test binary ends without recording what it ran, as when a test panics, and at the time
-/// limit; a test that fails still measures, and limits names it. A package with more Go source than
+/// says so. A changed package that doesn't build, or whose test binary ends without recording what it
+/// ran, as when a test panics or runs past go test's -timeout (test_timeout), measures nothing, and its
+/// changed files aren't measured, while the other packages' are, and limits names each (lost_packages).
+/// Nothing is measured, and reason says why, without the go command, when no changed package in any
+/// module measures anything, and at the time limit; a test that fails still measures, and limits names
+/// it. A package with more Go source than
 /// GO_COVER_MAX_BYTES is left out of go test, and limits, or reason when no other is left, says so.
 fn go_coverage(head: &Path, changed: &Changed, limit: &Limit, seconds: f64) -> Part {
     let mut tools: Vec<String> = vec![];
@@ -904,6 +1006,10 @@ fn go_coverage(head: &Path, changed: &Changed, limit: &Limit, seconds: f64) -> P
     let mut roots: Vec<(GoRoot, Vec<PathBuf>)> = vec![];
     let (mut unreachable, mut left_out, mut failed) = (vec![], vec![], vec![]);
     let mut huge: Vec<String> = vec![];
+    // The tested packages, and those of them whose tests measured nothing, each with why, and the
+    // reason nothing was measured when no package measured anything.
+    let (mut packages_tested, mut lost): (usize, Vec<(String, String)>) = (0, vec![]);
+    let mut first_reason: Option<String> = None;
     let mut keys: HashMap<String, String> = HashMap::new();
     let mut counts: HashMap<Block, i64> = HashMap::new();
     let body = (|| -> std::result::Result<Option<Part>, TimeLimit> {
@@ -1030,6 +1136,7 @@ fn go_coverage(head: &Path, changed: &Changed, limit: &Limit, seconds: f64) -> P
                 coverpkg,
             ];
             args.push(format!("-coverprofile={}", profile_path.display()));
+            args.push(format!("-timeout={}s", test_timeout(limit.left())));
             args.extend(tested.iter().cloned());
             let (code, out, err) = limit.run(&go, &args, &root.folder, &pairs(&root.env()))?;
             let profile = fsx::read_text(&profile_path).unwrap_or_default();
@@ -1041,49 +1148,35 @@ fn go_coverage(head: &Path, changed: &Changed, limit: &Limit, seconds: f64) -> P
                     format!("go test did not run: {}", build_error(&[], &err)),
                 )));
             }
-            if events.iter().any(|e| {
-                e["Action"] == "build-fail"
-                    || !matches!(
-                        e.get("FailedBuild"),
-                        None | Some(Value::Null) | Some(Value::Bool(false))
-                    ) && e["FailedBuild"] != ""
-            }) {
-                return Ok(Some(missed(
-                    &tools,
-                    format!(
-                        "The Go code at the head does not build: {}",
-                        build_error(&events, &err)
+            // A package that didn't build, or whose tests stopped before Go recorded what they
+            // ran, measures nothing; the rest still do, and limits says which didn't.
+            let here = lost_packages(&events, &err);
+            // When no package here measured anything, the first one's why is the step's reason if no
+            // other module measures anything either.
+            if here.len() >= tested.len() && first_reason.is_none() {
+                let (package, why) = &here[0];
+                first_reason = Some(match why {
+                    Lost::Build(error) => {
+                        format!("The Go code at the head does not build: {error}")
+                    }
+                    Lost::Stopped(detail) => format!(
+                        "The tests of {package} stopped before Go recorded what they ran, {detail}."
                     ),
-                )));
+                });
             }
-            let no_test = |e: &Value| e["Test"].as_str().is_none_or(str::is_empty);
-            let recorded: Vec<&Value> = events
-                .iter()
-                .filter(|e| {
-                    e["Action"] == "output"
-                        && no_test(e)
-                        && e["Output"]
-                            .as_str()
-                            .is_some_and(|o| o.contains("coverage: "))
-                })
-                .map(|e| &e["Package"])
-                .collect();
-            if let Some(crashed) = events
-                .iter()
-                .find(|e| e["Action"] == "fail" && no_test(e) && !recorded.contains(&&e["Package"]))
-            {
-                let panic = first_panic(&events, &crashed["Package"]);
-                return Ok(Some(missed(
-                    &tools,
-                    format!(
-                        "The tests of {} stopped before Go recorded what they ran, as when a test panics{}.",
-                        crashed["Package"].as_str().unwrap_or(""),
-                        panic.map(|p| format!(": {p}")).unwrap_or_default()
+            packages_tested += tested.len().max(here.len());
+            for (package, why) in here {
+                let why = match why {
+                    Lost::Build(error) => format!("{package} did not build: {error}"),
+                    Lost::Stopped(detail) => format!(
+                        "the tests of {package} stopped before Go recorded what they ran, {detail}"
                     ),
-                )));
+                };
+                lost.push((package, why));
             }
             for e in &events {
                 if e["Action"] == "fail"
+                    && !lost.iter().any(|(p, _)| e["Package"] == p.as_str())
                     && let Some(test) = e["Test"]
                         .as_str()
                         .filter(|t| !t.is_empty() && !t.contains('/'))
@@ -1111,6 +1204,9 @@ fn go_coverage(head: &Path, changed: &Changed, limit: &Limit, seconds: f64) -> P
         Ok(Some(part)) => return part,
         Ok(None) => {}
     }
+    if packages_tested > 0 && lost.len() >= packages_tested {
+        return missed(&tools, first_reason.unwrap_or_default());
+    }
     if tools.is_empty() && !huge.is_empty() {
         return missed(&tools, huge.join(" "));
     }
@@ -1134,8 +1230,16 @@ fn go_coverage(head: &Path, changed: &Changed, limit: &Limit, seconds: f64) -> P
         ));
     }
     let (mut ran, mut not_run) = (0, vec![]);
+    let mut unmeasured: Vec<String> = vec![];
     for (path, lines) in changed {
         let Some(key) = keys.get(path) else { continue };
+        if lost
+            .iter()
+            .any(|(package, _)| key.rsplit_once('/').map(|(p, _)| p) == Some(package))
+        {
+            unmeasured.push(path.clone());
+            continue;
+        }
         for &n in lines {
             let found: Vec<i64> = spans
                 .get(key)
@@ -1164,6 +1268,21 @@ fn go_coverage(head: &Path, changed: &Changed, limit: &Limit, seconds: f64) -> P
             "{} failed: {}. Go recorded the lines {they} ran before {they} failed, so they count as run.",
             plural(failed.len(), "test", "tests"),
             listed(&failed, 5)
+        ));
+    }
+    if !lost.is_empty() {
+        let whys: Vec<String> = lost.iter().map(|(_, why)| why.clone()).collect();
+        limits.push(format!(
+            "Whooper measured the tests of {} of {} packages: {}. So it did not measure {}{}, and the other changed lines count only the tests that ran.",
+            packages_tested - lost.len(),
+            packages_tested,
+            whys.join("; "),
+            plural(unmeasured.len(), "changed Go file", "changed Go files"),
+            if unmeasured.is_empty() {
+                String::new()
+            } else {
+                format!(" ({})", listed(&unmeasured, 5))
+            }
         ));
     }
     limits.extend(huge);
@@ -2202,6 +2321,77 @@ pub fn normalize(path: &str) -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_package_the_memory_guard_stopped_or_whose_tests_crashed_is_lost_and_says_why() {
+        let events: Vec<Value> = [
+            r#"{"ImportPath":"ex/big [ex/big.test]","Action":"build-output","Output":"ex/big: compile: signal: killed\n"}"#,
+            r#"{"ImportPath":"ex/big [ex/big.test]","Action":"build-fail"}"#,
+            r#"{"Action":"fail","Package":"ex/big","FailedBuild":"ex/big [ex/big.test]"}"#,
+            r#"{"Action":"output","Package":"ex/ok","Output":"coverage: 50.0% of statements in ex/big, ex/ok\n"}"#,
+            r#"{"Action":"fail","Package":"ex/ok","Test":"TestA"}"#,
+            r#"{"Action":"fail","Package":"ex/ok"}"#,
+            r#"{"Action":"output","Package":"ex/hang","Output":"panic: test timed out after 5m0s\n"}"#,
+            r#"{"Action":"fail","Package":"ex/hang"}"#,
+        ]
+        .iter()
+        .map(|e| serde_json::from_str(e).unwrap())
+        .collect();
+        let err = "whooper: the sandbox's memory guard stopped compile of ex/big (12000 MiB), as the sandbox used 29000 of its 32768 MiB, which past its limit would stop the whole sandbox\n";
+        assert_eq!(
+            lost_packages(&events, err),
+            vec![
+                ("ex/big".to_string(), Lost::Build("the sandbox's memory guard stopped compile of ex/big (12000 MiB), as the sandbox used 29000 of its 32768 MiB, which past its limit would stop the whole sandbox".into())),
+                ("ex/hang".to_string(), Lost::Stopped("as when a test panics: panic: test timed out after 5m0s".into())),
+            ]
+        );
+        // Without the guard's line, go's own first error says why.
+        assert_eq!(
+            lost_packages(&events[..3], "")[0].1,
+            Lost::Build("ex/big: compile: signal: killed".into())
+        );
+        // A line naming another package's compile isn't this one's, when two didn't build.
+        let mut two = events[..3].to_vec();
+        two.push(
+            serde_json::from_str(
+                r#"{"Action":"fail","Package":"ex/two","FailedBuild":"ex/two [ex/two.test]"}"#,
+            )
+            .unwrap(),
+        );
+        let lost = lost_packages(&two, err);
+        assert!(
+            matches!(&lost[0].1, Lost::Build(w) if w.contains("of ex/big (")),
+            "{lost:?}"
+        );
+        assert_eq!(
+            lost[1].1,
+            Lost::Build("ex/big: compile: signal: killed".into())
+        );
+        // A test binary the guard stopped is its package's, and a link line isn't another's.
+        let hang = [
+            serde_json::from_str::<Value>(r#"{"Action":"fail","Package":"ex/calc"}"#).unwrap(),
+            serde_json::from_str::<Value>(r#"{"Action":"fail","Package":"ex/app","FailedBuild":"ex/app [ex/app.test]"}"#).unwrap(),
+            serde_json::from_str::<Value>(r#"{"ImportPath":"ex/app [ex/app.test]","Action":"build-output","Output":"app/app.go:3:1: syntax error\n"}"#).unwrap(),
+        ];
+        let test_stop = "whooper: the sandbox's memory guard stopped calc.test (3000 MiB), as the sandbox used 29000 of its 32768 MiB, which past its limit would stop the whole sandbox\n";
+        let lost = lost_packages(&hang, test_stop);
+        assert!(
+            matches!(&lost[0].1, Lost::Stopped(w) if w.starts_with("as the sandbox's memory guard stopped calc.test (")),
+            "{lost:?}"
+        );
+        assert_eq!(
+            lost[1].1,
+            Lost::Build("app/app.go:3:1: syntax error".into())
+        );
+        // A link's line names no package; it is the one failed build's.
+        let link = "whooper: the sandbox's memory guard stopped link (3000 MiB), as the sandbox used 29000 of its 32768 MiB, which past its limit would stop the whole sandbox\n";
+        assert!(
+            matches!(&lost_packages(&events[..3], link)[0].1, Lost::Build(w) if w.starts_with("the sandbox's memory guard stopped link (")),
+        );
+        assert_eq!(test_timeout(Duration::from_secs(30)), 60);
+        assert_eq!(test_timeout(Duration::from_secs(900)), 450);
+        assert_eq!(test_timeout(Duration::from_secs(3000)), 600);
+    }
 
     #[test]
     fn the_warm_up_builds_the_packages_go_test_compiles_as_go_build_does_and_no_large_one() {
