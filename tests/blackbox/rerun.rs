@@ -163,6 +163,8 @@ fn a_review_that_failed_three_times_is_reviewed_again_in_the_next_round() {
     );
     let mut queued = failed();
     queued["status"] = json!("retry");
+    // The record says the user asked for the review at this head, which its failures don't undo.
+    queued["asked"] = json!(true);
     assert_eq!(read_json(&r.record("h1")), queued);
     // The poll lists the PR, so the round reviews the poll's item, and the list's item is done.
     assert_eq!(r.select(), std::slice::from_ref(&r.work));

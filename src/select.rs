@@ -22,7 +22,7 @@ pub struct Selection {
 
 /// Splits the poll's items and the recheck list's into work to start and items already handled.
 ///
-/// An item is dropped when Whooper doesn't review its repo for it (crate::config::Reviewed, asked), or
+/// An item is dropped when Whooper doesn't review its repo for it (crate::config::Reviewed, asked_for), or
 /// its record is done, has
 /// failed MAX_FAILURES times, or is running while a live whooper review holds the PR's lock. A record
 /// that says running while none does is that of a review that ended without writing how, as after a
@@ -131,7 +131,7 @@ pub fn select_work(
             if from_list {
                 finished.push(item.clone());
             }
-        } else if !repos.includes(repo, asked(item, status)) {
+        } else if !repos.includes(repo, asked_for(item, record.as_ref())) {
             reason = Some(format!("the config has no [repos.\"{repo}\"] table"));
         } else if status == Some("running") {
             reason = Some("running at this head".into());
@@ -176,10 +176,14 @@ pub fn asked_by_user(item: &Object, status: Option<&str>) -> bool {
 }
 
 /// Whether someone asked for item's review, rather than its PR only requesting the user's review on
-/// GitHub: the user (asked_by_user) or a colleague in a Slack ask. While [review] auto_environment
+/// GitHub: the user (asked_by_user, or a record at its head that says so, which outlasts a failed
+/// review) or a colleague in a Slack ask. While [review] auto_environment
 /// is "asked", only such a review sets up a repo without a [repos] table (crate::config::Reviewed).
-pub fn asked(item: &Object, status: Option<&str>) -> bool {
-    asked_by_user(item, status) || str_of(item, "source") == Some("slack_ask")
+pub fn asked_for(item: &Object, record: Option<&Object>) -> bool {
+    let status = record.and_then(|r| str_of(r, "status"));
+    asked_by_user(item, status)
+        || str_of(item, "source") == Some("slack_ask")
+        || record.is_some_and(|r| r.get(crate::work::ASKED) == Some(&Value::Bool(true)))
 }
 
 /// Where an item goes in the order a round starts its work: 0 for what the user asked for, a whooper
@@ -596,6 +600,19 @@ mod tests {
         assert_eq!(s.work, vec![request, slack]);
         // A rerun the user asked for, whose record says retry, is asked for too.
         crate::work::write_record(state.path(), &plain, "retry").unwrap();
+        let s = select_work(
+            state.path(),
+            std::slice::from_ref(&plain),
+            &[],
+            &repos,
+            &HashMap::new(),
+            true,
+        )
+        .unwrap();
+        assert_eq!(s.work, vec![plain.clone()]);
+        // It stays asked for once its review failed, so the next round retries it.
+        crate::work::write_record(state.path(), &plain, "running").unwrap();
+        crate::work::write_record(state.path(), &plain, "failed").unwrap();
         let s = select_work(
             state.path(),
             std::slice::from_ref(&plain),

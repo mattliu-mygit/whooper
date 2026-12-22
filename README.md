@@ -3636,7 +3636,8 @@ Delete the key once you checked the file. So that such a repo's PRs are reviewed
 `whooper request`, and the queue take a PR of a repo without a table while reviews run on a provider
 and `default_image` is set, for the reviews `[review] auto_environment` names: `"asked"`, the
 default, takes only a review someone asked for, by `whooper request` (the page's Request a review),
-a rerun, or a Slack ask, and drops a plain GitHub review request as before, so a repo is set up on
+a rerun, or a Slack ask, with its retries after a failure, and drops a plain GitHub review request
+as before, so a repo is set up on
 the first review you ask for and its requests are reviewed from then on; `"all"` takes every review
 request too. Without `default_image`, and on this Mac, they drop it as before. Without `default_image` a
 review of a repo without an environment file fails at once, naming the repo and the setting. As soon as the snapshot its environments start from is known, the dependency store's

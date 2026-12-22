@@ -907,7 +907,7 @@ pub fn default_image(values: &Object) -> Option<&str> {
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum AutoEnvironment {
     /// "asked", the default: only a review the user or a colleague asked for, a whooper request,
-    /// a rerun, or a Slack ask (crate::select::asked), not a plain GitHub review request.
+    /// a rerun, or a Slack ask (crate::select::asked_for), not a plain GitHub review request.
     Asked,
     /// "all": any, a GitHub review request too.
     All,

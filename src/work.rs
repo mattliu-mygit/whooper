@@ -50,6 +50,9 @@ pub fn record_path(state: &Path, item: &Object) -> PathBuf {
         ))
 }
 
+/// A record's field saying the user asked for the review at its head (write_record).
+pub const ASKED: &str = "asked";
+
 /// Records a review run's status for the item's head and kind: running starts a run now, failed
 /// counts one more failure, and done, retry, and stale keep the count. It writes under the PR folder's
 /// lock, so two writers cannot drop each other's change. A record that cannot be read starts over.
@@ -67,7 +70,13 @@ pub fn write_record(state: &Path, item: &Object, status: &str) -> Result<()> {
     } else {
         old["started_at"].clone()
     };
-    let record = json!({"status": status, "failures": failures, "started_at": started});
+    let mut record = json!({"status": status, "failures": failures, "started_at": started});
+    // retry, which whooper request and rerun write, says the user asked for this head's review; it
+    // stays through the review's running and failed, so select's retries still count it as asked
+    // (crate::select::asked_for) once the poll's item for the PR replaced the request's.
+    if status == "retry" || old.get(ASKED) == Some(&json!(true)) {
+        record[ASKED] = json!(true);
+    }
     fsx::write_file(&path, &serde_json::to_string(&record)?, false)?;
     Ok(())
 }
