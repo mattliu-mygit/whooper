@@ -208,6 +208,48 @@ fn a_linked_slack_message_in_the_workspace_is_read_for_its_prs() {
 }
 
 #[test]
+fn a_linked_thread_reply_is_read_from_a_dump_of_its_thread() {
+    // A dump of the channel for a span of time holds only the replies sent within it, so a reply days
+    // after its thread's first post is read from a dump of the thread.
+    let w = Whooper::new();
+    let ts = ts_ago(60);
+    let (thread, reply) = ("1900000000.000200", "1900400000.000300");
+    let link = format!(
+        "https://example.slack.com/archives/C0000000002/p{}?thread_ts={thread}&amp;cid=C0000000002",
+        reply.replace('.', "")
+    );
+    let answer = json!({"asks": [{"ts": ts, "pr_urls": [], "reason": "Alex asked for another look."}], "not_asks": []});
+    fake_github_and_slack(&w, &[pr(9, &[], vec![])], json!([]), answer);
+    search_finds(
+        &w,
+        &[(
+            "D0000000001",
+            "U1",
+            &ts,
+            dm("U1", &format!("can you take another look here: <{link}>")),
+        )],
+    );
+    fs::write(
+        w.fakes.join(format!("dump-C0000000002-{thread}.json")),
+        json!({"channel_id": "C0000000002", "thread_ts": thread, "messages": [
+            {"ts": thread, "thread_ts": thread, "user": "U3", "text": "the first post"},
+            {"ts": reply, "thread_ts": thread, "user": "U3",
+             "text": "PTAL https://github.com/example-org/example-repo/pull/9"}]})
+        .to_string(),
+    )
+    .unwrap();
+    w.ok(&["fetch"]);
+    assert_eq!(items_of(&w), [9]);
+    let read = calls(&w)
+        .lines()
+        .find(|l| l.contains("C0000000002"))
+        .unwrap()
+        .to_string();
+    assert!(read.ends_with(&format!(" C0000000002:{thread}")), "{read}");
+    assert!(!read.contains("-time-"), "{read}");
+}
+
+#[test]
 fn a_link_to_a_message_in_another_workspace_is_ignored() {
     let w = Whooper::new();
     let ts = ts_ago(60);

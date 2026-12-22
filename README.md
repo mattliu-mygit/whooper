@@ -3168,8 +3168,9 @@ whether it asks for a review.
 An ask that links a GitHub stack queues each PR of the stack, which `bin/whooper` reads as
 `whooper request` reads a stack link. An ask that links a message in the workspace, such as "can you
 take another look here: <link>", gets the PRs and stacks that message links: `bin/whooper` dumps the
-message's channel for the second it was posted, or its thread's first post was, and reads that one
-message, without following the links in it. A stack GitHub has no record of, or a message slackdump
+message's channel for the second it was posted, or for a thread reply its thread, since a dump of a
+channel holds only the replies sent within its time span, and reads that one message, without
+following the links in it. A stack GitHub has no record of, or a message slackdump
 cannot read, is left out with a line on the poll's error output, and the cursor still moves.
 
 ## How a review run works

@@ -743,39 +743,48 @@ fn search_rows(found: &Path) -> Result<Vec<Value>> {
     }
 }
 
-/// The text of the message link names, from a dump of its channel that holds only the second it, or
-/// the thread it replies in, was posted; Ok(Err) with why when slackdump fails or the dump lacks it.
+/// The text of the message link names, Ok(Err) with why when slackdump fails or the dump lacks it. A
+/// thread reply comes from a dump of its thread (slackdump's <channel>:<thread ts>, written to
+/// <channel>-<thread ts>.json), since a dump of the channel for a time span holds only the replies sent
+/// within it; any other message from a dump of its channel that holds only the second it was posted.
 fn linked_text(
     workspace: &str,
     work: &Path,
     link: &SlackLink,
 ) -> Result<std::result::Result<String, String>> {
-    let first = link.thread.as_deref().unwrap_or(&link.ts);
-    let second: i64 = first[..10].parse().unwrap_or(0);
     let out = work.join(format!("post-{}-{}", link.channel, link.ts));
     let mut dump = Command::new("slackdump");
-    dump.args([
-        "dump",
-        "-workspace",
-        workspace,
-        "-files=false",
-        "-time-from",
-        &utc(second - 1, "%Y-%m-%dT%H:%M:%S")?,
-        "-time-to",
-        &utc(second + 1, "%Y-%m-%dT%H:%M:%S")?,
-        "-o",
-    ])
-    .arg(&out)
-    .arg(&link.channel);
+    dump.args(["dump", "-workspace", workspace, "-files=false"]);
+    let file = match &link.thread {
+        Some(thread) => {
+            dump.arg("-o")
+                .arg(&out)
+                .arg(format!("{}:{thread}", link.channel));
+            format!("{}-{thread}.json", link.channel)
+        }
+        None => {
+            let second: i64 = link.ts[..10].parse().unwrap_or(0);
+            dump.args([
+                "-time-from",
+                &utc(second - 1, "%Y-%m-%dT%H:%M:%S")?,
+                "-time-to",
+                &utc(second + 1, "%Y-%m-%dT%H:%M:%S")?,
+                "-o",
+            ])
+            .arg(&out)
+            .arg(&link.channel);
+            format!("{}.json", link.channel)
+        }
+    };
     if let Err(said) = slackdump(&mut dump, &out.with_extension("log"))? {
         return Ok(Err(format!("slackdump failed: {said}")));
     }
-    let dump = fsx::read_json(&out.join(format!("{}.json", link.channel))).unwrap_or(Value::Null);
+    let dump = fsx::read_json(&out.join(file)).unwrap_or(Value::Null);
     Ok(slack_posts(&dump, 0)
         .into_iter()
         .find(|p| p["ts"] == link.ts.as_str())
         .map(|p| p["text"].as_str().unwrap_or("").to_string())
-        .ok_or_else(|| "the dump of its channel lacks it".to_string()))
+        .ok_or_else(|| "the dump lacks it".to_string()))
 }
 
 /// Turns each ask's links into the PRs it asks for: its PR URLs, each PR of a stack it links, as whooper
