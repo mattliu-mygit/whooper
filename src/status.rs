@@ -13,6 +13,7 @@ use jiff::{Timestamp, Zoned, civil::Date, tz::TimeZone};
 use regex::Regex;
 use serde_json::{Value, json};
 
+use crate::activity::Run;
 use crate::cache;
 use crate::diff;
 use crate::fail;
@@ -3103,7 +3104,8 @@ pub fn show_asks(state: &Path, run_id: &str) -> Result<Value> {
 }
 
 /// The steps of one review run and setup.log's last lines, as whooper show lists them, for the page
-/// to read each time activity.jsonl or setup.log changes while the review runs.
+/// to read each time activity.jsonl or setup.log changes while the review runs, and for its Steps
+/// view of a review that ended.
 pub fn show_activity(state: &Path, run_id: &str) -> Result<Value> {
     let run = state.join("runs").join(run_id);
     if !is_run_id(run_id) || !run.is_dir() {
@@ -3112,9 +3114,19 @@ pub fn show_activity(state: &Path, run_id: &str) -> Result<Value> {
             state.join("runs").display()
         )
     }
+    let review = if review_lives(state, run_id) {
+        Run::Lives
+    } else if matches!(
+        read_review(&run, &HashMap::new(), &findings_schema()?).outcome,
+        "reviewed" | "not_reviewed"
+    ) {
+        Run::Ended
+    } else {
+        Run::Failed
+    };
     Ok(json!({
         "run_id": run_id,
-        "activity": crate::activity::steps(&run, review_lives(state, run_id)),
+        "activity": crate::activity::steps(&run, review),
         "setup_tail": crate::activity::setup_tail(&run),
     }))
 }
@@ -3339,9 +3351,15 @@ pub fn show_review(state: &Path, run_id: &str) -> Result<Value> {
     shown["captures"] = crate::capture::read_all(&run);
     // The fixes made for the review's comments, with their patches (src/fixes.rs).
     shown["fixes"] = crate::fixes::read_all(&run);
-    // The review's steps and their lines, and setup.log's last lines (src/activity.rs).
-    shown["activity"] = crate::activity::steps(&run, review_lives(state, run_id));
-    shown["setup_tail"] = json!(crate::activity::setup_tail(&run));
+    // The review's steps and their lines, and setup.log's last lines (src/activity.rs), while it runs
+    // or once it failed, whose cards list them; a review that ended well leaves them to show
+    // --activity, which the page reads only as its Steps view opens.
+    if !matches!(review.outcome, "reviewed" | "not_reviewed") {
+        let lives = review_lives(state, run_id);
+        shown["activity"] =
+            crate::activity::steps(&run, if lives { Run::Lives } else { Run::Failed });
+        shown["setup_tail"] = json!(crate::activity::setup_tail(&run));
+    }
     Ok(shown)
 }
 

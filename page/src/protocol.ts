@@ -63,7 +63,8 @@
 //                              that streams in
 //   show-review <run-id> --activity
 //                              bin/whooper show --activity: only the review's steps and the end of
-//                              its setup.log, for a running review's step list
+//                              its setup.log, for a running review's step list and the Steps
+//                              view of any review
 //   show-review <run-id> --file <path> --side head --lines <first>-<last>
 //                              bin/whooper show --file: lines of a changed file at the review's head
 //                              commit, read from the repo's clone, for Show more lines; a FileLines
@@ -734,7 +735,8 @@ export interface Shown {
   /** The fixes made for the review's comments (whooper fixes); an older Whooper leaves it out. */
   fixes?: Fixes;
   /** The review's steps, in the order they started; an older Whooper, and a review from before
-   * activity.jsonl, leave none. */
+   * activity.jsonl, leave none. Given while the review runs or once it failed: one that ended with
+   * findings or with nothing to review leaves them and setup_tail out, for show-review --activity. */
   activity?: ActivityStep[];
   /** The last 40 lines of setup.log, the Setup step's log, or null without one. */
   setup_tail?: string | null;

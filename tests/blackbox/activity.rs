@@ -1,5 +1,5 @@
 //! Black-box tests of a review's activity.jsonl, its steps and their lines (src/activity.rs), and of
-//! whooper show's list of them while the review runs.
+//! whooper show's list of them while the review runs and after.
 
 use std::fs;
 use std::path::PathBuf;
@@ -78,12 +78,26 @@ fn a_review_logs_a_start_and_an_end_for_each_step_it_ran_and_a_line_per_tool_cal
         (&lines[0]["step"], &lines[0]["line"]),
         (&Value::from("agent"), &Value::from("Reading diff.patch"))
     );
-    // whooper show of the ended review lists each step done.
+    // whooper show of the ended review leaves its steps to --activity, which lists each step done.
     let run_id = run.file_name().unwrap().to_str().unwrap();
-    let steps = shown_steps(&w, run_id, &[]);
+    let shown: Value = serde_json::from_slice(&w.run(&["show", run_id]).stdout).unwrap();
+    assert!(shown.get("activity").is_none() && shown.get("setup_tail").is_none());
+    let steps = shown_steps(&w, run_id, &["--activity"]);
     assert_eq!(step(&steps, "agent")["status"], "done");
     assert_eq!(step(&steps, "setup")["status"], "skipped");
     assert_eq!(step(&steps, "fetch")["label"], "Fetching");
+    // A cleanup whose end was lost as the process exited is done, not failed: the review ended well.
+    let mut file = fs::OpenOptions::new()
+        .append(true)
+        .open(run.join("activity.jsonl"))
+        .unwrap();
+    std::io::Write::write_all(
+        &mut file,
+        b"{\"at\": 1, \"step\": \"cleanup\", \"event\": \"start\"}\n",
+    )
+    .unwrap();
+    let steps = shown_steps(&w, run_id, &["--activity"]);
+    assert_eq!(step(&steps, "cleanup")["status"], "done", "{steps:?}");
 }
 
 #[test]

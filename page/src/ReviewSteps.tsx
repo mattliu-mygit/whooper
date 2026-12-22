@@ -1,6 +1,7 @@
 import { createEffect, createSignal, For, onCleanup, Show, untrack } from "solid-js";
 import { ChevronDownIcon, ChevronRightIcon, StatusDot, type Status } from "solid-ditto";
 import type { ActivityStep, Shown } from "./protocol";
+import type { PageStore } from "./store";
 import { PROGRESS_TICK_MS, spanWords } from "./text";
 
 /** Each status's dot and the words it says. */
@@ -18,7 +19,8 @@ const timeOf = (at: number | null) => (at === null ? "" : new Date(at * 1000).to
  * A running or failed review's steps, as a CI job's log lists them (activity.jsonl): each step a row,
  * "Test gaps · 1 min · 12 of 40 changed lines untested", with its status's dot and a running step's
  * time counting on, which opens its lines in a box that keeps to the newest line unless the user
- * scrolled up; Setup's lines are the end of setup.log. The running step opens by itself, and a step
+ * scrolled up; Setup's lines are the end of setup.log. The running step and a failed one open by
+ * themselves, and a step
  * the user opened or closed stays so while the page reads the steps again: the rows are keyed by the
  * step's name, so a read keeps them and their boxes, scrolled where they were.
  */
@@ -35,7 +37,7 @@ export function ReviewSteps(props: { shown: Shown }) {
           {(step) => {
             // A row is keyed by its step's name, which never changes.
             const name = untrack(() => step().step);
-            const open = () => chosen()[name] ?? step().status === "running";
+            const open = () => chosen()[name] ?? (step().status === "running" || step().status === "failed");
             const lines = () =>
               name === "setup" && props.shown.setup_tail
                 ? props.shown.setup_tail.split("\n").map((line) => ({ at: null, line }))
@@ -93,5 +95,25 @@ export function ReviewSteps(props: { shown: Shown }) {
         </For>
       </ol>
     </Show>
+  );
+}
+
+/**
+ * A review's Steps view, beside its Walkthrough and Diff: how it ran, its steps as ReviewSteps lists
+ * them, read only as the view opens and again as they change while it shows, as for a review whose
+ * fixes or teardown still run. A review from before activity.jsonl has none.
+ */
+export function StepsView(props: { store: PageStore; shown: Shown }) {
+  onCleanup(props.store.watchSteps(untrack(() => props.shown.run_id)));
+  return (
+    <section class="w-column" aria-label="How the review ran">
+      <Show when={props.shown.activity} fallback={<p class="w-hint" role="status">Reading the steps…</p>}>
+        {(steps) => (
+          <Show when={steps().length > 0} fallback={<p class="w-hint">This review ran before Whooper kept its steps.</p>}>
+            <ReviewSteps shown={props.shown} />
+          </Show>
+        )}
+      </Show>
+    </section>
   );
 }

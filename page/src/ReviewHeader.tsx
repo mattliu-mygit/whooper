@@ -386,11 +386,14 @@ export function ReviewHeader(props: {
                   return (
                     <>
                       <div class="w-segmented review-modes" role="group" aria-label="Show the review as">
-                        <Button aria-pressed={modes().mode === "diff" ? "false" : "true"} onClick={() => modes().onMode("walkthrough")}>
+                        <Button aria-pressed={modes().mode === "diff" || modes().mode === "steps" ? "false" : "true"} onClick={() => modes().onMode("walkthrough")}>
                           Walkthrough
                         </Button>
                         <Button aria-pressed={modes().mode === "diff" ? "true" : "false"} onClick={() => modes().onMode("diff")}>
                           Diff
+                        </Button>
+                        <Button aria-pressed={modes().mode === "steps" ? "true" : "false"} onClick={() => modes().onMode("steps")}>
+                          Steps
                         </Button>
                       </div>
                       <Menu

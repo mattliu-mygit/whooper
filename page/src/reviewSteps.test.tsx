@@ -1,6 +1,7 @@
 import { fireEvent, screen, waitFor, within } from "@testing-library/dom";
 import { flush } from "solid-js";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { RETRY_RUN, retryOverview } from "./fixtures";
 import type { ActivityStep } from "./protocol";
 import { renderWithFakeHost } from "./test/connect";
 
@@ -108,5 +109,71 @@ describe("a review's steps", () => {
     await screen.findByRole("heading", { name: "Review failed" });
     expect(within(row("Agent")).getByLabelText("Failed")).toBeInTheDocument();
     expect(row("Agent")).toHaveTextContent("Agent · 2 min · the review run exited 0 without findings");
+  });
+});
+
+// A finished review's Steps view, beside Walkthrough and Diff in its header: how the review ran, read
+// only as the view opens, and again as its steps change only while the view shows.
+describe("a finished review's Steps view", () => {
+  const ENDED: ActivityStep[] = [
+    step("fetch", "Fetching", { ended_at: NOW - 590 }),
+    step("setup", "Setup", { started_at: NOW - 590, ended_at: NOW - 470 }),
+    step("connections", "Connections", { status: "failed", started_at: NOW - 470, ended_at: NOW - 460, summary: "no connections.json", lines: [{ at: NOW - 460, line: "gopls exited 2" }] }),
+    step("agent", "Agent", { started_at: NOW - 470, ended_at: NOW - 100, summary: "2 findings", lines: [{ at: NOW - 390, line: "Reading diff.patch" }] }),
+  ];
+  const activityReads = (host: ReturnType<typeof renderWithFakeHost>) => host.calls("show-review").filter((args) => args.includes("--activity")).length;
+  const stepsButton = () => screen.findByRole("button", { name: "Steps" }, { timeout: 15_000 });
+
+  it("reads the steps only as it opens, with the failed step open and the rest closed", async () => {
+    const host = renderWithFakeHost({
+      openOnReady: `/reviews/${RETRY_RUN}`,
+      shown: { [RETRY_RUN]: { overview: retryOverview(), activity: ENDED, setup_tail: "Go: downloaded head's modules." } },
+    });
+    const steps = await stepsButton();
+    expect(steps).toHaveAttribute("aria-pressed", "false");
+    // A change of activity.jsonl, as a fix's teardown writes, reads nothing while the view is closed.
+    host.stepReview(RETRY_RUN, ENDED);
+    await new Promise((done) => setTimeout(done, 50));
+    expect(activityReads(host)).toBe(0);
+    expect(screen.queryByRole("list", { name: "Steps" })).toBeNull();
+
+    fireEvent.click(steps);
+    flush();
+    expect(steps).toHaveAttribute("aria-pressed", "true");
+    expect(screen.getByRole("button", { name: "Walkthrough" })).toHaveAttribute("aria-pressed", "false");
+    const list = await screen.findByRole("list", { name: "Steps" });
+    expect(activityReads(host)).toBe(1);
+    expect(within(list).getAllByRole("listitem")).toHaveLength(4);
+    expect(row("Connections")).toHaveAttribute("aria-expanded", "true");
+    expect(log("Connections")).toHaveTextContent("gopls exited 2");
+    expect(row("Agent")).toHaveTextContent("Agent · 6 min · 2 findings");
+    for (const closed of ["Fetching", "Setup", "Agent"]) expect(row(closed)).toHaveAttribute("aria-expanded", "false");
+    fireEvent.click(row("Setup"));
+    flush();
+    expect(log("Setup")).toHaveTextContent("Go: downloaded head's modules.");
+
+    // While it shows, a change of the steps reads them again.
+    host.stepReview(RETRY_RUN, [...ENDED, step("teardown", "Teardown", { started_at: NOW - 90, ended_at: NOW - 80 })]);
+    await waitFor(() => expect(row("Teardown")).toBeInTheDocument());
+    expect(activityReads(host)).toBe(2);
+    // A read of the whole review, which comes without the steps of one that ended well, keeps them.
+    const reads = host.calls("show-review").length;
+    host.changed([`runs/${RETRY_RUN}/findings.json`]);
+    await waitFor(() => expect(host.calls("show-review").length).toBeGreaterThan(reads));
+    await new Promise((done) => setTimeout(done, 50));
+    expect(row("Teardown")).toBeInTheDocument();
+    // Back on the walkthrough, a change reads nothing.
+    fireEvent.click(screen.getByRole("button", { name: "Walkthrough" }));
+    flush();
+    expect(screen.queryByRole("list", { name: "Steps" })).toBeNull();
+    host.stepReview(RETRY_RUN, ENDED);
+    await new Promise((done) => setTimeout(done, 50));
+    expect(activityReads(host)).toBe(2);
+  });
+
+  it("says a review from before Whooper kept its steps has none", async () => {
+    renderWithFakeHost({ openOnReady: `/reviews/${RETRY_RUN}`, shown: { [RETRY_RUN]: { overview: retryOverview(), activity: [], setup_tail: null } } });
+    fireEvent.click(await stepsButton());
+    expect(await screen.findByText("This review ran before Whooper kept its steps.")).toBeInTheDocument();
   });
 });

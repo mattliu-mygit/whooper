@@ -785,6 +785,11 @@ export function createPageStore(link: HostLink) {
         whenNotTyping(id, "review", () => {
           // A read that finds what the page shows changes nothing, so nothing draws again.
           shown.asks = keepStreamed(state.shown?.run_id === id ? state.shown.asks : undefined, shown.asks);
+          // A review that ended well comes without its steps, which its Steps view read and keeps.
+          if (stepsShown === id && shown.activity === undefined && state.shown?.run_id === id) {
+            shown.activity = state.shown.activity;
+            shown.setup_tail = state.shown.setup_tail;
+          }
           if (state.loadError === null && same(state.shown, shown)) return;
           setState((s) => {
             s.shown = shown;
@@ -825,6 +830,12 @@ export function createPageStore(link: HostLink) {
       }
     });
   }
+
+  // The review whose Steps view shows (watchSteps), whose steps the page reads though it ended.
+  let stepsShown: string | null = null;
+  /** Whether the open review's steps are read as activity.jsonl or setup.log change: while it runs or
+   * once it failed, which whooper show lists them for, and while its Steps view shows. */
+  const followsSteps = (id: string) => stepsShown === id || (state.shown?.run_id === id && state.shown.outcome !== "reviewed" && state.shown.outcome !== "not_reviewed");
 
   /** Reads only the open review's steps and the end of its setup.log, as whooper show --activity
    * lists them, as a running review's steps grow: the whole review takes a second to read. */
@@ -1278,7 +1289,7 @@ export function createPageStore(link: HostLink) {
     // The open review's answer so far reads its asks alone, at once; another review's reads nothing.
     const open = openRun();
     if (open && files?.some((file) => ASK_SO_FAR.exec(file)?.[1] === open)) void readAsks(open);
-    if (open && files?.some((file) => ACTIVITY.exec(file)?.[1] === open)) void readActivity(open);
+    if (open && followsSteps(open) && files?.some((file) => ACTIVITY.exec(file)?.[1] === open)) void readActivity(open);
     const read = files === null ? null : files.filter((file) => !UNREAD.test(file) && !ASK_SO_FAR.test(file));
     if (read?.length === 0) return;
     if (gathered === undefined)
@@ -1434,6 +1445,15 @@ export function createPageStore(link: HostLink) {
     isLocal,
     versions,
     earlier,
+    /** Reads review `id`'s steps for its Steps view, and again as they change until the returned
+     * function says the view closed. */
+    watchSteps(id: string) {
+      stepsShown = id;
+      void readActivity(id);
+      return () => {
+        if (stepsShown === id) stepsShown = null;
+      };
+    },
     /** Whether the action buttons are disabled: while an action other than Ask or a round runs, and for HOLD_MS
      * after any action's reply, Ask's too. */
     held,

@@ -192,18 +192,29 @@ struct Step {
     lines: VecDeque<Value>,
 }
 
-/// The steps the run's activity.jsonl lists, in the order they first appear, each with its status:
-/// running while a start has no end and the review runs, else failed when one failed or the review
-/// ended before it did, skipped, or done.
-pub fn steps(run: &Path, running: bool) -> Value {
-    fold(
-        &fsx::read_text(&run.join(FILE)).unwrap_or_default(),
-        running,
-    )
+/// Where a review stands, which says what a step with a start and no end is.
+#[derive(Clone, Copy, PartialEq)]
+pub enum Run {
+    /// Its whooper-review runs, its teardown and cleanup included: the step runs.
+    Lives,
+    /// It failed or stopped, or its process went before it ended: the step failed there.
+    Failed,
+    /// It ended with findings or with nothing to review: the step's end was lost as the process
+    /// exited, as a cleanup's may be, so it is done, by the last thing the review wrote.
+    Ended,
 }
 
-fn fold(text: &str, running: bool) -> Value {
+/// The steps the run's activity.jsonl lists, in the order they first appear, each with its status:
+/// running while a start has no end and the review runs, else failed when one failed or the review
+/// failed before it ended, skipped, or done.
+pub fn steps(run: &Path, review: Run) -> Value {
+    fold(&fsx::read_text(&run.join(FILE)).unwrap_or_default(), review)
+}
+
+fn fold(text: &str, review: Run) -> Value {
     let mut steps: Vec<Step> = Vec::new();
+    // The time of the last entry, which a step whose end was lost ended by.
+    let mut last = None;
     for entry in text
         .lines()
         .filter_map(|l| serde_json::from_str::<Value>(l).ok())
@@ -212,6 +223,7 @@ fn fold(text: &str, running: bool) -> Value {
             continue;
         };
         let at = entry["at"].as_i64();
+        last = at.or(last);
         let i = match steps.iter().position(|s| s.step == name) {
             Some(i) => i,
             None => {
@@ -259,8 +271,8 @@ fn fold(text: &str, running: bool) -> Value {
         .into_iter()
         .map(|s| {
             let status = match () {
-                _ if s.open > 0 && running => "running",
-                _ if s.failed || s.open > 0 => "failed",
+                _ if s.open > 0 && review == Run::Lives => "running",
+                _ if s.failed || (s.open > 0 && review == Run::Failed) => "failed",
                 _ if s.skipped && s.started_at.is_none() => "skipped",
                 _ => "done",
             };
@@ -269,7 +281,11 @@ fn fold(text: &str, running: bool) -> Value {
                 "label": crate::watch::label(&s.step),
                 "status": status,
                 "started_at": s.started_at,
-                "ended_at": if status == "running" { None } else { s.ended_at },
+                "ended_at": match status {
+                    "running" => None,
+                    _ if s.open > 0 => last,
+                    _ => s.ended_at,
+                },
                 "summary": s.summary,
                 "lines": s.lines,
             })
@@ -380,7 +396,7 @@ mod tests {
         activity.end("mutation", None);
         assert!(!lines_of(run.path()).iter().any(|l| l["step"] == "mutation"));
 
-        let steps = steps(run.path(), true);
+        let steps = steps(run.path(), Run::Lives);
         let shown: Vec<(&str, &str)> = steps
             .as_array()
             .unwrap()
@@ -410,9 +426,9 @@ mod tests {
         assert_eq!(lines, ["Reading diff.patch", "<b>not HTML</b>"]);
 
         // A review that ended with the step still running failed there; fail_open says so.
-        assert_eq!(super::steps(run.path(), false)[3]["status"], "failed");
+        assert_eq!(super::steps(run.path(), Run::Failed)[3]["status"], "failed");
         activity.fail_open("you stopped the review");
-        let steps = super::steps(run.path(), true);
+        let steps = super::steps(run.path(), Run::Lives);
         assert_eq!(steps[3]["status"], "failed");
         assert_eq!(steps[3]["summary"], "you stopped the review");
     }
@@ -421,7 +437,7 @@ mod tests {
     fn a_step_two_sessions_run_at_once_runs_until_both_end() {
         let fold_of = |text: &[Value]| {
             let text: String = text.iter().map(|v| format!("{v}\n")).collect();
-            fold(&text, true)[0].clone()
+            fold(&text, Run::Lives)[0].clone()
         };
         let start = |at| json!({"at": at, "step": "examples", "event": "start"});
         let end =
@@ -435,7 +451,34 @@ mod tests {
         assert_eq!(both["summary"], "2 examples");
         // A broken line is skipped.
         let text = format!("{}\nnot json\n", start(1));
-        assert_eq!(fold(&text, true)[0]["status"], "running");
+        assert_eq!(fold(&text, Run::Lives)[0]["status"], "running");
+    }
+
+    #[test]
+    fn a_step_whose_end_a_review_that_ended_well_never_wrote_is_done_not_failed() {
+        // The review wrote its findings, started its cleanup, and exited before the cleanup's end.
+        let text: String = [
+            json!({"at": 1, "step": "agent", "event": "start"}),
+            json!({"at": 5, "step": "agent", "event": "end", "summary": "2 findings"}),
+            json!({"at": 6, "step": "cleanup", "event": "start"}),
+            json!({"at": 7, "step": "cleanup", "line": "removed tmp/"}),
+        ]
+        .iter()
+        .map(|v| format!("{v}\n"))
+        .collect();
+        let ended = fold(&text, Run::Ended);
+        assert_eq!(ended[0]["status"], "done");
+        assert_eq!(ended[1]["status"], "done");
+        // It ended by the last thing the review wrote, so its time doesn't count on.
+        assert_eq!(ended[1]["ended_at"], 7);
+        assert_eq!(fold(&text, Run::Failed)[1]["status"], "failed");
+        assert_eq!(fold(&text, Run::Lives)[1]["status"], "running");
+        // A step that failed stays failed.
+        let failed = format!(
+            "{text}{}\n",
+            json!({"at": 8, "step": "cleanup", "event": "fail"})
+        );
+        assert_eq!(fold(&failed, Run::Ended)[1]["status"], "failed");
     }
 
     #[test]
@@ -453,7 +496,7 @@ mod tests {
         assert_eq!(details.last().unwrap()["line"], MORE);
         assert_eq!(written.last().unwrap()["event"], "end");
         // whooper show gives the newest SHOWN_LINES of them.
-        let step = &steps(run.path(), true)[0];
+        let step = &steps(run.path(), Run::Lives)[0];
         let shown = step["lines"].as_array().unwrap();
         assert_eq!(shown.len(), SHOWN_LINES);
         assert_eq!(shown.last().unwrap()["line"], MORE);

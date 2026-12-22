@@ -991,15 +991,6 @@ fn show_prints_a_finished_review() {
         rest.as_object_mut().unwrap().remove("fixes"),
         Some(json!({"jobs": [], "comments": {}}))
     );
-    // A review written without Whooper's steps lists none.
-    assert_eq!(
-        rest.as_object_mut().unwrap().remove("activity"),
-        Some(json!([]))
-    );
-    assert_eq!(
-        rest.as_object_mut().unwrap().remove("setup_tail"),
-        Some(json!(null))
-    );
     assert_eq!(
         rest,
         json!({"run_id": Reviews::name(&run), "run": read_json(&run.join("run.json")), "title": TITLE, "author": "alice",

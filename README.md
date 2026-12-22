@@ -1198,9 +1198,18 @@ While a review runs, its page lists its steps as a CI job's log does: each step 
 skipped, its time (counting on while it runs), and what it found where Whooper already knows it
 (the changed lines no test ran, the findings, the examples, the mutation step's survived and caught
 lines). A row opens its log, its lines with their times in a box that keeps to the newest line
-unless you scrolled up; the running step opens by itself, and a step you opened or closed stays so
-while the page stays open. Setup's log is the last 40 lines of `setup.log`. A failed review's card
-shows the same list, the step it ended in failed, with why.
+unless you scrolled up; the running step and a failed one open by themselves, and a step you opened
+or closed stays so while the page stays open. Setup's log is the last 40 lines of `setup.log`. A
+failed review's card shows the same list, the step it ended in failed, with why.
+
+After a review finishes, the header's Steps, beside Walkthrough and Diff, shows how it ran: the same
+list, every step closed but a failed one, for the review you opened, an earlier version from the
+version menu included. A review from before Whooper kept its steps says "This review ran before
+Whooper kept its steps." The page reads the steps only as Steps opens, and again as
+`activity.jsonl` or `setup.log` change only while it shows, as for a review whose fix agent or
+teardown still runs. A step a review that ended well started and whose end it never wrote, as a
+cleanup cut short as the process exited, shows done, ended by the last thing the review wrote; in a
+review that failed, or whose process went before it ended, such a step failed.
 
 Whooper writes them as the review goes to `activity.jsonl` in the run directory, one JSON object a
 line, and only Whooper writes it; it stays after the review. A step's event is `{"at": <Unix
@@ -1219,9 +1228,11 @@ the page shows it as text, never as HTML.
 
 `whooper show <run-id>` gives the steps as `activity`, each with `step`, `label`, `status`
 (`running`, `done`, `failed`, or `skipped`), `started_at` and `ended_at` in Unix seconds, `summary`,
-and `lines`, its newest 300 (`at` and `line`), and `setup_tail`; `whooper show <run-id> --activity`
-gives only those. The page reads only them when the open review's `activity.jsonl` or `setup.log`
-changes, as it reads only the asks for an answer so far.
+and `lines`, its newest 300 (`at` and `line`), and `setup_tail`, while the review runs or once it
+failed; a review that ended with findings or with nothing to review leaves both out, for
+`whooper show <run-id> --activity`, which gives only those for any review. The page reads only them
+when the open review's `activity.jsonl` or `setup.log` changes, as it reads only the asks for an
+answer so far.
 
 ## Park a review
 
@@ -2589,7 +2600,8 @@ review that runs, waits, or failed shows why instead, with whooper-review's reas
 earlier questions, and Ask why.
 
 A finished review that wrote an overview opens on its walkthrough instead, and the header's
-Walkthrough | Diff switches to the diff above. The verdict banner comes first, green when the run
+Walkthrough | Diff | Steps switches to the diff above, or to how the review ran
+([A review's steps and their logs](#a-reviews-steps-and-their-logs)). The verdict banner comes first, green when the run
 is safe to approve, orange when it needs a look, red on a failed or waiting review's screen, then
 "Changes since you last looked", one folded line with the commits since the review, which × hides
 for that version of the pull request, with Undo. Under it, the same line on what they change as the

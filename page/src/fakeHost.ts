@@ -690,9 +690,14 @@ export function createFakeHost(send: (message: HostMessage) => void, options: Fa
     return base;
   }
 
-  /** What bin/whooper-show <run-id> prints, with the edits of the posted message in its submitted. */
+  /** What bin/whooper-show <run-id> prints, with the edits of the posted message in its submitted; a
+   * review that ended well without its steps, which only --activity reads. */
   function show(runId: string): Shown {
     const shown = shownAsSaved(runId);
+    if (shown.outcome === "reviewed" || shown.outcome === "not_reviewed") {
+      delete shown.activity;
+      delete shown.setup_tail;
+    }
     if (messageEdits.has(runId) && shown.submitted) shown.submitted = { ...shown.submitted, message_edits: structuredClone(messageEdits.get(runId)!) };
     if (addedComments.has(runId) && shown.submitted) shown.submitted = { ...shown.submitted, added_comments: structuredClone(addedComments.get(runId)!) };
     if (decisionChanges.has(runId) && shown.submitted)
@@ -1459,7 +1464,10 @@ export function createFakeHost(send: (message: HostMessage) => void, options: Fa
           if (!saved || !("type" in saved)) throw new CallError(`whooper-show: the review's description has no saved image ${n}`);
           return { data_url: fixtures.fakeImage(n), path: `${FAKE_STATE}/runs/${runId}/description/${n + 1}.${EXTENSIONS[saved.type] ?? "img"}` };
         }
-        if (rest[0] === "--activity") return { run_id: runId, activity: show(runId).activity ?? [], setup_tail: show(runId).setup_tail ?? null };
+        if (rest[0] === "--activity") {
+          const saved = shownAsSaved(runId);
+          return { run_id: runId, activity: saved.activity ?? [], setup_tail: saved.setup_tail ?? null };
+        }
         return rest[0] === "--asks" ? { run_id: runId, asks: show(runId).asks, ask_queue: show(runId).ask_queue } : show(runId);
       case "details": {
         // As whooper details reads the PR now: its pending checks have passed since, and a PR read

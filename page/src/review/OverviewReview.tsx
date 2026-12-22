@@ -1,6 +1,7 @@
 import { createEffect, createSignal, Match, onCleanup, Show, snapshot, Switch, untrack } from "solid-js";
 import type { Overview, Review } from "../protocol";
 import { ReviewScreen, type DiffLines } from "../Review";
+import { StepsView } from "../ReviewSteps";
 import type { SinceTarget } from "../SinceImpact";
 import type { PageStore } from "../store";
 import { ExplainScope } from "./CodeExplain";
@@ -14,15 +15,15 @@ import { TestGapsView } from "./TestGaps";
 import { viewHasData, type FullViewId, type ReviewViews } from "./views";
 import { Walkthrough, type WalkSpot } from "./Walkthrough";
 
-/** What a review with an overview shows: its walkthrough, its diff, or a view in full in the walkthrough's place, such as the map of how the changed code connects. */
-export type ReviewMode = "walkthrough" | "diff" | FullViewId;
+/** What a review with an overview shows: its walkthrough, its diff, how it ran (its steps), or a view in full in the walkthrough's place, such as the map of how the changed code connects. */
+export type ReviewMode = "walkthrough" | "diff" | "steps" | FullViewId;
 
 /**
  * A finished review that wrote an overview: it opens on its walkthrough, headed by the verdict banner
  * and the since notice, which head its Diff too. A view's summary in the walkthrough opens the view
  * in full in its place, which keeps the walkthrough as it was to come back to; turning that view off,
- * or a new read without its data, goes back to the walkthrough. Walkthrough | Diff and the Views
- * menu sit in the review's header.
+ * or a new read without its data, goes back to the walkthrough. Walkthrough | Diff | Steps and the
+ * Views menu sit in the review's header.
  */
 export function OverviewReview(props: {
   store: PageStore;
@@ -37,10 +38,10 @@ export function OverviewReview(props: {
   /** The view that shows in full in the walkthrough's place, while it is on and the review has its data. */
   const full = (): FullViewId | null => {
     const mode = props.mode;
-    return mode !== "walkthrough" && mode !== "diff" && props.views.isOn(mode) && viewHasData(mode, review()) ? mode : null;
+    return mode !== "walkthrough" && mode !== "diff" && mode !== "steps" && props.views.isOn(mode) && viewHasData(mode, review()) ? mode : null;
   };
   createEffect(
-    () => props.mode !== "walkthrough" && props.mode !== "diff" && full() === null,
+    () => props.mode !== "walkthrough" && props.mode !== "diff" && props.mode !== "steps" && full() === null,
     (gone) => {
       if (gone) untrack(() => props.onMode("walkthrough"));
     },
@@ -94,42 +95,48 @@ export function OverviewReview(props: {
     return lines;
   };
   return (
-    <Show when={props.mode !== "diff"} fallback={<ReviewScreen store={store} top={top()} openAt={takeOpenAt()} />}>
-      <div class="review-screen">
-        <ExplainScope value={{ open: openInDiff }}>
-          <Walkthrough
-            store={store}
-            memory={props.memory}
-            views={props.views}
-            top={top()}
-            active={full() === null}
-            canDecide={!store.locked() && !removed() && !store.isLocal()}
-            onShowDiff={() => props.onMode("diff")}
-            onOpenInDiff={openInDiff}
-            onDraftInDiff={draftInDiff}
-            onOpenView={(id) => props.onMode(id)}
-            resume={takeSpot()}
-            keepSpot={(read) => (readSpot = read)}
-            jump={jump()}
-            onJumped={() => setJump(null)}
-          />
-        </ExplainScope>
-        <Switch>
-          {/* Plain copies of the store's data, which the views read in keyed lists and the diff's callbacks. */}
-          <Match when={full() === "connections" && review().connections}>
-            {(connections) => <ConnectionsView connections={snapshot(connections())} patch={review().patch} onBack={back} />}
-          </Match>
-          <Match when={full() === "test-gaps" && review().test_gaps}>
-            {(testGaps) => <TestGapsView testGaps={snapshot(testGaps())} patch={review().patch} onBack={back} />}
-          </Match>
-          <Match when={full() === "inputs" && review().examples}>
-            {(examples) => <ExamplesView examples={snapshot(examples())} onBack={back} />}
-          </Match>
-          <Match when={full() === "capture" && review().captures}>
-            {(captures) => <CaptureView store={store} captures={snapshot(captures())} onBack={back} />}
-          </Match>
-        </Switch>
-      </div>
-    </Show>
+    <Switch>
+      <Match when={props.mode === "steps" && store.state.shown}>{(shown) => <StepsView store={store} shown={shown()} />}</Match>
+      <Match when={props.mode === "diff"}>
+        <ReviewScreen store={store} top={top()} openAt={takeOpenAt()} />
+      </Match>
+      <Match when={true}>
+        <div class="review-screen">
+          <ExplainScope value={{ open: openInDiff }}>
+            <Walkthrough
+              store={store}
+              memory={props.memory}
+              views={props.views}
+              top={top()}
+              active={full() === null}
+              canDecide={!store.locked() && !removed() && !store.isLocal()}
+              onShowDiff={() => props.onMode("diff")}
+              onOpenInDiff={openInDiff}
+              onDraftInDiff={draftInDiff}
+              onOpenView={(id) => props.onMode(id)}
+              resume={takeSpot()}
+              keepSpot={(read) => (readSpot = read)}
+              jump={jump()}
+              onJumped={() => setJump(null)}
+            />
+          </ExplainScope>
+          <Switch>
+            {/* Plain copies of the store's data, which the views read in keyed lists and the diff's callbacks. */}
+            <Match when={full() === "connections" && review().connections}>
+              {(connections) => <ConnectionsView connections={snapshot(connections())} patch={review().patch} onBack={back} />}
+            </Match>
+            <Match when={full() === "test-gaps" && review().test_gaps}>
+              {(testGaps) => <TestGapsView testGaps={snapshot(testGaps())} patch={review().patch} onBack={back} />}
+            </Match>
+            <Match when={full() === "inputs" && review().examples}>
+              {(examples) => <ExamplesView examples={snapshot(examples())} onBack={back} />}
+            </Match>
+            <Match when={full() === "capture" && review().captures}>
+              {(captures) => <CaptureView store={store} captures={snapshot(captures())} onBack={back} />}
+            </Match>
+          </Switch>
+        </div>
+      </Match>
+    </Switch>
   );
 }
