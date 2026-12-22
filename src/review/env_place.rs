@@ -45,7 +45,9 @@
 //! comes through it as untrusted (src/agent/broker.rs). What the agent writes in /whooper/run (OUTPUTS)
 //! comes back into the run directory once it ends. The steps that run the PR's code (test-gaps,
 //! mutation, examples), and the connections step, whose gopls and TypeScript load it, run in the
-//! sandbox, each in copies of the checkouts of its own (src/review/env_step.rs).
+//! sandbox, each in copies of the checkouts of its own (src/review/env_step.rs). A sandbox the
+//! provider stops meanwhile (gone), which the step that ran into it notes (LOST_FILE) or a command
+//! there finds once the agent ended without findings, is replaced once a review (Place::recover).
 //!
 //! Every environment carries the labels owner (a hash of Whooper's state folder), product=whooper,
 //! run, phase (setup, sandbox, review, or the step's name), and job=review. run.json's place records the
@@ -365,6 +367,9 @@ pub struct Place {
     /// threads deleting those discarded, which end waits for.
     early: Option<Asked>,
     discards: Vec<std::thread::JoinHandle<()>>,
+    /// How many times the provider stopped the review's sandbox (recover): the first opens a new
+    /// one, the second leaves the steps after it to environments of their own.
+    losses: Mutex<u32>,
     /// When the place was made, near the review's start, which `seconds` counts from too.
     started: Instant,
 }
@@ -520,6 +525,37 @@ impl Hooks for Records {
 /// `none` and why, which a step started meanwhile waits for (src/review/env_step.rs).
 pub const SANDBOX_FILE: &str = "sandbox";
 
+/// The file beside SANDBOX_FILE a step writes when the provider's error says the review's sandbox
+/// is gone (gone): the sandbox's id, the step's name, then the error, which the review reads once
+/// the step ends (Place::recover).
+pub const LOST_FILE: &str = "sandbox-lost";
+
+/// What a step that ran in the review's sandbox says when the provider stopped that sandbox.
+pub const STOPPED: &str = "the provider's sandbox stopped during this step";
+
+/// Whether a provider's error, of kind with message, says the environment it ran in is gone, as
+/// when the provider stopped the review's sandbox, most often for running out of memory:
+/// `not_found`, the contract's kind for an environment that doesn't exist or whose lifetime ended,
+/// or CoreWeave's words for a sandbox whose container stopped, which it gives as `provider`.
+pub fn gone(kind: eevee_sandbox::error::ErrorKind, message: &str) -> bool {
+    const WORDS: [&str; 3] = [
+        "Sandbox not running, impossible to enter the container",
+        "Could not find the container",
+        "containers list: Container does not exist",
+    ];
+    use eevee_sandbox::error::ErrorKind;
+    kind == ErrorKind::NotFound
+        || (kind == ErrorKind::Provider && WORDS.iter().any(|w| message.contains(w)))
+}
+
+/// Why a review failed whose sandbox the provider stopped during step, when it couldn't go on in
+/// a new one.
+pub fn stopped_during(step: &str) -> String {
+    format!(
+        "the provider's sandbox stopped during the {step} step (the provider gives no reason; it is often out of memory: raise review_resources in the repo's environment file)"
+    )
+}
+
 /// What whooper-review exits with when its provider had no room for an environment it asked for (a
 /// `quota` error, after eevee's own retries for an agent step's): the review is no failure, and goes
 /// back on the queue for a later round (src/review.rs, src/round.rs). EX_TEMPFAIL, "try again later".
@@ -541,6 +577,17 @@ fn call_failed(name: &str, doing: &str, e: eevee_sandbox::error::Error) -> Exit 
         exit.code = QUOTA;
     }
     exit
+}
+
+/// The CLI of the agent named agent, which eevee runs on a provider.
+fn cli_of(agent: &str) -> Option<eevee::registry::Cli> {
+    match agent {
+        "claude" => Some(eevee::registry::Cli::Claude),
+        "codex" => Some(eevee::registry::Cli::Codex),
+        "devin" => Some(eevee::registry::Cli::Devin),
+        "cursor" => Some(eevee::registry::Cli::Cursor),
+        _ => None,
+    }
 }
 
 /// The owner label of the environments of Whooper's with state as its state folder: a hash of the
@@ -766,6 +813,7 @@ impl Place {
             held: Mutex::new(None),
             early: None,
             discards: Vec::new(),
+            losses: Mutex::new(0),
             started,
         };
         update_place(run, &place.name, |_| {})?;
@@ -892,13 +940,7 @@ impl Place {
         snapshot: SnapshotId,
         key: &str,
     ) -> Option<(eevee::registry::Cli, CreateRequest)> {
-        let cli = match agent {
-            "claude" => eevee::registry::Cli::Claude,
-            "codex" => eevee::registry::Cli::Codex,
-            "devin" => eevee::registry::Cli::Devin,
-            "cursor" => eevee::registry::Cli::Cursor,
-            _ => return None,
-        };
+        let cli = cli_of(agent)?;
         let home = std::env::var_os("HOME")
             .map(PathBuf::from)
             .unwrap_or_default();
@@ -1000,13 +1042,24 @@ impl Place {
             }
             None => None,
         };
-        let Some((cli, request)) = self.sandbox_request(agent, snapshot, "sandbox") else {
-            if let Some(early) = early {
-                self.discard_early(early);
-            }
-            return;
+        self.secret = cli_of(agent).map(|cli| cli.secret().to_string());
+        if let Err(Some(early)) = self.open_from(agent, snapshot, "sandbox", early) {
+            self.discard_early(early);
+        }
+    }
+
+    /// Starts opening the review's sandbox for agent from snapshot (open_sandbox), with the
+    /// idempotency key's word key, using early when given; gives early back when it doesn't start.
+    fn open_from(
+        &self,
+        agent: &str,
+        snapshot: SnapshotId,
+        key: &str,
+        early: Option<Asked>,
+    ) -> std::result::Result<(), Option<Asked>> {
+        let Some((cli, request)) = self.sandbox_request(agent, snapshot, key) else {
+            return Err(early);
         };
-        self.secret = Some(cli.secret().to_string());
         let (puts, checkout, limit) = match &self.checkout {
             Some(checkout) => {
                 let pack = match checkout.pack().map(fs::read).transpose() {
@@ -1015,10 +1068,7 @@ impl Place {
                         eprintln!(
                             "whooper-review: the review's sandbox didn't open, so each step makes an environment of its own: couldn't read the store checkout's pack: {e}"
                         );
-                        if let Some(early) = early {
-                            self.discard_early(early);
-                        }
-                        return;
+                        return Err(early);
                     }
                 };
                 let (puts, command) = store_ready(checkout, pack, true);
@@ -1071,6 +1121,60 @@ impl Place {
             opened
         });
         *self.sandbox.lock().unwrap_or_else(|e| e.into_inner()) = Some(Sandbox::Opening(handle));
+        Ok(())
+    }
+
+    /// Once step ran in the review's sandbox, whether the provider stopped it: when a step said so
+    /// (LOST_FILE, naming the sandbox), or, with probe, when a command there fails as gone says.
+    /// The first time, the stopped sandbox goes and a new one opens from the same snapshot, as
+    /// open_sandbox opened the first, with the start command run there, for the steps after it
+    /// (true); after that, the steps after it make environments of their own (false); with the
+    /// step that said so. None while the sandbox lives, or when there is none.
+    pub fn recover(&self, agent: &str, probe: bool) -> Option<(bool, Option<String>)> {
+        let mut losses = self.losses.lock().unwrap_or_else(|e| e.into_inner());
+        let id = self.sandbox().filter(|_| !proc::stopping())?;
+        let lost = self.staging.join(LOST_FILE);
+        let said = fs::read_to_string(&lost).ok().and_then(|text| {
+            let mut lines = text.lines();
+            (lines.next() == Some(id.as_str()))
+                .then(|| lines.next().unwrap_or_default().to_string())
+        });
+        let probed = || {
+            matches!(
+                crate::review::env_step::exec_at(
+                    &self.provider,
+                    &EnvironmentId(id.clone()),
+                    vec!["true".into()],
+                    "/",
+                    Instant::now() + crate::review::env_step::ASK_LIMIT,
+                    &mut |_, _| {},
+                ),
+                Err(e) if gone(e.kind, &e.message)
+            )
+        };
+        if said.is_none() && !(probe && probed()) {
+            return None;
+        }
+        *losses += 1;
+        if let Some(mut sandbox) = self.held.lock().unwrap_or_else(|e| e.into_inner()).take() {
+            sandbox.release();
+        }
+        self.runner.delete(&EnvironmentId(id));
+        let _ = fs::remove_file(&lost);
+        let snapshot = self.snapshot.clone().filter(|_| *losses == 1);
+        let opened = snapshot.is_some_and(|snapshot| {
+            self.open_from(agent, snapshot, "sandbox-again", None)
+                .is_ok()
+        });
+        if !opened {
+            let _ = fsx::write_file(
+                &self.staging.join(SANDBOX_FILE),
+                &format!("none {STOPPED}"),
+                false,
+            );
+            *self.sandbox.lock().unwrap_or_else(|e| e.into_inner()) = Some(Sandbox::Open(None));
+        }
+        Some((opened, said))
     }
 
     /// Notes in run.json's `seconds` how long since the place was made key came.
@@ -2552,6 +2656,24 @@ pub fn ran_where(run: &Path) -> Option<String> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_sandbox_is_gone_when_the_provider_says_its_container_stopped_or_it_doesnt_exist() {
+        use eevee_sandbox::error::ErrorKind;
+        // CoreWeave's words, as three reviews of one PR got them once their sandbox stopped.
+        let exited = r#"Internal error occurred: error executing command in container: failed to exec in container: failed to start exec "2a0c6b62": cannot enter container e10b572d, with err Could not find the container "e10b572d" from the sandbox "7566601a" containers list: Container does not exist"#;
+        let stopped = r#"Internal error occurred: error executing command in container: failed to exec in container: failed to start exec "dfc118f1": cannot enter container 14affb8f, with err Sandbox not running, impossible to enter the container"#;
+        assert!(gone(ErrorKind::Provider, exited));
+        assert!(gone(ErrorKind::Provider, stopped));
+        assert!(gone(ErrorKind::NotFound, "no environment env-1"));
+        // Another failure of the provider's, or those words in a command's own error, isn't.
+        assert!(!gone(
+            ErrorKind::Provider,
+            "Internal error occurred: connection reset"
+        ));
+        assert!(!gone(ErrorKind::Invalid, stopped));
+        assert!(!gone(ErrorKind::CommandTimeout, exited));
+    }
 
     /// Runs script with args in dir, with EEVEE_SHM at shm, failing the test when it fails;
     /// returns its standard output.

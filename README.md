@@ -3748,7 +3748,15 @@ that step's user as it starts, before its prompt, and once it ends, which stops 
 that user, root takes `/workspace` back (Linux clears any setuid bit as a file's owner changes),
 which walks every file there, about 5 s per 100,000 files, so root's commands there, such as git's
 in a step's copy, which refuses a repository another user owns, run as they did when the agent ran
-as root. The steps share the
+as root. A sandbox the provider
+stops while the review runs, which CoreWeave does without a reason, most often when it ran out of
+memory, ends the step that ran into it as not measured ("the provider's sandbox stopped during this
+step"), and the agent beside it without findings; the review says so in its log and the agent's
+activity, deletes it, opens a new one from the same snapshot, with the `start` command run there,
+and starts the agent again there, once, with the step's file, and the steps after it run there too.
+That happens once a review: a second stop during the agent fails the review saying "the provider's
+sandbox stopped during the agent step" (or the step that ran into it), with `review_resources` to
+raise, and one after it leaves the steps after it each an environment of its own. The steps share the
 sandbox's CPUs, memory, and databases with the agent and each other, and the agent, which works
 in `/workspace/head`, could reach the steps' copies of the checkouts, which it isn't told about.
 The steps' commands run the PR's code beside the agent's login, so each step's commands run as a

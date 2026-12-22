@@ -564,9 +564,9 @@ impl Remote {
                     }
                 }
                 Err(e) => {
-                    return Err(format!(
+                    return Err(self.said(&id, &e, format!(
                         "the check that the step's user is kept from the agent's login didn't end in the review's sandbox: {e}"
-                    ));
+                    )));
                 }
             }
             let mut printed = Vec::new();
@@ -600,8 +600,12 @@ impl Remote {
                     "the step's copy of the checkouts exited {code} in the review's sandbox: {}",
                     String::from_utf8_lossy(&printed).trim()
                 )),
-                Err(e) => Err(format!(
-                    "the step's copy of the checkouts didn't end in the review's sandbox: {e}"
+                Err(e) => Err(self.said(
+                    &id,
+                    &e,
+                    format!(
+                        "the step's copy of the checkouts didn't end in the review's sandbox: {e}"
+                    ),
                 )),
             };
         }
@@ -809,6 +813,22 @@ impl Remote {
         })
     }
 
+    /// What the step says of the provider's error e, in words, in environment id: when it says the
+    /// review's sandbox is gone (env_place::gone), the step tells the review (LOST_FILE), which
+    /// opens a new one for the steps after it, prints words, and says the sandbox stopped.
+    fn said(&self, id: &EnvironmentId, e: &SandboxError, words: String) -> String {
+        let file = self.place.sandbox.as_ref().filter(|_| self.in_sandbox());
+        let Some(file) = file.filter(|_| env_place::gone(e.kind, &e.message)) else {
+            return words;
+        };
+        let _ = fs::write(
+            file.with_file_name(env_place::LOST_FILE),
+            format!("{}\n{}\n{e}\n", id.0, self.phase),
+        );
+        eprintln!("whooper-step: {words}");
+        env_place::STOPPED.to_string()
+    }
+
     /// argv run without the variables the place unsets, the agent's login secret in the review's
     /// sandbox, through env -u.
     fn without_unset(&self, argv: Vec<String>) -> Vec<String> {
@@ -863,11 +883,8 @@ impl Remote {
             Ok(code) => code,
             Err(e) if e.kind == eevee_sandbox::error::ErrorKind::CommandTimeout => return None,
             Err(e) => {
-                return Some((
-                    127,
-                    String::new(),
-                    format!("provider {} couldn't run it: {e}", self.place.provider),
-                ));
+                let words = format!("provider {} couldn't run it: {e}", self.place.provider);
+                return Some((127, String::new(), self.said(&id, &e, words)));
             }
         };
         if let Err(e) = self.pull(&provider, &id) {
@@ -909,10 +926,11 @@ impl Remote {
                 },
             )
             .map_err(|e| {
-                format!(
+                let words = format!(
                     "the {} step's environment couldn't say where {name} is: {e}",
                     self.phase
-                )
+                );
+                self.said(&id, &e, words)
             })?;
         let found = String::from_utf8_lossy(&out).trim().to_string();
         Ok((code == 0 && found.starts_with('/')).then(|| PathBuf::from(found)))
@@ -951,6 +969,7 @@ impl Remote {
             Instant::now() + ASK_LIMIT,
             &mut |_, _| {},
         )
+        .map_err(|e| self.said(&id, &e, format!("couldn't test {}: {e}", path.display())))
         .is_ok_and(|code| code == 0)
     }
 
@@ -1059,9 +1078,13 @@ impl Remote {
                     "putting the step's files exited {code}: {}",
                     String::from_utf8_lossy(&err).trim()
                 )),
-                Err(e) => Err(format!(
-                    "provider {} couldn't put the step's files: {e}",
-                    self.place.provider
+                Err(e) => Err(self.said(
+                    id,
+                    &e,
+                    format!(
+                        "provider {} couldn't put the step's files: {e}",
+                        self.place.provider
+                    ),
                 )),
             };
         }
@@ -1102,9 +1125,13 @@ impl Remote {
                         ));
                     }
                     Err(e) => {
-                        return Err(format!(
-                            "provider {} couldn't get the step's files: {e}",
-                            self.place.provider
+                        return Err(self.said(
+                            id,
+                            &e,
+                            format!(
+                                "provider {} couldn't get the step's files: {e}",
+                                self.place.provider
+                            ),
                         ));
                     }
                 }
@@ -1281,7 +1308,7 @@ impl Hooks for StepRecords {
 }
 
 /// Runs argv in folder of environment id until deadline or a stop.
-fn exec_at(
+pub(crate) fn exec_at(
     provider: &Provider,
     id: &EnvironmentId,
     argv: Vec<String>,

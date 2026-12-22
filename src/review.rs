@@ -1290,7 +1290,11 @@ impl Review {
         if PR_CODE_STEPS.contains(&name) {
             env.extend(self.step_place(name, folder)?);
         }
-        if self.run_script(self.step_command(name, folder)?, &env, None)? != 0 {
+        let failed = self.run_script(self.step_command(name, folder)?, &env, None)? != 0;
+        if PR_CODE_STEPS.contains(&name) {
+            self.sandbox_stopped(name, false);
+        }
+        if failed {
             self.note(
                 name,
                 &format!("the {name} step failed, so the review has no {what}"),
@@ -1300,6 +1304,27 @@ impl Review {
             self.act(|a| a.end(name, crate::activity::summary(name, folder)));
         }
         Ok(())
+    }
+
+    /// On a provider, once step ran in the review's sandbox, when the provider stopped it
+    /// (env_place::Place::recover, which probe has try a command there): says so, naming the step
+    /// that ran into it, and the first time the steps after it run in a new one (true); after
+    /// that, in environments of their own (false), but for the agent, whose review fails. None
+    /// while the sandbox lives.
+    fn sandbox_stopped(&self, step: &str, probe: bool) -> Option<(bool, String)> {
+        let place = self.place.as_ref()?;
+        let (opened, during) = place.recover(&self.whooper.agent("review"), probe)?;
+        let during = during.unwrap_or_else(|| step.to_string());
+        self.note(
+            step,
+            &match opened {
+                true => {
+                    format!("the provider's sandbox stopped during {during}; starting a new one")
+                }
+                false => env_place::stopped_during(&during),
+            },
+        );
+        Some((opened, during))
     }
 
     /// On a provider, the variables that run step name on folder in an environment of its own, from the
@@ -2386,7 +2411,7 @@ impl Review {
             step.as_ref()
                 .is_none_or(|step| agent::live_on_provider(&agent_name, step))
         });
-        let ends: Vec<Ended> = if seats.len() == 1 {
+        let mut ends: Vec<Ended> = if seats.len() == 1 {
             if let Some(watch) = &self.watch {
                 watch.phase("agent", true);
             }
@@ -2462,6 +2487,49 @@ impl Review {
             });
             ended.into_iter().collect::<Result<Vec<Ended>>>()?
         };
+        // An agent whose sandbox the provider stopped, as a step beside it can make it run out of
+        // memory, ends without findings: it starts again, once, in a new sandbox, with the
+        // test-gaps step's file, and a second stop ends the review saying so.
+        let found = |run: &Path| fs::metadata(run.join("findings.json")).is_ok_and(|m| m.len() > 0);
+        if let [ended] = ends.as_mut_slice()
+            && step.as_ref().is_some_and(|s| s.sandbox.is_some())
+            && *ended != Ended::Stopped
+            && !found(&run)
+        {
+            match self.sandbox_stopped("agent", true) {
+                Some((true, _)) => {
+                    self.wait_test_gaps();
+                    for cut in ["findings.json", "overview.json"] {
+                        let _ = fs::remove_file(run.join(cut));
+                    }
+                    let again = self.place.as_ref().map(|p| p.step(&run, &skills.all()));
+                    let activity = (self.activity.as_ref()).filter(|_| {
+                        again
+                            .as_ref()
+                            .is_none_or(|step| agent::live_on_provider(&agent_name, step))
+                    });
+                    *ended = run_agent(
+                        &self.whooper,
+                        &agent_name,
+                        &seats[0],
+                        self.watch.as_ref(),
+                        deadline,
+                        self.start_overview().as_deref(),
+                        &approvals,
+                        again.as_ref(),
+                        activity.map(|a| (a, "")),
+                    )?;
+                    if *ended != Ended::Stopped
+                        && !found(&run)
+                        && let Some((_, during)) = self.sandbox_stopped("agent", true)
+                    {
+                        return Err(die(env_place::stopped_during(&during)));
+                    }
+                }
+                Some((false, during)) => return Err(die(env_place::stopped_during(&during))),
+                None => {}
+            }
+        }
         // The agents ended, and what waits in their approvals' folder is no request of theirs.
         let _ = fs::remove_dir_all(&approvals.folder);
         match ends.as_slice() {
