@@ -32,6 +32,19 @@
 //!
 //! The session's stream (ACP's or the app-server's JSON-RPC lines) becomes the run's
 //! transcript.jsonl, and its error output stderr.log, linked live as once.rs links a one-shot run's.
+//!
+//! A Devin review on a provider runs this way too, in the review's sandbox (agent::live_on_provider),
+//! so its tool calls show while it runs: eevee's session there streams the agent's output back a line
+//! at a time through its redactor, in bypass mode, with only the config's review_deny rules, as
+//! `devin -p` ran there. Its spec is run_once's (once::provider_spec), and Session::finish brings back
+//! the review's files (env_place's OUTPUTS) through the same redaction, and the bridges that broke,
+//! which once::brought_back takes as run_once's Outcome. Its setup there counts as the agent's
+//! activity, as a run_once's whole run does. eevee gives /workspace to its agent's user (uid 10001)
+//! for the session; root takes it back once the session ends (env_place::GIVE_BACK), so the steps
+//! after the agent, which root readies there, run as they did when the agent ran as root, and the
+//! steps' copies go back to the step user as the session starts, before its prompt, for the
+//! connections step, which runs beside the agent. A session that can't start there, as when Devin's
+//! ACP server offers no bypass mode, leaves the review to run once, saying so.
 
 use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, Ordering};
@@ -47,6 +60,7 @@ use super::broker::Broker;
 use super::once::{Once, Ran};
 use crate::fsx::Result;
 use crate::proc::{self, Ended};
+use crate::review::env_place::Step;
 
 /// How often the session's events and the user's answers are read.
 const LOOK: Duration = Duration::from_millis(50);
@@ -67,6 +81,11 @@ pub(super) fn needed(once: &Once) -> bool {
 /// Runs the job once says in a session within limit, with approvals where its approvals wait,
 /// telling watch it started and when it shows activity, and returns how it ended with its answer, the
 /// last message of its last turn. A signal that stops this command, or the watchdog, interrupts it.
+/// On a provider, in the review's sandbox of place (a review's step), its files come back as it
+/// ends; Err gives back once when the session couldn't start there for a reason of the
+/// environment's or the CLI's mode, not a stop, a restart, the time limit, or an exit eevee gives the
+/// agent's status for, for the review to run once instead.
+#[allow(clippy::too_many_arguments)]
 pub(super) fn run(
     s: &Start,
     name: &str,
@@ -75,10 +94,16 @@ pub(super) fn run(
     limit: Duration,
     broker: Option<&Broker>,
     watch: Option<&crate::watch::Watch>,
-) -> Result<Ran> {
+    place: Option<&Step>,
+) -> Result<std::result::Result<Ran, Box<Once>>> {
     once.export = None;
     let transcripts = tempfile::tempdir()?;
-    let spec = super::once::spec(s, &once, limit, broker, transcripts.path());
+    let spec = match place {
+        Some(step) => super::once::provider_spec(&once, limit, broker, transcripts.path(), step),
+        None => super::once::spec(s, &once, limit, broker, transcripts.path()),
+    };
+    // On a provider the review's deadline counts the environment's setup too, as run_once's does.
+    let deadline = Instant::now() + limit;
     let cancel = Arc::new(AtomicBool::new(false));
     if let Some(watch) = watch {
         watch.started_agent(cancel.clone());
@@ -89,17 +114,58 @@ pub(super) fn run(
             clock.store(jiff::Timestamp::now().as_millisecond(), Ordering::SeqCst);
         }
     };
-    let session = match Session::start(&spec) {
+    let opened = match place {
+        // The setup in the provider's environment shows nothing, so it counts as activity.
+        Some(_) => {
+            let done = AtomicBool::new(false);
+            std::thread::scope(|scope| {
+                scope.spawn(|| {
+                    while !done.load(Ordering::SeqCst) {
+                        active();
+                        std::thread::sleep(LOOK);
+                    }
+                });
+                let opened = Session::start(&spec);
+                done.store(true, Ordering::SeqCst);
+                opened
+            })
+        }
+        None => Session::start(&spec),
+    };
+    let session = match opened {
         Ok(session) => session,
         Err(e) => {
             let transcript = e.transcript.as_deref().cloned();
             super::once::settle(transcript.as_ref(), &once);
-            return Ok(Ran {
+            // A session the provider's environment or the CLI's mode can't start there leaves the
+            // review to run_once, as before sessions; a stop, a restart, or the time limit doesn't.
+            let ended = matches!(e.kind, Kind::Timeout | Kind::Cancelled)
+                || e.exit_code.is_some()
+                || e.signal.is_some()
+                || proc::stopping()
+                || cancel.load(Ordering::SeqCst);
+            if let Some(step) = place {
+                step.give_back(true);
+            }
+            if let Some(step) = place.filter(|_| !ended) {
+                eprintln!(
+                    "{}: the {name} agent's session didn't start in the {}'s environment, so it runs once, showing its tool calls only as it ends: {e}",
+                    step.command(),
+                    step.what()
+                );
+                return Ok(Err(Box::new(once)));
+            }
+            return Ok(Ok(Ran {
                 ended: ended_by(name, &e, &cancel),
                 answer: String::new(),
-            });
+            }));
         }
     };
+    // eevee gave the agent's user the snapshot's folder; a step's copies there go back to the
+    // step's user, whose step may run beside the agent (env_place::GIVE_BACK).
+    if let Some(step) = place {
+        step.give_back(false);
+    }
     let transcript = session.transcript().clone();
     for (from, to) in [
         (&transcript.raw, &once.raw),
@@ -111,7 +177,6 @@ pub(super) fn run(
         }
     }
     let started = Instant::now();
-    let deadline = Instant::now() + limit;
     let mut ran = Ran {
         ended: Ended::Exited(1),
         answer: String::new(),
@@ -129,14 +194,35 @@ pub(super) fn run(
             prompt = guidance;
         }
     }
-    let _ = session.stop();
+    // On a provider, finish brings back the step's files, through the redaction, as run_once's end.
+    let finished = match place {
+        Some(_) => match session.finish() {
+            Ok(finished) => Some(finished),
+            Err(e) => {
+                eprintln!("whooper: could not run {name}: {e}");
+                if ran.ended == Ended::Exited(0) {
+                    ran.ended = Ended::Exited(1);
+                }
+                None
+            }
+        },
+        None => {
+            let _ = session.stop();
+            None
+        }
+    };
     super::once::settle(Some(&transcript), &once);
     eprintln!(
         "{}: the {name} session ran {} minutes",
         approvals.command,
         started.elapsed().as_secs() / 60
     );
-    Ok(ran)
+    if let Some(step) = place {
+        step.give_back(true);
+        let finished = finished.unwrap_or_default();
+        super::once::brought_back(step, &once, &finished.outputs, &finished.bridges_failed)?;
+    }
+    Ok(Ok(ran))
 }
 
 /// Runs a turn of the session with prompt, and those steered after it, answering its approvals from

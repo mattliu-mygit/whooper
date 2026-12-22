@@ -275,14 +275,8 @@ pub(super) fn run(
             (clock.is_some() || remote).then_some(&sender),
         )
     });
-    if let Some(step) = place {
-        step.record_listed();
-    }
-    let broke = result
-        .as_ref()
-        .is_ok_and(|outcome| !outcome.bridges_failed.is_empty());
-    let outputs = match &result {
-        Ok(outcome) if place.is_some() => outcome.outputs.clone(),
+    let (outputs, bridges_failed) = match &result {
+        Ok(outcome) if place.is_some() => (outcome.outputs.clone(), outcome.bridges_failed.clone()),
         _ => Default::default(),
     };
     // A setup that ran out of its budget on a provider ended before the agent started, which the
@@ -346,8 +340,9 @@ pub(super) fn run(
         }
     };
     settle(transcript.as_ref(), &once);
+    // A run that failed brought nothing back and broke no bridge.
     if let Some(step) = place {
-        step.take_outputs(&outputs)?;
+        brought_back(step, &once, &outputs, &bridges_failed)?;
     }
     if let Some(why) = setup_timed_out {
         return Err(fsx::Exit::new(1, why));
@@ -355,11 +350,25 @@ pub(super) fn run(
     if let Some(why) = no_room {
         return Err(fsx::Exit::new(crate::review::env_place::QUOTA, why));
     }
-    if broke {
+    Ok(Ran { ended, answer })
+}
+
+/// Takes what came back of step's files from the provider's environment once its agent, run once
+/// or as a session (session.rs), ended, and fails when the bridge to Whooper's GitHub reader broke
+/// while it ran.
+pub(super) fn brought_back(
+    step: &Step,
+    once: &Once,
+    outputs: &std::collections::BTreeMap<PathBuf, Vec<u8>>,
+    bridges_failed: &[String],
+) -> Result<()> {
+    step.record_listed();
+    step.take_outputs(outputs)?;
+    if !bridges_failed.is_empty() {
         crate::fail!(
             "{}: the bridge from the provider's environment to Whooper's GitHub reader broke while the {}'s agent ran, so its GitHub reads failed from then on; see {}",
-            place.map_or("whooper-review", Step::command),
-            place.map_or("review", Step::what),
+            step.command(),
+            step.what(),
             once.stderr
                 .as_deref()
                 .map_or(String::from("the review's error output"), |p| p
@@ -367,7 +376,7 @@ pub(super) fn run(
                     .to_string())
         )
     }
-    Ok(Ran { ended, answer })
+    Ok(())
 }
 
 /// The spec eevee runs once in on a provider, from step's snapshot, within limit, with broker

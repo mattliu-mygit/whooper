@@ -376,8 +376,15 @@ pub fn run_watched(
         // A review at review_level ask or full, or Devin's at auto, runs as a session (session.rs),
         // and so does a fix agent's ask at fixes_level ask or full, on any CLI, whose
         // answer is its last message.
+        // A review on a provider runs as one too where it shows as it goes (live_on_provider).
+        let (raw, export) = (once.raw.clone(), once.export.clone());
         let approvals = match *job {
-            Job::Review { run, approvals, .. } if place.is_none() && session::needed(&once) => {
+            Job::Review { run, approvals, .. }
+                if match place {
+                    None => session::needed(&once),
+                    Some(step) => live_on_provider(agent_name, step),
+                } =>
+            {
                 once.raw = Some(run.join("transcript.jsonl"));
                 Some(approvals)
             }
@@ -388,7 +395,7 @@ pub fn run_watched(
             _ => None,
         };
         if let Some(approvals) = approvals {
-            let ran = session::run(
+            let run = session::run(
                 &s,
                 agent_name,
                 once,
@@ -396,7 +403,24 @@ pub fn run_watched(
                 limit,
                 broker.as_ref(),
                 watch,
+                place,
             )?;
+            let ran = match run {
+                Ok(ran) => ran,
+                // A session that couldn't start on a provider: the review runs once there, as
+                // before, within what is left of its time.
+                Err(back) => {
+                    once = *back;
+                    (once.raw, once.export) = (raw, export);
+                    let left = limit.saturating_sub(s.started.elapsed());
+                    let ran = once::run(&s, agent_name, once, left, broker.as_ref(), watch, place)?;
+                    drop(broker);
+                    let Ended::Exited(status) = ran.ended else {
+                        return Ok(ran.ended);
+                    };
+                    return finish(&s, agent, job, status, &ran.answer);
+                }
+            };
             drop(broker);
             return match (ran.ended, job) {
                 (Ended::Exited(status), Job::Ask { .. }) => {
@@ -414,14 +438,7 @@ pub fn run_watched(
         let Ended::Exited(status) = ran.ended else {
             return Ok(ran.ended);
         };
-        return match (agent, job) {
-            (Agent::Claude, _) => claude::finish(&s, job, status),
-            (Agent::Codex | Agent::Devin, Job::Judge { .. } | Job::Ask { .. }) => {
-                once::answered_with(job, status, &ran.answer)
-            }
-            (Agent::Codex, _) => codex::finish(&s, job, status),
-            (Agent::Devin, _) => devin::finish(&s, job, status),
-        };
+        return finish(&s, agent, job, status, &ran.answer);
     }
     let mut command = match agent {
         Agent::Claude => claude::command(&mut s, job)?,
@@ -438,6 +455,28 @@ pub fn run_watched(
         Agent::Claude => claude::finish(&s, job, status),
         Agent::Devin => devin::finish(&s, job, status),
         Agent::Codex => codex::finish(&s, job, status),
+    }
+}
+
+/// Whether a review's agent on a provider runs as a session (session.rs), whose transcript comes
+/// back as it goes, so its tool calls show in the review's activity (activity::Follow): Devin's, in
+/// the review's sandbox. Claude's findings are its structured output, which a session has none
+/// of, and activity doesn't read Codex's app-server stream, so theirs run once, which also gives
+/// Codex's cost line; and eevee's sessions run on a provider without session carry only in the
+/// product's own environment, so Devin's in an environment of its own runs once too.
+pub fn live_on_provider(agent: &str, step: &crate::review::env_place::Step) -> bool {
+    step.sandbox.is_some() && Agent::from_name(agent) == Some(Agent::Devin)
+}
+
+/// Saves what a job that eevee ran once and that exited with status returned, its answer among it.
+fn finish(s: &Start, agent: Agent, job: &Job, status: i32, answer: &str) -> Result<Ended> {
+    match (agent, job) {
+        (Agent::Claude, _) => claude::finish(s, job, status),
+        (Agent::Codex | Agent::Devin, Job::Judge { .. } | Job::Ask { .. }) => {
+            once::answered_with(job, status, answer)
+        }
+        (Agent::Codex, _) => codex::finish(s, job, status),
+        (Agent::Devin, _) => devin::finish(s, job, status),
     }
 }
 

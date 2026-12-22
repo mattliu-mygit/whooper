@@ -762,10 +762,14 @@ fn run_agent(
     let folder = &seat.folder;
     // Each tool call of the agent is a line of the agent step, which a session's starts with prefix.
     let _follow = activity.map(|(activity, prefix)| {
-        let roots = vec![
+        let mut roots = vec![
             folder.clone(),
             seat.head.parent().unwrap_or(folder).to_path_buf(),
         ];
+        // The run folder and the checkouts' as the agent names them in its environment.
+        if place.is_some() {
+            roots.extend([env_place::RUN_AT, eevee::spec::SNAPSHOT_FOLDER].map(PathBuf::from));
+        }
         Follow::start(
             activity.clone(),
             agent_name,
@@ -2208,9 +2212,13 @@ impl Review {
             step
         });
         self.act(|a| a.start("agent"));
-        // An agent on a provider sends its transcript back only once it ends, so its review shows
-        // none of its tool calls (activity::Follow).
-        let activity = self.activity.as_ref().filter(|_| self.place.is_none());
+        // An agent on a provider that runs once sends its transcript back only once it ends, so its
+        // review shows none of its tool calls (activity::Follow); one that runs as a session there
+        // shows them as it goes (agent::live_on_provider).
+        let activity = (self.activity.as_ref()).filter(|_| {
+            step.as_ref()
+                .is_none_or(|step| agent::live_on_provider(&agent_name, step))
+        });
         let ends: Vec<Ended> = if seats.len() == 1 {
             if let Some(watch) = &self.watch {
                 watch.phase("agent", true);

@@ -2988,3 +2988,197 @@ fn a_step_whose_user_isnt_kept_from_the_agents_login_runs_nothing_in_the_sandbox
         "{said}"
     );
 }
+
+/// Has `devin` review on the provider: as `devin acp`, a session offering modes (such as
+/// `"smart", "bypass"`), whose mode set goes in <fakes>/devin-modes and whose prompt reads
+/// diff.patch, as an ACP tool call says, waits for <fakes>/go, then writes the findings in
+/// <fakes>/findings.json and a log in the environment's run directory, as Devin's agent_stopped
+/// ends its turn; as `devin -p`, the same files, its arguments in <fakes>/devin-once.
+fn devin_review(w: &Whooper, modes: &str) {
+    let findings = json!({"status": "reviewed", "skip_reason": "", "findings": [],
+        "approval": {"verdict": "approve_once_ci_passes", "reason": "Read the diff."}});
+    fs::write(w.fakes.join("findings.json"), findings.to_string()).unwrap();
+    let read = json!({"jsonrpc": "2.0", "method": "session/update", "params": {"sessionId": "s1",
+        "update": {"sessionUpdate": "tool_call", "toolCallId": "t1", "title": "Read", "kind": "read",
+            "rawInput": {"file_path": "RUN/diff.patch"},
+            "_meta": {"cognition.ai/inferenceToolName": "read"}}}})
+    .to_string()
+    .replace("RUN", "'\"$WHOOPER_RUN\"'");
+    let stopped = json!({"jsonrpc": "2.0", "method": "_cognition.ai/agent_stopped",
+        "params": {"sessionId": "s1", "cause": "complete", "stats": {"acuCost": 1.25,
+            "responseDimensions": [{"uid": "agent_messages", "kind": {"value": 3.0}}]}}})
+    .to_string();
+    w.fake(
+        "devin",
+        &format!(
+            r#"fakes="${{0%/*}}"
+run="$FAKE_PROVIDER_ROOT$WHOOPER_RUN"
+write() {{ cp "$fakes/findings.json" "$run/findings.json"; echo '# Log' > "$run/log.md"; }}
+case "$1" in rm) exit 0 ;; esac
+case " $* " in *" acp "*) ;; *)
+  printf '%s\n' "$@" > "$fakes/devin-once"
+  while [ $# -gt 1 ]; do case "$1" in --export) export="$2" ;; esac; shift; done
+  write
+  echo '{{"session_id": "s", "steps": []}}' > "$FAKE_PROVIDER_ROOT$export"
+  exit 0 ;;
+esac
+reply() {{ printf '{{"jsonrpc":"2.0","id":%s,"result":%s}}\n' "$1" "$2"; }}
+while IFS= read -r line; do
+  id=$(printf '%s' "$line" | sed -n 's/.*"id":\([0-9][0-9]*\).*/\1/p')
+  case "$line" in
+    *'"method":"initialize"'*) reply "$id" '{{"protocolVersion":1}}' ;;
+    *'"method":"session/new"'*) reply "$id" '{{"sessionId":"s1","modes":{{"currentModeId":"smart","availableModes":[{modes}]}}}}' ;;
+    *'"method":"session/set_mode"'*) printf '%s\n' "$line" >> "$fakes/devin-modes"; reply "$id" '{{}}' ;;
+    *'"method":"session/prompt"'*)
+      printf '%s\n' '{read}'
+      until [ -e "$fakes/go" ]; do sleep 0.05; done
+      write
+      printf '%s\n' '{stopped}'
+      reply "$id" '{{"stopReason":"end_turn"}}' ;;
+  esac
+done"#,
+            modes = modes
+                .split(", ")
+                .map(|m| format!(r#"{{"id":{m},"name":{m}}}"#))
+                .collect::<Vec<_>>()
+                .join(",")
+        ),
+    );
+    switch_stand_ins(w);
+    w.set_config("review = \"claude\"", "review = \"devin\"");
+    w.set_config(
+        "[agents.devin]\n",
+        "[agents.devin]\nreview_level = \"full\"\n",
+    );
+}
+
+/// The lines of the review's activity in each run so far.
+fn activity_lines(w: &Whooper) -> Vec<String> {
+    fs::read_dir(w.state.join("runs"))
+        .into_iter()
+        .flatten()
+        .flatten()
+        .flat_map(|e| {
+            fs::read_to_string(e.path().join("activity.jsonl"))
+                .unwrap_or_default()
+                .lines()
+                .filter_map(|l| serde_json::from_str::<Value>(l).ok())
+                .filter_map(|l| l["line"].as_str().map(str::to_string))
+                .collect::<Vec<_>>()
+        })
+        .collect()
+}
+
+/// A Devin review on a provider runs as a session on Devin's ACP server in the review's sandbox,
+/// in bypass mode, so each tool call shows in its activity while it runs; its files come back
+/// through eevee's redaction as it ends, and root then takes /workspace back from the agent's user.
+#[test]
+fn a_devin_review_in_the_providers_sandbox_runs_as_a_session_whose_tool_calls_show_as_it_runs() {
+    let p = OnProvider::new(Some(environment("true", "true")));
+    devin_review(&p.w, r#""smart", "bypass""#);
+    let out = fs::File::create(p.w.root().join("out")).unwrap();
+    let log = fs::File::create(p.w.root().join("log")).unwrap();
+    let mut review = Started::spawn(p.command().stdout(out).stderr(log));
+    let until = Instant::now() + Duration::from_secs(40);
+    while !activity_lines(&p.w).contains(&"Reading diff.patch".to_string()) {
+        assert!(
+            Instant::now() < until,
+            "no tool call in activity: {:?}\n{}",
+            activity_lines(&p.w),
+            fs::read_to_string(p.w.root().join("log")).unwrap()
+        );
+        std::thread::sleep(Duration::from_millis(50));
+    }
+    // Mid-run: nothing has come back yet.
+    assert!(!p.w.fakes.join("devin-once").exists());
+    fs::write(p.w.fakes.join("go"), "").unwrap();
+    assert_eq!(ends(&mut review, 120), Some(0));
+    let printed = fs::read_to_string(p.w.root().join("log")).unwrap();
+    let run = PathBuf::from(fs::read_to_string(p.w.root().join("out")).unwrap().trim());
+    assert_eq!(
+        read_json(&run.join("findings.json"))["approval"]["verdict"],
+        "approve_once_ci_passes",
+        "{printed}"
+    );
+    assert!(
+        fs::read_to_string(run.join("log.md"))
+            .unwrap()
+            .starts_with("# Log\n")
+    );
+    assert!(
+        fs::read_to_string(p.w.fakes.join("devin-modes"))
+            .unwrap()
+            .contains("\"bypass\""),
+    );
+    assert!(
+        fs::read_to_string(run.join("transcript.jsonl"))
+            .unwrap()
+            .contains("agent_stopped")
+    );
+    // The cost line, from the stream.
+    assert!(printed.contains("1.25"), "{printed}");
+    // Root took /workspace back once the session ended, and the steps' copies before its prompt.
+    let gave: Vec<String> = p
+        .sent("exec")
+        .iter()
+        .filter(|e| {
+            e["argv"][2]
+                .as_str()
+                .is_some_and(|s| s.contains("chown -R -h 0:0"))
+        })
+        .map(|e| e["argv"][4].as_str().unwrap_or_default().to_string())
+        .collect();
+    assert_eq!(gave, ["steps", "all"], "{printed}");
+    left_nothing(&p, &run);
+}
+
+/// A session Devin's ACP server can't run there, as one that offers no bypass mode, leaves the
+/// review to `devin -p`, as before sessions, saying so.
+#[test]
+fn a_devin_review_whose_session_cant_start_on_a_provider_runs_once_saying_so() {
+    let p = OnProvider::new(Some(environment("true", "true")));
+    devin_review(&p.w, r#""smart""#);
+    let out = p.review();
+    let run = reviewed(&out);
+    let err = String::from_utf8_lossy(&out.stderr);
+    assert!(
+        err.contains(
+            "the devin agent's session didn't start in the review's environment, so it runs once"
+        ),
+        "{err}"
+    );
+    assert!(p.w.fakes.join("devin-once").exists(), "{err}");
+    assert_eq!(
+        read_json(&run.join("findings.json"))["approval"]["verdict"],
+        "approve_once_ci_passes"
+    );
+    assert!(
+        fs::read_to_string(run.join("log.md"))
+            .unwrap()
+            .starts_with("# Log\n")
+    );
+    left_nothing(&p, &run);
+}
+
+/// Without the review's sandbox, here one whose start command failed there the first time, a Devin
+/// review on a provider runs `devin -p` in an environment of its own: eevee runs a session there
+/// only with session carry.
+#[test]
+fn a_devin_review_in_an_environment_of_its_own_on_a_provider_runs_once() {
+    let p = OnProvider::new(Some(environment(
+        "true",
+        "[ -e \"$WHOOPER_TEST_ROOT/started\" ] || { : > \"$WHOOPER_TEST_ROOT/started\"; exit 3; }",
+    )));
+    rooted(&p);
+    devin_review(&p.w, r#""smart", "bypass""#);
+    let out = p.review();
+    let run = reviewed(&out);
+    let err = String::from_utf8_lossy(&out.stderr);
+    assert!(err.contains("the review's sandbox didn't open"), "{err}");
+    assert!(p.w.fakes.join("devin-once").exists(), "{err}");
+    assert!(!p.w.fakes.join("devin-modes").exists());
+    assert_eq!(
+        read_json(&run.join("findings.json"))["approval"]["verdict"],
+        "approve_once_ci_passes"
+    );
+}

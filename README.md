@@ -1217,10 +1217,12 @@ seconds>, "step": "<step>", "event": "start" | "end" | "fail" | "skip", "summary
 result>"}`, with the steps named as in `progress.json`, and a log line is `{"at": ..., "step":
 "<step>", "line": "<text>"}`. The agent step has a line per tool call of the agent, in the words an
 ask's steps use ("Reading diff.patch", "Searching for readConfig in head"), read from its transcript
-as it grows: Claude's at every level, Devin's on this Mac at every level, where its review runs as
-an ACP session, and Codex's at `auto`. Codex at `full` speaks its app server's protocol, which these
-words don't read, and an agent on a provider sends its transcript back only once it ends, so those
-reviews show no tool calls. With several sessions, each line starts with its session, `Session 2: `. Other
+as it grows: Claude's at every level, Devin's at every level, where its review runs as an ACP
+session, on a provider too in the review's sandbox, whose redactor sends each line back as the agent
+prints it, and Codex's at `auto`. Codex at `full` speaks its app server's protocol, which these
+words don't read, and every other agent on a provider, Devin's in an environment of its own
+included, runs once and sends its transcript back only once it ends, so those reviews show no tool
+calls. With several sessions, each line starts with its session, `Session 2: `. Other
 steps have the lines Whooper prints about them, such as a provider's dependency store, a step that
 failed, or the agent started again. Past 5,000 lines one more says `…more lines not shown` and the
 rest are left out; the step events are always written. The text comes from the agent's stream, so
@@ -3395,7 +3397,9 @@ dangerous mode, by default (`review_level = "full"`); with `[agents.devin] revie
 in smart mode, where a fast model runs the calls it judges safe and the rest wait on the review's
 page (`src/agent/session.rs`), with the rules of [What a Devin review runs without
 asking](#what-a-devin-review-runs-without-asking) allowed, and with `"ask"` in accept-edits
-mode. On a provider it runs `devin -p` at its level. The run writes `findings.json` and `overview.json` itself, and the cost line is in ACUs,
+mode. On a provider it runs as an ACP session in the review's sandbox too, at `full` (bypass mode),
+and `devin -p` in an environment of its own, or when the session can't start there, which the
+review's log says ([Reviews on a provider](#reviews-on-a-provider)). The run writes `findings.json` and `overview.json` itself, and the cost line is in ACUs,
 Devin's billing unit. Its config for the run, which eevee writes in a folder of the run's own, is
 your `~/.config/devin/config.json` plus Whooper's hook, deny rules for every Slack tool, and [the
 deny list](#what-reviews-and-fixes-may-not-do), which hold at every level. The run keeps its session in Whooper's own session store ([`[agents.devin]
@@ -3708,13 +3712,25 @@ a command's stdin open, stays running until the review ends, so what it leaves r
 it; the head's and merge base's checkouts are at `/workspace/head` and `/workspace/base`,
 and the run directory, with its inputs and the skills the review loads, at `/whooper/run`, which
 the prompt names. A sandbox that doesn't open, which the review's log says, leaves the agent and
-each step to make an environment of its own from the snapshot, as before. The steps share the
+each step to make an environment of its own from the snapshot, as before. A Devin agent runs in
+the sandbox as an eevee session (`src/agent/session.rs`), whose output eevee's redactor there sends
+back a line at a time, so the review's activity shows its tool calls as it runs
+([A review's steps and their logs](#a-reviews-steps-and-their-logs)), and whose files in `/whooper/run` come back as
+it ends through the same redaction as a one-shot run's; one that can't start, as when Devin's ACP
+server offers no bypass mode, leaves the review to `devin -p`, saying so in the review's log. For
+the session eevee gives `/workspace` to its agent's user, uid 10001; the steps' copies go back to
+the steps' user as it starts, before its prompt, and once it ends, which stops every process of
+that user, root takes `/workspace` back (Linux clears any setuid bit as a file's owner changes),
+which walks every file there, about 5 s per 100,000 files, so root's commands there, such as git's
+in a step's copy, which refuses a repository another user owns, run as they did when the agent ran
+as root. The steps share the
 sandbox's CPUs, memory, and databases with the agent and each other, and the agent, which works
 in `/workspace/head`, could reach the steps' copies of the checkouts, which it isn't told about.
 The steps' commands run the PR's code beside the agent's login, so they run as a user of their
 own, uid and gid 10002 (eevee's `user::as_user`), without the login's variable (`env -u`): the
-agent and eevee's steps there run as root, and Linux keeps another user from reading their
-`/proc/<pid>/environ` and from root's files, the agent's login file among them. Each step first
+agent, run once, and eevee's steps there run as root, a Devin agent's session as eevee's agent user,
+uid 10001, and Linux keeps another user from reading their `/proc/<pid>/environ` and from root's
+and that user's files, the agent's login file among them. Each step first
 checks that in the sandbox (eevee's `user::apart_check`, run as root): when the steps' user could
 read root's or eevee's agent user's variables, or a login file, the step runs nothing there and
 says why in the review's log. The steps' user owns its copies of the checkouts

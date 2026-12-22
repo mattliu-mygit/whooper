@@ -1867,6 +1867,33 @@ if [ -n "$lost" ]; then
 fi
 exit 0"#;
 
+/// Gives the review's sandbox's /workspace, where it runs as root, back to the users it was made
+/// for, after eevee gave it all to its agent's user (uid 10001) for the agent's session
+/// (src/agent/session.rs): with `$1` = all, once the session ended, which stopped every process of
+/// that user, root takes /workspace (Linux clears a setuid or setgid bit as the owner changes, so
+/// none becomes root's), so root's commands there, such as git in STEP_COPY, which refuses a
+/// repository another user owns, run as when the agent ran as root; with any other `$1`, as the
+/// session starts, before its prompt, root takes only the steps' folder. Then the step user `$2`
+/// (`uid:gid`) gets back each step's copies of the checkouts, git's folders of them that STEP_COPY
+/// noted in `.admin`, and its scratch folder, each folder after what is in it, as STEP_COPY gave
+/// them, for a step that runs beside the agent, as the connections step does. Never follows a link.
+const GIVE_BACK: &str = r#"if [ "$1" = all ]; then chown -R -h 0:0 . || exit 1; fi
+s=.whooper-steps
+[ -d "$s" ] || exit 0
+chown -R -h 0:0 "$s" || exit 1
+for p in "$s"/*; do
+  [ -f "$p/.admin" ] || continue
+  for c in "$p/head" "$p/base" "$p.scratch"; do
+    if [ -d "$c" ] && [ ! -L "$c" ]; then find "$c" -depth -exec chown -h "$2" {} + || exit 1; fi
+  done
+  while IFS= read -r a; do
+    if [ -d "$a" ] && [ ! -L "$a" ]; then find "$a" -depth -exec chown -h "$2" {} + || exit 1; fi
+  done < "$p/.admin"
+done
+exit 0"#;
+/// How long GIVE_BACK may take, whose walk of /workspace takes about 5 s per 100,000 files.
+const GIVE_BACK_LIMIT: Duration = Duration::from_secs(5 * 60);
+
 /// One agent step's environment, as eevee's provider run takes it (src/agent/once.rs).
 pub struct Step {
     pub kind: StepKind,
@@ -2093,6 +2120,47 @@ impl Step {
     /// AFTER_ASK, which writes its patches.
     pub fn after(&self) -> Vec<String> {
         self.carry.iter().map(|_| AFTER_ASK.to_string()).collect()
+    }
+
+    /// Runs GIVE_BACK in the review's sandbox, if the step runs there, of all /workspace with all,
+    /// saying on the error output when it fails, which leaves later steps there to fail.
+    pub fn give_back(&self, all: bool) {
+        let Some(id) = &self.sandbox else {
+            return;
+        };
+        let request = eevee_sandbox::types::ExecRequest {
+            argv: vec![
+                "sh".into(),
+                "-c".into(),
+                GIVE_BACK.into(),
+                "sh".into(),
+                if all { "all" } else { "steps" }.into(),
+                format!("{0}:{0}", crate::review::env_step::STEP_USER),
+            ],
+            cwd: Some(eevee::spec::SNAPSHOT_FOLDER.into()),
+            env: BTreeMap::new(),
+            timeout_seconds: GIVE_BACK_LIMIT.as_secs(),
+            stdin: false,
+        };
+        let mut printed = Vec::new();
+        let given = self.provider.exec(
+            &EnvironmentId(id.clone()),
+            &request,
+            &mut |_, data| printed.extend_from_slice(data),
+            &|| false,
+        );
+        match given {
+            Ok(0) => {}
+            Ok(code) => eprintln!(
+                "{}: giving the review's sandbox back from the agent's user exited {code}, so later steps there may fail: {}",
+                self.command(),
+                String::from_utf8_lossy(&printed).trim()
+            ),
+            Err(e) => eprintln!(
+                "{}: couldn't give the review's sandbox back from the agent's user, so later steps there may fail: {e}",
+                self.command()
+            ),
+        }
     }
 
     /// The session eevee carries for a conversation's step.
