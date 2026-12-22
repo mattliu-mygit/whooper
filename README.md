@@ -404,7 +404,7 @@ What differs between them:
 ## Run it
 
 `bin/whooper run` runs Whooper until you stop it. Each round is `bin/whooper round`, which runs the
-steps below: a sync ([Sync with GitHub](#sync-with-github)), fetch, poll, and select, then for each selected item a dry-run review, and it prints what each step prints. The round runs `[review] local_parallel` reviews at once (3 by default, at most 8; `parallel`, its old name, still counts, and the config check warns to rename it), or `[review] provider_parallel` (5 by default, at most 32) when reviews run on a provider ([Reviews on a provider](#reviews-on-a-provider)), starting them in the order select chose them, but on this Mac starts the next only while fewer than 2 run when the Mac's 1-minute load average is above `[review] busy_load_per_cpu` (2.5 by default; set it in the config file, as the settings form does not show it) times its CPU cores, and says so, as do the queued reviews' rows ("starts next · held: the Mac is busy (load 29.5)"), and prints each review's error output once the review ends, each line marked with its PR. A fix agent a review started on its own ([Fix the comments](#fix-the-comments-fixes)) counts as a review toward `local_parallel` while it runs, and the queued reviews' rows say so ("held: an automatic fix agent runs"); with reviews on a provider it takes none of `provider_parallel`, since it runs on this Mac, where the 6 swarm checkout folders per repo bound how many run. The config's
+steps below: a sync ([Sync with GitHub](#sync-with-github)), fetch, poll, and select, then for each selected item a dry-run review, and it prints what each step prints. The round runs `[review] local_parallel` reviews at once (3 by default, at most 8; `parallel`, its old name, still counts, and the config check warns to rename it), or `[review] provider_parallel` (5 by default, at most 32) when reviews run on a provider ([Reviews on a provider](#reviews-on-a-provider)), starting them in the order select chose them, but on this Mac starts the next only while fewer than 2 run when the Mac's 1-minute load average is above `[review] busy_load_per_cpu` (2.5 by default; set it in the config file, as the settings form does not show it) times its CPU cores, and says so, as do the queued reviews' rows ("starts next · held: the Mac is busy (load 29.5)"), and prints each review's error output once the review ends, each line marked with its PR. A fix agent a review started on its own ([Fix the comments](#fix-the-comments-fixes)) counts as a review toward `local_parallel` while it runs, and while one runs and a review waits, the queued reviews' rows say so ("held: an automatic fix agent runs"), even when reviews alone fill the slots; with reviews on a provider it takes none of `provider_parallel`, since it runs on this Mac, where the 6 swarm checkout folders per repo bound how many run. The config's
 `[schedule]` sets when: a round starts `interval_minutes` after the last one ended, the first at
 once, but only between `start` and `end` on the listed `days`, and otherwise whooper-run waits for
 the next start. The defaults are 15 minutes, 10:00 to 18:00, Monday to Friday. When a review
@@ -1652,8 +1652,10 @@ included comment to fix, one already submitted, and one being stopped start none
 config running asks on a provider none starts, since the fix conversation runs on this Mac only. On this Mac the fixer works in the review's own checkout, which
 the review puts back to the head as committed, keeping ignored files such as installed packages, and
 moves to a swarm folder with what its setup script left running, so the folder's teardown runs once
-the conversation lets it go; with every swarm folder in use, or on a provider, it takes a swarm
-folder of its own. A failure to start says why on the review's output (`whooper-review: no automatic
+the conversation lets it go, or at once when the fixer's ask fails to start; with every swarm
+folder in use, or on a provider, it takes a swarm folder of its own. The review refuses to move its
+worktrees over a folder that is a worktree of another clone, rather than leave that clone listing a
+worktree that is gone, and keeps its checkout. A failure to start says why on the review's output (`whooper-review: no automatic
 fixes: <why>`), and the review is still done. It runs as one you start would, with the same brief
 and `fixes_level`, and `whooper show` lists it under `fixes` the same way.
 While it runs, the fixer holds its review's slot in the round, one of `[review] local_parallel`,
@@ -1686,7 +1688,9 @@ changed since their fix. A follow-up you ask in the fix conversation, such as "m
 old name", collects its fixes.json again into the newest generation. Once the conversation has let its
 folder go, after 30 idle minutes or to another conversation, its next ask commits the saved patches
 again (`git am`) on a fresh checkout of the head, with its fixes.json, and tells the agent which
-fixes did not apply.
+fixes did not apply. Those no longer count as fixed, in `whooper show` or for submit, even when an
+older generation's `result.json` still lists them (`fixes/unrestored.json` records each, until its
+generation collects again or a newer one makes the fix), and the next Generate fixes asks about them.
 
 `whooper show <run-id>` lists them as `fixes`: `jobs`, each generation's `id`, `ask`, `status`
 (`fixing`, `done`, or `failed` with `problem`), `dropped`, and `approvals`, those a fixing agent

@@ -1027,12 +1027,12 @@ printf '{{"type": "result", "subtype": "success", "result": "%s"}}\n' "Checked."
     }
 }
 
-#[test]
-fn a_follow_up_after_the_folder_was_let_go_sees_every_generations_fixes() {
-    let (w, run) = review();
+/// Two fix generations of the review() fixture: the first fixes 1, 2, and 3, the second declines 5.
+/// Returns the first generation's ask, the fix conversation's thread.
+fn two_generations(w: &Whooper, run: &std::path::Path) -> String {
     let first: Value = serde_json::from_str(&w.ok(&["fixes", RUN_ID, "--json"])).unwrap();
     let n = first["ask"].as_u64().unwrap().to_string();
-    answered(&run, n.parse().unwrap());
+    answered(run, n.parse().unwrap());
     // The second generation's agent lists only the comment it was asked about again.
     w.fake(
         "claude",
@@ -1044,13 +1044,19 @@ printf '{"type": "result", "subtype": "success", "result": "%s"}\n' "Declined 5.
     );
     let again: Value = serde_json::from_str(&w.ok(&["fixes", RUN_ID, "--json"])).unwrap();
     assert_eq!(again["fixes"], 2);
-    answered(&run, again["ask"].as_u64().unwrap());
+    answered(run, again["ask"].as_u64().unwrap());
     // Its ask marks the folder used as it ends, after its answer.
     assert!(ends_within(pid_in(&w.fakes.join("ask.pid")), 30));
-    // The follow-up's agent keeps the fixes.json its new checkout came with.
+    n
+}
+
+/// Has the fix conversation's folder let go once idle and asks a follow-up, whose agent copies the
+/// fixes.json its new checkout came with to the fakes' restored.json; returns that list's comments.
+fn follow_up_after_let_go(w: &Whooper, n: &str) -> Value {
     w.fake(
         "claude",
         r#"fakes="${0%/*}"
+pwd >> "$fakes/cwds"
 cp .whooper-fixes/fixes.json "$fakes/restored.json"
 printf '{"type": "result", "subtype": "success", "result": "%s"}\n' "Checked.""#,
     );
@@ -1058,8 +1064,16 @@ printf '{"type": "result", "subtype": "success", "result": "%s"}\n' "Checked.""#
     age(PathBuf::from(cwds.lines().last().unwrap())
         .parent()
         .unwrap());
-    w.ok(&["ask", RUN_ID, "Check them.", "--thread", &n]);
-    let list = read_json(&w.fakes.join("restored.json"));
+    w.ok(&["ask", RUN_ID, "Check them.", "--thread", n]);
+    read_json(&w.fakes.join("restored.json"))
+}
+
+#[test]
+fn a_follow_up_after_the_folder_was_let_go_sees_every_generations_fixes() {
+    let (w, run) = review();
+    let n = two_generations(&w, &run);
+    // The follow-up's agent keeps the fixes.json its new checkout came with.
+    let list = follow_up_after_let_go(&w, &n);
     let status = |id: &str| {
         let entry = list.as_array().unwrap().iter().find(|f| f["comment"] == id);
         entry.map(|f| f["status"].as_str().unwrap().to_string())
@@ -1073,4 +1087,44 @@ printf '{"type": "result", "subtype": "success", "result": "%s"}\n' "Checked.""#
     for id in ["1", "2", "3"] {
         assert_eq!(shown["fixes"]["comments"][id]["status"], "fixed", "{id}");
     }
+}
+
+#[test]
+fn an_older_generations_fix_that_did_not_restore_no_longer_counts() {
+    let (w, run) = review();
+    let n = two_generations(&w, &run);
+    // Generation 1's second patch no longer applies, so the new checkout restores only its first. The
+    // follow-up collects into generation 2, which leaves generation 1's result.json as it was.
+    let second = run.join("fixes/1/1.patch");
+    let text = fs::read_to_string(&second)
+        .unwrap()
+        .replace("-eight", "-nine");
+    fs::write(&second, text).unwrap();
+    let list = follow_up_after_let_go(&w, &n);
+    let listed: Vec<&str> = list
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|f| f["comment"].as_str().unwrap())
+        .collect();
+    assert_eq!(listed, ["1", "5"], "{list}");
+    // Its fixes that did not restore no longer count as fixed, nor would submit push them.
+    let shown: Value = serde_json::from_str(&w.ok(&["show", RUN_ID])).unwrap();
+    let comments = &shown["fixes"]["comments"];
+    assert_eq!(comments["1"]["status"], "fixed", "{comments}");
+    assert_eq!(comments["1"]["included"], true, "{comments}");
+    assert_eq!(comments["5"]["status"], "declined", "{comments}");
+    for id in ["2", "3"] {
+        assert!(comments.get(id).is_none(), "{id}: {comments}");
+    }
+    // The next generation asks about them again, and its fixes count once made.
+    let again: Value = serde_json::from_str(&w.ok(&["fixes", RUN_ID, "--json"])).unwrap();
+    let sent = read_json(&run.join(format!("fixes/{}/comments.json", again["fixes"])));
+    let ids: Vec<&str> = sent
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|c| c["id"].as_str().unwrap())
+        .collect();
+    assert!(ids.contains(&"2") && ids.contains(&"3"), "{sent}");
 }

@@ -517,6 +517,17 @@ pub fn hand_over_command(run_id: &str, fixes: u64, env: &[String]) -> Result<()>
     Ok(())
 }
 
+/// Lets folder go at once (let_go), with its services, while hand_over's reservation for fix
+/// generation fixes of run run_id holds it still, as when that generation's ask failed to start; one
+/// an ask claimed or holds stays.
+pub fn release(whooper: &Whooper, folder: &Path, run_id: &str, fixes: u64) {
+    if let Ok(Some(_held)) = lock::try_exclusive(folder)
+        && reserved_for(folder, run_id, Some(fixes))
+    {
+        let_go(whooper, folder);
+    }
+}
+
 /// Makes the folder ready for a new conversation: the old one's teardown script, when its setup ran,
 /// then the commits checked out over what is there, under the clone's flock, as a review's checkouts.
 fn prepare(

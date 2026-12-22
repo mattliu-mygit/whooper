@@ -21,7 +21,8 @@ fn finding(id: &str, line: i64, kind: &str) -> Value {
 }
 
 /// Reviews PR 12 with [fixes] auto as auto and a review that finds findings and changes its checkout;
-/// the fix agent waits while the fakes' folder holds `hold`. Returns the review's output, its run folder, and the scripts' log.
+/// the fix agent waits while the fakes' folder holds `hold`, and fails to start when the test's folder
+/// holds `no-asks`, whose setup script leaves a file where the run's asks folder goes. Returns the review's output, its run folder, and the scripts' log.
 fn reviewed(w: &Whooper, auto: bool, findings: Value) -> (Output, PathBuf, PathBuf) {
     if auto {
         w.set_config("[fixes]\nauto = false\n", "[fixes]\nauto = true\n");
@@ -39,8 +40,9 @@ fn reviewed(w: &Whooper, auto: bool, findings: Value) -> (Output, PathBuf, PathB
     script(
         &w.config.with_file_name("setup.sh"),
         &format!(
-            "mkdir -p \"$WHOOPER_HEAD/node_modules\" && touch \"$WHOOPER_HEAD/node_modules/marker\"\necho DB_URL=postgres://x >> \"$WHOOPER_SETUP_ENV\"\necho setup >> '{}'",
-            log.display()
+            "mkdir -p \"$WHOOPER_HEAD/node_modules\" && touch \"$WHOOPER_HEAD/node_modules/marker\"\necho DB_URL=postgres://x >> \"$WHOOPER_SETUP_ENV\"\necho setup >> '{}'\n[ ! -e '{}' ] || touch \"$WHOOPER_RUN/asks\"",
+            log.display(),
+            w.root().join("no-asks").display()
         ),
     );
     script(
@@ -223,6 +225,40 @@ fn a_review_with_every_swarm_folder_held_still_finishes() {
     assert!(run.join("fixes/1/comments.json").is_file());
     drop(held);
     crate::fixes::answered(&run, 1);
+}
+
+#[test]
+fn a_checkout_handed_to_a_fixer_that_failed_to_start_is_let_go_at_once() {
+    let w = Whooper::new();
+    fs::write(w.root().join("no-asks"), "").unwrap();
+    let (out, run, log) = reviewed(&w, true, nit_and_question());
+    assert!(out.status.success(), "{}", err(&out));
+    assert!(err(&out).contains("no automatic fixes"), "{}", err(&out));
+    assert_eq!(record(&w, &run)["status"], "done");
+    assert!(!w.state.join("fixing").join(run_id(&run)).exists());
+    // The swarm folder the review's checkout went to holds no reservation, and its services stopped.
+    let folders: Vec<PathBuf> = fs::read_dir(checkouts(&w))
+        .unwrap()
+        .map(|e| e.unwrap().path())
+        .filter(|p| {
+            p.file_name()
+                .unwrap()
+                .to_string_lossy()
+                .starts_with("swarm-")
+        })
+        .collect();
+    let folder = folders
+        .iter()
+        .find(|f| f.join("head/node_modules/marker").is_file())
+        .unwrap_or_else(|| panic!("no handed-over folder in {folders:?}"));
+    assert!(!folder.join("ask.json").exists());
+    assert_eq!(
+        fs::read_to_string(&log).unwrap(),
+        format!(
+            "setup\nteardown {} postgres://x\n",
+            folder.join("head").display()
+        )
+    );
 }
 
 #[test]
