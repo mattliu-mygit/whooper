@@ -32,10 +32,11 @@ use std::sync::{Arc, Mutex, OnceLock};
 use std::time::{Duration, Instant};
 
 use eevee_sandbox::client::{Provider, Running};
-use eevee_sandbox::types::{
-    CreateRequest, EnvironmentDefinition, EnvironmentId, ExecRequest, Resources, Stream,
-};
+use eevee_sandbox::types::{EnvironmentId, ExecRequest, Resources, Stream};
 use serde_json::{Value, json};
+
+use eevee_env::runner::{self, Command as EnvCommand, Hooks, Runner};
+use eevee_sandbox::error::Error as SandboxError;
 
 use super::env_place::{self, BASE_AT, HEAD_AT};
 use crate::fsx::Result;
@@ -49,17 +50,7 @@ const SCRATCH_AT: &str = "/tmp/whooper-scratch";
 /// [review] test_gaps_minutes may reach but not pass), the time creating it may take, and the margin.
 const LIFETIME: Duration = Duration::from_secs(15 * 60 + 10 * 60 + 5 * 60);
 /// How long a question asked of the environment, such as where a program is, may take.
-const ASK_LIMIT: Duration = Duration::from_secs(60);
-/// The repo's start command, run in /workspace as `sh -c START sh <start>`: what it leaves running,
-/// such as a database, keeps running, and its output goes to a file, of which the last lines are
-/// printed when it fails.
-const START: &str = r#"log=$(mktemp) || exit 125
-eval "$1" </dev/null >"$log" 2>&1
-status=$?
-[ "$status" = 0 ] || tail -c 2000 "$log"
-rm -f "$log"
-exit $status"#;
-
+pub(crate) const ASK_LIMIT: Duration = Duration::from_secs(60);
 /// Where a step in the review's sandbox gets its own copies of the checkouts, in /workspace.
 const STEPS_IN: &str = ".whooper-steps";
 /// The uid and gid a step's commands run as in the review's sandbox, which holds the agent's
@@ -556,51 +547,77 @@ impl Remote {
                 )),
             };
         }
-        let request = CreateRequest {
-            definition: EnvironmentDefinition {
-                image: place.image.clone(),
-                install: None,
-                workdir: eevee::spec::SNAPSHOT_FOLDER.to_string(),
-                resources: place.resources.clone(),
-                lifetime_seconds: LIFETIME.as_secs(),
-                network: env_place::network(&place.hosts),
-                secrets: vec![],
-                services: None,
-            },
-            labels: env_place::phase_labels(&place.owner, &place.run_id, &self.phase),
-            idempotency_key: format!("{}-{}-{}", place.run_id, self.phase, place.owner),
-            from_snapshot: Some(eevee_sandbox::types::SnapshotId(place.snapshot.clone())),
+        // An environment of the step's own, as eevee-env's runner opens one: from the snapshot,
+        // reaching review_network's hosts alone, with the checkout from the store and the repo's
+        // start command run to its end, side by side.
+        let file = eevee_env::EnvironmentFile {
+            image: place.image.clone(),
+            setup: None,
+            setup_secrets: vec![],
+            setup_network: eevee_sandbox::types::Network::Off,
+            start: place.start.clone(),
+            teardown: place.teardown.clone(),
+            work_hosts: place.hosts.clone(),
+            resources: place.resources.clone(),
+            work_resources: place.resources.clone(),
+            store: None,
+        };
+        let hooks = Arc::new(StepRecords {
+            place: place.clone(),
+            phase: self.phase.clone(),
+        });
+        let runner = Arc::new(
+            Runner::new(
+                Arc::clone(&provider),
+                place.provider.clone(),
+                file,
+                eevee::spec::SNAPSHOT_FOLDER,
+                hooks,
+            )
+            .part_size(env_place::put_part())
+            .start_limit(eevee::spec::DEFAULT_SETUP_TIMEOUT),
+        );
+        let request = runner.work_request(runner::Work {
+            from: Some(eevee_sandbox::types::SnapshotId(place.snapshot.clone())),
+            hosts: vec![],
+            secrets: vec![],
+            lifetime: LIFETIME,
+            key: format!("{}-{}-{}", place.run_id, self.phase, place.owner),
+        });
+        let (puts, checkout) = match &place.checkout {
+            Some(checkout) => {
+                let pack = match checkout.pack() {
+                    Some(pack) => fs::read(pack)
+                        .map_err(|e| format!("couldn't read the store checkout's pack: {e}"))?,
+                    None => Vec::new(),
+                };
+                let (puts, command) = env_place::store_ready(checkout, pack, false);
+                (
+                    puts,
+                    Some((
+                        command,
+                        "the checkout from the dependency store".to_string(),
+                    )),
+                )
+            }
+            None => (Vec::new(), None),
         };
         // Retries stop once a create's own deadline (10 minutes) has passed since the first, so a
         // create that hangs costs the review no more than it did before retries.
         let retry_until = Instant::now() + eevee_sandbox::client::Deadlines::default().create;
-        let id = env_place::create_retrying(
-            &provider,
-            &request,
-            &format!("the {} step", self.phase),
-            &|| proc::stopping() || Instant::now() >= retry_until,
-        )
-        .map_err(|e| {
-            format!(
-                "provider {} couldn't create the step's environment: {e}",
-                place.provider
-            )
-        })?;
-        let _ = env_place::add_environment(&place.record, &place.provider, &id.0);
-        env_place::note_ran(&place.record, &place.provider, &self.phase, "provider");
-        if let Err(failure) = ready(
-            &provider,
-            &place.provider,
-            &id,
-            place.checkout.as_ref(),
-            place.start.as_deref(),
-            &[],
-            "the step's environment",
-        ) {
-            self.delete(&provider, &id);
-            return Err(failure);
-        }
-        Ok((provider, id))
+        let open = runner::Open {
+            request,
+            puts,
+            checkout,
+            checkout_limit: eevee::spec::DEFAULT_SETUP_TIMEOUT,
+            start: true,
+            hold: false,
+            unset: vec![],
+            deadline: retry_until,
+            what: format!("the {} step", self.phase),
+        };
+        let sandbox = runner.open(open, None).wait()?;
+        Ok((provider, sandbox.id))
     }
 
     /// Runs a step's command, argv, in folder of environment id until deadline or a stop: in the
@@ -727,7 +744,7 @@ impl Remote {
     /// argv run without the variables the place unsets, the agent's login secret in the review's
     /// sandbox, through env -u.
     fn without_unset(&self, argv: Vec<String>) -> Vec<String> {
-        unsetting(&self.place.unset, argv)
+        EnvCommand::new(argv).without(&self.place.unset).argv
     }
 
     /// Runs program with args in folder with env added, in the step's environment, until deadline,
@@ -1121,249 +1138,45 @@ impl Remote {
     }
 }
 
-/// Readies environment id of provider (named provider_name), made from the snapshot, for
-/// commands: checks out from the dependency store, when its snapshot is one (check_out), while the
-/// repo's start command runs, which may leave a database running (run_start). The start command
-/// gets /workspace as the snapshot left it, so it can't count on the checkouts or the store's
-/// unpacked folders; a database's own files, which the setup left there, are all a start command
-/// like `make db` needs. In the review's sandbox it runs beside NOTE_UNTRACKED too, so what it
-/// writes in a checkout may be missing from a step's copy (README's `start`). what names the environment in a failure, such as "the step's
-/// environment".
-pub fn ready(
-    provider: &Provider,
-    provider_name: &str,
-    id: &EnvironmentId,
-    checkout: Option<&env_place::StoreCheckout>,
-    start: Option<&str>,
-    unset: &[String],
-    what: &str,
-) -> std::result::Result<(), String> {
-    std::thread::scope(|scope| {
-        let started = scope.spawn(|| match start {
-            Some(start) => run_start(provider, id, start, unset, what),
-            None => Ok(()),
-        });
-        let checked = match checkout {
-            Some(checkout) => check_out(provider, provider_name, id, checkout, false, what),
-            None => Ok(()),
-        };
-        let started = started.join().unwrap_or_else(|_| {
-            Err(format!(
-                "the repo's start command's thread panicked in {what}"
-            ))
-        });
-        checked.and(started)
-    })
+/// What a step's runner (eevee-env's Runner) tells Whooper: run.json's record of the step's
+/// environment, its labels, and the stop.
+struct StepRecords {
+    place: StepPlace,
+    phase: String,
 }
 
-/// Checks out from the dependency store in environment id (env_place::store_checkout): puts the
-/// pack, in parts, and runs the checkout, with note listing what git doesn't track as well
-/// (NOTE_UNTRACKED), as the review's sandbox opens.
-pub fn check_out(
-    provider: &Provider,
-    provider_name: &str,
-    id: &EnvironmentId,
-    checkout: &env_place::StoreCheckout,
-    note: bool,
-    what: &str,
-) -> std::result::Result<(), String> {
-    let deadline = Instant::now() + eevee::spec::DEFAULT_SETUP_TIMEOUT;
-    let pack = match checkout.pack() {
-        Some(pack) => {
-            fs::read(pack).map_err(|e| format!("couldn't read the store checkout's pack: {e}"))?
-        }
-        None => Vec::new(),
-    };
-    let stopped = || proc::stopping() || Instant::now() >= deadline;
-    for (n, part) in pack.chunks(env_place::put_part()).enumerate() {
-        let tar = env_place::part_tar(n, part).map_err(|e| e.message)?;
-        provider
-            .put_within(
-                id,
-                env_place::STORE_PARTS_AT,
-                &tar,
-                deadline.saturating_duration_since(Instant::now()),
-                &stopped,
-            )
-            .map_err(|e| {
-                format!("provider {provider_name} couldn't put the store checkout's pack: {e}")
-            })?;
+impl Hooks for StepRecords {
+    fn labels(&self, _role: runner::Role) -> runner::Labels {
+        env_place::phase_labels(&self.place.owner, &self.place.run_id, &self.phase)
     }
-    let mut printed = Vec::new();
-    let rel = env_place::STORE_PARTS_AT.trim_start_matches("/workspace/");
-    let ran = exec_at(
-        provider,
-        id,
-        vec![
-            "sh".into(),
-            "-c".into(),
-            env_place::store_checkout(rel, checkout, note),
-        ],
-        HEAD_AT,
-        deadline,
-        &mut |_, data| printed.extend_from_slice(data),
-    );
-    match ran {
-        Ok(0) => Ok(()),
-        Ok(code) => Err(format!(
-            "the checkout from the dependency store exited {code} in {what}: {}",
-            String::from_utf8_lossy(&printed).trim()
-        )),
-        Err(e) => Err(format!(
-            "the checkout from the dependency store didn't end in {what}: {e}"
-        )),
-    }
-}
 
-/// Runs the repo's start command in environment id to its end, within the setup's limit, without
-/// the variables in unset.
-pub fn run_start(
-    provider: &Provider,
-    id: &EnvironmentId,
-    start: &str,
-    unset: &[String],
-    what: &str,
-) -> std::result::Result<(), String> {
-    let mut printed = Vec::new();
-    let ran = exec_at(
-        provider,
-        id,
-        unsetting(
-            unset,
-            vec![
-                "sh".into(),
-                "-c".into(),
-                START.into(),
-                "sh".into(),
-                start.to_string(),
-            ],
-        ),
-        eevee::spec::SNAPSHOT_FOLDER,
-        Instant::now() + eevee::spec::DEFAULT_SETUP_TIMEOUT,
-        &mut |_, data| printed.extend_from_slice(data),
-    );
-    match ran {
-        Ok(0) => Ok(()),
-        Ok(code) => Err(format!(
-            "the repo's start command exited {code} in {what}: {}",
-            String::from_utf8_lossy(&printed).trim()
-        )),
-        Err(e) => Err(format!(
-            "the repo's start command didn't end in {what}: {e}"
-        )),
+    fn stopped(&self) -> bool {
+        proc::stopping()
     }
-}
 
-/// argv run without the variables in unset, through env -u. No `--`, which BSD env takes for
-/// the program: a program's path holds no `=`.
-fn unsetting(unset: &[String], argv: Vec<String>) -> Vec<String> {
-    if unset.is_empty() {
-        return argv;
+    fn created(&self, id: &EnvironmentId, _role: runner::Role) {
+        let place = &self.place;
+        let _ = env_place::add_environment(&place.record, &place.provider, &id.0);
+        env_place::note_ran(&place.record, &place.provider, &self.phase, "provider");
     }
-    let mut wrapped = vec!["env".to_string()];
-    for name in unset {
-        wrapped.extend(["-u".to_string(), name.clone()]);
-    }
-    wrapped.extend(argv);
-    wrapped
-}
 
-/// Runs NOTE_UNTRACKED in environment id.
-pub fn note_untracked(
-    provider: &Provider,
-    id: &EnvironmentId,
-    what: &str,
-) -> std::result::Result<(), String> {
-    let mut printed = Vec::new();
-    match exec_at(
-        provider,
-        id,
-        vec!["sh".into(), "-c".into(), NOTE_UNTRACKED.into()],
-        eevee::spec::SNAPSHOT_FOLDER,
-        Instant::now() + ASK_LIMIT,
-        &mut |_, data| printed.extend_from_slice(data),
-    ) {
-        Ok(0) => Ok(()),
-        Ok(code) => Err(format!(
-            "listing what git doesn't track exited {code} in {what}: {}",
-            String::from_utf8_lossy(&printed).trim()
-        )),
-        Err(e) => Err(format!(
-            "listing what git doesn't track didn't end in {what}: {e}"
-        )),
-    }
-}
-
-/// Starts the repo's start command in environment id of provider (named provider_name), without
-/// the variables in unset, and returns it still running once the command has: it then waits on
-/// its stdin, so what the command left running stays in its process group until the returned
-/// command is cancelled, which ends it all, as an environment's delete would, or lifetime ends.
-/// The start command itself has the setup's limit. what names the environment in a failure.
-pub fn start_held(
-    provider: &Provider,
-    provider_name: &str,
-    id: &EnvironmentId,
-    start: &str,
-    unset: &[String],
-    lifetime: Duration,
-    what: &str,
-) -> std::result::Result<eevee_sandbox::client::Running, String> {
-    let deadline = Instant::now() + eevee::spec::DEFAULT_SETUP_TIMEOUT;
-    let request = ExecRequest {
-        argv: unsetting(
-            unset,
-            vec![
-                "sh".into(),
-                "-c".into(),
-                // The start command alone within the setup's limit, in the held command's process
-                // group (--foreground), so cancelling it ends what start left; START holds no `'`.
-                format!(
-                    "timeout --foreground {} sh -c '{START}' sh \"$1\" || exit $?\necho {STARTED}\nexec cat >/dev/null",
-                    eevee::spec::DEFAULT_SETUP_TIMEOUT.as_secs()
-                ),
-                "sh".into(),
-                start.to_string(),
-            ],
-        ),
-        cwd: Some(eevee::spec::SNAPSHOT_FOLDER.to_string()),
-        env: BTreeMap::new(),
-        timeout_seconds: lifetime.as_secs(),
-        stdin: true,
-    };
-    let running = provider
-        .start_within(id, &request, ASK_LIMIT, &|| {
-            proc::stopping() || Instant::now() >= deadline
-        })
-        .map_err(|e| {
-            format!("provider {provider_name} couldn't start the repo's start command: {e}")
-        })?;
-    let mut printed = Vec::new();
-    loop {
-        if proc::stopping() {
-            let _ = running.cancel();
-            return Err(format!("the repo's start command didn't end in {what}"));
-        }
-        match running.next() {
-            Some((Stream::Stdout, data)) => {
-                printed.extend_from_slice(&data);
-                if String::from_utf8_lossy(&printed).contains(STARTED) {
-                    return Ok(running);
-                }
+    fn deleted(&self, id: &EnvironmentId, result: std::result::Result<(), &SandboxError>) {
+        let place = &self.place;
+        match result {
+            Ok(()) => {
+                let _ = env_place::remove_environment(&place.record, &place.provider, &id.0);
             }
-            Some((_, data)) => printed.extend_from_slice(&data),
-            None => {
-                let code = running.ended().unwrap_or(-1);
-                return Err(format!(
-                    "the repo's start command exited {code} in {what}: {}",
-                    String::from_utf8_lossy(&printed).trim()
-                ));
-            }
+            Err(e) => eprintln!(
+                "whooper-step: provider {} couldn't delete environment {}, which run.json keeps for whooper clean: {e}",
+                place.provider, id.0
+            ),
         }
     }
-}
 
-/// What start_held's command prints once the start command has run.
-const STARTED: &str = "whooper-start-command-ran";
+    fn say(&self, line: &str) {
+        eprintln!("whooper-step: {line}");
+    }
+}
 
 /// Runs argv in folder of environment id until deadline or a stop.
 fn exec_at(

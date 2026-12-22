@@ -38,7 +38,9 @@ use std::process::{Command, Stdio};
 use std::time::Duration;
 
 use eevee_env::StoreRecipe;
-use eevee_env::stores::{Git, Index, Policy, Spared, Target, choose, digest, recipe_key};
+use eevee_env::stores::{
+    Doomed, Due, Git, Index, Kept, LastBuild, Policy, Spared, Target, digest, recipe_key,
+};
 pub use eevee_env::stores::{Lookup, Store};
 use serde_json::{Value, json};
 
@@ -231,7 +233,7 @@ pub fn build(repo: &str) -> Result<()> {
         println!("{repo}: a build of its store runs already");
         return Ok(());
     };
-    let (place, recipe) = match recipe_place(&whooper, repo) {
+    let (place, _) = match recipe_place(&whooper, repo) {
         Ok(found) => found,
         Err(why) => crate::fail!("whooper-store: {repo} has no store to build: {why}"),
     };
@@ -245,7 +247,7 @@ pub fn build(repo: &str) -> Result<()> {
     let key = recipe_key(&place.environment.file).unwrap_or_default();
     let mut record = json!({"run": run_id, "recipe": key, "started_at": started.as_second()});
     write_build_record(&state, repo, record.clone())?;
-    let built = build_in(&whooper, repo, place, &recipe, &clone, &run_id, &mut record);
+    let built = build_in(&whooper, repo, place, &clone, &run_id, &mut record);
     let ended = jiff::Timestamp::now();
     record["ended_at"] = json!(ended.as_second());
     record["seconds"] = json!(ended.as_second() - started.as_second());
@@ -280,7 +282,6 @@ fn build_in(
     whooper: &Whooper,
     repo: &str,
     place: ReviewPlace,
-    recipe: &StoreRecipe,
     clone: &Path,
     run_id: &str,
     record: &mut Value,
@@ -295,30 +296,13 @@ fn build_in(
     record["lockfiles"] = json!(digest(&branch.lockfiles));
     record["invalidated"] = json!(branch.invalidated);
     write_build_record(&whooper.state, repo, record.clone())?;
-    git.fetch_contents(&branch.head).map_err(failed)?;
-    let key = recipe_key(&place.environment.file).unwrap_or_default();
-    // The build runs the store's setup (Place::prepare_in gives it every project and STORE_VARIABLE).
-    let mut environment = place.environment.clone();
-    environment.file.setup = match place.environment.file.store_setup() {
-        Some(setup) => Some(setup.clone()),
-        None => {
-            return Err(failed(
-                "its environment file's store names no setup, and the file none either".into(),
-            ));
-        }
-    };
-    let image = environment.file.image.clone();
-    let provider = place.provider.name.clone();
     let dir = repo_folder(&whooper.state, repo)
         .join("builds")
         .join(run_id);
     let work = dir.join("work");
     fs::create_dir_all(&work)?;
-    let mut place = crate::review::env_place::Place::start(
-        ReviewPlace {
-            provider: place.provider,
-            environment,
-        },
+    let place = crate::review::env_place::Place::start(
+        place,
         crate::review::env_place::Job::Store,
         &whooper.state,
         run_id,
@@ -326,37 +310,58 @@ fn build_in(
         &work,
         BUILD_LIMIT,
     )?;
-    let built = place.build_store(clone, &branch.head, &recipe.archive, recipe.prune);
-    place.end();
-    let built = built?;
-    let now = jiff::Timestamp::now().as_second();
-    let store = Store {
-        repo: repo.to_string(),
-        provider,
-        recipe: key,
-        commit: branch.head,
-        lockfiles: branch.lockfiles,
-        invalidated: branch.invalidated,
-        snapshot: built.snapshot,
-        path: built.path,
-        image,
-        size_bytes: built.size_bytes,
-        built_at: now,
-        last_used_at: now,
-        setup_output: built.printed,
+    // The setup's newest line, each time it changes, goes to the build's log.
+    let last = std::sync::Mutex::new(String::new());
+    let noted = |line: &str| {
+        let mut last = last.lock().unwrap_or_else(|e| e.into_inner());
+        if *last != line {
+            eprintln!("setup: {line}");
+            *last = line.to_string();
+        }
     };
-    change(&whooper.state, |stores| stores.push(store.clone()))?;
+    let log = dir.join("setup.log");
+    let logged = |text: &str| {
+        if let Err(e) = fs::write(&log, text) {
+            eprintln!("whooper-store: couldn't write {}: {e}", log.display());
+        }
+    };
+    let mint = || place.mint();
+    let built = eevee_env::stores::build(
+        place.runner(),
+        &index(&whooper.state),
+        repo,
+        &git,
+        &branch,
+        eevee_env::stores::Build {
+            layout: &crate::review::env_place::store_layout(),
+            parts: crate::review::env_place::PARTS_AT.trim_start_matches("/workspace/"),
+            scratch: &work,
+            key: format!(
+                "{run_id}-setup-{}",
+                crate::review::env_place::owner(&whooper.state)
+            ),
+            lifetime: BUILD_LIMIT + crate::review::env_place::LIFETIME_MARGIN,
+            deadline: place.deadline(),
+            checkout_limit: crate::review::env_place::CHECKOUT_LIMIT,
+            variable: Some(STORE_VARIABLE),
+            settings_file: Some(crate::review::env_place::SETUP_ENV),
+            mint: &mint,
+            noted: &noted,
+            logged: &logged,
+        },
+    );
+    let built = built.map_err(|e| match e {
+        eevee_env::stores::BuildFailed::Run(f) => place.exit(f),
+        eevee_env::stores::BuildFailed::Index(e) => fsx::Exit::new(
+            1,
+            format!("whooper-store: {repo}: couldn't record the store: {e}"),
+        ),
+        eevee_env::stores::BuildFailed::Before(why) => failed(why),
+    });
+    place.end();
+    let store = built?;
     let _ = fs::remove_dir_all(&work);
     Ok(store)
-}
-
-/// What a store's build made: the snapshot, the image's PATH, the size of /workspace, and what the
-/// setup printed.
-pub struct Built {
-    pub snapshot: String,
-    pub path: String,
-    pub size_bytes: u64,
-    pub printed: String,
 }
 
 /// The repos whose config names an environment file.
@@ -408,7 +413,6 @@ fn sync_one(whooper: &Whooper, repo: &str, place: &ReviewPlace, now: i64) -> (St
             false,
         );
     }
-    let key = recipe_key(&place.environment.file).unwrap_or_default();
     let branch = match git(&clone).branch(&place.environment.file) {
         Some(Ok(branch)) => branch,
         Some(Err(why)) => return (format!("couldn't read its default branch: {why}"), true),
@@ -419,8 +423,17 @@ fn sync_one(whooper: &Whooper, repo: &str, place: &ReviewPlace, now: i64) -> (St
         repo,
         file: &place.environment.file,
     };
-    let why = match index(state).due(target, &branch) {
-        Ok(store) => {
+    let last = build_record(state, repo);
+    let last = LastBuild {
+        recipe: last["recipe"].as_str().unwrap_or_default().to_string(),
+        lockfiles: last["lockfiles"].as_str().unwrap_or_default().to_string(),
+        invalidated: last["invalidated"].as_str().unwrap_or_default().to_string(),
+        ok: last["ok"] != false,
+        ended_at: last["ended_at"].as_i64(),
+        error: last["error"].as_str().unwrap_or_default().to_string(),
+    };
+    let why = match index(state).sync(target, &branch, Some(&last), now, RETRY_AFTER) {
+        Due::Fits(store) => {
             return (
                 format!(
                     "its store of {} matches the default branch's lockfiles",
@@ -429,26 +442,17 @@ fn sync_one(whooper: &Whooper, repo: &str, place: &ReviewPlace, now: i64) -> (St
                 false,
             );
         }
-        Err(why) => why,
+        Due::Failed(error) => {
+            return (
+                format!(
+                    "its last build failed, so it builds again {} after: {error}",
+                    RETRY_AFTER / 3600
+                ),
+                false,
+            );
+        }
+        Due::Build(why) => why,
     };
-    let last = build_record(state, repo);
-    if last["ok"] == false
-        && last["recipe"] == key.as_str()
-        && last["lockfiles"] == digest(&branch.lockfiles).as_str()
-        && last["invalidated"] == branch.invalidated.as_str()
-        && last["ended_at"]
-            .as_i64()
-            .is_some_and(|t| now - t < RETRY_AFTER)
-    {
-        return (
-            format!(
-                "its last build failed, so it builds again {} after: {}",
-                RETRY_AFTER / 3600,
-                last["error"].as_str().unwrap_or("")
-            ),
-            false,
-        );
-    }
     match spawn_build(state, repo) {
         Ok(()) => (
             format!(
@@ -545,45 +549,31 @@ pub fn evict(whooper: &Whooper) -> Result<Vec<String>> {
         }
     }
     let now = jiff::Timestamp::now().as_second();
-    let estimate = largest(&stores, &runs);
-    // A running review's own snapshot goes as it ends, so it counts for nothing.
-    let in_runs: u64 = runs
-        .iter()
-        .filter(|r| !r.reviewing)
-        .map(|r| r.bytes.unwrap_or(estimate))
-        .sum();
-    let budget = budget(whooper);
     let spared = Spared {
         in_use: used_now(state),
         unknown,
         recent: recent_use(),
     };
-    let doomed = choose(
-        &stores,
-        &policies,
-        &spared,
-        budget.saturating_sub(in_runs),
-        now,
-    );
     let mut providers = Providers::default();
     let mut lines = vec![];
-    for &i in &doomed {
-        lines.push(providers.delete_store(state, &stores[i], now));
-    }
-    let mut total = in_runs
-        + (0..stores.len())
-            .filter(|i| !doomed.contains(i))
-            .map(|i| stores[i].size_bytes)
-            .sum::<u64>();
-    for r in runs.iter().filter(|r| !r.in_use) {
-        if total <= budget {
-            break;
-        }
-        if let Some(line) = providers.delete_run_snapshot(r) {
-            total = total.saturating_sub(r.bytes.unwrap_or(estimate));
-            lines.push(line);
-        }
-    }
+    eevee_env::stores::evict(
+        &stores,
+        &kept(&runs),
+        &policies,
+        &spared,
+        budget(whooper),
+        now,
+        &mut |doomed| match doomed {
+            Doomed::Store(i) => {
+                lines.push(providers.delete_store(state, &stores[i], now));
+                true
+            }
+            Doomed::Kept(i) => providers
+                .delete_run_snapshot(&runs[i])
+                .map(|line| lines.push(line))
+                .is_some(),
+        },
+    );
     Ok(lines)
 }
 
@@ -633,13 +623,18 @@ pub fn run_snapshots(state: &Path) -> Vec<RunSnapshot> {
     found
 }
 
-/// The size counted for a snapshot whose size wasn't measured: the largest one known, a store's or a
-/// run's, or 0 with none.
-fn largest(stores: &[Store], runs: &[RunSnapshot]) -> u64 {
-    (stores.iter().map(|s| s.size_bytes))
-        .chain(runs.iter().filter_map(|r| r.bytes))
-        .max()
-        .unwrap_or_default()
+/// The setup snapshots runs keep, as eevee-env's eviction counts them: a running review's own goes
+/// as it ends, so it counts for nothing.
+fn kept(runs: &[RunSnapshot]) -> Vec<Kept> {
+    runs.iter()
+        .map(|r| Kept {
+            provider: r.provider.clone(),
+            bytes: r.bytes,
+            used: r.used,
+            in_use: r.in_use,
+            counts: !r.reviewing,
+        })
+        .collect()
 }
 
 /// Makes room for a snapshot of about needed bytes on provider, which answered that it has no room
@@ -652,53 +647,38 @@ fn largest(stores: &[Store], runs: &[RunSnapshot]) -> u64 {
 pub fn make_room(state: &Path, provider: &str, needed: Option<u64>, run: &Path) -> Vec<String> {
     let stores = read(state);
     let runs = run_snapshots(state);
-    let needed = needed.unwrap_or_else(|| largest(&stores, &runs)).max(1);
     let now = jiff::Timestamp::now().as_second();
-    let in_use = used_now(state);
-    let recent = recent_use();
-    let mut newest: BTreeMap<&str, &Store> = BTreeMap::new();
-    for s in stores.iter().filter(|s| s.provider == provider) {
-        if newest
-            .get(s.repo.as_str())
-            .is_none_or(|n| n.built_at < s.built_at)
-        {
-            newest.insert(&s.repo, s);
-        }
+    let spared = Spared {
+        in_use: used_now(state),
+        unknown: BTreeSet::new(),
+        recent: recent_use(),
+    };
+    // The run's own snapshot is never one to delete.
+    let mut kept = kept(&runs);
+    for (k, r) in kept.iter_mut().zip(&runs) {
+        k.in_use |= r.run == run;
     }
-    let mut old: Vec<&Store> = stores
-        .iter()
-        .filter(|s| {
-            s.provider == provider
-                && !in_use.contains(&s.snapshot)
-                && now - s.used() >= recent
-                && newest.get(s.repo.as_str()).map(|n| &n.snapshot) != Some(&s.snapshot)
-        })
-        .collect();
-    old.sort_by_key(|s| s.used());
     let mut providers = Providers::default();
-    let (mut freed, mut lines) = (0u64, vec![]);
-    for s in old {
-        if freed >= needed {
-            break;
-        }
-        let line = providers.delete_store(state, s, now);
-        if !exists(state, &s.snapshot) {
-            freed += s.size_bytes.max(1);
-        }
-        lines.push(line);
-    }
-    for r in runs
-        .iter()
-        .filter(|r| r.provider == provider && !r.in_use && r.run != run)
-    {
-        if freed >= needed {
-            break;
-        }
-        if let Some(line) = providers.delete_run_snapshot(r) {
-            freed += r.bytes.unwrap_or(needed).max(1);
-            lines.push(line);
-        }
-    }
+    let mut lines = vec![];
+    eevee_env::stores::make_room(
+        &stores,
+        &kept,
+        provider,
+        needed,
+        &spared,
+        now,
+        &mut |doomed| match doomed {
+            Doomed::Store(i) => {
+                let s = &stores[i];
+                lines.push(providers.delete_store(state, s, now));
+                !exists(state, &s.snapshot)
+            }
+            Doomed::Kept(i) => providers
+                .delete_run_snapshot(&runs[i])
+                .map(|line| lines.push(line))
+                .is_some(),
+        },
+    );
     if lines.is_empty() {
         lines.push(format!(
             "found no snapshot of Whooper's on provider {provider} that nothing uses to delete"
@@ -937,7 +917,10 @@ pub fn setup_text(store: &Store) -> String {
     format!(
         "The environment started from a dependency store: the repo's store setup ran on the default branch at {}, and the head and the merge base were then checked out over it, keeping what the setup installed.\n{}",
         store.short_commit(),
-        store.setup_output
+        match store.setup_output.is_empty() {
+            true => "the environment's setup printed nothing",
+            false => &store.setup_output,
+        }
     )
 }
 

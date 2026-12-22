@@ -3,6 +3,13 @@
 //! (src/environment_file.rs), while the rest of the review (the fetch, the checkouts, GitHub's reads,
 //! and posting) stays on this Mac.
 //!
+//! The environments themselves are eevee-env's Runner's (its runner module): the setup environment
+//! from its create to its delete, the sandbox's create, checkout, held start command, and teardown,
+//! the puts in parts, the retries, and the secrets' check. Whooper gives it what to put and run, and
+//! hears from it through Records, its Hooks: run.json's records, the labels, the stop, room among
+//! its snapshots for a quota, the times in `seconds`, and the log's lines, which Place words for the
+//! review (Place::exit).
+//!
 //! Once a review (prepare), Whooper makes a setup environment from the file's image, with /workspace as
 //! its folder; puts in a shallow git repository holding the head and merge-base commits (a git bundle
 //! can't hold commits without their history, which Whooper's blob-less clone lacks), as a tar in parts
@@ -62,15 +69,15 @@
 //! they hold that the store's commit lacks: an agent step's goes in at STORE_PACK_AT with its other
 //! mounts and is checked out by its first before command, a PR-code step's goes in parts at
 //! STORE_PARTS_AT (src/review/env_step.rs). run.json's place records the store as `store`, never as
-//! `snapshot`, so Remove and whooper clean never delete it. A store's build (Job::Store,
-//! build_store) is a setup environment with the head's checkout alone, its whole time limit the
-//! setup's budget, measured before its snapshot.
+//! `snapshot`, so Remove and whooper clean never delete it. A store's build (Job::Store, eevee-env's
+//! stores::build through the place's runner, src/stores.rs) is a setup environment with the head's
+//! checkout alone, its whole time limit the setup's budget, measured before its snapshot.
 //!
 //! The setup, from its create to its snapshot, has a budget of its own within the review's time limit
 //! (SETUP_LIMIT), so one that hangs ends there, naming what it was doing.
 //!
 //! A create the provider answers `no_response`, as CoreWeave does when a sandbox didn't reach running
-//! in time, is tried twice more, with the same idempotency key (create_retrying), for the setup's
+//! in time, is tried twice more, with the same idempotency key (eevee-env's Runner::create), for the setup's
 //! environment and each step's; eevee retries an agent step's create itself. A provider with no room
 //! for an environment, which answers `quota` to the setup's create or, past eevee's retries, to an
 //! agent step's, ends the review with QUOTA's exit: no failure, the review waits for a later round
@@ -86,13 +93,15 @@ use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
 
 use eevee_sandbox::client::Provider;
-use eevee_sandbox::types::{
-    CreateRequest, EnvironmentDefinition, EnvironmentId, ExecRequest, Network, Resources,
-    SnapshotId, Stream,
-};
+use eevee_sandbox::types::{CreateRequest, EnvironmentId, Resources, SnapshotId};
 use serde_json::{Value, json};
 
-use eevee_env::{Minted, prepare};
+use eevee_env::Minted;
+use eevee_env::runner::{
+    self, Asked, Checkout, Command as EnvCommand, Failure, Hooks, Labels, Prepare, Prepared, Put,
+    Role, Runner, Stage,
+};
+use eevee_sandbox::error::Error as SandboxError;
 
 use crate::config::{ReviewLevel, ReviewPlace};
 use crate::environment_file::EnvironmentFile;
@@ -147,38 +156,25 @@ pub const LIFETIME_MARGIN: Duration = Duration::from_secs(5 * 60);
 const AFTER_AGENT: Duration =
     Duration::from_secs((crate::examples::SECONDS + crate::gaps::MUTATION_SECONDS) as u64);
 /// The checkouts' time limit in the setup environment.
-const CHECKOUT_LIMIT: Duration = Duration::from_secs(10 * 60);
+pub(crate) const CHECKOUT_LIMIT: Duration = Duration::from_secs(10 * 60);
 /// The setup's budget: how long the setup environment, from its create to its snapshot, may take
 /// within the review's time limit, so a setup that hangs, as when a provider's command never
 /// returns, ends there, naming what it was doing, and leaves the agent most of the review's time.
 /// The slowest setup seen took about 2 minutes (example-org/example-app's); raise it when a repo's setup
 /// needs longer.
 pub const SETUP_LIMIT: Duration = Duration::from_secs(20 * 60);
-/// The most of the repository's tar one put carries: the contract's 64 MiB for one put's tar,
-/// less room for the tar that wraps each part (its header, padding, and end).
-const PUT_PART: usize = 64 * 1024 * 1024 - 64 * 1024;
-
-/// PUT_PART, or the size WHOOPER_PUT_PART_BYTES gives when smaller: the black-box tests set it, so a
+/// eevee-env's PUT_PART, or the size WHOOPER_PUT_PART_BYTES gives when smaller: the black-box tests set it, so a
 /// test of a repository in parts puts megabytes, not 65 MiB.
 pub(crate) fn put_part() -> usize {
     std::env::var("WHOOPER_PUT_PART_BYTES")
         .ok()
         .and_then(|s| s.parse::<usize>().ok())
-        .filter(|&n| n > 0 && n < PUT_PART)
-        .unwrap_or(PUT_PART)
+        .filter(|&n| n > 0 && n < runner::PUT_PART)
+        .unwrap_or(runner::PUT_PART)
 }
 /// Where the repository's tar goes, in parts, before the checkouts unpack it: in /workspace, the only
 /// folder every provider's commands and puts agree on, and removed before anything snapshots it.
-const PARTS_AT: &str = "/workspace/.whooper-repo";
-/// The waits before each retry of a create the provider answered `no_response`, as CoreWeave does
-/// when a sandbox didn't reach running in time or its API was briefly unavailable. A retry sends the
-/// same idempotency key, so it gets back the environment the failed create made, if any, which the
-/// provider waits on again, and leaves nothing behind.
-const CREATE_RETRY_WAITS: [Duration; 2] = [Duration::from_secs(5), Duration::from_secs(15)];
-/// The most of the setup's standard output the prompt shows.
-const SETUP_SHOWN: usize = 4096;
-/// What of the review's time the setup leaves for reading its output back once its command ends.
-const SETUP_RESERVE: Duration = Duration::from_secs(30);
+pub(crate) const PARTS_AT: &str = "/workspace/.whooper-repo";
 /// The file a setup's steps write the settings later steps need to (eevee-env's
 /// Context::settings_file), and a setup command may write too: each `NAME=value` line, such as
 /// `GOPROXY=file:///workspace/.cache/go-mod/cache/download`. The review image's go and bun read it
@@ -192,16 +188,20 @@ pub fn store_layout() -> eevee_env::prepare::Layout {
         .expect("plain names")
 }
 /// The teardown command's time limit in each environment.
-pub const TEARDOWN_LIMIT: Duration = Duration::from_secs(2 * 60);
+pub const TEARDOWN_LIMIT: Duration = runner::TEARDOWN_LIMIT;
 /// How long whooper clean --run may take, which a stop starts: the 30 seconds a stopped review's
 /// environments may outlive it.
 pub const REAP_LIMIT: Duration = Duration::from_secs(28);
 
-/// The checkouts, run in /workspace as `sh -c CHECKOUTS sh <head> <merge base>`, a store's build
-/// (src/stores.rs) giving no merge base, which it then doesn't check out: first unpacks the
-/// repository's tar, which came in parts under PARTS_AT, in order, as files of this user's (-o), and
-/// removes the parts.
-const CHECKOUTS: &str = r#"cat .whooper-repo/part-* | tar -x -p -o -f - && rm -rf .whooper-repo && git -C head checkout -q -f --detach "$1" && { [ -z "$2" ] || { git clone -q --no-checkout head base && git -C base checkout -q --detach "$2"; }; }"#;
+/// The checkouts in a setup environment from the image (eevee-env's Layout::first_checkout), run
+/// in /workspace as `sh -c <it> sh <head> <merge base>`, a store's build (src/stores.rs) giving no
+/// merge base, which it then doesn't check out: unpacks the repository's tar, which came in parts
+/// under PARTS_AT, and checks out the head at head and the merge base at base.
+fn checkouts() -> String {
+    store_layout()
+        .first_checkout(PARTS_AT.trim_start_matches("/workspace/"))
+        .expect("a plain name")
+}
 
 /// The agent's gh and ask-read in a step's environment: send the arguments, with gh's after
 /// `github`, and the pass in WHOOPER_GITHUB_READER, to the broker through the socket beside their
@@ -323,6 +323,9 @@ pub struct Place {
     pub name: String,
     job: Job,
     provider: Arc<Provider>,
+    /// The provider's environments for the job (eevee-env's Runner), which tells records of them.
+    runner: Arc<Runner>,
+    records: Arc<Records>,
     environment: EnvironmentFile,
     owner: String,
     /// Whooper's state folder, whose stores and runs' snapshots a quota error makes room among
@@ -347,12 +350,6 @@ pub struct Place {
     ended: Arc<AtomicBool>,
     /// What each environment from a dependency store checks out first (use_store).
     checkout: Option<StoreCheckout>,
-    /// The bytes /workspace took when a store's build snapshotted it.
-    measured: u64,
-    /// The folders a store's build keeps as archives (store_layout's archive).
-    archive: Vec<String>,
-    /// Whether a store's build prunes them first (eevee-env's prepare::PRUNE).
-    prune: bool,
     /// A near miss's start, while prepare_near runs.
     near: Option<NearStart>,
     /// Whether a stop started whooper clean --run for the run (spawn_reaper).
@@ -361,35 +358,162 @@ pub struct Place {
     /// which the steps' commands there go without.
     sandbox: Mutex<Option<Sandbox>>,
     secret: Option<String>,
-    /// The sandbox's start command, held running until the review ends (Opened).
-    held: Mutex<Option<eevee_sandbox::client::Running>>,
+    /// The sandbox once it opened, with the start command held running until the review ends.
+    held: Mutex<Option<runner::Sandbox>>,
     /// The sandbox ask_sandbox_early asked for, until open_sandbox uses or discards it, and the
     /// threads deleting those discarded, which end waits for.
-    early: Option<Early>,
+    early: Option<Asked>,
     discards: Vec<std::thread::JoinHandle<()>>,
     /// When the place was made, near the review's start, which `seconds` counts from too.
     started: Instant,
 }
 
-/// The review's sandbox: opening, on a thread of its own, which gives its environment's id or why
-/// it didn't open, then open or not.
+/// The review's sandbox: opening, on a thread of its own, which gives the sandbox or why it
+/// didn't open, then open, with its id, or not.
 enum Sandbox {
-    Opening(std::thread::JoinHandle<std::result::Result<Opened, String>>),
+    Opening(std::thread::JoinHandle<std::result::Result<runner::Sandbox, String>>),
     Open(Option<String>),
 }
 
-/// The review's sandbox as ask_sandbox_early asked for it: the store's snapshot it is made from,
-/// when it was asked for, and the thread creating it, which gives its id or why there is none.
-struct Early {
-    snapshot: String,
-    since: Instant,
-    creating: std::thread::JoinHandle<std::result::Result<EnvironmentId, String>>,
+/// What a place's runner (eevee-env's Runner) tells Whooper, through its Hooks: run.json's
+/// records of the environments, the snapshot, and the times, which whooper clean and the review's
+/// log read; the job's labels; Whooper's stop; room among Whooper's snapshots for a quota; and
+/// the log's lines.
+struct Records {
+    name: String,
+    job: Job,
+    owner: String,
+    run_id: String,
+    run: PathBuf,
+    state: PathBuf,
+    /// The environment file's path, which a failed teardown names.
+    environment: PathBuf,
+    /// When the place was made, which `seconds` counts a step's start from.
+    started: Instant,
 }
 
-/// The review's sandbox once it opened: its id, and the repo's start command, still running
-/// (env_step::start_held) so that what it leaves running ends with it, or None when it ran to its
-/// end or there is none.
-type Opened = (String, Option<eevee_sandbox::client::Running>);
+impl Records {
+    /// The labels of the job's environments in phase: a swarm agent's say job swarm, its angle, and
+    /// its ask.
+    fn labels(&self, phase: &str) -> BTreeMap<String, String> {
+        let mut labels = phase_labels(&self.owner, &self.run_id, phase);
+        match &self.job {
+            Job::Review => {}
+            Job::Store => {
+                labels.insert("job".into(), "store".into());
+            }
+            Job::Swarm { angle, ask } => {
+                labels.insert("job".into(), "swarm".into());
+                labels.insert("angle".into(), angle.clone());
+                labels.insert("ask".into(), ask.to_string());
+            }
+            Job::Ask { ask } => {
+                labels.insert("job".into(), "ask".into());
+                labels.insert("ask".into(), ask.to_string());
+            }
+        }
+        labels
+    }
+
+    /// Records in run.json's place that step ran at where, such as "provider" or "this Mac"; a swarm's
+    /// own setup as "swarm setup", and so on, beside the review's.
+    fn note_ran(&self, step: &str, at: &str) {
+        match self.job {
+            Job::Review | Job::Store => note_ran(&self.run, &self.name, step, at),
+            Job::Swarm { .. } => note_ran(&self.run, &self.name, &format!("swarm {step}"), at),
+            // An ask makes no setup of its own, so it notes nothing.
+            Job::Ask { .. } => {}
+        }
+    }
+}
+
+impl Hooks for Records {
+    fn labels(&self, role: Role) -> Labels {
+        Records::labels(
+            self,
+            match role {
+                Role::Setup => "setup",
+                Role::Work => "sandbox",
+            },
+        )
+    }
+
+    fn stopped(&self) -> bool {
+        proc::stopping()
+    }
+
+    fn created(&self, id: &EnvironmentId, role: Role) {
+        let _ = add_environment(&self.run, &self.name, &id.0);
+        if role == Role::Setup {
+            self.note_ran("checkouts", "provider");
+        }
+    }
+
+    /// A failed delete stays recorded for whooper clean.
+    fn deleted(&self, id: &EnvironmentId, result: std::result::Result<(), &SandboxError>) {
+        match result {
+            Ok(()) => {
+                let _ = remove_environment(&self.run, &self.name, &id.0);
+            }
+            Err(e) => eprintln!(
+                "whooper-review: provider {} couldn't delete environment {}, which run.json keeps for whooper clean: {e}",
+                self.name, id.0
+            ),
+        }
+    }
+
+    fn snapshotted(&self, made: &Prepared) {
+        let bytes = made.bytes.filter(|&b| b > 0);
+        if let Err(e) = keep_snapshot(&self.run, &self.name, &made.snapshot, &made.path, bytes) {
+            eprintln!(
+                "whooper-review: couldn't record snapshot {} in run.json: {}",
+                made.snapshot.0, e.message
+            );
+        }
+    }
+
+    /// Whooper's least recently used snapshots that nothing uses go (stores::make_room).
+    fn make_room(&self, e: &SandboxError, needed: Option<u64>) {
+        eprintln!(
+            "whooper-review: provider {} has no room for the setup's snapshot ({e}), so Whooper deletes its least recently used snapshots that nothing uses and tries once more",
+            self.name
+        );
+        for line in crate::stores::make_room(&self.state, &self.name, needed, &self.run) {
+            eprintln!("whooper-review: {line}");
+        }
+    }
+
+    fn tore_down(&self, id: &EnvironmentId, result: std::result::Result<i32, &Failure>) {
+        match result {
+            Ok(0) => self.note_ran("teardown", "provider"),
+            Ok(code) => eprintln!(
+                "whooper-review: the repo's teardown command, in {}, exited {code} in environment {}",
+                self.environment.display(),
+                id.0
+            ),
+            Err(e) => eprintln!(
+                "whooper-review: the repo's teardown command, in {}, didn't end in environment {}: {e}",
+                self.environment.display(),
+                id.0,
+            ),
+        }
+    }
+
+    fn say(&self, line: &str) {
+        eprintln!("whooper-review: {line}");
+    }
+
+    fn began(&self, step: &str) {
+        note_seconds(&self.run, &self.name, step, self.started);
+    }
+
+    fn took(&self, step: &str, since: Instant) {
+        note_seconds(&self.run, &self.name, step, since);
+        if step == "setup_command" {
+            self.note_ran("setup", "provider");
+        }
+    }
+}
 
 /// The file in the staging folder that says, once the sandbox opened or didn't, its id, or
 /// `none` and why, which a step started meanwhile waits for (src/review/env_step.rs).
@@ -416,55 +540,6 @@ fn call_failed(name: &str, doing: &str, e: eevee_sandbox::error::Error) -> Exit 
         exit.code = QUOTA;
     }
     exit
-}
-
-/// The tar of part n of the repository's tar, part, as the file part-NNNN, which sorts in order.
-pub(crate) fn part_tar(n: usize, part: &[u8]) -> Result<Vec<u8>> {
-    let mut header = tar::Header::new_gnu();
-    header.set_size(part.len() as u64);
-    header.set_mode(0o600);
-    header.set_cksum();
-    let mut tar = tar::Builder::new(Vec::new());
-    tar.append_data(&mut header, format!("part-{n:04}"), part)?;
-    Ok(tar.into_inner()?)
-}
-
-/// Creates the environment request asks for, for what (such as "the setup"), retrying a
-/// `no_response` after each of CREATE_RETRY_WAITS, saying so on stderr, unless stopped says to stop
-/// first or the provider's connection has closed. Returns the last error.
-pub fn create_retrying(
-    provider: &Provider,
-    request: &CreateRequest,
-    what: &str,
-    stopped: &dyn Fn() -> bool,
-) -> std::result::Result<EnvironmentId, eevee_sandbox::error::Error> {
-    let mut waits = CREATE_RETRY_WAITS.iter();
-    loop {
-        let e = match provider.create(request) {
-            Ok(id) => return Ok(id),
-            Err(e) => e,
-        };
-        let Some(wait) = waits.next() else {
-            return Err(e);
-        };
-        if e.kind != eevee_sandbox::error::ErrorKind::NoResponse || provider.is_closed() {
-            return Err(e);
-        }
-        eprintln!(
-            "whooper-review: the provider didn't start {what}'s environment ({e}); trying again in {} seconds",
-            wait.as_secs()
-        );
-        let until = Instant::now() + *wait;
-        while Instant::now() < until {
-            if stopped() {
-                return Err(e);
-            }
-            std::thread::sleep(Duration::from_millis(100));
-        }
-        if stopped() {
-            return Err(e);
-        }
-    }
 }
 
 /// The owner label of the environments of Whooper's with state as its state folder: a hash of the
@@ -642,10 +717,33 @@ impl Place {
         let staging = work.join("provider");
         let _ = fs::remove_dir_all(&staging);
         fs::create_dir_all(&staging)?;
+        let started = Instant::now();
+        let records = Arc::new(Records {
+            name: name.clone(),
+            job: job.clone(),
+            owner: owner(state),
+            run_id: run_id.to_string(),
+            run: run.to_path_buf(),
+            state: state.to_path_buf(),
+            environment: place.environment.path.clone(),
+            started,
+        });
+        let provider = Arc::new(provider);
+        let runner = Runner::new(
+            Arc::clone(&provider),
+            name.clone(),
+            place.environment.file.clone(),
+            eevee::spec::SNAPSHOT_FOLDER,
+            records.clone(),
+        )
+        .part_size(put_part())
+        .start_limit(eevee::spec::DEFAULT_SETUP_TIMEOUT);
         let place = Place {
             name,
             job,
-            provider: Arc::new(provider),
+            provider,
+            runner: Arc::new(runner),
+            records,
             environment: place.environment,
             owner: owner(state),
             state: state.to_path_buf(),
@@ -660,9 +758,6 @@ impl Place {
             test_gaps: Duration::ZERO,
             ended: Arc::new(AtomicBool::new(false)),
             checkout: None,
-            measured: 0,
-            archive: Vec::new(),
-            prune: false,
             near: None,
             reaped: Arc::new(AtomicBool::new(false)),
             sandbox: Mutex::new(None),
@@ -670,7 +765,7 @@ impl Place {
             held: Mutex::new(None),
             early: None,
             discards: Vec::new(),
-            started: Instant::now(),
+            started,
         };
         update_place(run, &place.name, |_| {})?;
         place.watch_stop();
@@ -731,34 +826,13 @@ impl Place {
     /// The labels of the job's environments in phase: a swarm agent's say job swarm, its angle, and
     /// its ask.
     fn labels(&self, phase: &str) -> BTreeMap<String, String> {
-        let mut labels = phase_labels(&self.owner, &self.run_id, phase);
-        match &self.job {
-            Job::Review => {}
-            Job::Store => {
-                labels.insert("job".into(), "store".into());
-            }
-            Job::Swarm { angle, ask } => {
-                labels.insert("job".into(), "swarm".into());
-                labels.insert("angle".into(), angle.clone());
-                labels.insert("ask".into(), ask.to_string());
-            }
-            Job::Ask { ask } => {
-                labels.insert("job".into(), "ask".into());
-                labels.insert("ask".into(), ask.to_string());
-            }
-        }
-        labels
+        self.records.labels(phase)
     }
 
     /// Records in run.json's place that step ran at where, such as "provider" or "this Mac"; a swarm's
     /// own setup as "swarm setup", and so on, beside the review's.
     pub fn note_ran(&self, step: &str, at: &str) {
-        match self.job {
-            Job::Review | Job::Store => note_ran(&self.run, &self.name, step, at),
-            Job::Swarm { .. } => note_ran(&self.run, &self.name, &format!("swarm {step}"), at),
-            // An ask makes no setup of its own, so it notes nothing.
-            Job::Ask { .. } => {}
-        }
+        self.records.note_ran(step, at)
     }
 
     /// Prepares the snapshot each agent step starts from, within the review's time limit: the
@@ -783,39 +857,6 @@ impl Place {
             Job::Store => crate::stores::BUILD_LIMIT,
             _ => SETUP_LIMIT,
         }
-    }
-
-    /// Builds a dependency store of commit, from core (src/stores.rs): prepare's setup environment
-    /// with the head's checkout alone, whose setup command is the store's, and the size of
-    /// /workspace measured before the snapshot.
-    pub fn build_store(
-        &mut self,
-        core: &Path,
-        commit: &str,
-        archive: &[String],
-        prune: bool,
-    ) -> Result<crate::stores::Built> {
-        self.archive = archive.to_vec();
-        self.prune = prune;
-        // The setup's newest line, each time it changes, goes to the build's log.
-        let last = Mutex::new(String::new());
-        let noted = |line: &str| {
-            let mut last = last.lock().unwrap_or_else(|e| e.into_inner());
-            if *last != line {
-                eprintln!("setup: {line}");
-                *last = line.to_string();
-            }
-        };
-        let printed = self.prepare_in(core, commit, None, true, &noted)?;
-        let Some(snapshot) = &self.snapshot else {
-            crate::fail!("whooper-review: the store's setup made no snapshot")
-        };
-        Ok(crate::stores::Built {
-            snapshot: snapshot.0.clone(),
-            path: self.path.clone(),
-            size_bytes: self.measured,
-            printed,
-        })
     }
 
     /// Starts each environment of the job from store's snapshot, with the image's PATH its build saw,
@@ -860,7 +901,7 @@ impl Place {
         let home = std::env::var_os("HOME")
             .map(PathBuf::from)
             .unwrap_or_default();
-        let mut hosts = match cli.hosts(&home) {
+        let hosts = match cli.hosts(&home) {
             Ok(hosts) => hosts,
             Err(e) => {
                 eprintln!(
@@ -870,34 +911,19 @@ impl Place {
                 return None;
             }
         };
-        for host in &self.environment.file.work_hosts {
-            if !hosts.contains(host) {
-                hosts.push(host.clone());
-            }
-        }
-        let request = CreateRequest {
-            definition: EnvironmentDefinition {
-                image: self.environment.file.image.clone(),
-                install: None,
-                workdir: eevee::spec::SNAPSHOT_FOLDER.to_string(),
-                resources: self.environment.file.work_resources.clone(),
-                // The test-gaps step, which may start just before the review's deadline, and the
-                // steps after the agent, examples and mutation, may run past it, each to its own
-                // limit; the provider's longest lifetime at most.
-                lifetime_seconds: (self.deadline.saturating_duration_since(Instant::now())
-                    + self.test_gaps
-                    + AFTER_AGENT
-                    + LIFETIME_MARGIN)
-                    .as_secs()
-                    .min(self.provider.capabilities().max_lifetime_seconds),
-                network: Network::Allow { hosts },
-                secrets: vec![cli.secret().to_string()],
-                services: None,
-            },
-            labels: self.labels("sandbox"),
-            idempotency_key: format!("{}-{key}-{}", self.run_id, self.owner),
-            from_snapshot: Some(snapshot),
-        };
+        let request = self.runner.work_request(runner::Work {
+            from: Some(snapshot),
+            hosts,
+            secrets: vec![cli.secret().to_string()],
+            // The test-gaps step, which may start just before the review's deadline, and the
+            // steps after the agent, examples and mutation, may run past it, each to its own
+            // limit; the provider's longest lifetime at most.
+            lifetime: self.deadline.saturating_duration_since(Instant::now())
+                + self.test_gaps
+                + AFTER_AGENT
+                + LIFETIME_MARGIN,
+            key: format!("{}-{key}-{}", self.run_id, self.owner),
+        });
         Some((cli, request))
     }
 
@@ -919,34 +945,17 @@ impl Place {
         let Some((_, request)) = self.sandbox_request(agent, snapshot, "sandbox-early") else {
             return;
         };
-        let (provider, name, run) = (
-            Arc::clone(&self.provider),
-            self.name.clone(),
-            self.run.clone(),
+        self.early = Some(
+            self.runner
+                .ask(request, "the review's sandbox", self.deadline),
         );
-        let (deadline, place_started) = (self.deadline, self.started);
-        let since = Instant::now();
-        let creating = std::thread::spawn(move || {
-            note_seconds(&run, &name, "sandbox_asked", place_started);
-            let stopped = || proc::stopping() || Instant::now() >= deadline;
-            let id = create_retrying(&provider, &request, "the review's sandbox", &stopped)
-                .map_err(|e| format!("provider {name} couldn't create it: {e}"))?;
-            let _ = add_environment(&run, &name, &id.0);
-            note_seconds(&run, &name, "sandbox_create", since);
-            Ok(id)
-        });
-        self.early = Some(Early {
-            snapshot: store.snapshot,
-            since,
-            creating,
-        });
     }
 
     /// Deletes the sandbox ask_sandbox_early asked for unless it is of snapshot, the store the
     /// review starts from: at once for a near miss or a miss, whose setup takes minutes.
     pub fn keep_early_only(&mut self, snapshot: Option<&str>) {
         if let Some(early) = self.early.take() {
-            match snapshot == Some(early.snapshot.as_str()) {
+            match early.from.as_ref().map(|s| s.0.as_str()) == snapshot {
                 true => self.early = Some(early),
                 false => self.discard_early(early),
             }
@@ -955,31 +964,24 @@ impl Place {
 
     /// Deletes the sandbox ask_sandbox_early asked for, which the review doesn't use, once its
     /// create ends, on a thread end waits for.
-    fn discard_early(&mut self, early: Early) {
-        let (provider, name, run) = (
-            Arc::clone(&self.provider),
-            self.name.clone(),
-            self.run.clone(),
-        );
-        self.discards.push(std::thread::spawn(move || {
-            if let Ok(Ok(id)) = early.creating.join()
-                && provider.delete(&id).is_ok()
-            {
-                let _ = remove_environment(&run, &name, &id.0);
-            }
-        }));
+    fn discard_early(&mut self, early: Asked) {
+        self.discards.push(early.discard(&self.runner));
     }
 
     /// Opens the review's sandbox, on a thread of its own, as soon as the snapshot the review's
     /// environments start from is known (a dependency store's, with its checkout, or the review's
-    /// own): one environment from it, which the agent `agent` and every step that runs the PR's
-    /// code then use (eevee's ProviderPlacement::environment, src/review/env_step.rs), each step in
-    /// copies of the checkouts of its own, so the review restores the snapshot once, ahead of the
-    /// agent, rather than once per step. It reaches the agent's hosts and review_network's, holds
-    /// the agent's login secret, which eevee gives the agent and the steps' commands go without,
-    /// and has review_resources' CPUs and memory; the checkout from the store and the repo's start
-    /// command run there once, side by side (env_step::ready says what that asks of the start
-    /// command), and what git doesn't track is noted with the checkout. The environment
+    /// own): one environment from it (eevee-env's Runner::open), which the agent `agent` and every
+    /// step that runs the PR's code then use (eevee's ProviderPlacement::environment,
+    /// src/review/env_step.rs), each step in copies of the checkouts of its own, so the review
+    /// restores the snapshot once, ahead of the agent, rather than once per step. It reaches the
+    /// agent's hosts and review_network's, holds the agent's login secret, which eevee gives the
+    /// agent and the steps' commands go without, and has review_resources' CPUs and memory; the
+    /// checkout from the store and the repo's start command run there once, side by side, the
+    /// start command held running until the review ends, and what git doesn't track is noted
+    /// with the checkout. The start command gets /workspace as the snapshot left it, so it can't
+    /// count on the checkouts or the store's unpacked folders, and what it writes in a checkout
+    /// may be missing from a step's copy (README's `start`); a database's own files, which the
+    /// setup left there, are all a start command like `make db` needs. The environment
     /// ask_sandbox_early asked for is used when it is of the same snapshot. One that doesn't open
     /// leaves each step to make its own, as before.
     pub fn open_sandbox(&mut self, agent: &str) {
@@ -990,7 +992,7 @@ impl Place {
             return;
         };
         let early = match self.early.take() {
-            Some(early) if early.snapshot == snapshot.0 => Some(early),
+            Some(early) if early.from.as_ref() == Some(&snapshot) => Some(early),
             Some(early) => {
                 self.discard_early(early);
                 None
@@ -1004,90 +1006,63 @@ impl Place {
             return;
         };
         self.secret = Some(cli.secret().to_string());
-        let (provider, name, run) = (
-            Arc::clone(&self.provider),
-            self.name.clone(),
-            self.run.clone(),
-        );
-        let (checkout, start) = (self.checkout.clone(), self.environment.file.start.clone());
+        let (puts, checkout, limit) = match &self.checkout {
+            Some(checkout) => {
+                let pack = match checkout.pack().map(fs::read).transpose() {
+                    Ok(pack) => pack.unwrap_or_default(),
+                    Err(e) => {
+                        eprintln!(
+                            "whooper-review: the review's sandbox didn't open, so each step makes an environment of its own: couldn't read the store checkout's pack: {e}"
+                        );
+                        if let Some(early) = early {
+                            self.discard_early(early);
+                        }
+                        return;
+                    }
+                };
+                let (puts, command) = store_ready(checkout, pack, true);
+                (
+                    puts,
+                    (
+                        command,
+                        "the checkout from the dependency store".to_string(),
+                    ),
+                    eevee::spec::DEFAULT_SETUP_TIMEOUT,
+                )
+            }
+            None => (
+                Vec::new(),
+                (
+                    EnvCommand::sh(
+                        crate::review::env_step::NOTE_UNTRACKED,
+                        Vec::<String>::new(),
+                    ),
+                    "listing what git doesn't track".to_string(),
+                ),
+                crate::review::env_step::ASK_LIMIT,
+            ),
+        };
+        let open = runner::Open {
+            request,
+            puts,
+            checkout: Some(checkout),
+            checkout_limit: limit,
+            start: true,
+            hold: true,
+            unset: vec![cli.secret().to_string()],
+            deadline: self.deadline,
+            what: "the review's sandbox".into(),
+        };
         let file = self.staging.join(SANDBOX_FILE);
-        let unset = vec![cli.secret().to_string()];
-        let lifetime = Duration::from_secs(request.definition.lifetime_seconds);
         let _ = fs::remove_file(&file);
-        let (deadline, place_started) = (self.deadline, self.started);
+        let opening = self.runner.open(open, early);
+        // The file a step started meanwhile waits for says the sandbox's id, or why there is none.
         let handle = std::thread::spawn(move || {
-            let since = early.as_ref().map_or_else(Instant::now, |e| e.since);
-            let opened = (|| {
-                let stopped = || proc::stopping() || Instant::now() >= deadline;
-                // The early one, else a create of its own, as one whose create failed gets.
-                let created = match early.map(|e| e.creating.join()) {
-                    Some(Ok(Ok(id))) => Ok(id),
-                    _ => {
-                        note_seconds(&run, &name, "sandbox_asked", place_started);
-                        let id =
-                            create_retrying(&provider, &request, "the review's sandbox", &stopped);
-                        if let Ok(id) = &id {
-                            let _ = add_environment(&run, &name, &id.0);
-                            note_seconds(&run, &name, "sandbox_create", since);
-                        }
-                        id
-                    }
-                };
-                let id = created.map_err(|e| format!("provider {name} couldn't create it: {e}"))?;
-                // The start command stays running while the review does, where the provider can
-                // keep a command's stdin open, so what it leaves running, such as a database, ends
-                // with it as with the sandbox; else it runs to its end.
-                let hold = start.is_some() && provider.capabilities().stdin;
-                let what = "the review's sandbox";
-                let readied = std::thread::scope(|scope| {
-                    let started = scope.spawn(|| match start.as_deref() {
-                        Some(start) if hold => crate::review::env_step::start_held(
-                            &provider, &name, &id, start, &unset, lifetime, what,
-                        )
-                        .map(Some),
-                        Some(start) => {
-                            crate::review::env_step::run_start(&provider, &id, start, &unset, what)
-                                .map(|()| None)
-                        }
-                        None => Ok(None),
-                    });
-                    let checked = match checkout.as_ref() {
-                        Some(checkout) => crate::review::env_step::check_out(
-                            &provider, &name, &id, checkout, true, what,
-                        ),
-                        None => crate::review::env_step::note_untracked(&provider, &id, what),
-                    };
-                    let started = started.join().unwrap_or_else(|_| {
-                        Err(format!(
-                            "the repo's start command's thread panicked in {what}"
-                        ))
-                    });
-                    match (checked, started) {
-                        (Ok(()), started) => started,
-                        (Err(why), started) => {
-                            if let Ok(Some(held)) = started {
-                                let _ = held.cancel();
-                            }
-                            Err(why)
-                        }
-                    }
-                });
-                let held = match readied {
-                    Ok(held) => held,
-                    Err(why) => {
-                        if provider.delete(&id).is_ok() {
-                            let _ = remove_environment(&run, &name, &id.0);
-                        }
-                        return Err(why);
-                    }
-                };
-                note_seconds(&run, &name, "sandbox_ready", since);
-                Ok((id.0, held))
-            })();
+            let opened = opening.wait();
             let _ = fsx::write_file(
                 &file,
                 &match &opened {
-                    Ok((id, _)) => id.clone(),
+                    Ok(sandbox) => sandbox.id.0.clone(),
                     Err(why) => format!("none {why}"),
                 },
                 false,
@@ -1100,14 +1075,6 @@ impl Place {
     /// Notes in run.json's `seconds` how long since the place was made key came.
     pub fn note_since_start(&self, key: &str) {
         note_seconds(&self.run, &self.name, key, self.started);
-    }
-
-    /// Whether id is the review's sandbox's, once it opened.
-    fn is_sandbox(&self, id: &EnvironmentId) -> bool {
-        matches!(
-            &*self.sandbox.lock().unwrap_or_else(|e| e.into_inner()),
-            Some(Sandbox::Open(Some(open))) if *open == id.0
-        )
     }
 
     /// Whether open_sandbox started opening the review's sandbox.
@@ -1123,8 +1090,9 @@ impl Place {
         let mut slot = self.sandbox.lock().unwrap_or_else(|e| e.into_inner());
         let id = match slot.take() {
             Some(Sandbox::Opening(handle)) => match handle.join() {
-                Ok(Ok((id, held))) => {
-                    *self.held.lock().unwrap_or_else(|e| e.into_inner()) = held;
+                Ok(Ok(sandbox)) => {
+                    let id = sandbox.id.0.clone();
+                    *self.held.lock().unwrap_or_else(|e| e.into_inner()) = Some(sandbox);
                     Some(id)
                 }
                 Ok(Err(why)) => {
@@ -1198,37 +1166,71 @@ impl Place {
             None => self.deadline.min(Instant::now() + self.setup_limit()),
         };
         self.setup_deadline = Some(deadline);
-        let repo = match &self.near {
-            Some(_) => Vec::new(),
-            None => self.shallow_repo(core, head_sha, merge_base)?,
-        };
         let command = match self.environment.file.setup.as_ref().filter(|_| setup) {
             Some(steps) => Some(self.setup_script(steps, core, head_sha, merge_base)?),
             None => None,
         };
-        let env = &self.environment;
-        let request = CreateRequest {
-            definition: EnvironmentDefinition {
-                image: env.file.image.clone(),
-                install: None,
-                workdir: eevee::spec::SNAPSHOT_FOLDER.to_string(),
-                resources: env.file.resources.clone(),
-                lifetime_seconds: (self.limit + LIFETIME_MARGIN).as_secs(),
-                network: env.file.setup_network.clone(),
-                // The setup's secrets go only where its command runs.
-                secrets: match command {
-                    Some(_) => env
-                        .file
-                        .provider_secrets()
-                        .into_iter()
-                        .map(String::from)
-                        .collect(),
-                    None => vec![],
+        let base = merge_base.unwrap_or("");
+        // A near miss's checkouts go over the store's, from the pack of what it lacks, which also
+        // unpacks the store's archives; else a shallow repository of the head and the merge base
+        // goes in, in parts (one put carries at most 64 MiB, and example-org/example-monorepo's is 109 MB), which
+        // checkouts() joins, unpacks, and checks out.
+        let (put, checkout) = match &self.near {
+            Some(near) => (
+                Put {
+                    at: STORE_PARTS_AT.into(),
+                    bytes: near.pack.clone(),
+                    doing: "put the store checkout's pack".into(),
                 },
-                services: None,
-            },
-            labels: self.labels("setup"),
-            idempotency_key: match self.job {
+                Checkout {
+                    command: EnvCommand::sh(
+                        &store_layout().checkout(),
+                        [
+                            match near.pack.is_empty() {
+                                true => "",
+                                false => STORE_PARTS_AT.trim_start_matches("/workspace/"),
+                            },
+                            head_sha,
+                            base,
+                        ],
+                    ),
+                    doing: "check out the head and the merge base over the store".into(),
+                    limit: CHECKOUT_LIMIT,
+                },
+            ),
+            None => (
+                Put {
+                    at: PARTS_AT.into(),
+                    bytes: self.shallow_repo(core, head_sha, merge_base)?,
+                    doing: "put the repository".into(),
+                },
+                Checkout {
+                    command: EnvCommand::sh(&checkouts(), [head_sha, base]),
+                    doing: "check out the head and the merge base".into(),
+                    limit: CHECKOUT_LIMIT,
+                },
+            ),
+        };
+        // A near miss's archived folders become archives again before the check for the setup's
+        // secrets, which then reads them in the tars, as grep -r follows no link into memory.
+        let mut after = Vec::new();
+        if self.near.is_some() {
+            after.push((
+                EnvCommand::sh(&store_layout().rearchive(), Vec::<String>::new()),
+                "archive the topped-up folders again".to_string(),
+                true,
+            ));
+        }
+        let mint = || self.mint();
+        let log = self.run.join(self.setup_log());
+        let logged = |text: &str| {
+            if let Err(e) = fs::write(&log, text) {
+                eprintln!("whooper-review: couldn't write {}: {e}", log.display());
+            }
+        };
+        let made = self.runner.prepare(Prepare {
+            from: self.near.as_ref().map(|n| SnapshotId(n.snapshot.clone())),
+            key: match self.job {
                 // A near miss's top-up has a key of its own, so a setup from the image after a
                 // failed one never gets its environment back.
                 Job::Review if self.near.is_some() => {
@@ -1243,48 +1245,97 @@ impl Place {
                     self.owner
                 ),
             },
-            from_snapshot: self.near.as_ref().map(|n| SnapshotId(n.snapshot.clone())),
-        };
-        let stopped = || proc::stopping() || Instant::now() >= deadline;
-        let since = Instant::now();
-        let created =
-            create_retrying(&self.provider, &request, "the setup", &stopped).map_err(|e| {
-                if proc::stopping() {
-                    proc::stopped()
-                } else if Instant::now() >= deadline {
-                    self.ended_by_time(deadline, "create the setup environment")
-                } else {
-                    call_failed(&self.name, "create the setup environment", e)
-                }
-            })?;
-        add_environment(&self.run, &self.name, &created.0)?;
-        note_seconds(&self.run, &self.name, "setup_create", since);
-        self.note_ran("checkouts", "provider");
-        let result = self.set_up(
-            &created,
-            &repo,
-            head_sha,
-            merge_base.unwrap_or(""),
-            command,
+            lifetime: self.limit + LIFETIME_MARGIN,
             deadline,
+            puts: vec![put],
+            checkout: Some(checkout),
+            setup: command.map(|c| (c, &mint as &dyn Fn() -> Minted)),
+            after,
+            // A store's size, and that of the snapshot an ask or a swarm agent keeps for the run's
+            // later asks, count against [review] store_budget_gb (stores::evict); a review's own
+            // goes as it ends.
+            measure: !matches!(self.job, Job::Review),
             noted,
-        );
-        if let Some(snapshot) = &self.snapshot {
-            keep_snapshot(
-                &self.run,
-                &self.name,
-                snapshot,
-                &self.path,
-                (self.measured > 0).then_some(self.measured),
-            )?;
+            logged: &logged,
+        });
+        let made = made.map_err(|f| self.exit(f))?;
+        if let Some(near) = &mut self.near {
+            near.took = made.setup_took.unwrap_or_default();
         }
-        // However the setup ended, its environment, with the setup's secrets, goes now, after the
-        // repo's teardown command but for a stop, which leaves no time for it.
-        if !proc::stopping() {
-            self.teardown(&created);
+        self.snapshot = Some(made.snapshot);
+        self.path = made.path;
+        Ok(match made.shown.is_empty() {
+            true => "the environment's setup printed nothing".into(),
+            false => made.shown,
+        })
+    }
+
+    /// The exit of a failure of the runner's: Whooper's words for it, with QUOTA's exit for a
+    /// provider with no room.
+    pub(crate) fn exit(&self, failure: Failure) -> Exit {
+        let path = self.environment.path.display();
+        match failure {
+            Failure::Stopped => proc::stopped(),
+            Failure::Time { doing, deadline } => self.ended_by_time(deadline, &doing),
+            Failure::Provider { doing, error } => call_failed(&self.name, &doing, error),
+            Failure::Exited {
+                stage: Stage::Checkout,
+                code,
+                printed,
+            } => Exit::new(
+                1,
+                match self.near {
+                    Some(_) => format!(
+                        "whooper-review: the checkouts over the store in the setup environment failed, exiting {code}: {}",
+                        printed.trim()
+                    ),
+                    None => format!(
+                        "whooper-review: the checkouts in the setup environment failed, exiting {code}: {}; the image needs git and tar",
+                        printed.trim()
+                    ),
+                },
+            ),
+            Failure::Exited {
+                stage: Stage::Setup,
+                code,
+                ..
+            } => Exit::new(
+                1,
+                format!(
+                    "whooper-review: the repo's setup command, in {path}, exited {code} in the setup environment"
+                ),
+            ),
+            Failure::Exited {
+                stage: Stage::After(doing),
+                code,
+                printed,
+            } => Exit::new(
+                1,
+                format!(
+                    "whooper-review: couldn't {doing}, exiting {code}: {}",
+                    printed.trim()
+                ),
+            ),
+            Failure::SecretsLeft(found) => {
+                let found: Vec<String> = found
+                    .iter()
+                    .map(|(name, file)| {
+                        format!(
+                            "{}/{file} holds the value of {name}",
+                            eevee::spec::SNAPSHOT_FOLDER
+                        )
+                    })
+                    .collect();
+                Exit::new(
+                    1,
+                    format!(
+                        "whooper-review: the repo's setup command, in {path}, left a setup secret's value in /workspace, which the snapshot would give the review's agent: {}; have the setup keep secrets outside /workspace, such as in a file under /tmp or in its own environment variables",
+                        fsx::listed(&found, 5)
+                    ),
+                )
+            }
+            Failure::Local(why) => Exit::new(1, format!("whooper-review: {why}")),
         }
-        self.delete(&created);
-        result
     }
 
     /// The script the setup environment runs (eevee-env's Setup::script): a command as it is, or the
@@ -1299,9 +1350,9 @@ impl Place {
         head_sha: &str,
         merge_base: Option<&str>,
     ) -> Result<String> {
-        let changes = match (&self.job, merge_base) {
-            (Job::Store, _) | (_, None) => eevee_env::Changes::Everything,
-            (_, Some(base)) => match crate::stores::git(core).changed_between(base, head_sha) {
+        let changes = match merge_base {
+            None => eevee_env::Changes::Everything,
+            Some(base) => match crate::stores::git(core).changed_between(base, head_sha) {
                 Ok(files) => eevee_env::Changes::Files(files),
                 Err(why) => {
                     eprintln!(
@@ -1317,454 +1368,20 @@ impl Place {
             .changes(changes)
             .secrets(self.environment.file.secret_names());
         let script = setup.script(&context);
-        Ok(match (&self.job, &self.near) {
-            (Job::Store, _) => format!(
-                "{}=1; export {}\n{script}",
-                crate::stores::STORE_VARIABLE,
-                crate::stores::STORE_VARIABLE
-            ),
-            (_, Some(near)) => format!(
+        Ok(match &self.near {
+            Some(near) => format!(
                 "WHOOPER_STORE_COMMIT={}; export WHOOPER_STORE_COMMIT\n{script}",
                 near.commit
             ),
-            _ => script,
+            None => script,
         })
-    }
-
-    /// Runs the environment file's teardown command in /workspace of environment id, which goes next,
-    /// noting a failure without failing the review.
-    fn teardown(&self, id: &EnvironmentId) {
-        let Some(command) = &self.environment.file.teardown else {
-            return;
-        };
-        let deadline = Instant::now() + TEARDOWN_LIMIT;
-        // The sandbox's teardown goes without the agent's login, as the steps' commands there do.
-        let mut argv = vec!["sh".into(), "-c".into(), command.clone()];
-        if let Some(secret) = self.secret.as_ref().filter(|_| self.is_sandbox(id)) {
-            argv.splice(0..0, ["env".to_string(), "-u".into(), secret.clone()]);
-        }
-        match self.exec(
-            id,
-            argv,
-            deadline,
-            "end the repo's teardown command",
-            &mut |_, _| {},
-        ) {
-            Ok(0) => self.note_ran("teardown", "provider"),
-            Ok(code) => eprintln!(
-                "whooper-review: the repo's teardown command, in {}, exited {code} in environment {}",
-                self.environment.path.display(),
-                id.0
-            ),
-            Err(e) => eprintln!(
-                "whooper-review: the repo's teardown command, in {}, didn't end in environment {}: {}",
-                self.environment.path.display(),
-                id.0,
-                e.message.trim_start_matches("whooper-review: ")
-            ),
-        }
-    }
-
-    /// Deletes environment id, and its record in run.json once the delete succeeded; a failed delete
-    /// is noted, and stays recorded for whooper clean.
-    fn delete(&self, id: &EnvironmentId) {
-        match self.provider.delete(id) {
-            Ok(()) => {
-                let _ = remove_environment(&self.run, &self.name, &id.0);
-            }
-            Err(e) if e.kind == eevee_sandbox::error::ErrorKind::NotFound => {
-                let _ = remove_environment(&self.run, &self.name, &id.0);
-            }
-            Err(e) => eprintln!(
-                "whooper-review: provider {} couldn't delete environment {}, which run.json keeps for whooper clean: {e}",
-                self.name, id.0
-            ),
-        }
-    }
-
-    /// The steps of prepare in the setup environment id: put the repository, check it out, read the
-    /// image's PATH, run command, if any, giving noted the lines it says (run_setup), check that no
-    /// secret is left under /workspace, and snapshot.
-    #[allow(clippy::too_many_arguments)]
-    fn set_up(
-        &mut self,
-        id: &EnvironmentId,
-        repo: &[u8],
-        head_sha: &str,
-        merge_base: &str,
-        command: Option<String>,
-        deadline: Instant,
-        noted: &dyn Fn(&str),
-    ) -> Result<String> {
-        let stopped = || proc::stopping() || Instant::now() >= deadline;
-        let since = Instant::now();
-        match self.near.as_ref().map(|n| n.pack.clone()) {
-            Some(pack) => self.check_out_near(id, &pack, head_sha, merge_base, deadline)?,
-            None => {
-                // One put carries at most 64 MiB, and a repository's tar may be larger, as example-org/example-monorepo's
-                // (109 MB), so it goes in parts, one after another, which the checkouts join and unpack.
-                for (n, part) in repo.chunks(put_part()).enumerate() {
-                    self.provider
-                        .put_within(
-                            id,
-                            PARTS_AT,
-                            &part_tar(n, part)?,
-                            deadline.saturating_duration_since(Instant::now()),
-                            &stopped,
-                        )
-                        .map_err(|e| self.ended(e, deadline, "put the repository"))?;
-                }
-                let mut printed = Vec::new();
-                let code = self.exec(
-                    id,
-                    vec![
-                        "sh".into(),
-                        "-c".into(),
-                        CHECKOUTS.into(),
-                        "sh".into(),
-                        head_sha.into(),
-                        merge_base.into(),
-                    ],
-                    deadline.min(Instant::now() + CHECKOUT_LIMIT),
-                    "check out the head and the merge base",
-                    &mut |_, data| printed.extend_from_slice(data),
-                )?;
-                if code != 0 {
-                    return Err(Exit::new(
-                        1,
-                        format!(
-                            "whooper-review: the checkouts in the setup environment failed, exiting {code}: {}; the image needs git and tar",
-                            String::from_utf8_lossy(&printed).trim()
-                        ),
-                    ));
-                }
-            }
-        }
-        note_seconds(&self.run, &self.name, "setup_checkouts", since);
-        let mut path = Vec::new();
-        self.exec(
-            id,
-            vec!["sh".into(), "-c".into(), "printf %s \"$PATH\"".into()],
-            deadline,
-            "read the image's PATH",
-            &mut |stream, data| {
-                if stream == Stream::Stdout {
-                    path.extend_from_slice(data)
-                }
-            },
-        )?;
-        self.path = String::from_utf8_lossy(&path).into_owned();
-        let mut shown = String::new();
-        let mut minted = None;
-        if let Some(command) = command {
-            let made = self.mint();
-            let started = Instant::now();
-            shown = self.run_setup(id, command, &made, deadline, noted)?;
-            if let Some(near) = &mut self.near {
-                near.took = started.elapsed();
-            }
-            minted = Some(made);
-            self.note_ran("setup", "provider");
-            note_seconds(&self.run, &self.name, "setup_command", started);
-        }
-        let since = Instant::now();
-        // The archived folders become archives, the store's at its build and a near miss's again,
-        // before the check for the setup's secrets, which then reads them in the tars, as grep -r
-        // follows no link into memory.
-        if matches!(self.job, Job::Store) && self.prune && !self.archive.is_empty() {
-            let mut argv = vec![
-                "sh".into(),
-                "-c".into(),
-                eevee_env::prepare::PRUNE.into(),
-                "sh".into(),
-            ];
-            argv.extend(self.archive.iter().cloned());
-            let mut printed = Vec::new();
-            self.exec(
-                id,
-                argv,
-                deadline,
-                "prune the store's folders",
-                &mut |_, data| printed.extend_from_slice(data),
-            )?;
-            eprintln!("setup: {}", String::from_utf8_lossy(&printed).trim());
-        }
-        let archiving = match (&self.job, &self.near) {
-            (Job::Store, _) if !self.archive.is_empty() => {
-                let mut argv = vec![
-                    "sh".into(),
-                    "-c".into(),
-                    store_layout().archive(),
-                    "sh".into(),
-                ];
-                argv.extend(self.archive.iter().cloned());
-                Some((argv, "archive the store's folders"))
-            }
-            (_, Some(_)) => Some((
-                vec!["sh".into(), "-c".into(), store_layout().rearchive()],
-                "archive the topped-up folders again",
-            )),
-            _ => None,
-        };
-        if let Some((argv, doing)) = archiving {
-            let mut printed = Vec::new();
-            let code = self.exec(id, argv, deadline, doing, &mut |_, data| {
-                printed.extend_from_slice(data)
-            })?;
-            if code != 0 {
-                crate::fail!(
-                    "whooper-review: couldn't {doing}, exiting {code}: {}",
-                    String::from_utf8_lossy(&printed).trim()
-                )
-            }
-        }
-        if let Some(minted) = &minted {
-            self.check_secrets(id, minted, deadline)?;
-        }
-        note_seconds(&self.run, &self.name, "setup_archive_and_check", since);
-        let since = Instant::now();
-        // A store's size, and that of the snapshot an ask or a swarm agent keeps for the run's later
-        // asks, count against [review] store_budget_gb (stores::evict); a review's own goes as it
-        // ends.
-        if !matches!(self.job, Job::Review) {
-            let mut out = Vec::new();
-            self.exec(
-                id,
-                vec!["du".into(), "-sk".into(), ".".into()],
-                deadline,
-                "measure /workspace",
-                &mut |stream, data| {
-                    if stream == Stream::Stdout {
-                        out.extend_from_slice(data)
-                    }
-                },
-            )?;
-            self.measured = String::from_utf8_lossy(&out)
-                .split_whitespace()
-                .next()
-                .and_then(|k| k.parse::<u64>().ok())
-                .unwrap_or_default()
-                * 1024;
-        }
-        let snapshot = match self.provider.snapshot(id) {
-            // A provider out of room for snapshots: Whooper's least recently used that nothing
-            // uses go, and the snapshot is tried once more.
-            Err(e) if e.kind == eevee_sandbox::error::ErrorKind::Quota => {
-                eprintln!(
-                    "whooper-review: provider {} has no room for the setup's snapshot ({e}), so Whooper deletes its least recently used snapshots that nothing uses and tries once more",
-                    self.name
-                );
-                let needed = match self.measured {
-                    0 => None,
-                    n => Some(n),
-                };
-                for line in crate::stores::make_room(&self.state, &self.name, needed, &self.run) {
-                    eprintln!("whooper-review: {line}");
-                }
-                self.provider.snapshot(id)
-            }
-            other => other,
-        }
-        .map_err(|e| call_failed(&self.name, "snapshot the setup environment", e))?;
-        note_seconds(&self.run, &self.name, "setup_snapshot", since);
-        self.snapshot = Some(snapshot);
-        Ok(match shown.is_empty() {
-            true => "the environment's setup printed nothing".into(),
-            false => shown,
-        })
-    }
-
-    /// A near miss's checkouts in its setup environment id, made from the store's snapshot: puts
-    /// pack in parts at STORE_PARTS_AT and runs the store checkout, which also unpacks the store's
-    /// archives.
-    fn check_out_near(
-        &self,
-        id: &EnvironmentId,
-        pack: &[u8],
-        head_sha: &str,
-        merge_base: &str,
-        deadline: Instant,
-    ) -> Result<()> {
-        let stopped = || proc::stopping() || Instant::now() >= deadline;
-        for (n, part) in pack.chunks(put_part()).enumerate() {
-            self.provider
-                .put_within(
-                    id,
-                    STORE_PARTS_AT,
-                    &part_tar(n, part)?,
-                    deadline.saturating_duration_since(Instant::now()),
-                    &stopped,
-                )
-                .map_err(|e| self.ended(e, deadline, "put the store checkout's pack"))?;
-        }
-        let parts = STORE_PARTS_AT.trim_start_matches("/workspace/");
-        let mut printed = Vec::new();
-        let code = self.exec(
-            id,
-            vec![
-                "sh".into(),
-                "-c".into(),
-                store_layout().checkout(),
-                "sh".into(),
-                match pack.is_empty() {
-                    true => String::new(),
-                    false => parts.to_string(),
-                },
-                head_sha.into(),
-                merge_base.into(),
-            ],
-            deadline.min(Instant::now() + CHECKOUT_LIMIT),
-            "check out the head and the merge base over the store",
-            &mut |_, data| printed.extend_from_slice(data),
-        )?;
-        if code != 0 {
-            crate::fail!(
-                "whooper-review: the checkouts over the store in the setup environment failed, exiting {code}: {}",
-                String::from_utf8_lossy(&printed).trim()
-            )
-        }
-        Ok(())
-    }
-
-    /// Runs the repo's setup in /workspace of environment id until deadline, less what reading its
-    /// output back takes (eevee-env's prepare::SETUP_RUN), and writes what it printed, each setup secret's
-    /// value replaced, to the run directory's setup.log, as a setup script's log is on this Mac, and
-    /// gives noted each newest line SETUP_RUN says as it runs. Returns the start of its standard
-    /// output, for the prompt.
-    fn run_setup(
-        &self,
-        id: &EnvironmentId,
-        command: String,
-        minted: &Minted,
-        deadline: Instant,
-        noted: &dyn Fn(&str),
-    ) -> Result<String> {
-        let doing = "end the repo's setup command";
-        let left = deadline.saturating_duration_since(Instant::now());
-        if left <= SETUP_RESERVE {
-            return Err(self.ended_by_time(deadline, doing));
-        }
-        let seconds = (left - SETUP_RESERVE).as_secs().max(1);
-        // The setup goes on its input after the minted secrets, never in an argument, which Linux
-        // caps at 128 KiB: a steps script for a large PR lists every changed folder.
-        let argv = prepare::setup_argv(
-            seconds,
-            eevee::spec::SNAPSHOT_FOLDER,
-            &self.environment.file.provider_secrets(),
-        );
-        // stderr goes through by whole lines, SETUP_RUN's own to noted, the rest to err.
-        let (mut out, mut err, mut partial) = (Vec::new(), Vec::new(), Vec::new());
-        let code = self.exec_input(
-            id,
-            argv,
-            &prepare::setup_input(minted, &command),
-            deadline,
-            doing,
-            &mut |stream, data| match stream {
-                Stream::Stdout => out.extend_from_slice(data),
-                _ => {
-                    partial.extend_from_slice(data);
-                    while let Some(end) = partial.iter().position(|&b| b == b'\n') {
-                        let line: Vec<u8> = partial.drain(..=end).collect();
-                        match line.strip_prefix(prepare::SETUP_LINE) {
-                            Some(said) => {
-                                noted(&minted.hide(String::from_utf8_lossy(said).trim_end()))
-                            }
-                            None => err.extend_from_slice(&line),
-                        }
-                    }
-                }
-            },
-        )?;
-        err.extend_from_slice(&partial);
-        // SETUP_RUN replaced them already; this keeps them out should it have missed one.
-        let (out, err) = (
-            minted.hide(&String::from_utf8_lossy(&out)),
-            minted.hide(&String::from_utf8_lossy(&err)),
-        );
-        let log = match out.is_empty() {
-            true => err.clone(),
-            false => format!(
-                "--- stdout ---\n{}\n--- stderr ---\n{err}",
-                out.trim_end_matches('\n')
-            ),
-        };
-        fs::write(self.run.join(self.setup_log()), &log)?;
-        if code == 124 && Instant::now() + SETUP_RESERVE >= deadline {
-            return Err(self.ended_by_time(deadline, doing));
-        }
-        if code != 0 {
-            return Err(Exit::new(
-                1,
-                format!(
-                    "whooper-review: the repo's setup command, in {}, exited {code} in the setup environment",
-                    self.environment.path.display()
-                ),
-            ));
-        }
-        let mut end = out.len().min(SETUP_SHOWN);
-        while !out.is_char_boundary(end) {
-            end -= 1;
-        }
-        Ok(out[..end].trim().to_string())
-    }
-
-    /// Fails when a file under /workspace of the setup environment id holds a setup secret's value,
-    /// which the snapshot would give every review environment, naming the file and the secret, never
-    /// its value.
-    fn check_secrets(&self, id: &EnvironmentId, minted: &Minted, deadline: Instant) -> Result<()> {
-        let provider = self.environment.file.provider_secrets();
-        if provider.is_empty() && minted.0.is_empty() {
-            return Ok(());
-        }
-        let mut argv: Vec<String> = vec![
-            "sh".into(),
-            "-c".into(),
-            prepare::SECRETS_LEFT.into(),
-            "sh".into(),
-        ];
-        argv.extend(provider.into_iter().map(String::from));
-        let mut out = Vec::new();
-        self.exec_input(
-            id,
-            argv,
-            &minted.lines(),
-            deadline,
-            "look for setup secrets left in /workspace",
-            &mut |stream, data| {
-                if stream == Stream::Stdout {
-                    out.extend_from_slice(data)
-                }
-            },
-        )?;
-        let found: Vec<String> = String::from_utf8_lossy(&out)
-            .lines()
-            .filter_map(|line| {
-                let (name, file) = line.split_once('\t')?;
-                Some(format!(
-                    "{}/{file} holds the value of {name}",
-                    eevee::spec::SNAPSHOT_FOLDER
-                ))
-            })
-            .collect();
-        if found.is_empty() {
-            return Ok(());
-        }
-        Err(Exit::new(
-            1,
-            format!(
-                "whooper-review: the repo's setup command, in {}, left a setup secret's value in /workspace, which the snapshot would give the review's agent: {}; have the setup keep secrets outside /workspace, such as in a file under /tmp or in its own environment variables",
-                self.environment.path.display(),
-                fsx::listed(&found, 5)
-            ),
-        ))
     }
 
     /// The setup secrets Whooper makes on this Mac (eevee-env's Minter): each from its source, a
     /// command, the Keychain, a variable, or a file. One that fails is left out, which the review's
     /// log says, with how to mend it, so the setup runs without it, as it would without a provider's
     /// secret.
-    fn mint(&self) -> Minted {
+    pub(crate) fn mint(&self) -> Minted {
         let minting = eevee_env::Minter::default().mint(&self.environment.file.setup_secrets);
         for failure in &minting.failures {
             eprintln!(
@@ -1782,112 +1399,6 @@ impl Place {
             );
         }
         minting.minted
-    }
-
-    /// exec, with input on argv's input, which closes after it: none, as exec, when input is empty.
-    /// It runs in the setup environment, with setup_network's dead proxy (eevee-sandbox's
-    /// Network::dead_proxy), so a request to a host the network doesn't list, such as a registry's
-    /// redirect to a download host, fails at once rather than hanging until the setup's time ends.
-    fn exec_input(
-        &self,
-        id: &EnvironmentId,
-        argv: Vec<String>,
-        input: &[u8],
-        deadline: Instant,
-        doing: &str,
-        output: &mut dyn FnMut(Stream, &[u8]),
-    ) -> Result<i32> {
-        if input.is_empty() {
-            return self.exec(id, argv, deadline, doing, output);
-        }
-        let left = deadline.saturating_duration_since(Instant::now());
-        if left.is_zero() {
-            return Err(self.ended_by_time(deadline, doing));
-        }
-        let request = ExecRequest {
-            argv,
-            cwd: Some(eevee::spec::SNAPSHOT_FOLDER.into()),
-            env: self
-                .environment
-                .file
-                .setup_network
-                .dead_proxy()
-                .into_iter()
-                .collect(),
-            timeout_seconds: left.as_secs().max(1),
-            stdin: true,
-        };
-        let stopped = || proc::stopping() || Instant::now() >= deadline;
-        let running = self
-            .provider
-            .start_within(id, &request, left, &stopped)
-            .map_err(|e| self.ended(e, deadline, doing))?;
-        let ended = AtomicBool::new(false);
-        let code = std::thread::scope(|scope| {
-            // Provider::exec's cancel, for a command whose input this writes.
-            scope.spawn(|| {
-                while !ended.load(Ordering::SeqCst) {
-                    if stopped() {
-                        let _ = running.cancel();
-                        return;
-                    }
-                    std::thread::sleep(Duration::from_millis(200));
-                }
-            });
-            let written = running.write_stdin(input, true, &stopped);
-            if written.is_err() {
-                let _ = running.cancel();
-            }
-            while let Some((stream, data)) = running.next() {
-                output(stream, &data);
-            }
-            let code = running.ended();
-            ended.store(true, Ordering::SeqCst);
-            written.and(code)
-        });
-        code.map_err(|e| self.ended(e, deadline, doing))
-    }
-
-    /// Runs argv, which is doing what, in /workspace of environment id until deadline, a stop ending
-    /// it at once.
-    fn exec(
-        &self,
-        id: &EnvironmentId,
-        argv: Vec<String>,
-        deadline: Instant,
-        doing: &str,
-        output: &mut dyn FnMut(Stream, &[u8]),
-    ) -> Result<i32> {
-        let left = deadline.saturating_duration_since(Instant::now());
-        if left.is_zero() {
-            return Err(self.ended_by_time(deadline, doing));
-        }
-        let request = ExecRequest {
-            argv,
-            cwd: Some(eevee::spec::SNAPSHOT_FOLDER.into()),
-            env: BTreeMap::new(),
-            timeout_seconds: left.as_secs().max(1),
-            stdin: false,
-        };
-        self.provider
-            .exec(id, &request, output, &|| {
-                proc::stopping() || Instant::now() >= deadline
-            })
-            .map_err(|e| self.ended(e, deadline, doing))
-    }
-
-    /// The error of a provider call that failed while doing what, before deadline: a stop, the
-    /// time limit, or the provider's own.
-    fn ended(&self, e: eevee_sandbox::error::Error, deadline: Instant, doing: &str) -> Exit {
-        if proc::stopping() {
-            proc::stopped()
-        } else if Instant::now() >= deadline
-            || e.kind == eevee_sandbox::error::ErrorKind::CommandTimeout
-        {
-            self.ended_by_time(deadline, doing)
-        } else {
-            call_failed(&self.name, &format!("{doing} in the setup environment"), e)
-        }
     }
 
     /// The error of a setup that didn't get doing done by deadline: the job's own time limit, the
@@ -1924,62 +1435,18 @@ impl Place {
     }
 
     /// A tar of a shallow git repository holding head_sha and merge_base, as head/.git, made from
-    /// the clone core in the review's work folder.
+    /// the clone core in the review's work folder (eevee-env's Git::shallow).
     fn shallow_repo(
         &self,
         core: &Path,
         head_sha: &str,
         merge_base: Option<&str>,
     ) -> Result<Vec<u8>> {
-        let repo = self.staging.join("repo");
-        let _ = fs::remove_dir_all(&repo);
-        let git = |args: &[&str]| -> Result<()> {
-            let out = Command::new("git")
-                .args(args)
-                .stdin(Stdio::null())
-                .output()?;
-            if !out.status.success() {
-                crate::fail!(
-                    "whooper-review: git {} failed: {}",
-                    args.join(" "),
-                    String::from_utf8_lossy(&out.stderr).trim()
-                )
-            }
-            Ok(())
-        };
-        let repo_text = repo.display().to_string();
-        git(&["init", "--quiet", "--template=", &repo_text])?;
-        // Protocol v2 fetches a commit by its ID (src/review.rs's fetch says why).
-        let source = format!("file://{}", core.display());
-        let head_ref = format!("{head_sha}:refs/heads/whooper-head");
-        let base_ref = merge_base.map(|b| format!("{b}:refs/heads/whooper-base"));
-        let mut fetch = vec![
-            "-C",
-            &repo_text,
-            "-c",
-            "protocol.version=2",
-            "fetch",
-            "--quiet",
-            "--no-tags",
-            "--depth=1",
-            &source,
-            &head_ref,
-        ];
-        fetch.extend(base_ref.as_deref());
-        git(&fetch)?;
-        git(&[
-            "-C",
-            &repo_text,
-            "symbolic-ref",
-            "HEAD",
-            "refs/heads/whooper-head",
-        ])?;
-        let mut tar = tar::Builder::new(Vec::new());
-        tar.follow_symlinks(false);
-        tar.append_dir_all("head/.git", repo.join(".git"))?;
-        let tar = tar.into_inner()?;
-        let _ = fs::remove_dir_all(&repo);
-        Ok(tar)
+        let mut commits = vec![head_sha];
+        commits.extend(merge_base);
+        crate::stores::git(core)
+            .shallow(&commits, &self.staging, store_layout().checkout_name())
+            .map_err(|why| Exit::new(1, format!("whooper-review: {why}")))
     }
 
     /// An agent step of the review, whose run directory is run, from the snapshot prepare made, with
@@ -2104,25 +1571,23 @@ impl Place {
         }
         // The review's sandbox gets the repo's teardown command first, as each environment the
         // review made for a step did, but for a stop.
+        // The sandbox's teardown goes without the agent's login, as the steps' commands there do.
         if let Some(id) = self.sandbox()
             && !proc::stopping()
         {
-            self.teardown(&EnvironmentId(id));
+            let unset: Vec<String> = self.secret.iter().cloned().collect();
+            self.runner
+                .teardown(&EnvironmentId(id), &unset, TEARDOWN_LIMIT);
         }
-        if let Some(held) = self.held.lock().unwrap_or_else(|e| e.into_inner()).take() {
-            let _ = held.cancel();
+        if let Some(mut sandbox) = self.held.lock().unwrap_or_else(|e| e.into_inner()).take() {
+            sandbox.release();
         }
         self.ended.store(true, Ordering::SeqCst);
-        match self.provider.list(&run_labels(&self.owner, &self.run_id)) {
-            Ok(left) => {
-                for listed in left {
-                    self.delete(&listed.id);
-                }
-            }
-            Err(e) => eprintln!(
+        if let Err(e) = self.runner.sweep(&run_labels(&self.owner, &self.run_id)) {
+            eprintln!(
                 "whooper-review: provider {} couldn't list the review's environments: {e}",
                 self.name
-            ),
+            );
         }
         // The review's own snapshot, a near miss's or a miss's, goes with it, or once the asks and
         // swarm agents that use it now end; a later ask sets up again (src/swarm_place.rs). A
@@ -2151,6 +1616,11 @@ impl Place {
         self.ended.store(true, Ordering::SeqCst);
     }
 
+    /// The job's runner (eevee-env's Runner), for a store's build (src/stores.rs).
+    pub fn runner(&self) -> &Runner {
+        &self.runner
+    }
+
     /// The provider, for a swarm agent's lease on the swarm's snapshot (src/swarm_place.rs).
     pub fn provider(&self) -> &Provider {
         &self.provider
@@ -2174,16 +1644,11 @@ impl Place {
         if let Some(ask) = self.ask() {
             labels.insert("ask".into(), ask.to_string());
         }
-        match self.provider.list(&labels) {
-            Ok(left) => {
-                for listed in left {
-                    self.delete(&listed.id);
-                }
-            }
-            Err(e) => eprintln!(
+        if let Err(e) = self.runner.sweep(&labels) {
+            eprintln!(
                 "whooper-ask: provider {} couldn't list the ask's environments: {e}",
                 self.name
-            ),
+            );
         }
         let _ = fs::remove_dir_all(&self.staging);
     }
@@ -2692,6 +2157,21 @@ pub fn store_checkout(pack_at: &str, checkout: &StoreCheckout, note: bool) -> St
     )
 }
 
+/// What an environment from a dependency store puts in and runs first, as eevee-env's runner
+/// readies it (Env::ready): the pack in parts at STORE_PARTS_AT, and store_checkout, from the head's
+/// checkout, with note as store_checkout says.
+pub fn store_ready(checkout: &StoreCheckout, pack: Vec<u8>, note: bool) -> (Vec<Put>, EnvCommand) {
+    let rel = STORE_PARTS_AT.trim_start_matches("/workspace/");
+    let puts = vec![Put {
+        at: STORE_PARTS_AT.into(),
+        bytes: pack,
+        doing: "put the store checkout's pack".into(),
+    }];
+    let command =
+        EnvCommand::sh(&store_checkout(rel, checkout, note), Vec::<String>::new()).cwd(HEAD_AT);
+    (puts, command)
+}
+
 /// Copies from to to, following links, skipping what is neither a file nor a folder, or what is gone
 /// by the time it is copied, as the temporary file of connections.json, which the connections step
 /// writes beside the review, and refusing a link that leads back to a folder it is copying, which would never end.
@@ -2826,16 +2306,6 @@ pub fn ran_where(run: &Path) -> Option<String> {
     ))
 }
 
-/// The network of an environment that reaches hosts alone.
-pub fn network(hosts: &[String]) -> Network {
-    match hosts.is_empty() {
-        true => Network::Off,
-        false => Network::Allow {
-            hosts: hosts.to_vec(),
-        },
-    }
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -2938,12 +2408,6 @@ mod tests {
             fs::read_to_string(work.join(".whooper-steps/x/base/a")).unwrap(),
             "base\n"
         );
-    }
-
-    #[test]
-    fn a_whole_part_and_its_tar_fit_one_puts_64_mib() {
-        let tar = part_tar(0, &vec![0; PUT_PART]).unwrap();
-        assert!(tar.len() <= 64 * 1024 * 1024, "{}", tar.len());
     }
 
     #[test]
