@@ -991,6 +991,15 @@ fn show_prints_a_finished_review() {
         rest.as_object_mut().unwrap().remove("fixes"),
         Some(json!({"jobs": [], "comments": {}}))
     );
+    // A review written without Whooper's steps lists none.
+    assert_eq!(
+        rest.as_object_mut().unwrap().remove("activity"),
+        Some(json!([]))
+    );
+    assert_eq!(
+        rest.as_object_mut().unwrap().remove("setup_tail"),
+        Some(json!(null))
+    );
     assert_eq!(
         rest,
         json!({"run_id": Reviews::name(&run), "run": read_json(&run.join("run.json")), "title": TITLE, "author": "alice",
@@ -1011,7 +1020,7 @@ fn show_prints_a_review_that_failed_stopped_early_or_still_runs() {
     let r = Reviews::new();
     let nothing = json!({"nothing_to_review": null, "findings": null, "safe_to_approve": false, "drafts": null, "failure_log": null, "asks": [], "ask_queue": {}, "captures": [], "fixes": {"jobs": [], "comments": {}}, "submitted": null, "rebased": null,
         "overview": null, "overview_problems": [], "overview_dropped": null, "dropped_problems": [], "commits_since_review": null, "since_impact": null, "co_change": [], "connections": null,
-        "test_gaps": null, "examples": null, "places_patch": null, "places_rewrite": null, "explain": null, "code_explains": [], "description": "", "description_html": null, "description_images": [], "pr_details": null, "stack": null, "follow_up": null, "sessions": null});
+        "test_gaps": null, "examples": null, "places_patch": null, "places_rewrite": null, "explain": null, "code_explains": [], "description": "", "description_html": null, "description_images": [], "pr_details": null, "stack": null, "follow_up": null, "sessions": null, "activity": [], "setup_tail": null});
     let with = |extra: Value| {
         let mut v = nothing.clone();
         for (k, x) in extra.as_object().unwrap() {
@@ -1644,7 +1653,7 @@ fn show_refuses_an_unknown_run() {
             (
                 Some(1),
                 String::new(),
-                "usage: whooper show <run-id> [--asks | --image <n> | --capture <n> <frame> base|head | --file <path> [--side head|base] [--lines <first>-<last>]]\n".into()
+                "usage: whooper show <run-id> [--asks | --activity | --image <n> | --capture <n> <frame> base|head | --file <path> [--side head|base] [--lines <first>-<last>]]\n".into()
             )
         );
     }

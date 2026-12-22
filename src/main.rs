@@ -2,6 +2,7 @@
 //! answers Prompting Time's plugin actions. One program; each command is a subcommand, such as
 //! `whooper status`.
 
+mod activity;
 mod agent;
 mod approvals;
 mod ask;
@@ -91,12 +92,15 @@ struct Cli {
 enum Command {
     /// Prints Whooper's status as JSON.
     Status,
-    /// Prints one review run as JSON, or with --asks only its asks, or with --file lines of one of
-    /// its changed files at its head or merge base, or with --image one image of its PR description.
+    /// Prints one review run as JSON, or with --asks only its asks, or with --activity only its
+    /// steps and setup.log's last lines, or with --file lines of one of its changed files at its head
+    /// or merge base, or with --image one image of its PR description.
     Show {
         run_id: String,
         #[arg(long, conflicts_with_all = ["file", "image", "capture"])]
         asks: bool,
+        #[arg(long, conflicts_with_all = ["asks", "file", "image", "capture"])]
+        activity: bool,
         /// One side, base or head, of a frame of a capture, both counted from 0: <n> <frame> <side>.
         #[arg(long, num_args = 3, value_names = ["N", "FRAME", "SIDE"], conflicts_with_all = ["file", "image"])]
         capture: Option<Vec<String>>,
@@ -846,6 +850,11 @@ fn run(cli: Cli) -> Result<()> {
                 Command::Show {
                     run_id, asks: true, ..
                 } => println!("{}", fsx::pretty(&status::show_asks(&state, &run_id)?)),
+                Command::Show {
+                    run_id,
+                    activity: true,
+                    ..
+                } => println!("{}", fsx::pretty(&status::show_activity(&state, &run_id)?)),
                 Command::Show { run_id, .. } => {
                     println!("{}", fsx::pretty(&status::show_review(&state, &run_id)?))
                 }
@@ -1065,7 +1074,7 @@ fn usage(command: &str) -> Option<&'static str> {
     Some(match command {
         "status" => "usage: whooper status",
         "show" => {
-            "usage: whooper show <run-id> [--asks | --image <n> | --capture <n> <frame> base|head | --file <path> [--side head|base] [--lines <first>-<last>]]"
+            "usage: whooper show <run-id> [--asks | --activity | --image <n> | --capture <n> <frame> base|head | --file <path> [--side head|base] [--lines <first>-<last>]]"
         }
         "details" => "usage: whooper details <run-id>",
         "draft" => submit::DRAFT_USAGE,

@@ -1556,9 +1556,9 @@ const PARTIAL_LOOK: Duration = Duration::from_millis(50);
 /// shows only at its end; `steps`, one line per tool the run called, says what
 /// it does meanwhile.
 #[derive(Default)]
-struct AnswerSoFar {
+pub(crate) struct AnswerSoFar {
     text: String,
-    steps: Vec<String>,
+    pub(crate) steps: Vec<String>,
     /// Bytes of the transcript after its last whole line.
     rest: Vec<u8>,
     /// Whether a line other than a connection retry came since the last look (Streaming's clock).
@@ -1571,7 +1571,7 @@ const RETRYING: &str = "Connection dropped · the agent is trying again";
 impl AnswerSoFar {
     /// Takes in bytes agent's transcript gained, and says whether the text changed. roots are the
     /// review's record and the ask's workspace, which the steps name files in by their paths there.
-    fn take(&mut self, agent: &str, bytes: &[u8], roots: &[PathBuf]) -> bool {
+    pub(crate) fn take(&mut self, agent: &str, bytes: &[u8], roots: &[PathBuf]) -> bool {
         self.rest.extend_from_slice(bytes);
         let Some(end) = self.rest.iter().rposition(|&b| b == b'\n') else {
             return false;

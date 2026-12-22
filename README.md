@@ -1189,6 +1189,39 @@ that wrote its findings and only cleans up stops the teardown script, as one tha
 for the cleanup; the review stays as it ended. `rerun` of such a review queues the new review,
 which waits for that cleanup.
 
+### A review's steps and their logs
+
+While a review runs, its page lists its steps as a CI job's log does: each step a row, such as
+`Test gaps · 1 min · 12 of 40 changed lines untested`, with a dot for done, running, failed, or
+skipped, its time (counting on while it runs), and what it found where Whooper already knows it
+(the changed lines no test ran, the findings, the examples, the mutation step's survived and caught
+lines). A row opens its log, its lines with their times in a box that keeps to the newest line
+unless you scrolled up; the running step opens by itself, and a step you opened or closed stays so
+while the page stays open. Setup's log is the last 40 lines of `setup.log`. A failed review's card
+shows the same list, the step it ended in failed, with why.
+
+Whooper writes them as the review goes to `activity.jsonl` in the run directory, one JSON object a
+line, and only Whooper writes it; it stays after the review. A step's event is `{"at": <Unix
+seconds>, "step": "<step>", "event": "start" | "end" | "fail" | "skip", "summary": "<short
+result>"}`, with the steps named as in `progress.json`, and a log line is `{"at": ..., "step":
+"<step>", "line": "<text>"}`. The agent step has a line per tool call of the agent, in the words an
+ask's steps use ("Reading diff.patch", "Searching for readConfig in head"), read from its transcript
+as it grows: Claude's at every level, Devin's when its review runs as an ACP session (at `auto` or
+`ask`), and Codex's at `auto`. A Devin review at `full` (`devin -p`, the default) exports its
+transcript only once it ends, Codex at `full` speaks its app server's protocol, which these words
+don't read, and an agent on a provider sends its transcript back only once it ends, so those reviews
+show no tool calls. With several sessions, each line starts with its session, `Session 2: `. Other
+steps have the lines Whooper prints about them, such as a provider's dependency store, a step that
+failed, or the agent started again. Past 5,000 lines one more says `…more lines not shown` and the
+rest are left out; the step events are always written. The text comes from the agent's stream, so
+the page shows it as text, never as HTML.
+
+`whooper show <run-id>` gives the steps as `activity`, each with `step`, `label`, `status`
+(`running`, `done`, `failed`, or `skipped`), `started_at` and `ended_at` in Unix seconds, `summary`,
+and `lines`, its newest 300 (`at` and `line`), and `setup_tail`; `whooper show <run-id> --activity`
+gives only those. The page reads only them when the open review's `activity.jsonl` or `setup.log`
+changes, as it reads only the asks for an answer so far.
+
 ## Park a review
 
 `bin/whooper park <run-id>`, or `bin/whooper park owner/repo#12`, parks the PR of the review: the review moves to Parked, no longer needs
@@ -4534,7 +4567,8 @@ the recheck list while the commands above write to it.
   whooper-review moved to `examples.request.json`, `failure.txt` the reason
   whooper-review gave when it stopped the run and `failure.json` its cause, `setup.log` and
   `teardown.log` everything the repo's setup and teardown scripts printed, `log.md` its evidence
-  for each finding and the candidates it dropped.
+  for each finding and the candidates it dropped, `activity.jsonl` its steps and their lines
+  ([A review's steps and their logs](#a-reviews-steps-and-their-logs)).
   `drafts.json` holds the user's choices for the review: `event` (`APPROVE` or `COMMENT`),
   `message`, and `findings`, which maps a finding ID to `included` and, once edited, `text`.
   `submit-request.json` is the exact request whooper-submit last showed with `--print` or set out

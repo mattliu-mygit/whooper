@@ -79,6 +79,14 @@ const LABELS: [(&str, &str); 11] = [
     ("check", "Checking a disputed finding"),
 ];
 
+/// The words for step phase, such as "Test gaps" for test-gaps, or its name when it has none.
+pub fn label(phase: &str) -> &str {
+    LABELS
+        .iter()
+        .find(|(name, _)| *name == phase)
+        .map_or(phase, |(_, label)| label)
+}
+
 /// The time a watchdog's stall time sets everything else by.
 #[derive(Clone, Copy)]
 pub struct Settings {
@@ -771,10 +779,7 @@ impl Inner {
     /// Settings::activity_write, or always with force.
     fn write(&self, force: bool) {
         let mut s = self.lock();
-        let label = LABELS
-            .iter()
-            .find(|(name, _)| *name == s.phase)
-            .map_or(s.phase.as_str(), |(_, label)| label);
+        let label = label(&s.phase);
         let value = json!({
             "phase": s.phase,
             "label": label,

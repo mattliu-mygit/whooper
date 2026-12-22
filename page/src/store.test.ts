@@ -1,7 +1,7 @@
 import { createRoot, flush } from "solid-js";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { CallError, type PageMessage } from "./protocol";
-import { createPageStore, HOLD_MS, keepStreamed, ASK_SO_FAR, UNREAD } from "./store";
+import { createPageStore, HOLD_MS, keepStreamed, ACTIVITY, ASK_SO_FAR, UNREAD } from "./store";
 import type { Ask } from "./protocol";
 
 /** A store wired to a host the test answers by hand. */
@@ -278,6 +278,15 @@ describe("the page store", () => {
     expect(ASK_SO_FAR.exec(`${run}/asks/.2.steps.txt.Ab3dEf`)?.[1]).toBe("20310727T010246Z-12");
     for (const other of [`${run}/asks/2.json`, `${run}/asks/2.prompt.md`, `${run}/partial.md`, `${run}/asks/x.partial.md`]) expect(ASK_SO_FAR.test(other)).toBe(false);
     expect(UNREAD.test(`${run}/asks/2.partial.md`)).toBe(false);
+  });
+
+  it("names a review's steps and its setup.log by run, which no whole read of the review reads again for", () => {
+    const run = "runs/20310727T010246Z-12";
+    for (const file of [`${run}/activity.jsonl`, `${run}/setup.log`]) {
+      expect(ACTIVITY.exec(file)?.[1]).toBe("20310727T010246Z-12");
+      expect(UNREAD.test(file)).toBe(true);
+    }
+    for (const other of [`${run}/sessions/2/setup.log`, `${run}/activity.json`, `${run}/progress.json`]) expect(ACTIVITY.test(other)).toBe(false);
   });
 
   it("keeps the longer answer so far of the same attempt when a slower read brings less of it", () => {

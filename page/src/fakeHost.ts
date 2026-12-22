@@ -17,6 +17,7 @@ import {
   type SwarmAngle,
   type SwarmStarted,
   type Capture,
+  type ActivityStep,
   type CaptureSide,
   type CaptureStarted,
   type Fixes,
@@ -355,6 +356,8 @@ export function createFakeHost(send: (message: HostMessage) => void, options: Fa
   /** Each run's saved asks once the page asked about it: the record's, or a test's in their place,
    * and the page's, which show-review lists. */
   const asks = new Map<string, Ask[]>();
+  /** The steps of a running review that stepReview wrote. */
+  const activities = new Map<string, ActivityStep[]>();
   /** Each run's captures since whooper capture started one, which replace those options.shown gives. */
   const captures = new Map<string, Capture[]>();
   /** Each run's fixes since whooper fixes started a job, which replace those options.shown gives. */
@@ -735,6 +738,7 @@ export function createFakeHost(send: (message: HostMessage) => void, options: Fa
       ...structuredClone(r.extras),
       ...structuredClone(options.shown?.[runId]),
       ...(asks.has(runId) ? { asks: structuredClone(asks.get(runId)!) } : {}),
+      ...(activities.has(runId) ? { activity: structuredClone(activities.get(runId)!) } : {}),
       ...(captures.has(runId) ? { captures: structuredClone(captures.get(runId)!) } : {}),
       ...fixesShown(runId),
       ...(queues.has(runId) ? { ask_queue: structuredClone(queues.get(runId)!) } : {}),
@@ -1455,6 +1459,7 @@ export function createFakeHost(send: (message: HostMessage) => void, options: Fa
           if (!saved || !("type" in saved)) throw new CallError(`whooper-show: the review's description has no saved image ${n}`);
           return { data_url: fixtures.fakeImage(n), path: `${FAKE_STATE}/runs/${runId}/description/${n + 1}.${EXTENSIONS[saved.type] ?? "img"}` };
         }
+        if (rest[0] === "--activity") return { run_id: runId, activity: show(runId).activity ?? [], setup_tail: show(runId).setup_tail ?? null };
         return rest[0] === "--asks" ? { run_id: runId, asks: show(runId).asks, ask_queue: show(runId).ask_queue } : show(runId);
       case "details": {
         // As whooper details reads the PR now: its pending checks have passed since, and a PR read
@@ -1755,6 +1760,12 @@ export function createFakeHost(send: (message: HostMessage) => void, options: Fa
     streamAsk(runId: string, id: number, partial: string) {
       asks.set(runId, asksOf(runId).map((a) => (a.id === id ? { ...a, partial } : a)));
       changed([`runs/${runId}/asks/${id}.partial.md`]);
+    },
+    /** Writes run `runId`'s steps, as a running review appends to activity.jsonl, and says that file
+     * changed. */
+    stepReview(runId: string, activity: ActivityStep[]) {
+      activities.set(runId, structuredClone(activity));
+      changed([`runs/${runId}/activity.jsonl`]);
     },
     /** Writes what ask `id` of run `runId` did so far, as whooper ask rewrites asks/<id>.steps.txt
      * while Claude calls tools, and says that file changed. */

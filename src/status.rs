@@ -137,6 +137,16 @@ pub fn running_runs(state: &Path) -> HashMap<String, i64> {
     running_of(held, &live)
 }
 
+/// Whether run_id's whooper-review still runs, its teardown and cleanup after its findings included.
+fn review_lives(state: &Path, run_id: &str) -> bool {
+    fsx::entries(&state.join("locks")).iter().any(|lock| {
+        let named = fs::read_to_string(lock.join("run_id")).is_ok_and(|r| r.trim() == run_id);
+        named
+            && lock::pid_in(lock)
+                .is_some_and(|pid| lock::Processes::of([pid]).runs(pid, "whooper-review"))
+    })
+}
+
 /// Each PR lock's process ID with the run it names, read before ps is asked which of them live, but for
 /// a review that only finishes (FINISHING).
 fn held_locks(state: &Path) -> Vec<(i64, String)> {
@@ -3092,6 +3102,23 @@ pub fn show_asks(state: &Path, run_id: &str) -> Result<Value> {
     Ok(json!({"run_id": run_id, "asks": asks, "ask_queue": crate::ask::read_queue(&run)}))
 }
 
+/// The steps of one review run and setup.log's last lines, as whooper show lists them, for the page
+/// to read each time activity.jsonl or setup.log changes while the review runs.
+pub fn show_activity(state: &Path, run_id: &str) -> Result<Value> {
+    let run = state.join("runs").join(run_id);
+    if !is_run_id(run_id) || !run.is_dir() {
+        fail!(
+            "whooper-show: no run {run_id} in {}",
+            state.join("runs").display()
+        )
+    }
+    Ok(json!({
+        "run_id": run_id,
+        "activity": crate::activity::steps(&run, review_lives(state, run_id)),
+        "setup_tail": crate::activity::setup_tail(&run),
+    }))
+}
+
 /// The review's draft comments that sit on a line, as since::impact reads them: findings.json's
 /// findings and the left-out candidates whooper show keeps but those the user discarded, then the
 /// comments the user added, each with its ID, path, side, and line.
@@ -3312,6 +3339,9 @@ pub fn show_review(state: &Path, run_id: &str) -> Result<Value> {
     shown["captures"] = crate::capture::read_all(&run);
     // The fixes made for the review's comments, with their patches (src/fixes.rs).
     shown["fixes"] = crate::fixes::read_all(&run);
+    // The review's steps and their lines, and setup.log's last lines (src/activity.rs).
+    shown["activity"] = crate::activity::steps(&run, review_lives(state, run_id));
+    shown["setup_tail"] = json!(crate::activity::setup_tail(&run));
     Ok(shown)
 }
 

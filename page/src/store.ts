@@ -446,16 +446,21 @@ export const READ_RETRY_MS = 1000;
 /** The files in Whooper's state folder that no read prints anything from: what a running review's
  * agent writes as it works (its transcript, output logs, and prompt, and an ask's), the review's log
  * and its steps' logs, the clones and temporary files of a review in head/, base/, and tmp/, a review
- * lock's work folder, and Whooper's own logs. They change many times a second while reviews run, so
+ * lock's work folder, and Whooper's own logs; the open review's steps, activity.jsonl, and setup.log
+ * read alone (ACTIVITY). They change many times a second while reviews run, so
  * the page reads nothing again for them. The Ask queues, asks/queue.json, are read, but only the page
  * changes them, so it reads nothing again for them either. */
 export const UNREAD =
-  /^runs\/[^/]+\/((head|base|tmp)(\/|$)|(log\.md|setup\.log|teardown\.log|fetch\.log)$|(.*\/)?([^/]*\.)?(transcript\.jsonl?|stdout\.log|stderr\.log|prompt\.md)$|asks\/\.?queue\.json(\.[^/]*)?$|captures\/\d+\/boxes\.json$)|^locks\/[^/]+\/work(\/|$)|^[^/]+\.log$/;
+  /^runs\/[^/]+\/((head|base|tmp)(\/|$)|(log\.md|setup\.log|teardown\.log|fetch\.log|activity\.jsonl)$|(.*\/)?([^/]*\.)?(transcript\.jsonl?|stdout\.log|stderr\.log|prompt\.md)$|asks\/\.?queue\.json(\.[^/]*)?$|captures\/\d+\/boxes\.json$)|^locks\/[^/]+\/work(\/|$)|^[^/]+\.log$/;
 
 /** An ask's answer so far, asks/<n>.partial.md in a run's folder, or its steps so far,
  * asks/<n>.steps.txt, or the temporary file whooper ask writes either to first, which it rewrites a
  * few times a second while the agent works. The page reads only the review's asks for them, at once. */
 export const ASK_SO_FAR = /^runs\/([^/]+)\/asks\/\.?\d+\.(partial\.md|steps\.txt)(\.[^/]*)?$/;
+
+/** A review's steps, activity.jsonl in its run's folder, which it appends to as it goes, or its
+ * setup.log, the Setup step's log. The page reads only the open review's steps for them, at once. */
+export const ACTIVITY = /^runs\/([^/]+)\/(activity\.jsonl|setup\.log)$/;
 
 /** The kinds of input that take typed text. */
 const TEXT_INPUTS = new Set(["text", "search", "url", "email", "tel", "password", "number"]);
@@ -817,6 +822,26 @@ export function createPageStore(link: HostLink) {
         advanceShown(id, asks);
       } catch {
         // The next change of the answer, or the review's read once it ends, reads the asks again.
+      }
+    });
+  }
+
+  /** Reads only the open review's steps and the end of its setup.log, as whooper show --activity
+   * lists them, as a running review's steps grow: the whole review takes a second to read. */
+  function readActivity(id: string) {
+    return coalesce(`activity ${id}`, async () => {
+      if (openRun() !== id) return;
+      try {
+        const read = (await readCall("show-review", [id, "--activity"])) as Pick<Shown, "activity" | "setup_tail"> | null;
+        if (!read || openRun() !== id || state.shown?.run_id !== id) return;
+        if (same(state.shown.activity, read.activity) && state.shown.setup_tail === read.setup_tail) return;
+        setState((s) => {
+          if (!s.shown) return;
+          s.shown.activity = read.activity;
+          s.shown.setup_tail = read.setup_tail;
+        });
+      } catch {
+        // The next change of the steps, or the review's read once it ends, reads them again.
       }
     });
   }
@@ -1253,6 +1278,7 @@ export function createPageStore(link: HostLink) {
     // The open review's answer so far reads its asks alone, at once; another review's reads nothing.
     const open = openRun();
     if (open && files?.some((file) => ASK_SO_FAR.exec(file)?.[1] === open)) void readAsks(open);
+    if (open && files?.some((file) => ACTIVITY.exec(file)?.[1] === open)) void readActivity(open);
     const read = files === null ? null : files.filter((file) => !UNREAD.test(file) && !ASK_SO_FAR.test(file));
     if (read?.length === 0) return;
     if (gathered === undefined)
