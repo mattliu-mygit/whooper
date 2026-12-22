@@ -2192,6 +2192,64 @@ impl Step {
         }
     }
 
+    /// Runs sh with script and args as root from `/` in the review's sandbox, if the step runs there,
+    /// within a minute: its exit code and what it printed, or why the provider failed.
+    fn in_sandbox(
+        &self,
+        script: &str,
+        args: &[String],
+    ) -> Option<std::result::Result<(i32, String), String>> {
+        let id = self.sandbox.as_ref()?;
+        let mut argv: Vec<String> = ["sh", "-c", script, "sh"].map(String::from).to_vec();
+        argv.extend(args.iter().cloned());
+        let request = eevee_sandbox::types::ExecRequest {
+            argv,
+            cwd: Some("/".into()),
+            env: BTreeMap::new(),
+            timeout_seconds: 60,
+            stdin: false,
+        };
+        let mut printed = Vec::new();
+        let ran = self.provider.exec(
+            &EnvironmentId(id.clone()),
+            &request,
+            &mut |_, data| printed.extend_from_slice(data),
+            &|| false,
+        );
+        Some(
+            ran.map(|code| (code, String::from_utf8_lossy(&printed).trim().to_string()))
+                .map_err(|e| e.to_string()),
+        )
+    }
+
+    /// Whether the agent's run directory in the review's sandbox holds findings.json: None when the
+    /// step doesn't run there or the provider couldn't say.
+    pub fn findings_there(&self) -> Option<bool> {
+        match self.in_sandbox(HAS_FINDINGS, &[])? {
+            Ok((0, _)) => Some(true),
+            Ok((1, _)) => Some(false),
+            _ => None,
+        }
+    }
+
+    /// Moves a findings.json the agent wrote somewhere else of the review's sandbox, in a folder of
+    /// its run directory or in `.whooper-run` of the head's checkout, into its run directory, where
+    /// it comes back from as the session finishes: where it was, if it found one.
+    pub fn gather_findings(&self) -> Option<String> {
+        let head = HEAD_AT.trim_start_matches('/');
+        let run = RUN_AT.trim_start_matches('/');
+        let places = [
+            format!("{run}/*/findings.json"),
+            format!("{head}/.whooper-run/findings.json"),
+            format!("{head}/.whooper-run/*/findings.json"),
+            format!("{head}/findings.json"),
+        ];
+        match self.in_sandbox(GATHER_FINDINGS, &places)? {
+            Ok((0, at)) => Some(at),
+            _ => None,
+        }
+    }
+
     /// The session eevee carries for a conversation's step.
     pub fn session(&self) -> Option<eevee::spec::SessionCarry> {
         self.carry.as_ref().map(|c| eevee::spec::SessionCarry {
@@ -2242,6 +2300,29 @@ impl Step {
 /// where the agent can't put a link for root to write through. Paths go relative to `/`, as the
 /// test provider's `/` is a folder of its own.
 const RUN_PUT: &str = "cd whooper 2>/dev/null && [ -d run ] && [ ! -L run ] || exit 3\numask 022\nmkdir -p .put && chmod 700 .put || exit 1\nt=\".put/$1.$$\"\ncat > \"$t\" && mv -f \"$t\" \"run/$1\"";
+
+/// The command Step::findings_there runs in the review's sandbox as root from `/`: exits 0 when the
+/// agent's run directory holds a findings.json that isn't empty, 1 when it doesn't, and 3 when the
+/// run directory isn't there. Paths go relative to `/`, as RUN_PUT's do.
+const HAS_FINDINGS: &str = "[ -d whooper/run ] || exit 3\n[ -s whooper/run/findings.json ]";
+
+/// The command Step::gather_findings runs in the review's sandbox as root from `/`, with patterns
+/// of the places an agent wrote its findings in instead of its run directory as its arguments,
+/// relative to `/`, which the shell expands:
+/// moves the first findings.json found there that is a file and not empty into the run directory,
+/// through a folder of root's, as RUN_PUT does, and prints where it was; exits 4 when none is
+/// there, and 3 when the run directory isn't.
+const GATHER_FINDINGS: &str = r#"cd whooper 2>/dev/null && [ -d run ] && [ ! -L run ] || exit 3
+cd ..
+umask 022
+for p; do for f in $p; do
+  if [ -f "$f" ] && [ ! -L "$f" ] && [ -s "$f" ]; then
+    mkdir -p whooper/.put && chmod 700 whooper/.put && cp "$f" whooper/.put/findings.json && mv -f whooper/.put/findings.json whooper/run/findings.json || exit 1
+    echo "/$f"
+    exit 0
+  fi
+done; done
+exit 4"#;
 
 /// Puts a file the review made after its agent started, such as test_gaps.json from the test-gaps
 /// step that runs beside the agent, in the agent's copy of the run directory, RUN_AT, in the review's

@@ -48,6 +48,7 @@
 //! there. A session that can't start there, as when Devin's
 //! ACP server offers no bypass mode, leaves the review to run once, saying so.
 
+use std::path::Path;
 use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::mpsc::RecvTimeoutError;
@@ -97,6 +98,7 @@ pub(super) fn run(
     broker: Option<&Broker>,
     watch: Option<&crate::watch::Watch>,
     place: Option<&Step>,
+    review: Option<(&Path, Option<&Path>)>,
 ) -> Result<std::result::Result<Ran, Box<Once>>> {
     once.export = None;
     let transcripts = tempfile::tempdir()?;
@@ -196,6 +198,15 @@ pub(super) fn run(
             prompt = guidance;
         }
     }
+    // A review's agent that finished without findings where Whooper reads them (recover.rs).
+    let mut from_message = None;
+    if let Some((run, head)) = review
+        && ran.ended == Ended::Exited(0)
+    {
+        from_message = recover(
+            &session, run, head, place, &mut ran, approvals, &cancel, &active, name, deadline,
+        );
+    }
     // On a provider, finish brings back the step's files, through the redaction, as run_once's end.
     let finished = match place {
         Some(_) => match session.finish() {
@@ -224,7 +235,103 @@ pub(super) fn run(
         let finished = finished.unwrap_or_default();
         super::once::brought_back(step, &once, &finished.outputs, &finished.bridges_failed)?;
     }
+    if let (Some((run, _)), Some(findings)) = (review, from_message)
+        && !super::recover::present(run)
+    {
+        super::recover::take(run, &findings)?;
+    }
     Ok(Ok(ran))
+}
+
+/// Finds the findings of a review's agent that ended its turn, as ran says, without findings.json
+/// in its run directory: run on this Mac, or the agent's in place's sandbox. It takes them from its
+/// last message, which it returns to write once the session's files came back, or from where else
+/// it wrote them (recover::stray, Step::gather_findings); without either it asks the agent once,
+/// in the same session, to write them, and looks again. Each says so in the review's log.
+#[allow(clippy::too_many_arguments)]
+fn recover(
+    session: &Session,
+    run: &Path,
+    head: Option<&Path>,
+    place: Option<&Step>,
+    ran: &mut Ran,
+    approvals: &crate::approvals::Place,
+    cancel: &AtomicBool,
+    active: &dyn Fn(),
+    name: &str,
+    deadline: Instant,
+) -> Option<serde_json::Value> {
+    use super::recover;
+    let command = approvals.command;
+    // Unknown on a provider that couldn't say counts as there, so the agent isn't asked for nothing.
+    let there = || match place {
+        Some(step) => step.findings_there().unwrap_or(true),
+        None => recover::present(run),
+    };
+    let elsewhere = || match place {
+        Some(step) => step.gather_findings(),
+        None => recover::stray(run, head).and_then(|(at, findings)| {
+            recover::take(run, &findings)
+                .ok()
+                .map(|()| at.display().to_string())
+        }),
+    };
+    let from_message = |answer: &str| {
+        let findings = recover::from_message(answer)?;
+        if place.is_none() {
+            recover::take(run, &findings).ok()?;
+        }
+        Some(findings)
+    };
+    let mut asked = false;
+    loop {
+        if there() {
+            if asked {
+                eprintln!("{command}: the {name} agent wrote its findings once asked");
+            }
+            return None;
+        }
+        if let Some(findings) = from_message(&ran.answer) {
+            eprintln!(
+                "{command}: the {name} agent wrote no findings.json in its run directory, so its findings are the JSON of its last message"
+            );
+            return place.map(|_| findings);
+        }
+        if let Some(at) = elsewhere() {
+            eprintln!(
+                "{command}: the {name} agent wrote its findings in {at} rather than its run directory, so Whooper took them from there"
+            );
+            return None;
+        }
+        if asked {
+            eprintln!("{command}: the {name} agent wrote no findings even once asked");
+            return None;
+        }
+        asked = true;
+        let at = match place {
+            Some(_) => crate::review::env_place::RUN_AT.to_string(),
+            None => run.display().to_string(),
+        };
+        eprintln!(
+            "{command}: the {name} agent ended without findings in {at}, so Whooper asks it once to write them"
+        );
+        let (ended, answer, _) = turn(
+            session,
+            &recover::follow_up(&at),
+            approvals,
+            cancel,
+            active,
+            name,
+            deadline,
+        );
+        ran.ended = ended;
+        if !answer.is_empty() {
+            ran.answer = answer;
+        }
+        if ran.ended != Ended::Exited(0) {
+            return None;
+        }
+    }
 }
 
 /// Runs a turn of the session with prompt, and those steered after it, answering its approvals from

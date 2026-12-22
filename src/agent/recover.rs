@@ -1,0 +1,152 @@
+//! Findings a review's agent finished without writing where Whooper reads them, its run directory's
+//! findings.json, as one did on 2026-12-22 when it couldn't write that folder: it wrote them in a
+//! folder of its own instead, such as `.whooper-run` in the head's checkout, or printed them as its
+//! last message. A review's session (session.rs) takes them from there, saying so in the review's
+//! log, and only when there are none asks the agent once more, in the same session, to write them
+//! (follow_up).
+
+use std::fs;
+use std::path::{Path, PathBuf};
+
+use serde_json::Value;
+
+/// Whether run holds a findings.json that isn't empty, as the review's check of the agent's end
+/// reads it.
+pub(super) fn present(run: &Path) -> bool {
+    fs::metadata(run.join("findings.json")).is_ok_and(|m| m.len() > 0)
+}
+
+/// Whether value is findings that fit the schema, as the review checks them.
+fn fits(value: &Value) -> bool {
+    value.is_object()
+        && crate::status::findings_schema()
+            .is_ok_and(|schema| crate::status::check_findings(value, &schema, "the value").is_ok())
+}
+
+/// The findings in text, an agent's last message: the whole text, a fenced block of it, or what
+/// runs from its first `{` to its last `}`, whichever first is JSON that fits the schema.
+pub(super) fn from_message(text: &str) -> Option<Value> {
+    let text = text.trim();
+    let mut candidates = vec![text.to_string()];
+    let mut rest = text;
+    while let Some(open) = rest.find("```") {
+        let after = &rest[open + 3..];
+        // The fence's language, such as json, ends at its line.
+        let body = after.split_once('\n').map_or("", |(_, body)| body);
+        let Some(close) = body.find("```") else {
+            break;
+        };
+        candidates.push(body[..close].to_string());
+        rest = &body[close + 3..];
+    }
+    if let (Some(start), Some(end)) = (text.find('{'), text.rfind('}'))
+        && start < end
+    {
+        candidates.push(text[start..=end].to_string());
+    }
+    candidates
+        .iter()
+        .filter_map(|c| serde_json::from_str::<Value>(c.trim()).ok())
+        .find(fits)
+}
+
+/// A findings.json the agent wrote somewhere else on this Mac, a folder of run or `.whooper-run` of
+/// the head's checkout, or that checkout itself, that fits the schema: where it is, and the findings.
+/// Never follows a link.
+pub(super) fn stray(run: &Path, head: Option<&Path>) -> Option<(PathBuf, Value)> {
+    let mut places = Vec::new();
+    let folders_of = |dir: &Path| -> Vec<PathBuf> {
+        let mut found: Vec<PathBuf> = fs::read_dir(dir)
+            .into_iter()
+            .flatten()
+            .flatten()
+            .filter(|e| e.file_type().is_ok_and(|t| t.is_dir()))
+            .map(|e| e.path().join("findings.json"))
+            .collect();
+        found.sort();
+        found
+    };
+    places.extend(folders_of(run));
+    if let Some(head) = head {
+        places.push(head.join(".whooper-run/findings.json"));
+        places.extend(folders_of(&head.join(".whooper-run")));
+        places.push(head.join("findings.json"));
+    }
+    places.into_iter().find_map(|at| {
+        let meta = fs::symlink_metadata(&at).ok()?;
+        if !meta.is_file() || meta.len() == 0 {
+            return None;
+        }
+        let value = crate::fsx::read_json(&at)?;
+        fits(&value).then_some((at, value))
+    })
+}
+
+/// Writes value as run's findings.json.
+pub(super) fn take(run: &Path, value: &Value) -> crate::fsx::Result<()> {
+    fs::write(
+        run.join("findings.json"),
+        serde_json::to_string_pretty(value)?,
+    )?;
+    Ok(())
+}
+
+/// The message that asks the agent, once, to write the findings it finished without, at the run
+/// directory `at` as the agent names it.
+pub(super) fn follow_up(at: &str) -> String {
+    format!(
+        "Your review ended without writing findings.json in {at}, where Whooper reads your findings, so the review has none. Write your findings now to {at}/findings.json, as one JSON object that fits the findings schema the prompt names, and write log.md there if you haven't, then end your turn. Don't review again: write what you found. If you can't write that folder, give the findings JSON as your whole last message instead."
+    )
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn findings() -> Value {
+        serde_json::json!({"status": "reviewed", "skip_reason": "", "findings": [],
+            "approval": {"verdict": "approve_once_ci_passes", "reason": "Read the diff."}})
+    }
+
+    #[test]
+    fn findings_come_from_a_last_message_whole_fenced_or_inside_prose() {
+        let json = findings().to_string();
+        assert_eq!(from_message(&json), Some(findings()));
+        let fenced =
+            format!("I couldn't write the run folder. Here they are:\n```json\n{json}\n```\nDone.");
+        assert_eq!(from_message(&fenced), Some(findings()));
+        let prose = format!("Findings: {json} (written nowhere else)");
+        assert_eq!(from_message(&prose), Some(findings()));
+        assert_eq!(from_message("No findings: I ran out of time."), None);
+        // JSON that isn't findings isn't taken.
+        assert_eq!(from_message("{\"status\": \"done\"}"), None);
+    }
+
+    #[test]
+    fn stray_findings_come_from_a_folder_of_the_run_or_the_heads_whooper_run_never_a_link() {
+        let dir = tempfile::tempdir().unwrap();
+        let (run, head) = (dir.path().join("run"), dir.path().join("head"));
+        fs::create_dir_all(head.join(".whooper-run")).unwrap();
+        fs::create_dir_all(run.join("tmp")).unwrap();
+        assert!(stray(&run, Some(&head)).is_none());
+        // Not findings: left where they are.
+        fs::write(run.join("tmp/findings.json"), "{\"status\": 1}").unwrap();
+        assert!(stray(&run, Some(&head)).is_none());
+        let elsewhere = dir.path().join("elsewhere.json");
+        fs::write(&elsewhere, findings().to_string()).unwrap();
+        std::os::unix::fs::symlink(&elsewhere, head.join(".whooper-run/findings.json")).unwrap();
+        assert!(stray(&run, Some(&head)).is_none());
+        fs::remove_file(head.join(".whooper-run/findings.json")).unwrap();
+        fs::write(
+            head.join(".whooper-run/findings.json"),
+            findings().to_string(),
+        )
+        .unwrap();
+        let (at, value) = stray(&run, Some(&head)).unwrap();
+        assert_eq!(at, head.join(".whooper-run/findings.json"));
+        assert_eq!(value, findings());
+        assert!(!present(&run));
+        take(&run, &value).unwrap();
+        assert!(present(&run));
+    }
+}

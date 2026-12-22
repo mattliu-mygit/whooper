@@ -53,6 +53,7 @@ mod devin;
 mod devin_clean;
 pub mod github;
 mod once;
+mod recover;
 mod session;
 
 pub use devin::SESSIONS as DEVIN_SESSIONS;
@@ -404,6 +405,10 @@ pub fn run_watched(
                 broker.as_ref(),
                 watch,
                 place,
+                match *job {
+                    Job::Review { run, .. } => Some((run, folder)),
+                    _ => None,
+                },
             )?;
             let ran = match run {
                 Ok(ran) => ran,

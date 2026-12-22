@@ -3174,7 +3174,7 @@ fn devin_review(w: &Whooper, modes: &str) {
 }
 
 /// devin_review, whose session's prompt runs act, a shell command with $fakes and $run, in place of
-/// its wait for <fakes>/go.
+/// its wait for <fakes>/go; act sets skip to write nothing in the run directory.
 fn devin_review_doing(w: &Whooper, modes: &str, act: &str) {
     let findings = json!({"status": "reviewed", "skip_reason": "", "findings": [],
         "approval": {"verdict": "approve_once_ci_passes", "reason": "Read the diff."}});
@@ -3213,8 +3213,9 @@ while IFS= read -r line; do
     *'"method":"session/set_mode"'*) printf '%s\n' "$line" >> "$fakes/devin-modes"; reply "$id" '{{}}' ;;
     *'"method":"session/prompt"'*)
       printf '%s\n' '{read}'
+      skip=
       {act}
-      write
+      [ -n "$skip" ] || write
       printf '%s\n' '{stopped}'
       reply "$id" '{{"stopReason":"end_turn"}}' ;;
   esac
@@ -3366,6 +3367,94 @@ fn a_devin_session_on_a_provider_writes_its_run_directory_with_test_gaps_beside_
             .any(|l| l.starts_with("10001:10001 ") && l.ends_with("/whooper/run")),
         "{given}"
     );
+}
+
+/// Has a Devin review on the provider whose session's prompt runs act (devin_review_doing), counting
+/// its prompts in <fakes>/prompts, and returns its output and its run directory.
+fn devin_review_recovering(act: &str) -> (OnProvider, Output) {
+    let p = OnProvider::new(Some(environment("true", "true")));
+    let count = r#"n=$(cat "$fakes/prompts" 2>/dev/null || echo 0); n=$((n+1)); echo $n > "$fakes/prompts"; "#;
+    devin_review_doing(&p.w, r#""smart", "bypass""#, &format!("{count}{act}"));
+    let message = json!({"jsonrpc": "2.0", "method": "session/update", "params": {"sessionId": "s1",
+        "update": {"sessionUpdate": "agent_message_chunk", "content": {"type": "text",
+            "text": format!("I couldn't write the run folder, so here they are:\n```json\n{}\n```",
+                fs::read_to_string(p.w.fakes.join("findings.json")).unwrap())}}}});
+    fs::write(p.w.fakes.join("message.jsonl"), format!("{message}\n")).unwrap();
+    let out = p.review();
+    (p, out)
+}
+
+fn prompts(p: &OnProvider) -> String {
+    fs::read_to_string(p.w.fakes.join("prompts")).unwrap_or_default()
+}
+
+/// A Devin review on a provider whose agent wrote its findings in a folder of its own, not its run
+/// directory, takes them from there, saying so, without asking the agent again.
+#[test]
+fn a_provider_reviews_findings_written_in_the_heads_whooper_run_are_taken_from_there() {
+    let (p, out) = devin_review_recovering(
+        r#"mkdir -p "$FAKE_PROVIDER_ROOT/workspace/head/.whooper-run"; cp "$fakes/findings.json" "$FAKE_PROVIDER_ROOT/workspace/head/.whooper-run/findings.json"; skip=1"#,
+    );
+    let err = String::from_utf8_lossy(&out.stderr);
+    let run = reviewed(&out);
+    assert_eq!(
+        read_json(&run.join("findings.json"))["approval"]["verdict"],
+        "approve_once_ci_passes"
+    );
+    assert!(
+        err.contains("the devin agent wrote its findings in /workspace/head/.whooper-run/findings.json rather than its run directory, so Whooper took them from there"),
+        "{err}"
+    );
+    assert_eq!(prompts(&p), "1\n");
+}
+
+/// One whose agent gave its findings as its last message takes them from it, saying so.
+#[test]
+fn a_provider_reviews_findings_given_as_the_agents_last_message_are_taken_from_it() {
+    let (p, out) = devin_review_recovering(r#"cat "$fakes/message.jsonl"; skip=1"#);
+    let err = String::from_utf8_lossy(&out.stderr);
+    let run = reviewed(&out);
+    assert_eq!(
+        read_json(&run.join("findings.json"))["approval"]["verdict"],
+        "approve_once_ci_passes"
+    );
+    assert!(
+        err.contains("so its findings are the JSON of its last message"),
+        "{err}"
+    );
+    assert_eq!(prompts(&p), "1\n");
+}
+
+/// One whose agent left no findings anywhere is asked once, in the same session, to write them; it
+/// fails only when that doesn't give them either.
+#[test]
+fn a_provider_review_without_findings_asks_its_agent_once_to_write_them() {
+    let (p, out) = devin_review_recovering(r#"[ "$n" -ge 2 ] || skip=1"#);
+    let err = String::from_utf8_lossy(&out.stderr);
+    let run = reviewed(&out);
+    assert_eq!(
+        read_json(&run.join("findings.json"))["approval"]["verdict"],
+        "approve_once_ci_passes"
+    );
+    assert!(
+        err.contains("so Whooper asks it once to write them"),
+        "{err}"
+    );
+    assert!(
+        err.contains("the devin agent wrote its findings once asked"),
+        "{err}"
+    );
+    assert_eq!(prompts(&p), "2\n");
+
+    let (p, out) = devin_review_recovering("skip=1");
+    let err = String::from_utf8_lossy(&out.stderr);
+    assert!(!out.status.success(), "{err}");
+    assert!(
+        err.contains("the devin agent wrote no findings even once asked"),
+        "{err}"
+    );
+    assert!(err.contains("exited 0 without findings"), "{err}");
+    assert_eq!(prompts(&p), "2\n");
 }
 
 /// A session Devin's ACP server can't run there, as one that offers no bypass mode, leaves the
