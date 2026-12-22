@@ -80,6 +80,13 @@ pub fn select_work(
         .iter()
         .cloned()
         .partition(|r| listed.contains(&key(r)));
+    // The PRs the user asked for on the recheck list, at whatever head: a poll's item for one, which
+    // replaces the list's item, as after the author pushed, is asked for too.
+    let requested: Vec<_> = rechecks
+        .iter()
+        .filter(|r| asked_for(r, read_object(&record_path(state, r)).as_ref()))
+        .map(key)
+        .collect();
     let (mut work, mut drops) = (vec![], vec![]);
     let all = items
         .iter()
@@ -131,7 +138,10 @@ pub fn select_work(
             if from_list {
                 finished.push(item.clone());
             }
-        } else if !repos.includes(repo, asked_for(item, record.as_ref())) {
+        } else if !repos.includes(
+            repo,
+            asked_for(item, record.as_ref()) || requested.contains(&key(item)),
+        ) {
             reason = Some(format!("the config has no [repos.\"{repo}\"] table"));
         } else if status == Some("running") {
             reason = Some("running at this head".into());
@@ -622,7 +632,20 @@ mod tests {
             true,
         )
         .unwrap();
-        assert_eq!(s.work, vec![plain]);
+        assert_eq!(s.work, vec![plain.clone()]);
+        // A poll's item at a new head is asked for while the list holds a request of its PR.
+        let moved = with(&plain, json!({"head_sha": "head4"}));
+        let request = with(&plain, json!({"source": "request"}));
+        let s = select_work(
+            state.path(),
+            std::slice::from_ref(&moved),
+            &[request],
+            &repos,
+            &HashMap::new(),
+            true,
+        )
+        .unwrap();
+        assert_eq!(s.work, vec![moved]);
     }
 
     #[test]
