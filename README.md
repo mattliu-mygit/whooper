@@ -213,6 +213,8 @@ Asks run on the AI's `review_model` unless its `ask_model` names another, such a
 while reviews stay on `review_model`. A follow-up passes the model too, so a conversation that
 started on another model moves to `ask_model`. Request lookups, rewriting places, and explaining a PR stay on
 `review_model`. In Prompting Time it is **Model for Ask** under each AI's models.
+The fix agent runs on its AI's `fixes_model`, else its `swarm_model`, else the model for Ask ([Fix
+the comments](#fix-the-comments-fixes)).
 
 `[agents.<ai>] review_level` says how much a review's agent may do without asking you (**What a
 review may do** in Prompting Time). Left out, a Devin review runs at `"full"` and a Claude Code or

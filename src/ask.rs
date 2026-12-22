@@ -325,7 +325,7 @@ pub fn ask(args: &[String]) -> Result<()> {
     };
     let (swarm_model, swarm_minutes) = match (swarm, &root) {
         (Some(_), _) if fixes.is_some() => (
-            whooper.swarm_model(&agent),
+            whooper.fixes_model(&agent),
             Some(whooper.limits.fixes_timeout),
         ),
         (Some(_), _) => (whooper.swarm_model(&agent), whooper.limits.swarm_timeout),

@@ -160,6 +160,28 @@ fn fixes_are_saved_as_patches_under_their_comments() {
 }
 
 #[test]
+fn a_fix_agent_and_its_follow_ups_run_on_fixes_model() {
+    let (w, run) = review();
+    w.set_config(
+        "fixes_level = \"auto\"\n",
+        "fixes_level = \"auto\"\nswarm_model = \"swarm-model\"\nfixes_model = \"fix-model\"\n",
+    );
+    w.fake(
+        "claude",
+        r#"printf '%s\n' "$@" >> "${0%/*}/args"
+printf '{"type": "result", "subtype": "success", "result": "%s"}\n' "Fixed none.""#,
+    );
+    let started: Value = serde_json::from_str(&w.ok(&["fixes", RUN_ID, "--json"])).unwrap();
+    let n = started["ask"].as_u64().unwrap();
+    let record = answered(&run, n);
+    assert_eq!(record["swarm"]["model"], "fix-model");
+    w.ok(&["ask", RUN_ID, "Try again.", "--thread", &n.to_string()]);
+    let args = fs::read_to_string(w.fakes.join("args")).unwrap();
+    assert_eq!(args.matches("--model=fix-model\n").count(), 2, "{args}");
+    assert!(!args.contains("swarm-model"), "{args}");
+}
+
+#[test]
 fn generating_again_asks_the_same_conversation_about_comments_without_a_fix() {
     let (w, run) = review();
     let first: Value = serde_json::from_str(&w.ok(&["fixes", RUN_ID, "--json"])).unwrap();

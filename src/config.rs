@@ -1783,6 +1783,13 @@ impl Whooper {
             .or_else(|| self.ask_model(agent).ok())
     }
 
+    /// The model a fix agent runs on (src/fixes.rs), its follow-ups too: [agents.<agent>] fixes_model,
+    /// else the agent's swarm model, which fix agents ran on before fixes_model.
+    pub fn fixes_model(&self, agent: &str) -> Option<String> {
+        self.agent_setting(agent, "fixes_model")
+            .or_else(|| self.swarm_model(agent))
+    }
+
     /// Sets one of an agent's settings for this command only, such as the ask model a swarm's agent
     /// runs on, which the agent's launcher then reads (agent_setting).
     pub fn set_agent_setting(&mut self, agent: &str, key: &str, value: &str) {
@@ -2820,6 +2827,19 @@ mod tests {
         };
         assert_eq!(whooper.effort("claude"), "medium");
         assert_eq!(whooper.effort("codex"), "high");
+    }
+
+    #[test]
+    fn a_fix_agent_runs_on_fixes_model_else_the_swarm_model_else_the_ask_model() {
+        let w = with_agents(json!({
+            "claude": {"review_model": "r", "ask_model": "a", "swarm_model": "s", "fixes_model": "f"},
+            "devin": {"review_model": "r", "ask_model": "a", "swarm_model": "s"},
+            "codex": {"ask_model": "a"},
+        }));
+        assert_eq!(w.fixes_model("claude").as_deref(), Some("f"));
+        assert_eq!(w.fixes_model("devin").as_deref(), Some("s"));
+        assert_eq!(w.fixes_model("codex").as_deref(), Some("a"));
+        assert_eq!(with_agents(json!({})).fixes_model("codex"), None);
     }
 
     #[test]

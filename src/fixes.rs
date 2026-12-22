@@ -1,12 +1,13 @@
 //! whooper fixes: makes a fix for each comment of a review the user included, so the comments with
 //! one clear answer can carry it. An agent, an ask in a swarm checkout of its own
-//! (ask_workspace::Pool::Swarm) on the swarm's AI and model, first confirms each comment holds, then
-//! fixes only nits, bug fixes, and redundant code whose fix changes only the code the comment is about
-//! and its tests, one commit per comment, and lists what it did in .whooper-fixes/fixes.json
-//! (schemas/fixes.json). When its ask ends, Whooper saves each commit as a patch in fixes/<n>/ in the
-//! run folder, with whether it applies alone on the review's head. Running it again asks the same
-//! conversation about the comments that have no fix yet. A re-review that carries drafts in from the
-//! PR's earlier review carries their fixes that still apply on its head too (carry).
+//! (ask_workspace::Pool::Swarm) on the swarm's AI and its fixes_model (Whooper::fixes_model), first
+//! confirms each comment holds, then fixes only nits, bug fixes, and redundant code whose fix changes
+//! only the code the comment is about and its tests, one commit per comment, and lists what it did in
+//! .whooper-fixes/fixes.json (schemas/fixes.json). When its ask ends, Whooper saves each commit as a
+//! patch in fixes/<n>/ in the run folder, with whether it applies alone on the review's head. Running
+//! it again asks the same conversation about the comments that have no fix yet. A re-review that
+//! carries drafts in from the PR's earlier review carries their fixes that still apply on its head too
+//! (carry).
 //!
 //! The agent runs at [agents.<agent>] fixes_level: by default full on Devin and Claude Code, which
 //! runs every command, such as installing dependencies, running tests, or committing, without asking
