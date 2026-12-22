@@ -12,7 +12,7 @@ use std::time::{Duration, Instant};
 use regex::Regex;
 use serde_json::{Value, json};
 
-use crate::connections::{committed, edited_files, find_go_tool, language_of, which};
+use crate::connections::{committed, edited_files, find, find_go_tool, language_of, which};
 use crate::diff::{diff_files, json_lines};
 use crate::fsx::{self, Result, limit_text, listed, plural, read_object};
 use crate::proc;
@@ -659,8 +659,9 @@ fn go_coverage(head: &Path, changed: &Changed, limit: &Limit, seconds: f64) -> P
         let text = format!("Whooper did not measure the changed Go lines. {reason}");
         missed_part(tools.clone(), reason, text)
     };
-    let Some(go) = which("go") else {
-        return missed(&tools, "The go command is not on PATH.".into());
+    let go = match find("go") {
+        Ok(go) => go,
+        Err(not) => return missed(&tools, not.sentence("The go command is not on PATH.")),
     };
     let go_run = |root: &GoRoot, args: &[&str]| {
         let args: Vec<String> = args.iter().map(|a| a.to_string()).collect();
@@ -1089,8 +1090,8 @@ fn node_coverage(
             parts.push(missed(&tools, &format!("its dependencies are not installed: Whooper found no node_modules/.bin/{runner} there or in a folder above it, which the repo's setup script would install")));
             continue;
         };
-        if which("node").is_none() {
-            parts.push(missed(&tools, "the node command is not on PATH"));
+        if let Err(not) = find("node") {
+            parts.push(missed(&tools, &not.or("the node command is not on PATH")));
             continue;
         }
         let Ok(scratch) = tempfile::tempdir() else {

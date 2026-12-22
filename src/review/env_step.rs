@@ -451,7 +451,7 @@ impl Remote {
     }
 
     /// Makes the step's environment, unless it has one or tried. A failure is kept: each command
-    /// then exits 127 saying why, and `which` finds nothing.
+    /// then exits 127 saying why, and `which` says it.
     pub fn ready(&self) {
         let _ = self.environment();
     }
@@ -812,9 +812,13 @@ impl Remote {
         ))
     }
 
-    /// Where program name is on the environment's PATH.
-    pub fn which(&self, name: &str) -> Option<PathBuf> {
-        let (provider, id) = self.environment().ok()?;
+    /// Where program name is on the environment's PATH: None when it isn't there, or why the
+    /// environment couldn't be asked, such as a step environment that failed to start, which a
+    /// step reports rather than reading it as a missing program.
+    pub fn which(&self, name: &str) -> std::result::Result<Option<PathBuf>, String> {
+        let (provider, id) = self
+            .environment()
+            .map_err(|why| format!("the {} step has no environment: {why}", self.phase))?;
         let mut out = Vec::new();
         let code = self
             .exec_in(
@@ -836,9 +840,14 @@ impl Remote {
                     }
                 },
             )
-            .ok()?;
+            .map_err(|e| {
+                format!(
+                    "the {} step's environment couldn't say where {name} is: {e}",
+                    self.phase
+                )
+            })?;
         let found = String::from_utf8_lossy(&out).trim().to_string();
-        (code == 0 && found.starts_with('/')).then(|| PathBuf::from(found))
+        Ok((code == 0 && found.starts_with('/')).then(|| PathBuf::from(found)))
     }
 
     /// Whether path, this Mac's or the environment's, is an executable file in the environment.

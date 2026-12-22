@@ -3092,6 +3092,13 @@ fn a_step_whose_user_isnt_kept_from_the_agents_login_runs_nothing_in_the_sandbox
         said.contains("the test-gaps step has no environment: the step's commands run in the review's sandbox, which holds the agent's login, as a user of their own, and uid 10002 isn't kept apart there: the environment's commands don't run as root"),
         "{said}"
     );
+    // test_gaps.json says why too, rather than that go is missing, which it isn't.
+    let text = gaps.to_string();
+    assert!(!text.contains("not on PATH"), "{text}");
+    assert!(
+        text.contains("The test-gaps step has no environment: the step's commands run in the review's sandbox"),
+        "{text}"
+    );
 }
 
 /// Has `devin` review on the provider: as `devin acp`, a session offering modes (such as
