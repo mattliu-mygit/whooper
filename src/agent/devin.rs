@@ -51,39 +51,30 @@ const SLACK: [&str; 2] = ["mcp__slack-remote__*", "mcp__slack__*"];
 /// The commands a Devin review at auto runs without asking, unless [agents.devin]
 /// review_allow_replace drops them, in Devin's permission syntax: `Exec(<prefix>)` allows each
 /// command that starts with the prefix's words. README.md (Choosing the AI) lists them with why each
-/// group is safe to allow. Network tools, installs, git writes, and writes outside the review's
-/// folders still ask.
-pub const REVIEW_ALLOW: [&str; 46] = [
+/// group is safe to allow. Devin parses the shell line: a chain or pipe runs only if each of its
+/// commands is allowed, and a redirect, a `$(...)`, a `VAR=x` before the command, or a path such
+/// as /bin/cat still asks (seen with Devin 3000.11.234 on 2026-12-22); but it doesn't read the
+/// arguments, so no command here may write or run another through an option, as `find
+/// -exec`, `sed -n 'w <file>'`, `sort -o`, `rg --pre`, `git diff --output`, `git grep -O`, and
+/// `git branch -a -m` do (tests::NEVER). Network tools, installs, git writes, and writes outside
+/// the review's folders still ask.
+pub const REVIEW_ALLOW: [&str; 32] = [
     // Reading and searching.
     "Exec(cat)",
     "Exec(head)",
     "Exec(tail)",
-    "Exec(sed -n)",
-    "Exec(rg)",
     "Exec(grep)",
     "Exec(ls)",
-    "Exec(find)",
     "Exec(wc)",
     "Exec(jq)",
     "Exec(diff)",
-    "Exec(sort)",
-    "Exec(uniq)",
-    "Exec(tree)",
-    "Exec(file)",
     "Exec(stat)",
     "Exec(pwd)",
-    "Exec(echo)",
-    // git's reads.
+    // git's reads that take no option to write a file, run a command, or change a ref.
     "Exec(git status)",
-    "Exec(git diff)",
-    "Exec(git log)",
-    "Exec(git show)",
     "Exec(git blame)",
-    "Exec(git remote)",
     "Exec(git rev-parse)",
-    "Exec(git branch)",
     "Exec(git ls-files)",
-    "Exec(git grep)",
     "Exec(git merge-base)",
     "Exec(git cat-file)",
     // Whooper's gh, which reads GitHub through Whooper (github::seal); ask-read is allowed at every
@@ -1147,6 +1138,61 @@ pub(super) fn wording(findings: &Path) -> Vec<(&'static str, String)> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// Commands REVIEW_ALLOW must not cover, since an option of theirs writes a file, runs a
+    /// command, or changes the shared clone, and Devin's rule matches any arguments; and `echo`,
+    /// which reads nothing.
+    const NEVER: [&str; 14] = [
+        "echo",
+        "find",
+        "sed",
+        "sort",
+        "uniq",
+        "tree",
+        "file",
+        "rg",
+        "git diff",
+        "git log",
+        "git show",
+        "git grep",
+        "git remote",
+        "git branch",
+    ];
+
+    /// Whether the words of `a` start with all the words of `b`.
+    fn starts(a: &str, b: &str) -> bool {
+        let (a, b): (Vec<_>, Vec<_>) = (a.split(' ').collect(), b.split(' ').collect());
+        a.starts_with(&b)
+    }
+
+    #[test]
+    fn a_devin_review_at_auto_runs_no_command_that_writes_or_runs_another_through_an_option() {
+        for rule in REVIEW_ALLOW {
+            let prefix = rule.strip_prefix("Exec(").and_then(|r| r.strip_suffix(')'));
+            let prefix = prefix.unwrap_or_else(|| panic!("{rule} is not an Exec rule"));
+            for never in NEVER {
+                assert!(
+                    !starts(prefix, never) && !starts(never, prefix),
+                    "{rule} covers {never}"
+                );
+            }
+        }
+        // Reads, git's reads, the broker, and builds and tests stay.
+        for rule in [
+            "cat",
+            "grep",
+            "git status",
+            "git cat-file",
+            "gh",
+            "go test",
+            "npm run",
+        ] {
+            assert!(
+                REVIEW_ALLOW.contains(&&*format!("Exec({rule})")),
+                "no {rule}"
+            );
+        }
+    }
 
     fn update(update: Value) -> Value {
         json!({"jsonrpc": "2.0", "method": "session/update",

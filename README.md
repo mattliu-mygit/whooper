@@ -254,14 +254,17 @@ the PR's code.
 ### What a Devin review runs without asking
 
 At `review_level = "auto"`, a Devin review's config allows these by rule, in Devin's permission
-syntax, so they run without a fast model's judgment and never wait on you. `Exec(git log)` allows
-every command that starts with the words `git log`, whatever follows.
+syntax, so they run without a fast model's judgment and never wait on you. `Exec(git status)`
+allows every command that starts with the words `git status`, whatever follows. Devin reads the
+shell line: a chain or pipe (`;`, `&&`, `|`) runs only if each of its commands is allowed, and a
+redirect (`cat a > b`), a `$(...)`, a `VAR=x` before the command, or a path such as `/bin/cat` goes
+to smart mode. It doesn't read the arguments, so the list holds only commands that no option makes
+write a file or run another.
 
-- **Reading and searching**: `cat`, `head`, `tail`, `sed -n`, `rg`, `grep`, `ls`, `find`, `wc`,
-  `jq`, `diff`, `sort`, `uniq`, `tree`, `file`, `stat`, `pwd`, `echo`.
-- **git's reads**: `git status`, `diff`, `log`, `show`, `blame`, `remote`, `rev-parse`, `branch`,
-  `ls-files`, `grep`, `merge-base`, `cat-file`. None of them reaches GitHub; `git fetch`, `git
-  push`, and the other git commands still ask.
+- **Reading and searching**: `cat`, `head`, `tail`, `grep`, `ls`, `wc`, `jq`, `diff`, `stat`,
+  `pwd`. Devin's own file, search, and glob tools read without asking too.
+- **git's reads**: `git status`, `blame`, `rev-parse`, `ls-files`, `merge-base`, `cat-file`. None
+  of them reaches GitHub; `git fetch`, `git push`, and the other git commands still ask.
 - **Whooper's reader**: `gh` and `ask-read`. Both are Whooper's own scripts first on the review's
   PATH, which send the read to Whooper; Whooper runs only its allowlisted reads of the repos it
   reviews. `ask-read` is allowed at every level, as before.
@@ -275,18 +278,21 @@ every command that starts with the words `git log`, whatever follows.
 
 Everything else still goes to smart mode, which asks you about what it won't run on its own:
 network tools such as `curl` and `wget`, installs (`npm install`, `pip install`), git's writes such
-as `git commit` and `git push`, writes outside the two folders, and any command not listed.
+as `git commit` and `git push`, writes outside the two folders, and any command not listed. That
+includes reads with an option that writes or runs: `echo`, `find` (`-exec`, `-delete`), `sed`
+(`w <file>`), `sort` (`-o`), `uniq` (an output file), `tree` (`-o`), `file` (`-C`), `rg` (`--pre
+<command>`), `git diff`, `git log`, and `git show` (`--output=<file>`), `git grep` (`-O<command>`),
+and `git remote` and `git branch` (`git remote -v add`, `git branch -a -m` change the shared
+clone). Smart mode still runs these when it judges the call safe.
 
 Why this is acceptable: the reads and git's reads change nothing, and the broker reads only. The
 builds and tests are the real risk: running a PR's tests runs the PR's code, as you, on this Mac,
 with your files and the network. Its `go test`, `npm run`, or `make test` can do anything a program
-you start can, including what the rules above keep asking about. That is what `review_level =
-"full"` (Devin's dangerous mode, the default) does for every command; here it is limited to the
-listed build and test commands, and only reviews of the repos in your config run them. Since those
-commands already run the PR's code, the reading rules add no reach of their own, though some of
-them can write: `find -delete`, `sort -o`, `sed -n -i`, `git branch -D`, `git remote add`, and
-`echo` with a redirect all match their rule. Take the defaults off with `review_allow_replace` if
-your repos' tests shouldn't run unattended.
+you start can, including what the rules above keep asking about, and the agent can write the
+checkout's scripts before it runs them. That is what `review_level = "full"` (Devin's dangerous
+mode, the default) does for every command; here it is limited to the listed build and test
+commands, and only reviews of the repos in your config run them. Take the defaults off with
+`review_allow_replace` if your repos' tests shouldn't run unattended.
 
 `[agents.devin] review_allow` adds rules in the same syntax, such as
 `review_allow = ["Exec(docker compose ps)", "Exec(make lint)"]`; with `review_allow_replace = true`
