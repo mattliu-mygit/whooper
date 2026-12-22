@@ -3747,20 +3747,23 @@ in a step's copy, which refuses a repository another user owns, run as they did 
 as root. The steps share the
 sandbox's CPUs, memory, and databases with the agent and each other, and the agent, which works
 in `/workspace/head`, could reach the steps' copies of the checkouts, which it isn't told about.
-The steps' commands run the PR's code beside the agent's login, so they run as a user of their
-own, uid and gid 10002 (eevee's `user::as_user`), without the login's variable (`env -u`): the
+The steps' commands run the PR's code beside the agent's login, so each step's commands run as a
+user of its own, uid and gid 10002 for connections, 10003 for test gaps, 10004 for mutation, and 10005 for
+examples (eevee's `user::as_user`), without the login's variable (`env -u`): the
 agent, run once, and eevee's steps there run as root, a Devin agent's session as eevee's agent user,
 uid 10001, and Linux keeps another user from reading their `/proc/<pid>/environ` and from root's
 and that user's files, the agent's login file among them. Each step first
-checks that in the sandbox (eevee's `user::apart_check`, run as root): when the steps' user could
-read root's or eevee's agent user's variables, or a login file, the step runs nothing there and
-says why in the review's log. The steps' user owns its copies of the checkouts
+checks that in the sandbox (eevee's `user::apart_check_among`, run as root): when its user could
+read root's, eevee's agent user's, or another step's user's variables, or a login file or another
+step's user's file, the step runs nothing there and says why in the review's log. Once a step ends,
+every process of its user is stopped (eevee's `user::stop_user`), such as a server the PR's tests
+started and left running, and its copies and home go. Each step's user owns its copies of the checkouts
 (`/workspace/.whooper-steps/<step>`), its scratch folder beside them, whose files it puts and
-packs itself, so root never changes the owner of a file the steps' user could have linked to one
-of root's, and a home of its own, made once,
-`/tmp/whooper-step`, with Go's build cache, npm's and Bun's caches, and its temporary folder
+packs itself, so root never changes the owner of a file the step's user could have linked to one
+of root's, and a home of its own, made afresh as the step starts,
+`/tmp/whooper-step-<uid>-<sandbox>`, with Go's build cache, npm's and Bun's caches, and its temporary folder
 (`HOME`, `XDG_CACHE_HOME`, `GOCACHE`, `npm_config_cache`, `BUN_INSTALL_CACHE_DIR`, `TMPDIR`, unless
-the step sets them), which the steps share; it reads the installed dependencies, which stay
+the step sets them), which no other step shares; it reads the installed dependencies, which stay
 root's (the folders a store's archives unpack to in `/dev/shm` included), and reaches the
 databases the `start` command left running over their ports. Before a step's first copy, nothing
 in `/workspace` down to three folders deep but the steps' copies stays writable by others, which

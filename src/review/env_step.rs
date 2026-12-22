@@ -20,9 +20,11 @@
 //! failure of the provider's is the step's, which the review goes on without, as for any step.
 //!
 //! In the review's sandbox, which holds the agent's login, a step's commands run as a user of the
-//! steps' own (STEP_USER), with a home, caches, and scratch folder of its own and its own copies
-//! of the checkouts, once eevee's check finds that user can't read root's or the agent user's
-//! variables or files there; when it can, the step runs nothing and says why.
+//! step's own (step_user: each step its own uid, from STEP_USER up), with a home, caches, and
+//! scratch folder of its own and its own copies of the checkouts, once eevee's check finds that
+//! user can't read root's, the agent user's, or the other steps' users' variables or files there;
+//! when it can, the step runs nothing and says why. Once the step ends, every process of its user,
+//! such as what the PR's tests left running, is stopped, and its copies and home go.
 
 use std::collections::BTreeMap;
 use std::fs;
@@ -53,32 +55,62 @@ const LIFETIME: Duration = Duration::from_secs(15 * 60 + 10 * 60 + 5 * 60);
 pub(crate) const ASK_LIMIT: Duration = Duration::from_secs(60);
 /// Where a step in the review's sandbox gets its own copies of the checkouts, in /workspace.
 const STEPS_IN: &str = ".whooper-steps";
-/// The uid and gid a step's commands run as in the review's sandbox, which holds the agent's
-/// login: a user of the steps' own, neither root, as whom the agent and eevee's steps run there
-/// and whose processes' variables hold the login, nor eevee's agent user (10001), so the PR's
-/// code a step runs can read neither's variables nor files (eevee::user::apart_check, which each
-/// step runs first, refusing the step when it can).
+/// The first uid and gid a step's commands run as in the review's sandbox, which holds the agent's
+/// login: each step's a user of its own (step_user), neither root, as whom the agent and eevee's
+/// steps run there and whose processes' variables hold the login, nor eevee's agent user (10001),
+/// nor another step's, so the PR's code a step runs can read none of their variables or files
+/// (eevee::user::apart_check_among, which each step runs first, refusing the step when it can),
+/// and what it leaves running is that step's alone to stop.
 pub const STEP_USER: u32 = 10002;
-/// The step user's home in the review's sandbox, with its caches and temporary folder, which the
-/// steps share: the image's caches, under /workspace, are root's, and the dependencies there are
-/// the step user's to read, never to write.
-const STEP_HOME: &str = "/tmp/whooper-step";
+/// The steps that run in the review's sandbox, whose users are STEP_USER up, in this order; any
+/// other takes the uid after them.
+const STEPS: [&str; 4] = ["connections", "test-gaps", "mutation", "examples"];
+
+/// The uid and gid step phase's commands run as in the review's sandbox.
+pub fn step_user(phase: &str) -> u32 {
+    STEP_USER
+        + STEPS
+            .iter()
+            .position(|s| *s == phase)
+            .unwrap_or(STEPS.len()) as u32
+}
+
+/// Every step's user but phase's, which phase's user is checked apart from.
+fn other_step_users(phase: &str) -> Vec<u32> {
+    let own = step_user(phase);
+    (STEP_USER..=STEP_USER + STEPS.len() as u32)
+        .filter(|&u| u != own)
+        .collect()
+}
+
+/// The step user's home in the review's sandbox, with its caches and temporary folder, the step's
+/// own, named by its uid and the sandbox (so two tests' sandboxes, folders on one Mac, don't share
+/// one): the image's caches, under /workspace, are root's, and the dependencies there are the
+/// step user's to read, never to write.
+fn step_home(user: u32, sandbox: &str) -> String {
+    let sandbox: String = sandbox
+        .chars()
+        .filter(|c| c.is_ascii_alphanumeric() || *c == '-')
+        .take(40)
+        .collect();
+    format!("/tmp/whooper-step-{user}-{sandbox}")
+}
 
 /// The variables a step's commands in the review's sandbox get unless the step sets them: the
-/// step user's home, caches (Go's build cache, npm's, Bun's), and temporary folder, all in
-/// STEP_HOME, and git's safe.directory for any folder, since the checkouts the copies are
-/// worktrees of are root's.
-fn step_env() -> Vec<(String, String)> {
+/// step user's home, caches (Go's build cache, npm's, Bun's), and temporary folder, all in its
+/// home, and git's safe.directory for any folder, since the checkouts the copies are worktrees of
+/// are root's.
+fn step_env(home: &str) -> Vec<(String, String)> {
     [
-        ("HOME", STEP_HOME.to_string()),
-        ("XDG_CACHE_HOME", format!("{STEP_HOME}/.cache")),
-        ("GOCACHE", format!("{STEP_HOME}/.cache/go-build")),
-        ("npm_config_cache", format!("{STEP_HOME}/.npm")),
+        ("HOME", home.to_string()),
+        ("XDG_CACHE_HOME", format!("{home}/.cache")),
+        ("GOCACHE", format!("{home}/.cache/go-build")),
+        ("npm_config_cache", format!("{home}/.npm")),
         (
             "BUN_INSTALL_CACHE_DIR",
-            format!("{STEP_HOME}/.bun/install/cache"),
+            format!("{home}/.bun/install/cache"),
         ),
-        ("TMPDIR", format!("{STEP_HOME}/tmp")),
+        ("TMPDIR", format!("{home}/tmp")),
         ("GIT_CONFIG_COUNT", "1".to_string()),
         ("GIT_CONFIG_KEY_0", "safe.directory".to_string()),
         ("GIT_CONFIG_VALUE_0", "*".to_string()),
@@ -114,8 +146,8 @@ COPYFILE_DISABLE=1 tar --format=ustar -cf - ."#;
 /// linked, so a test runner writes its own in the copy. Then the step user `$2` (`uid:gid`) gets
 /// the checkouts' copies, and git's own folder of each worktree, all of which root just made, each
 /// folder after what is in it, its home `$3`, mode 0700, and its scratch folder `$4`, empty, each
-/// as root makes it: root never gives the step user what that user could already write, where it
-/// could have linked a file of root's. The folder `$1` itself stays root's, as does what the copy
+/// made afresh as root makes it: root never gives the step user what that user, or another step's,
+/// could already write, where it could have linked a file of root's or left files for this step. The folder `$1` itself stays root's, as does what the copy
 /// links to, for the step user to read. First, so the step user can't replace what
 /// the agent, which runs as root, uses there, such as a cache's folder, nothing in /workspace, which
 /// a provider may make writable by every user, down to three folders deep, is writable by others
@@ -196,13 +228,14 @@ done
 rm -rf "$scratch"
 mkdir -m 700 "$scratch"
 chown -h "$user" "$scratch"
-# The steps' shared home: made once, with its tmp, by whichever step comes first, each later step
-# taking the one there. Root gives the step user only the two folders it has just made, while
-# they are its own: anything there already may be the step user's link to a file of root's.
-if mkdir -m 700 "$home" 2>/dev/null; then
-  mkdir -m 700 "$home/tmp"
-  chown -h "$user" "$home/tmp" "$home"
-fi"#;
+# The step user's home, with its tmp, made afresh: what is there goes, an earlier try's, or what
+# another step's user made first to leave files for this one, and a mkdir that finds something
+# there again fails the copy. Root gives the step user only the two folders it has just made,
+# while they are its own: anything there may be a link to a file of root's.
+rm -rf "$home"
+mkdir -m 700 "$home"
+mkdir -m 700 "$home/tmp"
+chown -h "$user" "$home/tmp" "$home""#;
 /// Notes, in /workspace, where it runs, what git doesn't track in each checkout as the review's
 /// sandbox opens, before the agent or a step changed anything, which STEP_COPY links, and what the
 /// setup changed in tracked files, which STEP_COPY applies.
@@ -216,12 +249,14 @@ for c in head base; do
 done
 for n in $notes; do wait "$n" || exit 1; done"#;
 
-/// Removes a step's copies, at `$1`, relative to /workspace, where it runs, once it ends: with rm,
-/// whose walk never follows a link a process the step user left running swaps in, rather than
-/// git worktree remove, whose walk could, and git's own folders of the copies those STEP_COPY
-/// noted while they were root's alone, not where the copies' .git files, the step user's, point.
+/// Removes a step's copies, at `$1`, relative to /workspace, where it runs, and its home `$2`,
+/// once it ends and its user's processes are stopped: with rm, whose walk never follows a link,
+/// rather than git worktree remove, whose walk could, and git's own folders of the copies those
+/// STEP_COPY noted while they were root's alone, not where the copies' .git files, the step
+/// user's, point.
 const STEP_UNCOPY: &str = r#"if [ -f "$1/.admin" ]; then while IFS= read -r a; do rm -rf "$a"; done < "$1/.admin"; fi
 rm -rf "$1"
+if [ -n "$2" ]; then rm -rf "$2"; fi
 git -C head worktree prune 2>/dev/null || true"#;
 
 /// What a step needs of the review's place to make its environment.
@@ -343,6 +378,8 @@ pub struct Remote {
     at: OnceLock<(String, String)>,
     /// The step's scratch folder on this Mac, TMPDIR.
     scratch: PathBuf,
+    /// The step user's home in the review's sandbox (step_home), once the step runs there.
+    home: OnceLock<String>,
     made: Mutex<Option<Made>>,
 }
 
@@ -363,6 +400,7 @@ pub fn init(phase: &str) -> Result<()> {
         phase: phase.to_string(),
         at: OnceLock::new(),
         scratch,
+        home: OnceLock::new(),
         made: Mutex::new(None),
     });
     Ok(())
@@ -489,23 +527,25 @@ impl Remote {
         let provider = Arc::new(env_place::spawn(&spec).map_err(|e| e.message)?);
         if let Some(sandbox) = self.sandbox() {
             let id = EnvironmentId(sandbox);
+            let user = step_user(&self.phase);
+            let home = self.home.get_or_init(|| step_home(user, &id.0)).clone();
             let copy = format!("{STEPS_IN}/{}", self.phase);
             let at = format!("{}/{copy}", eevee::spec::SNAPSHOT_FOLDER);
             let _ = self.at.set((format!("{at}/head"), format!("{at}/base")));
             env_place::note_ran(&place.record, &place.provider, &self.phase, "provider");
             // Run as root, with the variables every command there gets, the login among them,
-            // which the step user must not read.
+            // which the step user must not read, nor the other steps' users' processes or files.
             let checked = exec_at(
                 &provider,
                 &id,
-                eevee::user::apart_check(STEP_USER),
+                eevee::user::apart_check_among(user, &other_step_users(&self.phase)),
                 "/",
                 Instant::now() + ASK_LIMIT,
                 &mut |_, _| {},
             );
             match checked {
                 Ok(code) => {
-                    if let Some(why) = eevee::user::apart_refusal(STEP_USER, code) {
+                    if let Some(why) = eevee::user::apart_refusal(user, code) {
                         return Err(format!(
                             "the step's commands run in the review's sandbox, which holds the agent's login, as a user of their own, and {why}"
                         ));
@@ -527,8 +567,8 @@ impl Remote {
                     STEP_COPY.into(),
                     "sh".into(),
                     copy,
-                    format!("{STEP_USER}:{STEP_USER}"),
-                    STEP_HOME.into(),
+                    format!("{user}:{user}"),
+                    home,
                     self.scratch_in_steps(),
                 ],
                 eevee::spec::SNAPSHOT_FOLDER,
@@ -664,17 +704,17 @@ impl Remote {
         format!("{STEPS_IN}/{}.scratch", self.phase)
     }
 
-    /// argv as a step's command: in the review's sandbox, run as the step user (STEP_USER), with
+    /// argv as a step's command: in the review's sandbox, run as the step's user (step_user), with
     /// step_env's variables added to env where it hasn't them; elsewhere, argv as it is.
     fn as_step(&self, argv: Vec<String>, env: &mut BTreeMap<String, String>) -> Vec<String> {
-        if !self.in_sandbox() {
+        let Some(home) = self.home.get().filter(|_| self.in_sandbox()) else {
             return argv;
-        }
-        for (k, v) in step_env() {
+        };
+        for (k, v) in step_env(home) {
             env.entry(k).or_insert(v);
         }
         let unset: Vec<&str> = self.place.unset.iter().map(String::as_str).collect();
-        eevee::user::as_user(STEP_USER, &unset, &argv)
+        eevee::user::as_user(step_user(&self.phase), &unset, &argv)
     }
 
     /// Runs the step's command argv in environment id from /workspace with input on its stdin,
@@ -1103,8 +1143,29 @@ impl Remote {
         let Some(Ok((provider, id))) = made else {
             return;
         };
-        // The review's sandbox stays for the review: only the step's copies go.
+        // The review's sandbox stays for the review: what the step's user left running is stopped,
+        // such as a server the PR's tests started, and the step's copies and home go.
         if self.in_sandbox() {
+            let user = step_user(&self.phase);
+            match self.exec_root(
+                &provider,
+                &id,
+                eevee::user::stop_user(user),
+                "/",
+                BTreeMap::new(),
+                Instant::now() + env_place::TEARDOWN_LIMIT,
+                &mut |_, _| {},
+            ) {
+                Ok(0) => {}
+                Ok(code) => eprintln!(
+                    "whooper-step: stopping what the {} step's user (uid {user}) left running exited {code} in the review's sandbox",
+                    self.phase
+                ),
+                Err(e) => eprintln!(
+                    "whooper-step: stopping what the {} step's user (uid {user}) left running didn't end in the review's sandbox: {e}",
+                    self.phase
+                ),
+            }
             let _ = self.exec_root(
                 &provider,
                 &id,
@@ -1114,6 +1175,7 @@ impl Remote {
                     STEP_UNCOPY.into(),
                     "sh".into(),
                     format!("{STEPS_IN}/{}", self.phase),
+                    self.home.get().cloned().unwrap_or_default(),
                 ],
                 eevee::spec::SNAPSHOT_FOLDER,
                 BTreeMap::new(),
@@ -1324,8 +1386,10 @@ mod tests {
         // The step's scratch folder, empty, the step user's alone.
         let scratch = fs::metadata(dir.path().join(".whooper-steps/x.scratch")).unwrap();
         assert_eq!(scratch.permissions().mode() & 0o777, 0o700);
-        // A later step's copy gives the step user nothing of the home it may have written in, and
-        // each folder of its copy after what is in it.
+        // A later try's copy makes the home afresh, so what was left there goes, and gives the step
+        // user only the home's folders it just made, and each folder of its copy after what is in
+        // it.
+        fs::write(dir.path().join("step-home/left"), "x").unwrap();
         let log = dir.path().join("chowned");
         fs::write(
             bin.join("chown"),
@@ -1346,7 +1410,13 @@ mod tests {
         );
         let chowned = fs::read_to_string(&log).unwrap();
         let lines: Vec<&str> = chowned.lines().collect();
-        assert!(!chowned.contains("step-home"), "{chowned}");
+        assert!(!dir.path().join("step-home/left").exists());
+        let homes: Vec<&str> = lines
+            .iter()
+            .copied()
+            .filter(|l| l.contains("step-home"))
+            .collect();
+        assert_eq!(homes, ["step-home/tmp", "step-home"], "{chowned}");
         let at = |path: &str| lines.iter().position(|l| *l == path).unwrap();
         assert!(at(".whooper-steps/y/head/packages/lib") < at(".whooper-steps/y/head/packages"));
         assert!(at(".whooper-steps/y/head/packages") < at(".whooper-steps/y/head"));
@@ -1373,15 +1443,16 @@ mod tests {
         // A test runner's cache, the checkout's, which the step user couldn't write, isn't.
         assert!(fs::symlink_metadata(modules.join(".vite")).is_err());
         // Removing the copies takes git's own folders of them, which git then forgets.
-        sh(STEP_UNCOPY, &[".whooper-steps/x"]);
-        sh(STEP_UNCOPY, &[".whooper-steps/y"]);
+        sh(STEP_UNCOPY, &[".whooper-steps/x", ""]);
+        sh(STEP_UNCOPY, &[".whooper-steps/y", "step-home"]);
         assert!(!dir.path().join(".whooper-steps/x").exists());
+        assert!(!dir.path().join("step-home").exists());
         let worktrees = dir.path().join("head/.git/worktrees");
         assert_eq!(fs::read_dir(&worktrees).map(|d| d.count()).unwrap_or(0), 0);
     }
 
     #[test]
-    fn two_steps_copying_at_once_share_the_home_whichever_makes_it() {
+    fn two_steps_copying_at_once_each_make_a_home_of_their_own() {
         let dir = tempfile::tempdir().unwrap();
         // chown stands in for root's, which this test's user hasn't.
         let bin = dir.path().join(".bin");
@@ -1417,14 +1488,14 @@ mod tests {
         };
         ok(run("mkdir -p .whooper-steps", &[]));
         for i in 0..20 {
-            let home = format!("home-{i}");
             let copy = |step: &str| {
+                let user = step_user(step);
                 run(
                     STEP_COPY,
                     &[
                         &format!(".whooper-steps/{step}-{i}"),
-                        "10002:10002",
-                        &home,
+                        &format!("{user}:{user}"),
+                        &format!("home-{user}-{i}"),
                         &format!(".whooper-steps/{step}-{i}.scratch"),
                     ],
                 )
@@ -1432,8 +1503,25 @@ mod tests {
             let (a, b) = (copy("connections"), copy("test-gaps"));
             ok(a);
             ok(b);
-            assert!(dir.path().join(&home).join("tmp").is_dir());
+            for step in ["connections", "test-gaps"] {
+                let home = dir.path().join(format!("home-{}-{i}", step_user(step)));
+                assert!(home.join("tmp").is_dir());
+            }
         }
+    }
+
+    #[test]
+    fn each_step_runs_as_a_user_of_its_own_checked_apart_from_the_others() {
+        let users: Vec<u32> = STEPS.iter().map(|s| step_user(s)).collect();
+        assert_eq!(users, [10002, 10003, 10004, 10005]);
+        assert_eq!(step_user("something-new"), 10006);
+        assert_ne!(step_user("test-gaps"), eevee::user::AGENT_ID);
+        assert_eq!(other_step_users("mutation"), [10002, 10003, 10005, 10006]);
+        // Each sandbox's home is its own, a name with nothing but the sandbox's plain characters.
+        assert_eq!(
+            step_home(10003, "ab/../c d-1"),
+            "/tmp/whooper-step-10003-abcd-1"
+        );
     }
 
     #[test]
