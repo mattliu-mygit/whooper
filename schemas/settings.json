@@ -118,7 +118,7 @@
             "ask_model": { "title": "Model for Ask (optional; defaults to the review model)", "type": "string" },
             "swarm_model": { "title": "Model for swarm agents (optional; defaults to the model for Ask)", "type": "string" },
             "poll_model": { "title": "Poll model", "description": "Left out, polls use the review model.", "type": "string" },
-            "effort": { "title": "Thinking level", "description": "Codex's model_reasoning_effort for every run. Left out, medium.", "enum": ["minimal", "low", "medium", "high", "xhigh"] },
+            "effort": { "title": "Thinking level", "description": "Codex's model_reasoning_effort for every run. Left out, medium.", "enum": ["minimal", "low", "medium", "high", "xhigh", "max", "ultra"] },
             "review_level": { "title": "What a review may do", "description": "auto (the default): Codex's workspace-write sandbox, where what the sandbox blocks fails. ask: Codex asks you before anything but the reads it trusts, on the review's page, and the review waits for your answer within its time limit. full: no sandbox and no approvals, on this Mac.", "enum": ["auto", "ask", "full"] },
             "fixes_level": { "title": "What the fix agent may do", "description": "ask (the default): Codex asks you before anything but the reads it trusts, at the top of the review's page, and the fix agent waits for your answer within its time limit. auto: the workspace-write sandbox, as for every other question, where what the sandbox blocks fails. full: no sandbox and no approvals, on this Mac.", "enum": ["auto", "ask", "full"] }
           }
