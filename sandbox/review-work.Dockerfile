@@ -4,7 +4,8 @@
 # fetches its dependencies, and starts and fills its databases.
 #
 # - Node 24.22.1 on Debian bookworm, with perl, python3, a C toolchain (cgo and `go test -race`),
-#   git, zsh, and Devin's CLI.
+#   git, zsh, the CLIs of Devin, Claude Code, and Codex, at the versions Prompting Time's cloud
+#   image pins, and GitHub's gh.
 # - Go 1.26.2, 1.26.10, and 1.27.0, and Bun 1.3.13 and 1.4.4: example-org/example-monorepo's `.go-version` on main,
 #   the one its commits from May to October 2026 pin, and example-org/example-app's. `go`, `gofmt`,
 #   `golangci-lint`, `bun`, and `bunx` are one wrapper that runs the version the nearest
@@ -31,7 +32,9 @@
 #   or fail there.
 #
 # A provider's commands may not get the image's PATH, so every tool is in /usr/local/bin. Commands
-# run as root. No login is baked in: Devin's comes from the provider's secret DEVIN_CREDS.
+# run as root. No login is baked in: each comes from a secret of the provider's, Devin's from
+# DEVIN_CREDS, Claude Code's from CLAUDE_CODE_OAUTH_TOKEN, Codex's from CODEX_AUTH_JSON, and gh's
+# from GH_TOKEN.
 #
 # Build and push it for the provider's architecture, with a new tag for each build:
 #
@@ -46,6 +49,12 @@ FROM node:24.22.1-bookworm
 
 # The npm package carries Devin's Linux binaries; it is the version Whooper's other images pin.
 ARG DEVIN_VERSION=3000.11.234
+# Claude Code's, Codex's, and gh's versions are the ones Prompting Time's cloud image pins
+# (deploy/Dockerfile), so a task there and a review here run the same CLIs.
+ARG CLAUDE_VERSION=2.1.314
+ARG CODEX_VERSION=0.162.1
+ARG GH_VERSION=2.102.0
+ARG GH_SHA256=bb766f710eef8ede859c18578c72c327597cd4c8a85b06001b1f3843c6019386
 # version:sha256 of each linux-amd64 archive; the last is the default.
 ARG GO_VERSIONS="1.26.2:990e6b4bbba816dc3ee129eaeaf4b42f17c2800b88a2166c265ac1a200262282 1.26.10:ccfe7ae822d2c2f41f4fe7c956199967a4dac22d0ee0d2b2bfdb440aab3b20c5 1.27.0:675c26c449cbb18fc24b74650de1eabbae6e16f64326fd85a283fb3b58280685"
 ARG BUN_VERSIONS="1.3.13:79c0771fa8b92c33aae41e15a0e0d307ea99d0e2f00317c71c6c53237a78e25a 1.4.4:bf8ccbfb2b0b80159e0f9a6d15c55317add8077534dbc6130a3edb52fccb395c"
@@ -228,12 +237,19 @@ COPY --from=clickhouse /usr/bin/clickhouse /usr/local/bin/clickhouse
 RUN ln -s clickhouse /usr/local/bin/clickhouse-server && ln -s clickhouse /usr/local/bin/clickhouse-client
 
 RUN --mount=type=secret,id=extra_ca --mount=type=tmpfs,target=/run/build-ca . /usr/local/libexec/build-ca \
+ && curl -fsSL -o /tmp/gh.tar.gz "https://github.com/cli/cli/releases/download/v${GH_VERSION}/gh_${GH_VERSION}_linux_amd64.tar.gz" \
+ && echo "${GH_SHA256}  /tmp/gh.tar.gz" | sha256sum -c - \
+ && tar -xzf /tmp/gh.tar.gz -C /usr/local/bin --strip-components=2 "gh_${GH_VERSION}_linux_amd64/bin/gh" \
+ && rm /tmp/gh.tar.gz
+
+RUN --mount=type=secret,id=extra_ca --mount=type=tmpfs,target=/run/build-ca . /usr/local/libexec/build-ca \
  && npm install -g --no-audit --no-fund "devin@${DEVIN_VERSION}" \
+      "@anthropic-ai/claude-code@${CLAUDE_VERSION}" "@openai/codex@${CODEX_VERSION}" \
  && npm cache clean --force \
  && printf 'cache=/workspace/.npm\nupdate-notifier=false\n' > /usr/local/etc/npmrc \
  && git config --system --add safe.directory '*' \
  && mkdir -p /workspace \
- && for tool in devin node npm npx git go gofmt gopls gremlins golangci-lint bun bunx uv uvx python3 perl sh zsh make gcc mysqld mysql mysqladmin clickhouse flox; do \
+ && for tool in devin claude codex gh node npm npx git go gofmt gopls gremlins golangci-lint bun bunx uv uvx python3 perl sh zsh make gcc mysqld mysql mysqladmin clickhouse flox; do \
       found="$(env -i /bin/sh -c "command -v $tool")"; \
       case "$found" in /usr/local/bin/*|/usr/bin/*|/bin/*) ;; *) echo "no $tool on the default PATH" >&2; exit 1 ;; esac; \
     done \
@@ -256,6 +272,9 @@ RUN --mount=type=secret,id=extra_ca --mount=type=tmpfs,target=/run/build-ca . /u
  && env -i /bin/sh -c 'export PATH; python3 --version | grep -qx "Python 3.11.11" && uv python find --no-python-downloads 3.11.11' \
  && env -i /bin/sh -c 'mysqld --version && mysql --version && clickhouse --version' \
  && env -i /bin/sh -c 'export PATH; devin --version && node --version && npm config get cache' \
+ && mkdir /tmp/cli-home \
+ && env -i HOME=/tmp/cli-home /bin/sh -c 'export PATH; claude --version && codex --version && gh --version' \
+ && rm -rf /tmp/cli-home \
  && perl -MFcntl -MFile::Temp -MPOSIX -e 1 \
  && rm -rf /workspace/.npm /workspace/.cache /workspace/.go /usr/local/libexec/build-ca
 

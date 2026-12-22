@@ -3615,12 +3615,14 @@ this Mac at `environments/<owner>/<name>.json` beside its config, such as
   setup installs; without them those files' links come from name search, and `connections.json`'s
   `limits` says why. `sandbox/review-oss.Dockerfile` builds the image Whooper's own repo and the
   author's other public Rust repos (Golem, Prompting Time, rust-eevee) share,
-  `ghcr.io/mattliu-mygit/whooper-review-oss`, with Devin, Rust, Node, and pnpm; its header says how
+  `ghcr.io/mattliu-mygit/whooper-review-oss`, with Rust, Node, and pnpm; its header says how
   to build and push it. `sandbox/review-work.Dockerfile` builds the one the author's work repos
   (`example-org/example-monorepo`, `example-org/example-app`) share, `ghcr.io/mattliu-mygit/whooper-review-work`, with only
-  public tools: Devin, Go, Bun, Node, uv with Python, gopls, gremlins, and MySQL and ClickHouse
-  servers, which each repo's environment file fills and starts. Neither holds Claude or Codex, so
-  run reviews, swarms, and asks there on Devin. A job whose image lacks its AI's CLI ends with
+  public tools: Go, Bun, Node, uv with Python, gopls, gremlins, and MySQL and ClickHouse
+  servers, which each repo's environment file fills and starts. Both hold the CLIs of Devin,
+  Claude Code, and Codex, at the versions Prompting Time's cloud image pins, and GitHub's `gh`,
+  with no login: each comes from a secret of the provider's (`DEVIN_CREDS`,
+  `CLAUDE_CODE_OAUTH_TOKEN`, `CODEX_AUTH_JSON`, `GH_TOKEN`). A job whose image lacks its AI's CLI ends with
   that said, such as "Claude Code isn't in the review image `<image>`": the setup environment
   checks before its checkouts and setup, and each agent's environment before its CLI starts.
 eevee-env reads the file (eevee's README, "Environments (eevee-env)", says what each key takes).

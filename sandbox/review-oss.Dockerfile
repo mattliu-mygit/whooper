@@ -1,7 +1,8 @@
 # The image Whooper's reviews of Matt's public Rust repos (mattliu-mygit/whooper, Golem,
 # prompting-time, and rust-eevee) run in on an execution provider: the environment files' `image`
 # (README.md, "Reviews on a provider"). Debian bookworm with Node 22, which brings a full perl,
-# python3, and a C toolchain; a newer git, Go, and zsh, which Whooper's tests need; Devin's CLI;
+# python3, and a C toolchain; a newer git, Go, and zsh, which Whooper's tests need; the CLIs of
+# Devin, Claude Code, and Codex, at the versions Prompting Time's cloud image pins, and GitHub's gh;
 # Rust stable, and 1.98.1 for Prompting Time's rust-toolchain.toml, each with clippy and rustfmt;
 # pnpm for Prompting Time; and the GTK and WebKitGTK libraries Prompting Time's Tauri crate builds
 # against on Linux.
@@ -10,13 +11,17 @@
 # in /usr/local/bin, and the Rust tools there set what the image's ENV sets when it is missing:
 # rustup's toolchains in /usr/local/rustup, and Cargo's home, its registry and git caches, in
 # /workspace/.cargo, since a review's snapshot keeps only /workspace. npm's cache is
-# /workspace/.npm by the global npmrc. Commands run as root. No login is baked in: Devin's comes
-# from the provider's secret DEVIN_CREDS, which eevee writes under the run's own home.
+# /workspace/.npm by the global npmrc. Commands run as root. No login is baked in: each comes from
+# a secret of the provider's, Devin's from DEVIN_CREDS, which eevee writes under the run's own home,
+# Claude Code's from CLAUDE_CODE_OAUTH_TOKEN, Codex's from CODEX_AUTH_JSON, and gh's from GH_TOKEN.
 #
 # Build and push it for the provider's architecture, with a new tag for each build:
 #
 #   docker buildx build --platform linux/amd64 -f sandbox/review-oss.Dockerfile \
 #     -t ghcr.io/mattliu-mygit/whooper-review-oss:<tag> --push sandbox
+#
+# Behind a proxy that inspects TLS, add `--secret id=extra_ca,src=<its CA certificates, PEM>`: the
+# gh and npm downloads trust them too, and the image doesn't keep them.
 FROM rust:1-bookworm AS rust
 
 RUN rustup component add clippy rustfmt \
@@ -42,6 +47,12 @@ FROM node:22-bookworm
 
 # The npm package carries Devin's Linux binaries; it is the version Golem's images pin.
 ARG DEVIN_VERSION=3000.11.234
+# Claude Code's, Codex's, and gh's versions are the ones Prompting Time's cloud image pins
+# (deploy/Dockerfile), so a task there and a review here run the same CLIs.
+ARG CLAUDE_VERSION=2.1.314
+ARG CODEX_VERSION=0.162.1
+ARG GH_VERSION=2.102.0
+ARG GH_SHA256=bb766f710eef8ede859c18578c72c327597cd4c8a85b06001b1f3843c6019386
 ARG PNPM_VERSION=11.19.0
 # Go, which Whooper's tests run (its test-gaps and examples steps test Go code).
 ARG GO_VERSION=1.27.5
@@ -91,12 +102,29 @@ RUN for tool in cargo cargo-clippy cargo-fmt rustfmt rustup; do \
     done \
  && for tool in rustc rustdoc clippy-driver; do ln -s "/usr/local/cargo/bin/$tool" "/usr/local/bin/$tool"; done
 
-RUN npm install -g --no-audit --no-fund "devin@${DEVIN_VERSION}" "pnpm@${PNPM_VERSION}" \
+# Sourced by each step that downloads gh or npm packages: trusts the build's extra_ca secret, when
+# given, besides the system's certificates. The last step deletes it.
+COPY <<'SH' /usr/local/libexec/build-ca
+if [ -s /run/secrets/extra_ca ]; then
+  cat /etc/ssl/certs/ca-certificates.crt /run/secrets/extra_ca > /run/build-ca/ca.crt
+  export CURL_CA_BUNDLE=/run/build-ca/ca.crt SSL_CERT_FILE=/run/build-ca/ca.crt NODE_EXTRA_CA_CERTS=/run/build-ca/ca.crt
+fi
+SH
+
+RUN --mount=type=secret,id=extra_ca --mount=type=tmpfs,target=/run/build-ca . /usr/local/libexec/build-ca \
+ && curl -fsSL -o /tmp/gh.tar.gz "https://github.com/cli/cli/releases/download/v${GH_VERSION}/gh_${GH_VERSION}_linux_amd64.tar.gz" \
+ && echo "${GH_SHA256}  /tmp/gh.tar.gz" | sha256sum -c - \
+ && tar -xzf /tmp/gh.tar.gz -C /usr/local/bin --strip-components=2 "gh_${GH_VERSION}_linux_amd64/bin/gh" \
+ && rm /tmp/gh.tar.gz
+
+RUN --mount=type=secret,id=extra_ca --mount=type=tmpfs,target=/run/build-ca . /usr/local/libexec/build-ca \
+ && npm install -g --no-audit --no-fund "devin@${DEVIN_VERSION}" "pnpm@${PNPM_VERSION}" \
+      "@anthropic-ai/claude-code@${CLAUDE_VERSION}" "@openai/codex@${CODEX_VERSION}" \
  && npm cache clean --force \
  && printf 'cache=/workspace/.npm\nupdate-notifier=false\n' > /usr/local/etc/npmrc \
  && git config --system --add safe.directory '*' \
  && mkdir -p /workspace \
- && for tool in devin node npm npx pnpm git go perl sh python3 zsh cargo rustc rustfmt cargo-clippy; do \
+ && for tool in devin claude codex gh node npm npx pnpm git go perl sh python3 zsh cargo rustc rustfmt cargo-clippy; do \
       found="$(env -i /bin/sh -c "command -v $tool")"; \
       case "$found" in /usr/local/bin/*|/usr/bin/*|/bin/*) ;; *) echo "no $tool on the default PATH" >&2; exit 1 ;; esac; \
     done \
@@ -110,7 +138,10 @@ RUN npm install -g --no-audit --no-fund "devin@${DEVIN_VERSION}" "pnpm@${PNPM_VE
  && rm -rf /tmp/hyphen-check \
  && env -i /bin/sh -c 'git --version && go version' \
  && env -i /bin/sh -c 'export PATH; devin --version && pnpm --version && node --version && npm config get cache' \
+ && mkdir /tmp/cli-home \
+ && env -i HOME=/tmp/cli-home /bin/sh -c 'export PATH; claude --version && codex --version && gh --version' \
+ && rm -rf /tmp/cli-home \
  && perl -MFcntl -MFile::Temp -MPOSIX -e 1 \
- && rm -rf /workspace/.cargo /workspace/.npm
+ && rm -rf /workspace/.cargo /workspace/.npm /usr/local/libexec/build-ca
 
 WORKDIR /workspace
