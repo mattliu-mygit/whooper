@@ -421,6 +421,8 @@ pub(super) fn provider_spec(
             start_in: Some(step.start_in()),
             session: step.session(),
             idle: None,
+            // Whooper's environments hold no provider secret but the agent's login.
+            secrets: Vec::new(),
         }),
         login: Login::Secret,
         additions: Additions {
