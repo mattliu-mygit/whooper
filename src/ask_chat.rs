@@ -36,6 +36,13 @@
 //! message opens the session again, from the folder its conversation still owns, or one made ready
 //! for it. A turn the user stopped runs the folder's teardown script too, as a stopped
 //! ask's did.
+//!
+//! A chat has no stall watchdog, as an ask has (src/watch.rs), and none of its Retry: a turn whose
+//! agent goes silent, such as Devin's on a dead connection, ends at [ask] timeout_minutes with
+//! eevee's "timed out after …", and Devin's ACP server ends one itself after about 10 minutes
+//! offline with "Connection error, send a message to continue retrying"; either is the error the
+//! chat shows for the turn, and the user's next message resumes the session. Add a watchdog should
+//! the time limit prove too long to wait for one.
 
 use std::collections::HashMap;
 use std::fs;

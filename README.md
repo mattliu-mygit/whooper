@@ -1573,6 +1573,11 @@ Prompting Time's confirmation shows the chat (`Whooper review: owner/repo#123`),
 and your answer: `whooper approval <run-id> <request> <option> --chat <id> [--guide <text>]
 [--answer <text>]... --print`, then `--expect <fingerprint>`. `whooper run` runs 4 chats at once;
 `whooper restart` and its end stop each running turn, which ends with a note, its queue held.
+A conversation has no stall watchdog: `[ask] stall_minutes` and Retry are an ask's. A turn whose
+agent goes silent, as Devin does on a dead connection, ends at `[ask] timeout_minutes` (30) with
+`timed out after …`, or sooner when Devin gives up on the connection after about 10 minutes offline
+with `Connection error, send a message to continue retrying`; the chat shows the error, and your
+next message resumes the session.
 
 An answer adds as a draft comment on the line its conversation's quote sits on, or to the review's
 message, with `whooper draft <run-id> add <path> <side> <line> <text> --from-chat <id>`. Swarm

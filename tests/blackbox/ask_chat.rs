@@ -135,6 +135,35 @@ impl Chat {
             .collect()
     }
 
+    /// Makes the review's agent agent, which its new conversations run on.
+    fn on(&self, agent: &str) {
+        let run = self.w.state.join("runs").join(RUN_ID);
+        let mut ran = read_json(&run.join("run.json"));
+        ran["agent"] = json!(agent);
+        fs::write(run.join("run.json"), ran.to_string()).unwrap();
+    }
+
+    /// Sets [ask] timeout_minutes, which whooper run reads as each session opens.
+    fn ask_limit(&self, minutes: &str) {
+        fs::write(
+            &self.w.config,
+            fs::read_to_string(&self.w.config).unwrap()
+                + &format!("\n[ask]\ntimeout_minutes = {minutes}\n"),
+        )
+        .unwrap();
+    }
+
+    /// The error the chat's last turn ended with.
+    fn ended_error(&self, id: &str) -> Value {
+        self.chat(id)["chat"]["items"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .rfind(|i| i["kind"] == "ended")
+            .unwrap()["error"]
+            .clone()
+    }
+
     /// The conversation's checkout folder, ask-0 of the repo's.
     fn folder(&self) -> PathBuf {
         self.w
@@ -584,10 +613,7 @@ fn a_reviews_old_asks_convert_once_into_chats_and_a_swarms_stay() {
 #[test]
 fn a_devin_conversation_runs_in_smart_mode_on_its_ask_model() {
     let c = Chat::new();
-    let run = c.w.state.join("runs").join(RUN_ID);
-    let mut ran = read_json(&run.join("run.json"));
-    ran["agent"] = json!("devin");
-    fs::write(run.join("run.json"), ran.to_string()).unwrap();
+    c.on("devin");
     let answer = c.ok(&["hello", "--wait"]);
     assert!(!answer.trim().is_empty(), "{answer}");
     let id = c.chats()[0]["id"].as_str().unwrap().to_string();
@@ -677,28 +703,37 @@ fn a_codex_conversation_runs_in_the_workspace_write_sandbox_whose_requests_wait_
 #[test]
 fn a_turn_past_the_asks_time_limit_ends_and_says_so() {
     let c = Chat::new();
-    // [ask] timeout_minutes bounds each turn, as it bounded each ask; whooper run reads the config
-    // as each session opens.
-    fs::write(
-        &c.w.config,
-        fs::read_to_string(&c.w.config).unwrap() + "\n[ask]\ntimeout_minutes = 0.02\n",
-    )
-    .unwrap();
+    // [ask] timeout_minutes bounds each turn, as it bounded each ask.
+    c.ask_limit("0.02");
     let id = c.start(&["slow"]);
-    let chat = c.until(&id, "idle");
-    let ended = chat["chat"]["items"]
-        .as_array()
-        .unwrap()
-        .iter()
-        .rfind(|i| i["kind"] == "ended")
-        .cloned()
-        .unwrap();
+    c.until(&id, "idle");
+    let error = c.ended_error(&id);
     assert!(
-        ended["error"]
-            .as_str()
-            .is_some_and(|e| e.contains("timed out")),
-        "{ended}"
+        error.as_str().is_some_and(|e| e.contains("timed out")),
+        "{error}"
     );
     // A follow-up still runs.
     assert_eq!(c.ok(&["--chat", &id, "hi", "--wait"]), "Hello.\n");
+}
+
+/// A chat has no stall watchdog, as an ask had (src/watch.rs): a Devin turn on a dead connection,
+/// which Devin itself waits on for minutes, goes silent, and [ask] timeout_minutes ends it with an
+/// error the chat shows, after which the user's next message resumes the session.
+#[test]
+fn a_devin_turn_that_goes_silent_ends_at_the_asks_time_limit_and_a_follow_up_resumes_its_session() {
+    let c = Chat::new();
+    c.on("devin");
+    c.ask_limit("0.02");
+    let id = c.start(&["slow"]);
+    c.until(&id, "idle");
+    let error = c.ended_error(&id);
+    assert!(
+        error.as_str().is_some_and(|e| e.contains("timed out")),
+        "{error}"
+    );
+    let log = c.agent_log();
+    assert!(log.iter().any(|e| e["event"] == "cancel"), "{log:?}");
+    assert!(!c.ok(&["--chat", &id, "hi", "--wait"]).trim().is_empty());
+    let log = c.agent_log();
+    assert!(log.iter().any(|e| e["event"] == "load"), "{log:?}");
 }
