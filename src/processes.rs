@@ -512,11 +512,11 @@ fn running(state: &Path, rows: &[Row], provider_idle: f64) -> Vec<Value> {
                 item["ends"] = json!("once its review lets the folder go");
                 item
             }
-            // A sync whooper run or its round started, or one the page started while this state's
-            // sync lock is held.
+            // A sync whooper run or its round started, or another that marked itself this state's,
+            // as one the page starts (sync::mark).
             "sync"
                 if [run_pid, round_pid].contains(&Some(row.ppid))
-                    || crate::sync::running(state) =>
+                    || crate::sync::marked(state, pid) =>
             {
                 let detail = match args.iter().position(|a| *a == "--run") {
                     Some(at) => format!(
@@ -1006,13 +1006,22 @@ mod tests {
             row(11, 10, 400, "/x/whooper round"),
             row(10, 1, 9_000, "/x/whooper run"),
             row(17, 10, 5, "/x/whooper sync --no-start"),
+            // A sync the page started, which this state's sync folder names.
+            row(18, 1, 5, "/x/whooper sync"),
             // Another state's: no record here names them.
             row(30, 1, 9_000, "/x/whooper run"),
             row(31, 1, 10, "/x/whooper review /t/item.json"),
             row(32, 1, 10, "/x/whooper ask 20310727T010246Z-99 Hi"),
             row(33, 1, 10, "/x/whooper sandbox-keeper other"),
             row(34, 1, 10, "/x/whooper status"),
+            // While this state's sync holds its lock.
+            row(35, 1, 10, "/x/whooper sync"),
         ];
+        fs::create_dir_all(crate::sync::folder(state).join("pids")).unwrap();
+        fs::write(crate::sync::folder(state).join("pids/18"), "").unwrap();
+        let _held = lock::try_exclusive(&crate::sync::folder(state))
+            .unwrap()
+            .unwrap();
         let listed = running(state, &rows, 30.0);
         let ids: Vec<&str> = listed.iter().map(|i| i["id"].as_str().unwrap()).collect();
         assert_eq!(
@@ -1027,6 +1036,7 @@ mod tests {
                 "host:20310727T010246Z-12/1",
                 "ask:20310727T010246Z-12/3",
                 "pid:17",
+                "pid:18",
             ]
         );
         let by = |id: &str| listed.iter().find(|i| i["id"] == id).unwrap().clone();

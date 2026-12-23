@@ -91,6 +91,43 @@ pub fn lock(state: &Path) -> Result<crate::lock::Flock> {
     crate::lock::wait_exclusive(&dir)
 }
 
+/// The folder in which each whooper sync of state keeps a file named after its process ID while it
+/// runs (Marked), so whooper processes lists the syncs of this state, not another's.
+fn pids(state: &Path) -> PathBuf {
+    folder(state).join("pids")
+}
+
+/// This process's file in pids, which goes with the value; one a killed sync left names a process
+/// that no longer runs whooper sync, and the next sync removes it.
+pub struct Marked(PathBuf);
+
+impl Drop for Marked {
+    fn drop(&mut self) {
+        let _ = fs::remove_file(&self.0);
+    }
+}
+
+/// Marks this process as a sync of state while the value lives, removing the files of syncs that
+/// no longer run.
+pub fn mark(state: &Path) -> Marked {
+    let dir = pids(state);
+    let _ = fs::create_dir_all(&dir);
+    for file in fsx::entries(&dir) {
+        let pid = fsx::name_of(&file).parse::<i64>().unwrap_or_default();
+        if !crate::lock::runs(pid, "whooper-sync") {
+            let _ = fs::remove_file(&file);
+        }
+    }
+    let mine = dir.join(std::process::id().to_string());
+    let _ = fs::write(&mine, "");
+    Marked(mine)
+}
+
+/// Whether process pid marked itself a sync of state (mark).
+pub fn marked(state: &Path, pid: i64) -> bool {
+    pids(state).join(pid.to_string()).is_file()
+}
+
 /// Whether a sync runs now: some process holds the sync lock, a sync or a round's select.
 pub fn running(state: &Path) -> bool {
     matches!(crate::lock::try_exclusive(&folder(state)), Ok(None))
@@ -1380,6 +1417,7 @@ pub fn sync(state: &Path, settings: &SyncSettings) -> Result<Value> {
 /// hours and while not paused, and none (Starts::None) otherwise, leaving them to its rounds; a sync
 /// whose every read failed starts none, since their reviews would read GitHub too.
 pub fn command(whooper: &crate::config::Whooper, run: Option<&str>, starts: Starts) -> Result<()> {
+    let _marked = mark(&whooper.state);
     let settings = crate::config::read_sync(&whooper.values)?;
     if let Some(run_id) = run {
         println!(
