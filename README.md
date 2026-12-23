@@ -1386,7 +1386,8 @@ also names the review agent's `stderr.log` and `stdout.log`, which may say why, 
 
 An ask about a review that ran on a provider runs on that provider, its conversation one session in
 an environment there, as [Asks on a provider](#asks-on-a-provider) says; the rest of this section is of an ask
-on this Mac. The run works as in a normal Claude Code, Devin, or Codex session at the PR's head, but in Claude's
+on this Mac, where a new question about a review starts an Ask conversation that runs as this section
+says ([Ask conversations](#ask-conversations)). The run works as in a normal Claude Code, Devin, or Codex session at the PR's head, but in Claude's
 auto mode, Devin's smart mode, or Codex's workspace-write sandbox, and with GitHub only read, through
 Whooper ([Approvals](#approvals)): it may build, run the tests, write a test, break a line to see whether a
 test fails, and run scripts, and its answer says each command it ran and the result. Before it starts, whooper ask gives the conversation a workspace:
@@ -1535,6 +1536,53 @@ panel shows an interrupted ask as "Interrupted: the answer didn't finish." in re
 when its process printed one, a stopped one as
 "Stopped before the answer finished.", and a failed one as "Failed:" and why, each with Retry, which
 runs this.
+
+### Ask conversations
+
+A new question about a review that ran on this Mac starts an Ask conversation: a chat in
+[eevee-chat](https://github.com/mattliu-mygit/rust-eevee)'s store in Whooper's state folder,
+`~/.local/state/whooper/chats/<id>/`, which the run folder's `chats.json` lists, and which
+`whooper run` keeps on an eevee session between messages (`src/ask_chat.rs`). The page's Ask panel
+draws it with solid-ditto's AgentChat; on the command line,
+
+```sh
+bin/whooper ask <run-id> '<question>' [--quote <text> --from <where>] [--finding <id>] [--wait] [--json]
+bin/whooper ask <run-id> --chat <id> '<message>' [--wait]   # runs now, or queues behind the turn
+bin/whooper ask <run-id> --chat <id> --stop                 # ends the turn; the queue waits
+bin/whooper ask <run-id> --chat <id> --steer '<text>' | --steer-queued <qid>
+bin/whooper ask <run-id> --chat <id> --queue-edit <qid> '<text>' | --queue-remove <qid> | --queue-resume
+bin/whooper show <run-id> --asks                            # "chats": each in eevee-chat's format 1
+```
+
+`--wait` prints the answer once the turn ends, and fails when the turn failed, was stopped, or waits
+on your answer. Without `whooper run` a message waits until it starts.
+
+The conversation runs exactly as an ask on this Mac did, on the same AI and model
+(`[jobs] ask`, `ask_model`): Claude's auto mode, Devin's smart mode, or Codex's workspace-write
+sandbox, with your own settings and MCP servers, never `full`; the review's instructions
+(`prompts/ask.md`, the record's files, the finding and quote, the workspace, and the stack) come
+once, as Claude's appended system prompt or Devin's and Codex's system prompt, and each message is a
+turn. Its agent holds no GitHub login: it reads GitHub through a reader of its own, as an ask does,
+with `ask-read` or with Whooper's tools `github_read`, `pr_checkout`, and `git_read`, which
+`whooper mcp` serves and which run without asking; its file tools may not write Whooper's `chats/`.
+It works in an `ask-<n>` checkout folder as an ask does, which it holds only while a turn runs: once
+the chat is idle, the folder's 30 minutes start and the chat gives up its session, which its next
+message resumes. A stop runs the folder's teardown script, as stopping an ask did. What the mode asks
+about waits in the chat as an approval or a question, which only `answer-approval` answers, after
+Prompting Time's confirmation shows the chat (`Whooper review: owner/repo#123`), what the agent asks,
+and your answer: `whooper approval <run-id> <request> <option> --chat <id> [--guide <text>]
+[--answer <text>]... --print`, then `--expect <fingerprint>`. `whooper run` runs 4 chats at once;
+`whooper restart` and its end stop each running turn, which ends with a note, its queue held.
+
+An answer adds as a draft comment on the line its conversation's quote sits on, or to the review's
+message, with `whooper draft <run-id> add <path> <side> <line> <text> --from-chat <id>`. Swarm
+agents, captures, and fix agents keep their asks, as do conversations about a review that ran on a
+provider, and one whose provider can't run it, which runs on this Mac as below.
+
+As `whooper run` starts it converts each review's earlier conversations into chats, once: it copies
+`asks/` whole to `asks.bak-<date>-<time>/`, then each plain conversation that ran on this Mac and
+has no ask still being answered becomes a chat with its questions, answers, how each ended, and a
+note naming the copy and any queued follow-ups; its checkout folder and agent session go with it.
 
 ### Stop an ask
 

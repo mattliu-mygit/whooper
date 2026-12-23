@@ -88,7 +88,7 @@ fn answer_file(folder: &Path, id: &str) -> PathBuf {
 }
 
 /// Writes text to file, readable and writable by the user alone, in a folder only the user may open.
-fn write_private(file: &Path, text: &str) -> Result<()> {
+pub(crate) fn write_private(file: &Path, text: &str) -> Result<()> {
     let folder = file.parent().unwrap_or(Path::new("."));
     fs::DirBuilder::new()
         .recursive(true)

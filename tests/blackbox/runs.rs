@@ -620,7 +620,7 @@ fn a_reviews_test_gaps_step_stops_at_review_test_gaps_minutes() {
 }
 
 #[test]
-fn an_ask_saves_each_answer_numbered_and_refuses_what_it_cannot_ask_about() {
+fn an_ask_starts_a_conversation_and_refuses_what_it_cannot_ask_about() {
     let w = Whooper::new();
     let id = "20310727T010246Z-12";
     w.finished_run(
@@ -629,19 +629,22 @@ fn an_ask_saves_each_answer_numbered_and_refuses_what_it_cannot_ask_about() {
         12,
         findings(vec![finding("1", "**nit:** x")], "look_first"),
     );
-    w.fake_claude("");
-    assert_eq!(w.ok(&["ask", id, "Why?"]).trim(), "It stopped.");
+    // A question about a review that ran on this Mac starts an Ask conversation, which whooper run's
+    // host answers (tests/blackbox/ask_chat.rs, which also has the time limit of each turn); each is
+    // listed with what it is about.
+    w.ok(&["ask", id, "Why?"]);
     w.ok(&["ask", id, "And {this}?", "--finding", "1"]);
-    let run = w.state.join("runs").join(id);
-    let second = read_json(&run.join("asks/2.json"));
+    let chats = || -> Vec<Value> {
+        let shown: Value = serde_json::from_str(&w.ok(&["show", id, "--asks"])).unwrap();
+        shown["chats"].as_array().unwrap().clone()
+    };
+    assert_eq!(chats().len(), 2);
     assert_eq!(
-        (second["question"].as_str(), second["finding"].as_str()),
-        (Some("And {this}?"), Some("1"))
-    );
-    assert!(
-        fs::read_to_string(run.join("asks/2.prompt.md"))
-            .unwrap()
-            .contains("The question is about finding 1, A title (app.go:2)")
+        (
+            &chats()[1]["finding"],
+            &chats()[1]["chat"]["items"][0]["text"]
+        ),
+        (&json!("1"), &json!("And {this}?"))
     );
     let out = w.run(&["ask", id, "Q", "--finding", "9"]);
     assert!(err(&out).contains("the run has no finding 9; its findings are 1"));
@@ -652,41 +655,7 @@ fn an_ask_saves_each_answer_numbered_and_refuses_what_it_cannot_ask_about() {
     assert!(err(&w.run(&["ask", id, "Q"])).contains("the review is still running"));
     holder.kill().unwrap();
     holder.wait().unwrap();
-}
-
-#[test]
-fn an_ask_past_its_time_limit_is_stopped_and_saves_why_it_failed() {
-    let w = Whooper::new();
-    let id = "20310727T010246Z-12";
-    w.finished_run(
-        id,
-        "sample-org/plain-repo",
-        12,
-        findings(vec![], "look_first"),
-    );
-    fs::write(
-        &w.config,
-        fs::read_to_string(&w.config).unwrap() + "\n[ask]\ntimeout_minutes = 0.02\n",
-    )
-    .unwrap();
-    w.fake("claude", "sleep 30");
-    let started = Instant::now();
-    let out = w.run(&["ask", id, "Q"]);
-    assert!(started.elapsed() < Duration::from_secs(15));
-    assert!(err(&out).contains("the ask run passed its 0.02-minute limit"));
-    let saved = read_json(&w.state.join("runs").join(id).join("asks/1.json"));
-    assert_eq!(saved["status"], "failed");
-    assert!(
-        saved["error"]
-            .as_str()
-            .unwrap()
-            .starts_with("the ask run passed its 0.02-minute limit"),
-        "{saved}"
-    );
-    assert_eq!(
-        (&saved["answer"], &saved["pid"]),
-        (&Value::Null, &Value::Null)
-    );
+    assert_eq!(chats().len(), 2);
 }
 
 pub(crate) fn fake_github_and_slack(w: &Whooper, prs: &[Value], posts: Value, answer: Value) {

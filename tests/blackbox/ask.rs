@@ -14,6 +14,14 @@ use serde_json::{Value, json};
 const RUN_ID: &str = "20310727T010246Z-12";
 const QUESTION: &str = "Why is it bad to have invisible characters?";
 
+/// Where these tests' review ran: on a provider eevee's config no longer names, so its asks run on
+/// this Mac on Whooper's own path (src/ask.rs), as a swarm agent's, a capture's, and a fix agent's
+/// do, rather than as a chat (src/ask_chat.rs, tests/blackbox/ask_chat.rs), each saying why.
+const NOTE: &str = "This answer ran on this Mac, not on provider gone, where the review ran: eevee's config no longer names that provider.";
+
+static GONE: std::sync::LazyLock<Value> =
+    std::sync::LazyLock::new(|| json!({"provider": "gone", "ran": {"agent": "provider"}}));
+
 fn finding_of(id: Value, title: &str) -> Value {
     json!({"id": id, "path": "README.md", "line": 3, "side": "RIGHT", "title": title,
            "draft": "**nit:** Line 3 has a zero-width space.", "kind": "nit"})
@@ -49,7 +57,7 @@ printf '{"type": "result", "subtype": "success", "result": "%s"}\n' "$answer""#,
         fs::write(
             run.join("run.json"),
             json!({"repo": "example-org/example-repo", "pr": 12, "head_sha": "h1",
-            "run_id": RUN_ID, "agent": "claude"})
+            "run_id": RUN_ID, "agent": "claude", "place": GONE.clone()})
             .to_string(),
         )
         .unwrap();
@@ -202,7 +210,7 @@ fn the_claude_ask_run_runs_with_full_access() {
         (
             Some(0),
             "They hide a change from the reader.\n".into(),
-            String::new()
+            format!("whooper-ask: {NOTE}\n")
         )
     );
     let args = a.recorded("args");
@@ -553,7 +561,7 @@ fn a_devin_ask_runs_on_its_acp_server_with_the_users_config_and_streams_its_step
         (&shown[0]["status"], &shown[0]["steps"]),
         (
             &json!("asking"),
-            &json!(["Reading diff.patch", "Running gh pr view 12"])
+            &json!([NOTE, "Reading diff.patch", "Running gh pr view 12"])
         )
     );
     fs::write(a.w.fakes.join("go"), "").unwrap();
@@ -817,56 +825,26 @@ fn a_review_stopped_before_it_wrote_run_json_is_asked_about_on_the_configs_revie
         config.replace("review = \"claude\"", "review = \"devin\""),
     )
     .unwrap();
-    a.w.fake(
-        "devin",
-        r#"fakes="${0%/*}"
-if [ "$1" = rm ]; then exit 0; fi
-while [ $# -gt 1 ]; do case "$1" in --export) export="$2" ;; esac; shift; done
-cp "$fakes/answer" answer.md
-echo '{"session_id": "s", "steps": []}' > "$export""#,
-    );
-    fs::write(
-        a.w.fakes.join("answer"),
-        "The fetch failed before the review started.",
-    )
-    .unwrap();
+    // Its conversation, which ran on no provider, is a chat (src/ask_chat.rs), on that agent.
+    let chat_agents = || -> Vec<Value> {
+        let shown: Value = serde_json::from_str(&a.w.ok(&["show", &name, "--asks"])).unwrap();
+        shown["chats"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .map(|c| c["agent"].clone())
+            .collect()
+    };
     let out = a.ask(&[&name, "Why did this review fail?"]);
-    assert_eq!(
-        (out.status.code(), text(&out).1),
-        (
-            Some(0),
-            "The fetch failed before the review started.\n".into()
-        ),
-        "{}",
-        text(&out).2
-    );
-    assert_eq!(read_json(&stopped.join("asks/1.json"))["agent"], "devin");
-    let prompt = fs::read_to_string(stopped.join("asks/1.prompt.md")).unwrap();
-    let listed: Vec<&str> = prompt
-        .lines()
-        .filter(|l| l.starts_with(&format!("- {}/", stopped.display())))
-        .collect();
-    assert!(
-        listed[0].starts_with(&format!("- {}: ", stopped.join("failure.txt").display())),
-        "{listed:?}"
-    );
-    // A run.json left empty or cut short records no agent either, and the prompt leaves it out.
-    fs::write(a.w.fakes.join("answer"), "The skills could not be hashed.").unwrap();
+    assert_eq!(out.status.code(), Some(0), "{}", text(&out).2);
+    assert_eq!(chat_agents(), [json!("devin")]);
+    // A run.json left empty or cut short records no agent either.
     for (n, run_json) in [(2, ""), (3, r#"{"repo": "example-org/exa"#)] {
         fs::write(stopped.join("run.json"), run_json).unwrap();
         let out = a.ask(&[&name, "Why did this review fail?"]);
-        assert_eq!(
-            (out.status.code(), text(&out).1),
-            (Some(0), "The skills could not be hashed.\n".into()),
-            "{}",
-            text(&out).2
-        );
-        assert_eq!(
-            read_json(&stopped.join(format!("asks/{n}.json")))["agent"],
-            "devin"
-        );
-        let prompt = fs::read_to_string(stopped.join(format!("asks/{n}.prompt.md"))).unwrap();
-        assert!(!prompt.contains(&format!("{}: ", stopped.join("run.json").display())));
+        assert_eq!(out.status.code(), Some(0), "{}", text(&out).2);
+        assert_eq!(chat_agents().len(), n);
+        assert_eq!(chat_agents()[n - 1], "devin");
     }
 }
 
@@ -1638,7 +1616,7 @@ fn a_claude_ask_streams_its_answer_so_far_and_the_answer_is_the_last_messages_de
         (
             &json!("asking"),
             &json!(DELTAS.concat()),
-            &json!(["Reading diff.patch"])
+            &json!([NOTE, "Reading diff.patch"])
         )
     );
     assert_eq!(read_json(&a.run.join("asks/1.json")).get("partial"), None);
@@ -1911,7 +1889,7 @@ fn stop_ends_only_the_asks_process_tree_and_keeps_its_answer_so_far_and_steps_un
         (
             &json!("stopped"),
             &json!(left),
-            &json!(["Reading diff.patch"])
+            &json!([NOTE, "Reading diff.patch"])
         )
     );
     assert!(!a.run.join("asks/1.stop").exists());
@@ -2080,7 +2058,8 @@ impl Ask {
         fs::write(
             self.run.join("run.json"),
             json!({"repo": "sample-org/plain-repo", "pr": 12, "head_sha": head,
-                   "merge_base": base, "run_id": RUN_ID, "agent": "claude"})
+                   "merge_base": base, "run_id": RUN_ID, "agent": "claude",
+                   "place": GONE.clone()})
             .to_string(),
         )
         .unwrap();
@@ -2515,7 +2494,8 @@ fn a_conversations_asks_run_in_one_session_that_follow_ups_and_retries_resume() 
     // A new conversation starts its own session, with no step about an old one.
     assert_eq!(text(&a.ask(&[RUN_ID, "Another?"])).0, Some(0));
     assert_eq!(resumed(&call(8)), None);
-    assert_eq!(steps(8), "");
+    // A new conversation's first ask says it ran on this Mac, as each of these tests' first asks do.
+    assert_eq!(steps(8), NOTE);
 }
 
 #[test]
@@ -2678,7 +2658,7 @@ fn stop_ends_a_devin_asks_acp_server_with_its_tree_and_keeps_its_answer_so_far_a
     );
     assert_eq!(
         shown[0]["steps"],
-        json!(["Reading diff.patch", "Running gh pr view 12"])
+        json!([NOTE, "Reading diff.patch", "Running gh pr view 12"])
     );
 }
 
@@ -2859,7 +2839,7 @@ fn the_codex_ask_run_runs_with_full_access_and_its_conversation_resumes_one_sess
         (
             Some(0),
             "They hide a change from the reader.\n".into(),
-            String::new()
+            format!("whooper-ask: {NOTE}\n")
         )
     );
     let args = a.recorded("args.1");

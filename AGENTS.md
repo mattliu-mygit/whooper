@@ -26,7 +26,9 @@ and follow-up, Stop, Resume, and saving queued messages), so a dialog on each wo
 conversation unusable. What keeps a request the user did not make from running anything, such as
 one sent by a page that a compromised npm package took over, or an instruction in a PR's text, is
 the ask's mode instead: Claude's auto mode, Devin's smart mode, or Codex's workspace-write sandbox
-(`src/agent/`). The fix agent's ask alone runs at `[agents.<cli>] fixes_level`: by default `full` on
+(`src/agent/`). An Ask conversation on eevee-chat (`src/ask_chat.rs`, a question about a review that
+ran on this Mac) runs at that same mode, through the same adapters (`src/agent/chat.rs`): moving
+asks onto eevee-chat moved none of them to `full` or bypass, and must not. The fix agent's ask alone runs at `[agents.<cli>] fixes_level`: by default `full` on
 Devin and Claude (dangerous or `bypassPermissions` mode with Whooper's deny list, `src/agent/deny.rs`)
 and `auto` on Codex, which has no deny rules; at `ask` each call its mode wouldn't run waits for a
 confirmed `answer-approval`. A review may start that ask itself once its findings are final
@@ -64,7 +66,11 @@ over, must never be able to send either. Keep it confirmed.
 The approval files live in Whooper's state (`<state>/approvals/<run-id>/`), never in the run folder
 or any other folder a review's agent may write, under 128-bit random ids, and the session sends only
 an answer that matches the request it holds in memory, guidance included (`src/approvals.rs`). Keep them there: an agent
-that could write an answer file could approve itself.
+that could write an answer file could approve itself. An Ask conversation's approvals and questions
+wait in eevee-chat's store, `<state>/chats/<id>/`, and the same confirmed action answers them
+(`whooper approval ... --chat <id>`, eevee-chat's `answer_text` and `answer_apply`), whose
+confirmation names the chat by its context, `Whooper review: owner/repo#123`; the chat's agent's
+file tools are denied `<state>/chats/` (`ask_chat::keep_out_of_state`).
 
 ## What a Devin review at `auto` allows without asking
 

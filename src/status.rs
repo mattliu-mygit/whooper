@@ -3111,7 +3111,12 @@ pub fn show_asks(state: &Path, run_id: &str) -> Result<Value> {
         .iter()
         .filter_map(|p| crate::ask::read_ask(p))
         .collect();
-    Ok(json!({"run_id": run_id, "asks": asks, "ask_queue": crate::ask::read_queue(&run)}))
+    Ok(json!({
+        "run_id": run_id,
+        "asks": asks,
+        "ask_queue": crate::ask::read_queue(&run),
+        "chats": crate::ask_chat::show(state, &run),
+    }))
 }
 
 /// The steps of one review run and setup.log's last lines, as whooper show lists them, for the page

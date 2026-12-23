@@ -6,9 +6,12 @@ mod activity;
 mod agent;
 mod approvals;
 mod ask;
+mod ask_chat;
+mod ask_convert;
 mod ask_host;
 mod ask_place;
 mod ask_read;
+mod ask_tools;
 mod ask_trees;
 mod ask_workspace;
 mod backfill;
@@ -406,6 +409,12 @@ enum Command {
         run_id: String,
         id: String,
         option: String,
+        /// Answers the approval or question an Ask conversation's chat waits on (src/ask_chat.rs);
+        /// a question with the option `answers` and an --answer for each of its questions.
+        #[arg(long)]
+        chat: Option<String>,
+        #[arg(long = "answer")]
+        answers: Vec<String>,
         /// Rejects the call once and gives the agent this text as its next message, about the call.
         #[arg(long)]
         guide: Option<String>,
@@ -416,6 +425,13 @@ enum Command {
         /// Answers only when the request rebuilt now has this fingerprint.
         #[arg(long)]
         expect: Option<String>,
+    },
+    /// Serves Whooper's tools to an Ask conversation's agent over MCP (src/ask_tools.rs); its CLI
+    /// starts it: --state <state folder>.
+    #[command(hide = true)]
+    Mcp {
+        #[arg(allow_hyphen_values = true, num_args = 0.., trailing_var_arg = true)]
+        args: Vec<String>,
     },
     /// Checks a review's overview.json, given it or its run directory, against the diff.patch beside
     /// it, as Whooper will once the review ends, and prints each part it would leave out or change;
@@ -733,6 +749,7 @@ fn run(cli: Cli) -> Result<()> {
         Command::Fixes { args } => return fixes::fixes(&args),
         Command::ReviewLocal { args } => return local::review_local(&args),
         Command::AskRead { args } => return ask_read::ask_read(&args),
+        Command::Mcp { args } => return ask_tools::mcp(&args),
         Command::AskSetup { args } => return ask_workspace::ask_setup(&args),
         Command::HandOver { run_id, fixes, env } => {
             return ask_workspace::hand_over_command(&run_id, fixes, &env);
@@ -754,9 +771,32 @@ fn run(cli: Cli) -> Result<()> {
             run_id,
             id,
             option,
+            chat: Some(chat),
+            answers,
             guide,
             print,
             expect,
+        } => {
+            return ask_chat::answer(
+                &config::state_dir(),
+                &run_id,
+                &chat,
+                &id,
+                &option,
+                guide.as_deref(),
+                &answers,
+                print,
+                expect.as_deref(),
+            );
+        }
+        Command::Approval {
+            run_id,
+            id,
+            option,
+            guide,
+            print,
+            expect,
+            ..
         } => {
             return approvals::command(
                 &config::state_dir(),

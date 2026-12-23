@@ -29,7 +29,7 @@ pub const OUTSIDE_DIFF_EXIT: i32 = 14;
 const VETTED: &str = "AI comment (vetted)";
 /// The message of an approval the user left without one, when it includes comments.
 const PRE_APPROVAL: &str = "Pre-approving to unblock";
-pub const DRAFT_USAGE: &str = "usage: whooper draft <run-id> [include <id> | leave-out <id> | include-fix <id> | leave-out-fix <id> | text <id> <text> | add <path> <LEFT|RIGHT> <line> <text> [--from-ask <ask-id> | --from-place <place-id>] | remove <id> | dismiss <place-id> | approve | comment | message <text>]";
+pub const DRAFT_USAGE: &str = "usage: whooper draft <run-id> [include <id> | leave-out <id> | include-fix <id> | leave-out-fix <id> | text <id> <text> | add <path> <LEFT|RIGHT> <line> <text> [--from-ask <ask-id> | --from-chat <chat-id> | --from-place <place-id>] | remove <id> | dismiss <place-id> | approve | comment | message <text>]";
 
 /// The @-handles in text that GitHub may turn into mentions, such as @alice or the team
 /// @example-org/reviewers. A handle preceded by a word character, a dot, an @, or a slash, as in an
@@ -656,10 +656,11 @@ pub fn draft(state: &Path, args: &[String]) -> Result<()> {
 /// Whooper's agent, and a terminal can each change one run's drafts at the same moment. After the
 /// review is submitted a change would not reach GitHub, so it refuses.
 fn change_drafts(run: &Path, change: &str, args: &[String]) -> Result<Value> {
-    // add's --from-ask <ask-id> or --from-place <place-id> may stand anywhere after add.
+    // add's --from-ask <ask-id>, --from-chat <chat-id>, or --from-place <place-id> may stand anywhere
+    // after add.
     let mut args = args.to_vec();
     let mut from = None;
-    for flag in ["--from-ask", "--from-place"] {
+    for flag in ["--from-ask", "--from-chat", "--from-place"] {
         if change == "add"
             && let Some(at) = args.iter().position(|a| a == flag)
         {
@@ -713,6 +714,7 @@ fn change_drafts(run: &Path, change: &str, args: &[String]) -> Result<Value> {
         "add" => {
             let origin = match &from {
                 Some(("--from-ask", ask)) => Origin::Ask(ask_id(run, ask)?),
+                Some(("--from-chat", chat)) => Origin::Chat(chat_id(run, chat)?),
                 Some((_, place)) => Origin::Place(suggesting_place(run, place)?),
                 None => Origin::User,
             };
@@ -792,12 +794,27 @@ fn discard_dropped(drafts: &mut Value, id: &str) {
 }
 
 /// Who wrote an added comment: the user; the review's agent in its answer to ask n, which the user
-/// added with whooper draft add --from-ask n; or the review's agent as the suggested comment of the
-/// place to look with this ID, which the user added with --from-place.
+/// added with whooper draft add --from-ask n, or in an Ask conversation's chat (src/ask_chat.rs),
+/// added with --from-chat <chat-id>; or the review's agent as the suggested comment of the place to
+/// look with this ID, which the user added with --from-place.
 enum Origin {
     User,
     Ask(u64),
+    Chat(String),
     Place(String),
+}
+
+/// The chat given names when it is one of the run's Ask conversations; refuses any other.
+fn chat_id(run: &Path, given: &str) -> Result<String> {
+    if !crate::ask_chat::chats_of(run)
+        .iter()
+        .any(|chat| chat.as_str() == given)
+    {
+        fail!(
+            "whooper-draft: the run has no Ask conversation {given}; --from-chat takes the id of one of its chats"
+        );
+    }
+    Ok(given.to_string())
 }
 
 /// The ID given names when it is a place to look of the run's overview, as Whooper keeps it, with a
@@ -898,6 +915,10 @@ fn add_comment(
         Origin::Ask(n) => {
             comment["origin"] = json!("ask");
             comment["ask"] = json!(n);
+        }
+        Origin::Chat(id) => {
+            comment["origin"] = json!("ask");
+            comment["chat"] = json!(id);
         }
         Origin::Place(id) => {
             comment["origin"] = json!("place");

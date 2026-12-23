@@ -433,6 +433,22 @@ fn answer(stream: UnixStream, pass: &str, log: &Mutex<PathBuf>, stop: &AtomicBoo
 /// and prints what the read prints, ending as it ends. An empty value means this program gets no
 /// GitHub reads.
 pub fn forward(value: &str, args: &[String]) -> Result<()> {
+    let mut out = std::io::stdout().lock();
+    let mut err = std::io::stderr().lock();
+    match forward_to(value, args, &mut out, &mut err)? {
+        0 => Ok(()),
+        code => Err(Exit::new(code, "")),
+    }
+}
+
+/// forward, writing what the read prints to out and err, and returning its exit code, as Whooper's
+/// tools do for a chat's agent (src/ask_tools.rs).
+pub fn forward_to(
+    value: &str,
+    args: &[String],
+    out: &mut dyn Write,
+    err: &mut dyn Write,
+) -> Result<i32> {
     let Some((pass, socket)) = value.split_once('@') else {
         return Err(Exit::new(
             1,
@@ -448,8 +464,6 @@ pub fn forward(value: &str, args: &[String]) -> Result<()> {
         )
     })?;
     writeln!(stream, "{}", json!({"pass": pass, "args": args}))?;
-    let mut out = std::io::stdout().lock();
-    let mut err = std::io::stderr().lock();
     loop {
         let mut head = [0u8; 5];
         if stream.read_exact(&mut head).is_err() {
@@ -466,12 +480,7 @@ pub fn forward(value: &str, args: &[String]) -> Result<()> {
             b'e' => err.write_all(&bytes)?,
             b'x' if bytes.len() == 4 => {
                 out.flush()?;
-                let code = i32::from_be_bytes([bytes[0], bytes[1], bytes[2], bytes[3]]);
-                return if code == 0 {
-                    Ok(())
-                } else {
-                    Err(Exit::new(code, ""))
-                };
+                return Ok(i32::from_be_bytes([bytes[0], bytes[1], bytes[2], bytes[3]]));
             }
             _ => {}
         }

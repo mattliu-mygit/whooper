@@ -628,17 +628,19 @@ fn a_review_on_the_mac_asks_on_the_mac() {
     // [whooper] ask doesn't move an ask: a review that ran on this Mac asks here.
     p.place("ask = \"fake\"\n");
     let run = reviewed(&p.review());
-    let record = answered(&ask(&p, &run, "What does a.txt hold?", None));
-    assert_eq!(record["place"], Value::Null, "{record}");
+    // It is an Ask conversation on eevee-chat (src/ask_chat.rs), which whooper run's host answers on
+    // this Mac (tests/blackbox/ask_chat.rs); no environment, and no provider host, starts for it.
+    let out = ask(&p, &run, "What does a.txt hold?", None);
+    assert!(
+        out.status.success(),
+        "{}",
+        String::from_utf8_lossy(&out.stderr)
+    );
+    let started: Value = serde_json::from_slice(&out.stdout).unwrap();
+    assert!(started["chat"].is_string(), "{started}");
     assert!(p.sent("create").is_empty());
     assert!(host(&run, 1).is_none());
-    assert!(
-        record["answer"]
-            .as_str()
-            .unwrap()
-            .ends_with("a.txt 2, new.txt no"),
-        "{record}"
-    );
+    assert!(!run.join("asks/1.json").exists());
 }
 
 #[test]

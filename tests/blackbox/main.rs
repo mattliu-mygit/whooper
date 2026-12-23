@@ -6,6 +6,7 @@
 mod activity;
 mod agent_github;
 mod ask;
+mod ask_chat;
 mod ask_provider;
 mod ask_read;
 mod auto_fixes;

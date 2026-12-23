@@ -278,13 +278,14 @@ fn slots(repo: &str, pool: Pool) -> Vec<PathBuf> {
         .collect()
 }
 
-/// The conversation an ask belongs to: its review's run and its thread, the number of the ask that
-/// started it.
-fn conversation(run_id: &str, thread: u64) -> String {
-    format!("{run_id}/{thread}")
+/// The conversation a folder belongs to: its review's run and the conversation's key there, the
+/// number of the ask that started an old-format conversation, such as 3, or chat-<id> for an Ask
+/// conversation on eevee-chat (src/ask_chat.rs).
+fn conversation(run_id: &str, key: &str) -> String {
+    format!("{run_id}/{key}")
 }
 
-/// Takes the checkout folder of the conversation thread of run run_id about repo, from pool, with head
+/// Takes the checkout folder of the conversation `key` of run run_id about repo, from pool, with head
 /// and merge_base checked out in it: the conversation's own folder as its last ask left it, or another,
 /// made ready for it. A fix generation's ask, fixes, first claims the folder a review handed its
 /// checkout to for it (hand_over), as it is. Waits while every folder of the pool is held by a running
@@ -295,14 +296,14 @@ pub fn take(
     repo: &str,
     run: &Path,
     run_id: &str,
-    thread: u64,
+    key: &str,
     head: &str,
     merge_base: &str,
     pool: Pool,
     fixes: Option<u64>,
 ) -> Result<Workspace> {
     free_idle(whooper);
-    let owner = conversation(run_id, thread);
+    let owner = conversation(run_id, key);
     let folders = slots(repo, pool);
     for folder in &folders {
         fs::create_dir_all(folder)?;

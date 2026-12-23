@@ -1,0 +1,326 @@
+//! Converts the Ask conversations Whooper kept before eevee-chat (src/ask.rs's asks/<n>.json) into
+//! chats (src/ask_chat.rs), once, as whooper run's host starts: for each review whose asks/ holds a
+//! conversation that converts, asks/ is first copied whole to asks.bak-<date>-<time>/ beside it, then
+//! each such conversation becomes a chat listed in the run's chats.json, and its asks' files leave
+//! asks/, so the next start finds nothing to convert.
+//!
+//! A conversation converts when it is a plain one the user started on this Mac: not a swarm agent's,
+//! a capture's, or a fix agent's, which stay on today's path, nor one that ran on a provider, nor one
+//! with an ask still being answered, which converts at a later start. Its chat holds each question,
+//! its answer, or the answer so far of one that failed or was stopped, how each turn ended, and a note
+//! saying where the original is, with the follow-ups that were queued and not sent. Its checkout
+//! folder becomes the chat's, and the chat resumes the agent session the folder kept, where eevee
+//! still can; otherwise its next message starts a new one, with a note (eevee-chat).
+
+use std::fs;
+use std::path::Path;
+
+use eevee::events::EndReason;
+use eevee_chat::HostId;
+use eevee_chat::format::Item;
+use eevee_chat::store::{Change, FileStore, Step, Store};
+use serde_json::{Value, json};
+
+use crate::fsx;
+
+/// Converts every review's conversations that convert; says what it did on whooper run's output.
+pub fn convert_all(state: &Path) {
+    let mut runs: Vec<_> = fsx::entries(&state.join("runs"))
+        .into_iter()
+        .filter(|run| run.join("asks").is_dir())
+        .collect();
+    runs.sort();
+    for run in runs {
+        match convert(state, &run) {
+            Ok(0) => {}
+            Ok(n) => println!(
+                "=== converted {} of {} to chats; the old ones are in its asks.bak-*",
+                fsx::plural(n, "Ask conversation", "Ask conversations"),
+                fsx::name_of(&run)
+            ),
+            Err(why) => eprintln!(
+                "whooper-run: kept {}'s Ask conversations as they were: {why}",
+                fsx::name_of(&run)
+            ),
+        }
+    }
+}
+
+/// Whether the conversation whose asks are `asks`, oldest first, converts (the module says when).
+fn converts(asks: &[Value]) -> bool {
+    let first = &asks[0];
+    ["swarm", "capture", "fixes"]
+        .iter()
+        .all(|key| first[*key].is_null())
+        && asks
+            .iter()
+            .all(|ask| ask["place"].is_null() && ask["status"] != "asking")
+}
+
+/// Converts run's conversations that convert, and returns how many did.
+pub fn convert(state: &Path, run: &Path) -> std::result::Result<usize, String> {
+    let all: Vec<Value> = crate::ask::ask_files(run)
+        .iter()
+        .filter_map(|p| crate::ask::read_ask(p))
+        .collect();
+    let mut threads: Vec<Vec<Value>> = Vec::new();
+    for ask in all {
+        match threads.iter_mut().find(|t| t[0]["thread"] == ask["thread"]) {
+            Some(thread) => thread.push(ask),
+            None => threads.push(vec![ask]),
+        }
+    }
+    threads.retain(|t| t[0]["id"] == t[0]["thread"] && converts(t));
+    if threads.is_empty() {
+        return Ok(0);
+    }
+    let asks = run.join("asks");
+    let stamp = jiff::Timestamp::now().strftime("%Y%m%d-%H%M%S").to_string();
+    let name = format!("asks.bak-{stamp}");
+    copy(&asks, &run.join(&name))?;
+    let store = FileStore::new(state).map_err(|e| e.message)?;
+    let host = HostId::new().map_err(|e| e.message)?;
+    let run_id = fsx::name_of(run);
+    let mut queue = crate::ask::read_queue(run);
+    for thread in &threads {
+        let key = thread[0]["id"].to_string();
+        let queued: Vec<String> = queue
+            .as_object_mut()
+            .and_then(|q| q.remove(&key))
+            .and_then(|q| q.as_array().cloned())
+            .unwrap_or_default()
+            .iter()
+            .filter_map(|q| q.as_str().map(str::to_string))
+            .collect();
+        let mut note = format!(
+            "Converted from Whooper's earlier format for Ask conversations; the original is in asks.bak-{stamp}/ of the review's folder."
+        );
+        if !queued.is_empty() {
+            note.push_str(&format!(
+                " These follow-ups were queued and not sent: {}",
+                queued.join(" · ")
+            ));
+        }
+        let chat = write(&store, &host, run, &run_id, thread, note)?;
+        crate::ask_chat::list(run, &chat).map_err(|e| e.message)?;
+        for ask in thread {
+            let n = ask["id"].to_string();
+            for file in fsx::entries(&asks) {
+                if fsx::name_of(&file).starts_with(&format!("{n}.")) {
+                    let _ = fs::remove_dir_all(&file).or_else(|_| fs::remove_file(&file));
+                }
+            }
+        }
+    }
+    let queue_file = run.join("asks/queue.json");
+    if queue.as_object().is_some_and(|q| q.is_empty()) {
+        let _ = fs::remove_file(&queue_file);
+    } else {
+        let _ = fsx::write_file(&queue_file, &fsx::pretty(&queue), false);
+    }
+    Ok(threads.len())
+}
+
+/// Writes thread's chat, as a host writes a turn's items, under a claim it gives up after, and
+/// hands it the conversation's checkout folder and session.
+fn write(
+    store: &FileStore,
+    host: &HostId,
+    run: &Path,
+    run_id: &str,
+    thread: &[Value],
+    note: String,
+) -> std::result::Result<eevee_chat::ChatId, String> {
+    let first = &thread[0];
+    let text = |value: &Value| value.as_str().map(str::to_string);
+    let settings = crate::ask_chat::Settings {
+        run_id: run_id.to_string(),
+        agent: text(&first["agent"]).unwrap_or_else(|| "claude".into()),
+        quote: text(&first["quote"]),
+        from: text(&first["from"]),
+        finding: text(&first["finding"]),
+        started_at: text(&first["started_at"]).unwrap_or_default(),
+    };
+    let settings = settings.to_json();
+    let chat = store
+        .create(settings, Some(crate::ask_chat::context(run, run_id)))
+        .map_err(|e| e.message)?;
+    store.claim(&chat, host).map_err(|e| e.message)?;
+    let mut steps: Vec<Step> = items(thread, note).into_iter().map(Step::Item).collect();
+    if let Some(session) = hand_over(run_id, &first["id"], &chat, &first["agent"]) {
+        steps.push(Step::Session(session));
+    }
+    steps.push(Step::Release);
+    for step in steps {
+        let host = host.clone();
+        store
+            .update(&chat, Change::Host { host, step })
+            .map_err(|e| e.message)?;
+    }
+    Ok(chat)
+}
+
+/// The chat's items for the asks of a conversation, oldest first, then note.
+fn items(thread: &[Value], note: String) -> Vec<Item> {
+    let mut items = Vec::new();
+    let mut next = 0;
+    let mut id = || {
+        next += 1;
+        format!("converted-{next}")
+    };
+    for ask in thread {
+        let at = ask["started_at"]
+            .as_str()
+            .and_then(|t| t.parse::<jiff::Timestamp>().ok())
+            .map_or(0, |t| t.as_millisecond().max(0) as u64);
+        items.push(Item::User {
+            id: id(),
+            text: ask["question"].as_str().unwrap_or_default().to_string(),
+            at,
+        });
+        let said = ask["answer"]
+            .as_str()
+            .or_else(|| ask["partial"].as_str())
+            .filter(|t| !t.is_empty());
+        if let Some(text) = said {
+            items.push(Item::Assistant {
+                id: id(),
+                text: text.to_string(),
+                streaming: false,
+            });
+        }
+        let (reason, error) = match ask["status"].as_str() {
+            Some("answered") => (EndReason::Completed, None),
+            Some("failed") => (
+                EndReason::Failed,
+                Some(ask["error"].as_str().unwrap_or("it failed").to_string()),
+            ),
+            _ => (EndReason::Interrupted, None),
+        };
+        items.push(Item::Ended {
+            id: id(),
+            reason,
+            error,
+        });
+    }
+    items.push(Item::Note {
+        id: id(),
+        text: note,
+    });
+    items
+}
+
+/// Hands the checkout folder of conversation `thread` of run_id, if one still holds it, to chat,
+/// and returns the agent session it kept, when agent ran it.
+fn hand_over(
+    run_id: &str,
+    thread: &Value,
+    chat: &eevee_chat::ChatId,
+    agent: &Value,
+) -> Option<String> {
+    let owner = format!("{run_id}/{thread}");
+    let record_of = |folder: &Path| folder.join(crate::ask_workspace::RECORD);
+    let folder = fsx::entries(&crate::checkouts::checkouts_dir())
+        .iter()
+        .flat_map(|top| fsx::entries(top))
+        .find(|folder| {
+            fsx::name_of(folder).starts_with("ask-")
+                && fsx::read_json(&record_of(folder))
+                    .is_some_and(|r| r["conversation"] == json!(owner))
+        })?;
+    let _held = crate::lock::try_exclusive(&folder).ok()??;
+    let mut record = fsx::read_json(&record_of(&folder))?;
+    record["conversation"] = json!(format!("{run_id}/chat-{chat}"));
+    let session = (record["session"]["agent"] == *agent)
+        .then(|| record["session"]["id"].as_str().map(str::to_string))
+        .flatten();
+    // The chat keeps its session in eevee-chat's store, so the folder forgets it, and letting the
+    // folder go deletes it no more.
+    if let Some(object) = record.as_object_mut() {
+        object.remove("session");
+    }
+    fsx::write_file(&record_of(&folder), &fsx::pretty(&record), false).ok()?;
+    session
+}
+
+/// Copies folder `from` to `to`, with everything in it.
+fn copy(from: &Path, to: &Path) -> std::result::Result<(), String> {
+    let failed = |what: &str, path: &Path, error: std::io::Error| {
+        format!("can't {what} {}: {error}", path.display())
+    };
+    fs::create_dir_all(to).map_err(|error| failed("make", to, error))?;
+    for entry in fs::read_dir(from).map_err(|error| failed("read", from, error))? {
+        let entry = entry.map_err(|error| failed("read", from, error))?;
+        let (source, target) = (entry.path(), to.join(entry.file_name()));
+        if source.is_dir() {
+            copy(&source, &target)?;
+        } else if source.is_file() {
+            fs::copy(&source, &target).map_err(|error| failed("copy", &source, error))?;
+        }
+    }
+    Ok(())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn swarm_capture_fix_provider_and_running_conversations_stay() {
+        let plain = json!({"id": 1, "thread": 1, "status": "answered"});
+        assert!(converts(std::slice::from_ref(&plain)));
+        for key in ["swarm", "capture", "fixes"] {
+            let mut first = plain.clone();
+            first[key] = json!(1);
+            assert!(!converts(&[first]), "{key}");
+        }
+        let provider = json!({"id": 2, "thread": 1, "status": "answered", "place": "fake"});
+        assert!(!converts(&[plain.clone(), provider]));
+        let asking = json!({"id": 2, "thread": 1, "status": "asking"});
+        assert!(!converts(&[plain, asking]));
+    }
+
+    #[test]
+    fn each_ask_becomes_its_question_its_answer_and_how_it_ended() {
+        let thread = [
+            json!({"question": "Why?", "answer": "Because.", "status": "answered", "started_at": "2026-12-01T00:00:00Z"}),
+            json!({"question": "And?", "partial": "So far", "status": "stopped"}),
+            json!({"question": "Then?", "status": "failed", "error": "no answer"}),
+        ];
+        let items = items(&thread, "Converted.".into());
+        let kinds: Vec<String> = items
+            .iter()
+            .map(|i| {
+                serde_json::to_value(i).unwrap()["kind"]
+                    .as_str()
+                    .unwrap()
+                    .to_string()
+            })
+            .collect();
+        assert_eq!(
+            kinds,
+            [
+                "user",
+                "assistant",
+                "ended",
+                "user",
+                "assistant",
+                "ended",
+                "user",
+                "ended",
+                "note"
+            ]
+        );
+        assert!(matches!(&items[0], Item::User { at, .. } if *at > 0));
+        assert!(matches!(
+            &items[5],
+            Item::Ended {
+                reason: EndReason::Interrupted,
+                ..
+            }
+        ));
+        assert!(
+            matches!(&items[7], Item::Ended { reason: EndReason::Failed, error: Some(e), .. } if e == "no answer")
+        );
+    }
+}

@@ -1848,6 +1848,9 @@ fn restart_if_asked(state: &Path, backfills: &mut Backfills) {
     }
     backfills.stop();
     let Ok(me) = crate::fsx::me() else { return };
+    // A restart in place ends each Ask conversation's running turn with a note; the new process's
+    // host runs the messages waiting.
+    crate::ask_chat::stop_host();
     println!(
         "=== {} restarting in place with {}",
         local_clock(),
@@ -2004,6 +2007,8 @@ pub fn run() -> Result<()> {
         looked: None,
     };
     let mut asks_looked: Option<std::time::Instant> = None;
+    // The host of the Ask conversations, which converts the old ones first (src/ask_chat.rs).
+    crate::ask_chat::start_host(&state);
     let mut polls = Polls {
         state: state.clone(),
         polled: None,
@@ -2166,6 +2171,8 @@ pub fn run() -> Result<()> {
     })();
     proc::ignore_signals();
     backfills.stop();
+    // Each Ask conversation's running turn ends with a note, its queue held (src/ask_chat.rs).
+    crate::ask_chat::stop_host();
     lock::release(&lock_dir);
     outcome
 }

@@ -91,6 +91,13 @@ pub fn ask(args: &[String]) -> Result<()> {
     {
         return crate::ask_host::serve(run_id, thread);
     }
+    // whooper ask <run-id> --chat <id> ...: an Ask conversation on eevee-chat (src/ask_chat.rs).
+    if args.iter().any(|a| a == "--chat") {
+        let Some((run_id, rest)) = args.split_first().filter(|(r, _)| !r.starts_with("--")) else {
+            return Err(die("usage: whooper ask <run-id> --chat <id> ..."));
+        };
+        return crate::ask_chat::command(&Whooper::load()?.state, run_id, rest);
+    }
     let usage = || {
         die(
             "usage: whooper ask <run-id> <question> [--finding <finding-id>] [--quote <text> [--from <where>]] [--thread <n>] [--json], or whooper ask <run-id> (--retry | --stop | --resume) <n> [--json], or whooper ask <run-id> --queue <n> [--queued <question>]... [--json]",
@@ -98,6 +105,7 @@ pub fn ask(args: &[String]) -> Result<()> {
     };
     let (mut run_id, mut question, mut finding) = (None, None, None);
     let (mut quote, mut from, mut thread, mut as_json) = (None, None, None, false);
+    let mut wait = false;
     let (mut retry, mut stop, mut resume) = (None, None, None);
     let (mut queue, mut queued) = (None, Vec::new());
     let (mut swarm, mut capture, mut fixes) = (None, None, None);
@@ -134,6 +142,7 @@ pub fn ask(args: &[String]) -> Result<()> {
                 }
             }
             "--json" => as_json = true,
+            "--wait" => wait = true,
             _ if run_id.is_none() => run_id = Some(arg.clone()),
             _ if question.is_none() => question = Some(arg.clone()),
             _ => return Err(usage()),
@@ -346,6 +355,38 @@ pub fn ask(args: &[String]) -> Result<()> {
             "{} ran on {agent}, which Whooper cannot run",
             run.display()
         )));
+    }
+    // A conversation the user starts about a review that ran on this Mac runs as a chat, which the
+    // host in whooper run keeps (src/ask_chat.rs); its prompt is made here first, so a finding or a
+    // run it can't ask about is refused now rather than as its turn starts.
+    if swarm.is_none()
+        && thread.is_none()
+        && retry.is_none()
+        && crate::ask_chat::runs_here(&whooper, &run, &agent)?
+    {
+        let question = question.as_deref().unwrap_or_default();
+        let context = crate::prompt::AskContext {
+            finding: finding.as_deref(),
+            quote: quote.as_deref(),
+            from: from.as_deref(),
+            conversation: &[],
+        };
+        crate::prompt::ask(&whooper, &agent, &run, question, &context)?;
+        // As each new ask did as it started: a conversation idle past ask_workspace::IDLE lets its
+        // checkout folder go, so its services stop even while whooper run doesn't run.
+        crate::ask_workspace::free_idle(&whooper);
+        return crate::ask_chat::start(
+            &state,
+            &run,
+            &run_id,
+            &agent,
+            question,
+            quote.as_deref(),
+            from.as_deref(),
+            finding.as_deref(),
+            wait,
+            as_json,
+        );
     }
     // A swarm agent's own run, its first ask or a retry of it, runs where [whooper] swarm says, which
     // refuses a repo or an AI that can't run there before any record is saved; every other ask runs
@@ -1389,7 +1430,15 @@ fn take_workspace(
         return Err("the review's run.json names no repo, head, or merge base".into());
     };
     crate::ask_workspace::take(
-        whooper, repo, ask.run, ask.run_id, ask.thread, head, base, ask.pool, ask.fixes,
+        whooper,
+        repo,
+        ask.run,
+        ask.run_id,
+        &ask.thread.to_string(),
+        head,
+        base,
+        ask.pool,
+        ask.fixes,
     )
     .map(|mut workspace| {
         // A fix conversation's agent finds its fix commits in a folder checked out afresh too.

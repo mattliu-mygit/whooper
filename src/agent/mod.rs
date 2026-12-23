@@ -45,6 +45,7 @@
 //! way a time limit or a stop ends the CLI with everything it started.
 
 pub mod broker;
+pub mod chat;
 pub(crate) use devin::GAVE_UP;
 mod claude;
 mod codex;

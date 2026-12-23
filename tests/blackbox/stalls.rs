@@ -62,14 +62,20 @@ fn notifications(w: &Whooper) -> Vec<String> {
         .collect()
 }
 
-/// A review run folder an ask can ask about, as ask.rs makes it.
+/// The step an ask of ask_run's review starts with.
+const NOTE: &str = "This answer ran on this Mac, not on provider gone, where the review ran: eevee's config no longer names that provider.";
+
+/// A review run folder an ask can ask about, as ask.rs makes it: one that ran on a provider eevee's
+/// config no longer names, so its asks run on this Mac on Whooper's own path (src/ask.rs), whose
+/// watchdog these tests are of, rather than as Ask conversations on eevee-chat (src/ask_chat.rs).
 fn ask_run(w: &Whooper) -> PathBuf {
     let run = w.state.join("runs").join(RUN_ID);
     fs::create_dir_all(&run).unwrap();
     fs::write(
         run.join("run.json"),
         json!({"repo": "example-org/example-repo", "pr": 12, "head_sha": "h1",
-               "run_id": RUN_ID, "agent": "claude"})
+               "run_id": RUN_ID, "agent": "claude",
+               "place": {"provider": "gone", "ran": {"agent": "provider"}}})
         .to_string(),
     )
     .unwrap();
@@ -226,11 +232,11 @@ fn an_ask_whose_agent_waits_on_the_model_restarts_at_most_twice_and_a_stop_is_no
         .map(|r| r["why"].as_str().unwrap())
         .collect();
     assert_eq!(whys, ["No progress", "No progress"]);
-    // Each resume adds its line to the steps.
+    // Each resume adds its line to the steps, after the note that the ask ran on this Mac.
     let steps = shown_ask(&w)["steps"].clone();
-    assert_eq!(steps.as_array().unwrap().len(), 2, "{steps}");
+    assert_eq!(steps.as_array().unwrap().len(), 3, "{steps}");
     assert!(
-        steps[1]
+        steps[2]
             .as_str()
             .unwrap()
             .starts_with("No progress · resumed at "),
@@ -362,7 +368,7 @@ fn a_devin_turn_that_gives_up_on_the_connection_resumes_once_online_and_a_retrie
     assert_eq!(shown["partial"], "Whole text", "{shown}");
     assert_eq!(
         shown["steps"],
-        json!(["Connection dropped · the agent is trying again"]),
+        json!([NOTE, "Connection dropped · the agent is trying again"]),
         "{shown}"
     );
     online(&w, true);
