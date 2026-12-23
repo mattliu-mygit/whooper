@@ -3453,7 +3453,10 @@ the code asks for ([Which Go the steps run](#which-go-the-steps-run)), and the r
 `diff.relative=true`, `diff.context=0`, and `color.diff=false`, since gremlins compares paths relative to
 its folder, takes each hunk's added lines as one range, and cannot read color. gremlins runs the folder's
 tests with coverage, those of the folders below it too, then for each changed line they run makes one small change at a time, such as `>` to
-`>=`, in a copy of the module, and runs the line's package's tests again. So, as the test-gaps step does,
+`>=`, in a copy of the module, and runs the line's package's tests again. That copy sits in a temporary
+folder with no `.go-version` or `.tool-versions` above it, where a version manager's `go` (asdf's,
+mise's, goenv's) would run its default Go, so on this Mac gremlins finds first on `PATH` the `go` in
+the `GOROOT` that `go` runs in the folder. So, as the test-gaps step does,
 it leaves out a folder with a package of more than 4 MB of Go source in it or below, which could run the
 environment out of memory, and `limits` says so; a changed folder below it with no such package still runs.
 Whooper keeps only lines the diff adds and `test_gaps.json` does not list as not run, a surviving change first,

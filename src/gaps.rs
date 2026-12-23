@@ -2058,9 +2058,35 @@ pub fn mutation_within(run: &Path, seconds: f64) -> Result<()> {
                     continue;
                 }
             };
+            // On this Mac gremlins finds first on PATH the go of the GOROOT go runs in the folder: it
+            // tests each change in a copy of the module in a temporary folder, where a version
+            // manager's go (asdf's, mise's, goenv's), which picks its Go by the nearest .go-version
+            // or .tool-versions, finds none and runs its default Go, which GOTOOLCHAIN=local then
+            // keeps. A plain go is the same go either way. ON_PROVIDER gives gremlins GOROOT instead.
+            let mut path = None;
+            if !on_provider() {
+                let args = ["env".to_string(), "GOROOT".into()];
+                match limit.run(&go, &args, &head.join(folder), &pairs(&go_env)) {
+                    Ok((0, out, _)) if !out.trim().is_empty() => {
+                        let bin = Path::new(out.trim()).join("bin");
+                        let inherited = std::env::var_os("PATH").unwrap_or_default();
+                        let folders = std::iter::once(bin).chain(std::env::split_paths(&inherited));
+                        path = std::env::join_paths(folders)
+                            .ok()
+                            .map(|p| p.to_string_lossy().into_owned());
+                    }
+                    // gremlins then runs the go PATH finds, as it did before.
+                    Ok(_) => {}
+                    Err(TimeLimit) => {
+                        problems.push(late);
+                        continue;
+                    }
+                }
+            }
             let env: Vec<(&str, &str)> = pairs(&go_env)
                 .into_iter()
                 .chain(git_env.iter().map(|(k, v)| (k.as_str(), v.as_str())))
+                .chain(path.as_deref().map(|p| ("PATH", p)))
                 .collect();
             let report = scratch.path().join(format!("{i}.json"));
             let mut shown = vec![
