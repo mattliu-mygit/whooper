@@ -27,7 +27,7 @@ use crate::config::{self, Whooper, table};
 use crate::fail;
 use crate::fsx::{self, Exit, Object, Result, str_of};
 use crate::proc::{self, Ended};
-use eevee_sandbox::spawn::Spawn;
+use eevee_os::spawn::Spawn;
 
 /// An untagged team ask leaves a PR to whoever else reviewed it in the last 8 hours.
 const CLAIM_HOURS: i64 = 8;

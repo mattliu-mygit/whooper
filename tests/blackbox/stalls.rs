@@ -9,7 +9,7 @@ use std::path::{Path, PathBuf};
 use std::process::Command;
 
 use crate::common::*;
-use eevee_sandbox::spawn::Spawn;
+use eevee_os::spawn::Spawn;
 use serde_json::{Value, json};
 
 const RUN_ID: &str = "20310727T010246Z-12";

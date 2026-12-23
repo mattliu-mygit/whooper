@@ -27,8 +27,8 @@ use crate::diff::{diff_files, json_lines};
 use crate::fsx::{self, Result, limit_text, listed, plural, read_object};
 use crate::proc;
 use crate::review::env_step;
+use eevee_os::spawn::Spawn;
 use eevee_sandbox::client::Running;
-use eevee_sandbox::spawn::Spawn;
 
 /// The step runs beside the review's run, so a limit the run outlasts holds no review up; at 120 s, 6
 /// of 14 reviews run 3 at once on 2026-11-30 stopped at the limit.

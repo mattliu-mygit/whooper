@@ -3901,8 +3901,8 @@ this Mac at `environments/<owner>/<name>.json` beside its config, such as
 eevee-env reads the file (eevee's README, "Environments (eevee-env)", says what each key takes).
 Before eevee kept them, the file was the one `[repos."<owner>/<name>"] environment` names, relative
 to Whooper's config folder, with `review_network` and `review_resources` for `work_network` and
-`work_resources`; Whooper still reads such a file, with a warning, when eevee has none for the repo,
-and `whooper store migrate` moves it ([Dependency stores](#dependency-stores)). `whooper env init
+`work_resources`; Whooper still reads such a file, with a warning to move it to eevee's folder in
+eevee's names, when eevee has none for the repo. `whooper env init
 <owner/name>` writes a starter file to eevee's folder for a repo from the lockfiles in Whooper's clone of it, naming
 `[review] default_image`, or a placeholder without it; and a review writes one itself (below). It
 leaves out lockfiles, and the `node_modules` and `.venv` folders they fill, under vendored folders
@@ -4300,14 +4300,13 @@ for their asks (`<eevee state>/stores/usage/whooper.json`).
   build in a session of its own, which outlives `whooper run`'s restarts, one per repo at a time. A
   build makes a setup environment of the file's image, with `setup_secrets` and `setup_network`,
   checks out only the default branch's commit, at `/workspace/head`, with its `.git`, runs the
-  store's setup in `/workspace` (steps install every project; a command gets `EEVEE_STORE=1`, and
-  the variable `store.variable` names, such as `WHOOPER_STORE` for a setup written when Whooper
-  built stores), so a setup it shares with reviews installs everything a typical review needs
-  rather than what one PR changes, checks that no secret's value is left there, and snapshots
+  store's setup in `/workspace` (steps install every project; a command gets `EEVEE_STORE=1`), so
+  a setup it shares with reviews installs everything a typical review needs rather than what one
+  PR changes, checks that no secret's value is left there, and snapshots
   `/workspace`. Stores are built only from merged code on the default branch, never from a PR's, so
   a PR can't put anything in a store another review starts from. A failed build of the same
   lockfiles is tried again after 6 hours. `whooper store rebuild <owner/name>` builds now;
-  `<eevee state>/stores/repos/<owner>-<name>/build.log` keeps the last build's output.
+  `<eevee state>/stores/repos/<owner>/<name>/build.log` keeps the last build's output.
 - **Using.** A review takes the newest store of its recipe on its provider when, for each file the
   PR changes and each lockfile name, the lockfile of that name nearest above the file (in its
   folder, else the folder above, up to the top) is the same at the PR's head as in the store, and
@@ -4366,16 +4365,6 @@ for their asks (`<eevee state>/stores/usage/whooper.json`).
   and, until a store of its recipe now is built and recorded, its newest of an earlier recipe, so
   a rebuild that fails leaves its reviews that store to top up. `whooper clean` and Remove never
   delete a store.
-- **Moving from Whooper's own stores.** Before eevee owned them, Whooper kept the index in
-  `<state>/stores/index.json` and read each repo's file from its table. `whooper store migrate`
-  moves both, never deleting or rebuilding a store: each file goes to eevee's folder in eevee's names
-  (`work_network`, `work_resources`, and `"variable": "WHOOPER_STORE"` when its setup tests it), its
-  recipe key unchanged, so each store still fits, and the old file stays as a backup; the stores go
-  to eevee's index unchanged and the old index is kept as `index.json.bak-<time>`; each repo's last
-  build record goes too; and eevee's config gets `[stores] build`, the provider `[whooper] review`
-  names, when it names none. Until then a review reads the old index, with a warning, and no store
-  builds. A store Whooper built keeps its archives in `/workspace/.whooper-store`; one eevee built
-  keeps them in `.eevee-store`, which a review renames to Whooper's before its checkout.
 - `whooper store status` lists each repo's stores (commit, provider, size, when built and last
   used, snapshot) and its build, as `eevee-env store status` does, and how many of its reviews in
   the last 7 days started from a store and how many topped one up.

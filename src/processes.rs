@@ -31,7 +31,7 @@ use std::path::Path;
 use std::process::Command;
 use std::time::Duration;
 
-use eevee_sandbox::spawn::Spawn;
+use eevee_os::spawn::Spawn;
 use serde_json::{Value, json};
 
 use crate::fsx::{self, Object, Result};

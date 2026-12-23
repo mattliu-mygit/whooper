@@ -8,7 +8,7 @@ use std::process::Output;
 use std::time::{Duration, SystemTime};
 
 use crate::common::*;
-use eevee_sandbox::spawn::Spawn;
+use eevee_os::spawn::Spawn;
 use jiff::{Timestamp, tz::TimeZone};
 use serde_json::{Value, json};
 

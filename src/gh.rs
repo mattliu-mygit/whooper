@@ -6,7 +6,7 @@ use std::process::{Command, Stdio};
 use serde_json::Value;
 
 use crate::fsx::Result;
-use eevee_sandbox::spawn::Spawn;
+use eevee_os::spawn::Spawn;
 
 /// The head commit of repo's pull request pr now.
 pub fn head(repo: &str, pr: &str) -> Result<String> {

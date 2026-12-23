@@ -8,7 +8,7 @@ use std::path::Path;
 use std::process::Output;
 
 use crate::common::*;
-use eevee_sandbox::spawn::Spawn;
+use eevee_os::spawn::Spawn;
 
 /// The user's own credentials, as the user's shell has them.
 const USER_TOKEN: &str = "user-full-token";

@@ -19,7 +19,7 @@ use std::time::{Duration, SystemTime};
 
 use crate::config;
 use crate::fsx::{self, Exit, Result};
-use eevee_sandbox::spawn::Spawn;
+use eevee_os::spawn::Spawn;
 
 /// The folder of every ask checkout, whooper/ask-trees under $XDG_CACHE_HOME (default ~/.cache).
 pub fn dir() -> PathBuf {

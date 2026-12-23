@@ -17,7 +17,7 @@ use serde_json::{Value, json};
 use crate::config::{self, Whooper};
 use crate::fsx::{self, Exit, Result};
 use crate::proc::{self, Ended};
-use eevee_sandbox::spawn::Spawn;
+use eevee_os::spawn::Spawn;
 
 fn die(message: impl Into<String>) -> Exit {
     Exit::new(1, format!("whooper-review-local-work: {}", message.into()))

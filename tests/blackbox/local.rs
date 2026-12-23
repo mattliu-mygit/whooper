@@ -6,7 +6,7 @@ use std::os::unix::process::CommandExt;
 use std::path::PathBuf;
 
 use crate::common::*;
-use eevee_sandbox::spawn::Spawn;
+use eevee_os::spawn::Spawn;
 use serde_json::{Value, json};
 
 /// The user's checkout of sample-org/plain-repo on branch feature: a commit that changes a.txt, then

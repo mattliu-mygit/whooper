@@ -13,7 +13,7 @@ use sha2::Digest;
 
 use crate::common::*;
 use crate::fixes::{RUN_ID, answered, review};
-use eevee_sandbox::spawn::Spawn;
+use eevee_os::spawn::Spawn;
 
 /// A finished review whose fix agent runs on Devin, its stand-in answering the session; with ask, its
 /// prompt asks to run `git commit` and, approved, commits the fix of comment 1 in its working

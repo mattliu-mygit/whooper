@@ -1,8 +1,7 @@
 //! Black-box tests of Ask conversations on eevee-chat (src/ask_chat.rs): whooper run's host keeps
 //! each conversation about a review that ran on this Mac on an eevee session, with eevee's own
-//! stand-ins as the CLIs, copied from rust-eevee's `crates/eevee/tests/fixtures` at the rev Whooper
-//! pins into tests/fixtures/eevee (`claude-session` as `claude`, `acp-agent` as `devin`), each logging
-//! what it saw to agent-log.jsonl in its working folder, the conversation's checkout. A question runs
+//! stand-ins as the CLIs (`eevee::fake`: `claude-session` as `claude`, `acp-agent` as `devin`), each
+//! logging what it saw to agent-log.jsonl in its working folder, the conversation's checkout. A question runs
 //! as a chat whose follow-ups resume its session in the same checkout, at the level an ask always
 //! ran at, with no GitHub login and Whooper's GitHub reads as tools; a stop holds the queue; what the
 //! mode asks about waits for the confirmed answer-approval; and the old asks of a review convert
@@ -13,15 +12,10 @@ use std::path::{Path, PathBuf};
 use std::process::Output;
 
 use crate::common::*;
-use eevee_sandbox::spawn::Spawn;
+use eevee_os::spawn::Spawn;
 use serde_json::{Value, json};
 
 const RUN_ID: &str = "20310727T010246Z-12";
-
-/// tests/fixtures/eevee.
-fn fixtures() -> PathBuf {
-    Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/fixtures/eevee")
-}
 
 /// The fields drop in order: whooper run stops before the Whooper checks that nothing it started
 /// is left.
@@ -59,8 +53,9 @@ impl Chat {
         for name in ["log.md", "github.json", "diff.patch", "transcript.jsonl"] {
             fs::write(run.join(name), format!("the review's {name}")).unwrap();
         }
-        stand_in(&w, "claude", "claude-session");
-        stand_in(&w, "devin", "acp-agent");
+        let stand_ins = stand_ins(&w);
+        stand_in(&w, "claude", &stand_ins.claude_session);
+        stand_in(&w, "devin", &stand_ins.acp_agent);
         crate::run_now::outside_hours(&w);
         let log = w.root().join("run.log");
         let host = w.start(&["run"], &log);
@@ -197,15 +192,14 @@ impl Chat {
     }
 }
 
-/// name, which runs eevee's stand-in fixture with python3.
-fn stand_in(w: &Whooper, name: &str, fixture: &str) {
-    w.fake(
-        name,
-        &format!(
-            "exec python3 '{}' \"$@\"",
-            fixtures().join(fixture).display()
-        ),
-    );
+/// eevee's stand-ins, written into the test's folder.
+fn stand_ins(w: &Whooper) -> eevee::fake::StandIns {
+    eevee::fake::stand_ins(&w.root().join("stand-ins")).unwrap()
+}
+
+/// name, which runs eevee's stand-in script with python3.
+fn stand_in(w: &Whooper, name: &str, script: &Path) {
+    w.fake(name, &format!("exec python3 '{}' \"$@\"", script.display()));
 }
 
 /// The value after flag in args, given as `flag value` or `flag=value`.
@@ -672,7 +666,7 @@ fn a_codex_conversation_runs_in_the_workspace_write_sandbox_whose_requests_wait_
         "[review]\n",
         "[agents.codex]\nreview_model = \"codex-review-model\"\nask_model = \"codex-ask-model\"\n\n[review]\n",
     );
-    stand_in(&c.w, "codex", "codex-app-server");
+    stand_in(&c.w, "codex", &stand_ins(&c.w).codex_app_server);
     // The stand-in asks to run a command, as the review's instructions say "approve"; the sandbox
     // doesn't run it on its own, so it waits on the user, as the chat says.
     let id = c.start(&["hello"]);

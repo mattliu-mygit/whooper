@@ -16,37 +16,23 @@
 //! path too, it answers each `snapshot` with a `quota` error while the file holds a number above 0,
 //! which each such answer counts down, as a provider out of room for snapshots.
 
-use eevee_sandbox::spawn::Spawn;
+use eevee_os::spawn::Spawn;
 use std::io::{BufRead, BufReader, Write};
 use std::path::Path;
 use std::process::{Command, ExitCode, Stdio};
 use std::sync::{Arc, Mutex};
 
 fn main() -> ExitCode {
-    let args: Vec<String> = std::env::args().skip(1).collect();
-    if args != ["serve"] {
-        eprintln!("usage: whooper-fake-provider serve");
-        return ExitCode::from(2);
-    }
-    if let Some(log) = std::env::var_os("FAKE_PROVIDER_LOG") {
-        return match recorded(Path::new(&log)) {
+    let serving = std::env::args().skip(1).eq(["serve"]);
+    match std::env::var_os("FAKE_PROVIDER_LOG") {
+        Some(log) if serving => match recorded(Path::new(&log)) {
             Ok(code) => code,
             Err(e) => {
                 eprintln!("whooper-fake-provider: {e}");
                 ExitCode::FAILURE
             }
-        };
-    }
-    let Some(state) = std::env::var_os("FAKE_PROVIDER_STATE") else {
-        eprintln!("whooper-fake-provider: set FAKE_PROVIDER_STATE to the folder for its state");
-        return ExitCode::from(2);
-    };
-    match eevee_sandbox::fake::serve(Path::new(&state)) {
-        Ok(()) => ExitCode::SUCCESS,
-        Err(e) => {
-            eprintln!("whooper-fake-provider: {e}");
-            ExitCode::FAILURE
-        }
+        },
+        _ => eevee_sandbox::fake::serve_main("whooper-fake-provider"),
     }
 }
 

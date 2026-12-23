@@ -25,20 +25,14 @@
 //! yet, a near miss starts from the repo's newest store of an earlier recipe of the same image. With
 //! neither, a MISS, the review sets up from the image. run.json's place.store and the review's log
 //! say which, and why.
-//!
-//! Whooper built stores itself before eevee did, into <state>/stores/index.json, from the files
-//! [repos."<owner>/<name>"] environment names. `whooper store migrate` moves both to eevee's
-//! folders (migrate); until then, for one release, a review reads that index, with a warning, and
-//! no store builds. A store Whooper built keeps Whooper's layout (.whooper-store), which the index
-//! records by leaving out `archives` and `settings_file`; one eevee built is checked out in it too
-//! (env_place's adopt_store).
 
 use std::collections::{BTreeMap, BTreeSet};
 use std::path::{Path, PathBuf};
 use std::time::Duration;
 
-use eevee_env::shared::{Report, Stores};
-use eevee_env::stores::{Git, Index, Kept, Target};
+use eevee_env::from_store::Report;
+use eevee_env::shared::Stores;
+use eevee_env::stores::{Git, Kept, Target};
 pub use eevee_env::stores::{Lookup, Store};
 use serde_json::{Value, json};
 
@@ -49,9 +43,6 @@ use crate::proc;
 
 /// Whooper's name among eevee's products, in its usage and requests files.
 pub const PRODUCT: &str = "whooper";
-/// The variable a store's setup saw set to 1 when Whooper built stores, which a migrated file names
-/// as its store's `variable` when its setup tests it.
-pub const LEGACY_VARIABLE: &str = "WHOOPER_STORE";
 
 /// The stores on this Mac, eevee's: with WHOOPER_STORE_RECENT_SECONDS, which the black-box tests
 /// set, sparing a store from eviction for fewer seconds after its use than eevee's 10 minutes.
@@ -68,34 +59,6 @@ pub fn shared() -> Result<Stores> {
     )
 }
 
-/// The index Whooper kept before eevee owned stores.
-fn legacy_index(state: &Path) -> PathBuf {
-    state.join("stores").join("index.json")
-}
-
-/// Whether Whooper's own index is still there: its stores haven't moved to eevee's yet, whether or
-/// not eevee has an index of its own, as another product's.
-fn unmigrated(state: &Path) -> bool {
-    legacy_index(state).is_file()
-}
-
-/// The index a review reads: eevee's, or, until `whooper store migrate` moves it, Whooper's own,
-/// saying so once per process.
-fn index(state: &Path) -> Option<(Index, bool)> {
-    let stores = shared().ok()?;
-    if unmigrated(state) {
-        static WARNED: std::sync::Once = std::sync::Once::new();
-        WARNED.call_once(|| {
-            eprintln!(
-                "whooper: warning: Whooper's dependency stores are still in {}; run `whooper store migrate` to move them to eevee, which builds and evicts them now",
-                legacy_index(state).display()
-            )
-        });
-        return Some((Index::new(legacy_index(state)), true));
-    }
-    Some((stores.index(), false))
-}
-
 /// git on clone, Whooper's clone of a repo, ending a command at a stop.
 pub fn git(clone: &Path) -> Git {
     Git::new(clone).stop_when(proc::stopping)
@@ -104,12 +67,16 @@ pub fn git(clone: &Path) -> Git {
 /// The newest store of repo on provider built by env's recipe, which most of its reviews start
 /// from: the review's sandbox is asked for from it before lookup decides
 /// (env_place::Place::ask_sandbox_early).
-pub fn newest(state: &Path, provider: &str, repo: &str, env: &EnvironmentFile) -> Option<Store> {
-    index(state)?.0.newest(Target {
-        provider,
-        repo,
-        file: &env.file,
-    })
+pub fn newest(provider: &str, repo: &str, env: &EnvironmentFile) -> Option<Store> {
+    shared()
+        .ok()?
+        .index()
+        .newest(Target {
+            provider,
+            repo,
+            file: &env.file,
+        })
+        .ok()?
 }
 
 /// Where a review of repo on provider, whose environment file is env, of head with merge base base,
@@ -117,7 +84,6 @@ pub fn newest(state: &Path, provider: &str, repo: &str, env: &EnvironmentFile) -
 /// when env names no store, else a store, with a hit's checkout pack small enough to go in with the
 /// agent step's other files, in one put of at most 64 MiB, or why none.
 pub fn lookup(
-    state: &Path,
     provider: &str,
     repo: &str,
     env: &EnvironmentFile,
@@ -130,19 +96,14 @@ pub fn lookup(
         repo,
         file: &env.file,
     };
-    let most = eevee_env::stores::PACK_MOST;
-    match index(state)? {
-        (index, true) => {
-            let found = index.lookup(target, &git(clone), head, base, most);
-            if let Some(Lookup::Hit(s, _) | Lookup::Near(s, _, _)) = &found {
-                let _ = index.mark_used(&s.snapshot, jiff::Timestamp::now().as_second());
-            }
-            found
-        }
-        (_, false) => shared()
-            .ok()?
-            .find(PRODUCT, target, &git(clone), head, base, most),
-    }
+    shared().ok()?.find(
+        PRODUCT,
+        target,
+        &git(clone),
+        head,
+        base,
+        eevee_env::stores::PACK_MOST,
+    )
 }
 
 /// A pack of the objects head and base hold that commit, a store's, lacks, from clone
@@ -157,8 +118,8 @@ pub fn checkout_pack(
 }
 
 /// Whether the store whose snapshot is id is still in the index.
-pub fn exists(state: &Path, snapshot: &str) -> bool {
-    index(state).is_some_and(|(index, _)| index.exists(snapshot))
+pub fn exists(snapshot: &str) -> bool {
+    shared().is_ok_and(|stores| matches!(stores.index().exists(snapshot), Ok(true)))
 }
 
 /// The snapshots of the stores a review, swarm agent, or ask that runs now started from.
@@ -295,17 +256,10 @@ fn delete_run_snapshot(r: &RunSnapshot) -> Option<String> {
 /// a build started or something failed.
 pub fn sync(quiet: bool) -> Result<()> {
     // eevee's sync stops at a signal by its own flag, as its git and builds read it.
-    eevee_env::shared::stop_on_signals();
+    eevee_os::signals::catch();
     let whooper = Whooper::load()?;
     let state = &whooper.state;
     let stores = shared()?;
-    if unmigrated(state) {
-        println!(
-            "Whooper's dependency stores are still in {}, so none builds; run `whooper store migrate` to move them to eevee",
-            legacy_index(state).display()
-        );
-        return Ok(());
-    }
     let runs = run_snapshots(state);
     if let Err(why) = stores.report(PRODUCT, &report(state, &runs)) {
         eprintln!("whooper-store: {why}");
@@ -365,14 +319,7 @@ fn hits(state: &Path, days: i64) -> BTreeMap<String, (usize, usize, usize)> {
 fn status_lines(whooper: &Whooper) -> Result<Vec<String>> {
     let state = &whooper.state;
     let stores = shared()?;
-    let mut lines = vec![];
-    if unmigrated(state) {
-        lines.push(format!(
-            "Whooper's dependency stores are still in {}; run `whooper store migrate` to move them to eevee.",
-            legacy_index(state).display()
-        ));
-    }
-    lines.extend(stores.status());
+    let mut lines = stores.status();
     let hits = hits(state, 7);
     if !hits.is_empty() {
         lines.push("Reviews in the last 7 days:".into());
@@ -385,8 +332,8 @@ fn status_lines(whooper: &Whooper) -> Result<Vec<String>> {
     Ok(lines)
 }
 
-/// whooper store <action> [repo]: status, sync, rebuild <repo>, which starts eevee's build in a
-/// process of its own, and migrate.
+/// whooper store <action> [repo]: status, sync, and rebuild <repo>, which starts eevee's build in a
+/// process of its own.
 pub fn command(args: &[String]) -> Result<()> {
     let args: Vec<&str> = args.iter().map(String::as_str).collect();
     match args.as_slice() {
@@ -400,13 +347,6 @@ pub fn command(args: &[String]) -> Result<()> {
         ["sync"] => sync(false),
         ["sync", "--quiet"] => sync(true),
         ["rebuild", repo] => {
-            let whooper = Whooper::load()?;
-            if unmigrated(&whooper.state) {
-                crate::fail!(
-                    "whooper-store: Whooper's dependency stores are still in {}; run `whooper store migrate` first",
-                    legacy_index(&whooper.state).display()
-                )
-            }
             let stores = shared()?;
             if stores.building(repo) {
                 println!("{repo}: a build of its store runs already");
@@ -422,10 +362,7 @@ pub fn command(args: &[String]) -> Result<()> {
             );
             Ok(())
         }
-        ["migrate"] => crate::store_migrate::migrate(),
-        _ => crate::fail!(
-            "usage: whooper store [status | sync [--quiet] | rebuild <owner/name> | migrate]"
-        ),
+        _ => crate::fail!("usage: whooper store [status | sync [--quiet] | rebuild <owner/name>]"),
     }
 }
 
@@ -500,10 +437,10 @@ pub fn topped_line(why: &str, took: Duration) -> String {
 
 /// The store a review's run.json records it started from: its snapshot, commit, and the image's
 /// PATH, while the index still has it.
-pub fn recorded(state: &Path, place: &Value) -> Option<(String, String, String)> {
+pub fn recorded(place: &Value) -> Option<(String, String, String)> {
     let store = &place["store"];
     let snapshot = store["snapshot"].as_str()?;
-    (store["hit"] == true && exists(state, snapshot)).then(|| {
+    (store["hit"] == true && exists(snapshot)).then(|| {
         (
             snapshot.to_string(),
             store["commit"].as_str().unwrap_or_default().to_string(),

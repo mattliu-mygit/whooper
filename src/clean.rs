@@ -58,7 +58,7 @@ use std::time::{Duration, SystemTime};
 use crate::config::{self, Whooper};
 use crate::fsx::{self, Result};
 use crate::{checkouts, lock, proc};
-use eevee_sandbox::spawn::Spawn;
+use eevee_os::spawn::Spawn;
 
 /// The folders of a run folder that stay once its review ended: whooper ask's saved asks, the PR's
 /// description with its images (src/description.rs), the captures of what the change does

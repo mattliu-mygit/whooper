@@ -1104,8 +1104,7 @@ impl Place {
         if !matches!(self.job, Job::Review) || self.early.is_some() {
             return;
         }
-        let Some(store) = crate::stores::newest(&self.state, &self.name, repo, &self.environment)
-        else {
+        let Some(store) = crate::stores::newest(&self.name, repo, &self.environment) else {
             return;
         };
         let snapshot = SnapshotId(store.snapshot.clone());
@@ -1200,7 +1199,7 @@ impl Place {
         let Some((cli, request)) = self.sandbox_request(agent, snapshot, key) else {
             return Err(early);
         };
-        let (puts, checkout, limit) = match &self.checkout {
+        let (puts, checkout) = match &self.checkout {
             Some(checkout) => {
                 let pack = match checkout.pack().map(fs::read).transpose() {
                     Ok(pack) => pack.unwrap_or_default(),
@@ -1218,38 +1217,36 @@ impl Place {
                 );
                 (
                     puts,
-                    (
+                    Checkout {
                         command,
-                        "the checkout from the dependency store".to_string(),
-                    ),
-                    eevee::spec::DEFAULT_SETUP_TIMEOUT,
+                        doing: "the checkout from the dependency store".into(),
+                        limit: eevee::spec::DEFAULT_SETUP_TIMEOUT,
+                    },
                 )
             }
             None => (
                 Vec::new(),
-                (
-                    EnvCommand::sh(
+                Checkout {
+                    command: EnvCommand::sh(
                         crate::review::env_step::NOTE_UNTRACKED,
                         Vec::<String>::new(),
                     ),
-                    "listing what git doesn't track".to_string(),
-                ),
-                crate::review::env_step::ASK_LIMIT,
+                    doing: "listing what git doesn't track".into(),
+                    limit: crate::review::env_step::ASK_LIMIT,
+                },
             ),
         };
         // One heavy go command at a time in the sandbox, which the agent and the steps share.
         let memory = &self.environment.file.work_resources.memory;
-        let checkout = (
-            crate::review::go_lock::first(checkout.0, memory),
-            checkout.1,
-        );
+        let checkout = Checkout {
+            command: crate::review::go_lock::first(checkout.command, memory),
+            ..checkout
+        };
         let open = runner::Open {
             request,
             puts,
             checkout: Some(checkout),
-            checkout_limit: limit,
-            start: true,
-            hold: true,
+            start: runner::Start::Hold,
             unset: vec![cli.secret().to_string()],
             deadline: self.deadline,
             what: "the review's sandbox".into(),
@@ -2930,8 +2927,7 @@ pub fn store_checkout(pack_at: &str, checkout: &StoreCheckout, sandbox: Option<&
 
 /// Sets need to the KiB the store's archives in .whooper-store take unpacked, as eevee-env's
 /// checkout counts them: each group's `<n>.kib`, which eevee writes beside its compressed
-/// `<n>.tar.zst` or `<n>.tar.gz`, else the size of a plain `<n>.tar` from a store archived before
-/// archives were compressed. The compressed size alone would be a third of the room a checkout
+/// `<n>.tar.zst` or `<n>.tar.gz`. The compressed size alone would be a third of the room a checkout
 /// needs. With no archives' folder, need is empty, so the checkout goes on disk.
 const ARCHIVES_KIB: &str = r#"need=
 if [ -d .whooper-store ]; then
@@ -2939,8 +2935,7 @@ if [ -d .whooper-store ]; then
   for f in .whooper-store/*.path; do
     [ -f "$f" ] || continue
     n=${f%.path}
-    if [ -f "$n.kib" ]; then k=$(cat "$n.kib"); else k=$(du -sk "$n.tar" 2>/dev/null | cut -f1); fi
-    need=$((need + ${k:-0}))
+    if [ -f "$n.kib" ]; then need=$((need + $(cat "$n.kib"))); fi
   done
 fi
 "#;
@@ -3157,7 +3152,7 @@ mod tests {
     }
 
     use super::*;
-    use eevee_sandbox::spawn::Spawn;
+    use eevee_os::spawn::Spawn;
     use std::process::Command;
 
     #[test]
@@ -3282,7 +3277,7 @@ mod tests {
     #[test]
     fn a_checkout_from_a_store_in_the_reviews_sandbox_stays_on_disk_and_notes_what_git_doesnt_track()
      {
-        let (work, shm, _dirs) = sandbox_checkout("16Ki", PLAIN_TAR);
+        let (work, shm, _dirs) = sandbox_checkout("16Ki", &compressed(Some(16)));
         let (work, shm) = (work.as_path(), shm.as_path());
         // The head in place, the merge base a worktree named base beside it, and the archive
         // unpacked in a folder of its own on the sandbox's disk, linked from where it was: the
@@ -3342,23 +3337,20 @@ mod tests {
         assert!(store_checkout("none", &checkout, None).contains(" memory\n"));
         // The review's sandbox does when the archive, a few KiB, takes at most a quarter of its
         // memory, and the archive goes there too, so the sandbox opens in seconds.
-        // A store archived before eevee compressed its archives, a plain tar, and one archived now.
-        for archive in [PLAIN_TAR, &compressed(None)] {
-            let (work, shm, _dirs) = sandbox_checkout("1Gi", archive);
-            assert_eq!(fs::read_to_string(work.join("base/a")).unwrap(), "base\n");
-            for linked in ["base", "head/node_modules"] {
-                let link = fs::read_link(work.join(linked)).unwrap();
-                assert!(
-                    link.starts_with(&shm) && !link.starts_with(shm.join("root")),
-                    "{link:?}"
-                );
-            }
-            assert_eq!(
-                fs::read_to_string(work.join("head/node_modules/p")).unwrap(),
-                "pad\n"
+        let (work, shm, _dirs) = sandbox_checkout("1Gi", &compressed(None));
+        assert_eq!(fs::read_to_string(work.join("base/a")).unwrap(), "base\n");
+        for linked in ["base", "head/node_modules"] {
+            let link = fs::read_link(work.join(linked)).unwrap();
+            assert!(
+                link.starts_with(&shm) && !link.starts_with(shm.join("root")),
+                "{link:?}"
             );
-            assert!(work.join(".whooper-steps/untracked-head").is_file());
         }
+        assert_eq!(
+            fs::read_to_string(work.join("head/node_modules/p")).unwrap(),
+            "pad\n"
+        );
+        assert!(work.join(".whooper-steps/untracked-head").is_file());
     }
 
     #[test]
@@ -3378,11 +3370,6 @@ mod tests {
             "pad\n"
         );
     }
-
-    /// Archives head/node_modules, from /workspace, as a store archived before eevee compressed
-    /// its archives: a plain tar of the folder from its parent.
-    const PLAIN_TAR: &str = "mkdir .whooper-store && tar -cf .whooper-store/1.tar -C head node_modules && \
-         rm -r head/node_modules && echo head/node_modules > .whooper-store/1.path";
 
     /// Archives head/node_modules, from /workspace, as eevee-env does now (Layout::archive), one
     /// compressed tar beside deps.kib, which kib, when given, replaces.

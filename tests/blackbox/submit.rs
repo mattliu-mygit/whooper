@@ -10,7 +10,7 @@ use std::path::PathBuf;
 use std::process::Output;
 
 use crate::common::*;
-use eevee_sandbox::spawn::Spawn;
+use eevee_os::spawn::Spawn;
 use serde_json::{Value, json};
 use sha2::{Digest, Sha256};
 

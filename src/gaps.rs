@@ -16,7 +16,7 @@ use crate::connections::{committed, edited_files, find, find_go_tool, language_o
 use crate::diff::{diff_files, json_lines};
 use crate::fsx::{self, Result, limit_text, listed, plural, read_object};
 use crate::proc;
-use eevee_sandbox::spawn::Spawn;
+use eevee_os::spawn::Spawn;
 
 /// How many packages go test builds and runs at once in the test-gaps step, as -p. go's default, one
 /// per CPU, built and linked the coverage-instrumented test binaries of 7 large packages of a monorepo's

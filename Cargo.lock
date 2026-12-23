@@ -278,9 +278,10 @@ dependencies = [
 [[package]]
 name = "eevee"
 version = "0.1.0"
-source = "git+https://github.com/mattliu-mygit/rust-eevee?rev=9587da2dae94f30972a288ce06f7bbf05bc3c65f#9587da2dae94f30972a288ce06f7bbf05bc3c65f"
+source = "git+https://github.com/mattliu-mygit/rust-eevee?rev=b6c516b890aaf827491374f2e779d807c42ed39b#b6c516b890aaf827491374f2e779d807c42ed39b"
 dependencies = [
  "base64",
+ "eevee-os",
  "eevee-sandbox",
  "flate2",
  "jsonschema 0.65.0",
@@ -295,9 +296,10 @@ dependencies = [
 [[package]]
 name = "eevee-chat"
 version = "0.1.0"
-source = "git+https://github.com/mattliu-mygit/rust-eevee?rev=9587da2dae94f30972a288ce06f7bbf05bc3c65f#9587da2dae94f30972a288ce06f7bbf05bc3c65f"
+source = "git+https://github.com/mattliu-mygit/rust-eevee?rev=b6c516b890aaf827491374f2e779d807c42ed39b#b6c516b890aaf827491374f2e779d807c42ed39b"
 dependencies = [
  "eevee",
+ "eevee-os",
  "jsonschema 0.65.0",
  "libc",
  "serde",
@@ -309,29 +311,44 @@ dependencies = [
 [[package]]
 name = "eevee-env"
 version = "0.1.0"
-source = "git+https://github.com/mattliu-mygit/rust-eevee?rev=9587da2dae94f30972a288ce06f7bbf05bc3c65f#9587da2dae94f30972a288ce06f7bbf05bc3c65f"
+source = "git+https://github.com/mattliu-mygit/rust-eevee?rev=b6c516b890aaf827491374f2e779d807c42ed39b#b6c516b890aaf827491374f2e779d807c42ed39b"
 dependencies = [
+ "eevee-os",
  "eevee-sandbox",
  "libc",
  "regex",
+ "serde",
  "serde_json",
  "sha2",
  "tar",
 ]
 
 [[package]]
+name = "eevee-os"
+version = "0.1.0"
+source = "git+https://github.com/mattliu-mygit/rust-eevee?rev=b6c516b890aaf827491374f2e779d807c42ed39b#b6c516b890aaf827491374f2e779d807c42ed39b"
+dependencies = [
+ "etcetera",
+ "libc",
+ "serde_json",
+ "signal-hook",
+ "tempfile",
+ "toml_edit",
+]
+
+[[package]]
 name = "eevee-sandbox"
 version = "0.1.0"
-source = "git+https://github.com/mattliu-mygit/rust-eevee?rev=9587da2dae94f30972a288ce06f7bbf05bc3c65f#9587da2dae94f30972a288ce06f7bbf05bc3c65f"
+source = "git+https://github.com/mattliu-mygit/rust-eevee?rev=b6c516b890aaf827491374f2e779d807c42ed39b#b6c516b890aaf827491374f2e779d807c42ed39b"
 dependencies = [
  "base64",
+ "eevee-os",
  "jsonschema 0.65.0",
  "libc",
  "serde",
  "serde_json",
  "tar",
  "toml",
- "toml_edit",
 ]
 
 [[package]]
@@ -356,6 +373,16 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "e35d6e78f4cebb90e51d543db8fe41528851d6deeef6ef21ebd4bfdc1e784776"
 dependencies = [
  "libc",
+ "windows-sys",
+]
+
+[[package]]
+name = "etcetera"
+version = "0.11.0"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "de48cc4d1c1d97a20fd819def54b890cadde72ed3ad0c614822a0a433361be96"
+dependencies = [
+ "cfg-if",
  "windows-sys",
 ]
 
@@ -1471,6 +1498,7 @@ dependencies = [
  "eevee",
  "eevee-chat",
  "eevee-env",
+ "eevee-os",
  "eevee-sandbox",
  "flate2",
  "jiff",

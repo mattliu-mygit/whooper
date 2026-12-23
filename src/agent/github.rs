@@ -30,7 +30,7 @@ use std::process::{Command, Stdio};
 use super::broker::{self, Broker};
 use crate::config::Whooper;
 use crate::fsx::Result;
-use eevee_sandbox::spawn::Spawn;
+use eevee_os::spawn::Spawn;
 
 /// What git's credential helper prints in an agent's program, which holds no GitHub login. The
 /// script quotes it in single quotes, so it holds none.

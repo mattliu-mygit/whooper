@@ -76,7 +76,7 @@ use crate::proc::{self, Ended};
 use crate::status::{NOT_REVIEWED, PROGRESS, STOPPED_BY_USER, failure_cause};
 use crate::work::{list_failed, mark_new_commits, write_record};
 use crate::{agent, checkouts, lock, prompt};
-use eevee_sandbox::spawn::Spawn;
+use eevee_os::spawn::Spawn;
 
 pub mod env_place;
 pub mod env_step;
@@ -2217,7 +2217,6 @@ impl Review {
             let found = (!self.left_out("setup"))
                 .then(|| {
                     crate::stores::lookup(
-                        &state,
                         &place.name,
                         &repo,
                         place.environment(),

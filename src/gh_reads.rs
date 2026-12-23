@@ -17,7 +17,7 @@
 //! No --jq expression may read the environment, as gh's jq can with $ENV and env.
 
 use crate::fsx::{Exit, Result};
-use eevee_sandbox::spawn::Spawn;
+use eevee_os::spawn::Spawn;
 
 /// The exit code of a read ask-read refuses, which src/agent/broker.rs logs as refused.
 pub const REFUSED: i32 = 2;

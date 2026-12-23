@@ -24,7 +24,7 @@ use crate::config;
 use crate::fsx::{Exit, Result};
 use crate::gh_reads::{self, refuse};
 use crate::proc;
-use eevee_sandbox::spawn::Spawn;
+use eevee_os::spawn::Spawn;
 
 fn die(message: impl Into<String>) -> Exit {
     Exit::new(1, format!("whooper-ask-read: {}", message.into()))

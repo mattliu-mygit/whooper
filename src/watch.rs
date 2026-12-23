@@ -34,7 +34,7 @@ use serde_json::{Value, json};
 
 use crate::fsx;
 use crate::proc;
-use eevee_sandbox::spawn::Spawn;
+use eevee_os::spawn::Spawn;
 
 /// How many times a review or an ask restarts its stalled agent on its own.
 pub const MAX_RECOVERIES: usize = 2;

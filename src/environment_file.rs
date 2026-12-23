@@ -25,7 +25,7 @@
 //! Before eevee kept them, the file was the one `[repos."org/name"] environment` names, relative to
 //! Whooper's config folder, under Whooper's names for those keys, `review_network` and
 //! `review_resources`. For one release Whooper still reads such a file when eevee has none for the
-//! repo (LEGACY_FORMAT), with a warning; `whooper store migrate` moves it (src/store_migrate.rs).
+//! repo (LEGACY_FORMAT), with a warning to move it to eevee's folder in eevee's names.
 //!
 //! A file Whooper wrote (src/env_init.rs) holds `generated`, notes saying so and what to check,
 //! which eevee-env takes out before it reads the rest. Its failures of setup name the file as one
@@ -83,7 +83,7 @@ pub fn read(path: &Path) -> Result<EnvironmentFile> {
         static WARNED: std::sync::Once = std::sync::Once::new();
         WARNED.call_once(|| {
             eprintln!(
-                "whooper: warning: {} is an environment file from before eevee kept them; run `whooper store migrate` to move it to {}",
+                "whooper: warning: {} is an environment file from before eevee kept them; move it to {}, renaming review_network and review_resources to work_network and work_resources",
                 path.display(),
                 folder.display()
             )
@@ -105,18 +105,6 @@ pub fn read(path: &Path) -> Result<EnvironmentFile> {
 /// Reads an environment file's text in eevee's names, without `generated`, and whether it held
 /// that key.
 pub fn parse(text: &str) -> std::result::Result<(eevee_env::EnvironmentFile, bool), String> {
-    parse_as(text, &FORMAT)
-}
-
-/// parse, for a file in Whooper's old names.
-pub fn parse_legacy(text: &str) -> std::result::Result<(eevee_env::EnvironmentFile, bool), String> {
-    parse_as(text, &LEGACY_FORMAT)
-}
-
-fn parse_as(
-    text: &str,
-    format: &eevee_env::Format,
-) -> std::result::Result<(eevee_env::EnvironmentFile, bool), String> {
     let mut value: serde_json::Value =
         serde_json::from_str(text).map_err(|e| format!("it is not JSON: {e}"))?;
     let generated = value
@@ -124,7 +112,7 @@ fn parse_as(
         .and_then(|o| o.remove("generated"))
         .is_some();
     let file =
-        eevee_env::EnvironmentFile::parse(&value.to_string(), format).map_err(|e| e.message)?;
+        eevee_env::EnvironmentFile::parse(&value.to_string(), &FORMAT).map_err(|e| e.message)?;
     Ok((file, generated))
 }
 

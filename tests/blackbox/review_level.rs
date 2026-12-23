@@ -12,7 +12,7 @@ use serde_json::{Value, json};
 use sha2::Digest;
 
 use crate::common::*;
-use eevee_sandbox::spawn::Spawn;
+use eevee_os::spawn::Spawn;
 
 /// The findings each stand-in writes, which fit Whooper's findings schema.
 fn findings(w: &Whooper) {

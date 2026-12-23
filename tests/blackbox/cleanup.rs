@@ -16,7 +16,7 @@ use std::process::{Child, Stdio};
 use std::time::{Duration, SystemTime};
 
 use crate::common::*;
-use eevee_sandbox::spawn::Spawn;
+use eevee_os::spawn::Spawn;
 
 /// Processes a test started, killed when it ends, even after a failed assertion.
 struct Kill(Vec<Child>, Vec<i32>);

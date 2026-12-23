@@ -12,7 +12,7 @@ use serde_json::{Value, json};
 
 use crate::config::repo_clone;
 use crate::fsx::local_time;
-use eevee_sandbox::spawn::Spawn;
+use eevee_os::spawn::Spawn;
 
 /// One file a patch git diff wrote changes.
 pub struct FileDiff {

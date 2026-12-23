@@ -26,7 +26,7 @@ use serde_json::{Value, json};
 use crate::config;
 use crate::fsx::{self, Exit, Result};
 use crate::lock::{self, Flock};
-use eevee_sandbox::spawn::Spawn;
+use eevee_os::spawn::Spawn;
 
 /// The folders a JavaScript package manager installs packages in, which a worktree keeps from one
 /// review to the next (reset): deleting and reinstalling some 2,800 packages each review took about

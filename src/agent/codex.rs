@@ -49,7 +49,7 @@ use super::{ASK_TOOLS, Event, Job, Start, answered, file, home, stream, tools_pa
 use crate::config::Whooper;
 use crate::fsx::{self, Result};
 use crate::proc::Ended;
-use eevee_sandbox::spawn::Spawn;
+use eevee_os::spawn::Spawn;
 
 /// The settings every sandboxed run gets: no approval asked for, which nobody would give, so a command
 /// the sandbox blocks fails.

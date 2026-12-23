@@ -120,7 +120,7 @@ pub fn ended(state: &Path, run_id: &str, ask: u64) {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use eevee_sandbox::spawn::Spawn;
+    use eevee_os::spawn::Spawn;
     use serde_json::Value;
 
     #[test]

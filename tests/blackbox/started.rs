@@ -7,7 +7,7 @@ use std::os::unix::process::CommandExt;
 use std::process::{Command, Stdio};
 
 use crate::common::*;
-use eevee_sandbox::spawn::Spawn;
+use eevee_os::spawn::Spawn;
 
 /// The file in which starts_whooper_run_and_waits says the whooper run it started, and its folder.
 const SAY: &str = "WHOOPER_TEST_STARTED_SAY";

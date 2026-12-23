@@ -9,7 +9,7 @@ use std::path::{Path, PathBuf};
 
 use crate::common::*;
 use crate::parallel::{fake_prs, lines};
-use eevee_sandbox::spawn::Spawn;
+use eevee_os::spawn::Spawn;
 
 fn checkout_folder(w: &Whooper, n: usize) -> PathBuf {
     w.root()

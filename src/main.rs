@@ -69,7 +69,6 @@ mod skill_source;
 mod skills;
 mod stack;
 mod status;
-mod store_migrate;
 mod stores;
 mod submit;
 mod swarm;
@@ -510,8 +509,7 @@ enum Command {
     /// status lists each repo's stores, its builds, and how many recent reviews started from one;
     /// sync reports what Whooper's runs use and runs eevee's sync, which starts a build for each repo
     /// whose default branch's lockfiles match no store, and evicts, as whooper run does every 15
-    /// minutes; rebuild <owner/name> builds the repo's store now; migrate moves the stores and
-    /// environment files Whooper kept before eevee owned them to eevee's folders.
+    /// minutes; rebuild <owner/name> builds the repo's store now.
     Store {
         #[arg(trailing_var_arg = true, allow_hyphen_values = true)]
         args: Vec<String>,

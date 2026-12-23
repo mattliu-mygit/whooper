@@ -11,7 +11,7 @@ use serde_json::Value;
 
 use crate::common::*;
 use crate::env_reviews::{OnProvider, agent, reviewed};
-use eevee_sandbox::spawn::Spawn;
+use eevee_os::spawn::Spawn;
 
 const REPO: &str = "sample-org/plain-repo";
 const IMAGE: &str = "registry.example.com/whooper-review:1";

@@ -244,7 +244,7 @@ pub fn start(
         recorded["provider"] == name,
     ) {
         // A review that started from a dependency store: its agents start from the store too.
-        (None, _, true) if crate::stores::recorded(&whooper.state, &recorded).is_some() => {
+        (None, _, true) if crate::stores::recorded(&recorded).is_some() => {
             from_store(whooper, &mut place, run, &recorded)
         }
         (Some(id), Some(path), true) => {
@@ -313,7 +313,7 @@ pub fn start(
 /// Starts place's environments from the dependency store the review whose run directory is run
 /// started from, as its run.json's place, recorded, says, checking out its head and merge base.
 fn from_store(whooper: &Whooper, place: &mut Place, run: &Path, recorded: &Value) -> Result<()> {
-    let Some((snapshot, commit, path)) = crate::stores::recorded(&whooper.state, recorded) else {
+    let Some((snapshot, commit, path)) = crate::stores::recorded(recorded) else {
         crate::fail!("whooper-swarm: the review's dependency store is gone")
     };
     let ran = fsx::read_json(&run.join("run.json")).unwrap_or_default();
@@ -355,15 +355,7 @@ fn set_up_again(
     };
     // As a review's setup, which reads the commits from the clone with git fetch, without its lock.
     let clone = whooper.repo(repo)?.clone;
-    let found = crate::stores::lookup(
-        &whooper.state,
-        &place.name,
-        repo,
-        place.environment(),
-        &clone,
-        head,
-        base,
-    );
+    let found = crate::stores::lookup(&place.name, repo, place.environment(), &clone, head, base);
     let about = setup_minutes(recorded)
         .map(|n| format!(", about {}", fsx::plural(n as usize, "minute", "minutes")))
         .unwrap_or_default();
@@ -450,7 +442,7 @@ pub fn start_ask(
     let start = chosen.environment.file.start.is_some();
     let held = lock_until(run, deadline)?;
     let recorded = place_of(run);
-    let store = crate::stores::recorded(&whooper.state, &recorded).is_some();
+    let store = crate::stores::recorded(&recorded).is_some();
     let archived = recorded[SNAPSHOT_ARCHIVES] == true;
     if let Some(other) = recorded["provider"].as_str().filter(|p| *p != name) {
         crate::fail!(

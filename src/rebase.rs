@@ -30,7 +30,7 @@ use crate::diff;
 use crate::fsx::{self, Object, Result, read_object, str_of};
 use crate::status::{findings_schema, read_review, running_runs};
 use crate::work::{newest_run, record_path};
-use eevee_sandbox::spawn::Spawn;
+use eevee_os::spawn::Spawn;
 
 /// The file in a run folder that says the run's review carries forward to a newer head of its PR.
 pub const REBASED: &str = "rebased.json";

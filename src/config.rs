@@ -703,12 +703,12 @@ pub fn check(values: &Object) -> Result<Limits> {
         )
     };
     if table(values, "review").contains_key("store_budget_gb") {
-        // For one release it warns rather than fail, so whooper store migrate, which copies it to
-        // eevee's config, still runs.
+        // For one release it warns rather than fail, as a config from before eevee kept the stores
+        // names it.
         static WARNED: std::sync::Once = std::sync::Once::new();
         WARNED.call_once(|| {
             eprintln!(
-                "whooper: warning: [review] store_budget_gb moved to eevee's config as [stores] budget_gb, since eevee keeps the dependency stores for every product now, and Whooper no longer reads it; whooper store migrate copies it to {}, then delete it from {}",
+                "whooper: warning: [review] store_budget_gb moved to eevee's config as [stores] budget_gb, since eevee keeps the dependency stores for every product now, and Whooper no longer reads it; set it there in {}, then delete it from {}",
                 eevee_config_path().display(),
                 config_path().display()
             )

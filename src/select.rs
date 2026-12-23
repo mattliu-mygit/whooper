@@ -429,7 +429,7 @@ mod tests {
     use serde_json::json;
 
     use super::*;
-    use eevee_sandbox::spawn::Spawn;
+    use eevee_os::spawn::Spawn;
 
     fn repos() -> crate::config::Reviewed {
         crate::config::Reviewed {

@@ -20,7 +20,7 @@ use serde_json::{Value, json};
 
 use crate::common::*;
 use crate::env_reviews::{OnProvider, devin_acp, environment, reviewed};
-use eevee_sandbox::spawn::Spawn;
+use eevee_os::spawn::Spawn;
 
 /// A claude that reviews as env_reviews' agent does, and Devin answering the asks (DEVIN_ACP).
 fn asker(w: &Whooper) {

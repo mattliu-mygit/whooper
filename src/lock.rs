@@ -13,7 +13,7 @@ use std::process::Command;
 use std::time::{Duration, Instant};
 
 use crate::fsx;
-use eevee_sandbox::spawn::Spawn;
+use eevee_os::spawn::Spawn;
 
 /// The command lines of live processes, as ps prints them, read with one ps call for every process ID
 /// a command checks, so whooper status starts ps twice rather than once a lock.

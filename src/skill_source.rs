@@ -14,7 +14,7 @@ use serde_json::{Value, json};
 use crate::config::{config_path, table, xdg_dir};
 use crate::fail;
 use crate::fsx::{self, Object, Result};
-use eevee_sandbox::spawn::Spawn;
+use eevee_os::spawn::Spawn;
 
 /// The repository [skills] repo names when the config leaves it out.
 pub const REPO: &str = "mattliu-mygit/skills";

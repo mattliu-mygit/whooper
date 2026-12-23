@@ -39,7 +39,7 @@ use crate::kept::{self, Leased, Want};
 use crate::proc;
 use crate::review::env_place;
 use crate::review::env_step::{self, CHECK_COPY, CHECK_USER, STEPS_IN};
-use eevee_sandbox::spawn::Spawn;
+use eevee_os::spawn::Spawn;
 
 pub const USAGE: &str = "usage: whooper sandbox run [--fresh] [--pr <n>] [--repo <owner/name>] -- <command> [args...]\n       whooper sandbox delete [--repo <owner/name>]";
 
@@ -561,7 +561,7 @@ fn open(
     want: &Want,
 ) -> Result<kept::Lease> {
     let state = &whooper.state;
-    let Some(store) = crate::stores::newest(state, name, repo, environment) else {
+    let Some(store) = crate::stores::newest(name, repo, environment) else {
         crate::fail!(
             "whooper sandbox: {repo} has no dependency store on provider {name} yet; `whooper store rebuild {repo}` builds one"
         )
@@ -657,10 +657,12 @@ fn open(
         runner::Open {
             request,
             puts,
-            checkout: Some((command, "the checkout from the dependency store".into())),
-            checkout_limit: eevee::spec::DEFAULT_SETUP_TIMEOUT,
-            start: true,
-            hold: false,
+            checkout: Some(runner::Checkout {
+                command,
+                doing: "the checkout from the dependency store".into(),
+                limit: eevee::spec::DEFAULT_SETUP_TIMEOUT,
+            }),
+            start: runner::Start::Run,
             unset: vec![],
             deadline: Instant::now() + eevee_sandbox::client::Deadlines::default().create,
             what: "the check sandbox".into(),

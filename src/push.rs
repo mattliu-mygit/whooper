@@ -16,7 +16,7 @@ use serde_json::{Value, json};
 
 use crate::diff::{self, FileDiff};
 use crate::fsx::{Exit, Result};
-use eevee_sandbox::spawn::Spawn;
+use eevee_os::spawn::Spawn;
 
 /// What a push of the fixes came to.
 pub enum Pushed {

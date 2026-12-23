@@ -7,7 +7,7 @@
 //! seconds later, a SIGKILL to whatever is left of it and of every group below it, so no part of a
 //! review, such as a server a probe started, keeps running.
 
-use eevee_sandbox::spawn::Spawn;
+use eevee_os::spawn::Spawn;
 use std::collections::BTreeSet;
 use std::os::unix::process::{CommandExt, ExitStatusExt};
 use std::process::{Child, Command, ExitStatus, Stdio};

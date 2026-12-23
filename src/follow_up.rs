@@ -54,7 +54,7 @@ use std::process::{Command, Stdio};
 use serde_json::{Value, json};
 
 use crate::fsx::{self, Object, Result, read_object, str_of};
-use eevee_sandbox::spawn::Spawn;
+use eevee_os::spawn::Spawn;
 
 /// A follow-up's kind of work, which its records are named by: <head>.follow_up.json.
 pub const KIND: &str = "follow_up";

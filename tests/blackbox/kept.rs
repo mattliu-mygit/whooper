@@ -17,7 +17,7 @@ use serde_json::{Value, json};
 use crate::common::*;
 use crate::common::{CLAUDE_SESSION, CLAUDE_SESSION_FIRST};
 use crate::env_reviews::{OnProvider, environment, reviewed};
-use eevee_sandbox::spawn::Spawn;
+use eevee_os::spawn::Spawn;
 
 const REPO: &str = "sample-org/plain-repo";
 

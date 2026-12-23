@@ -39,7 +39,7 @@ use super::{
 use crate::config::Whooper;
 use crate::fsx::{self, Result};
 use crate::proc::{self, Ended};
-use eevee_sandbox::spawn::Spawn;
+use eevee_os::spawn::Spawn;
 
 /// What `devin -p` prints on its error output as it exits 1 once it gave up reaching the model, as
 /// Devin 3000.11.234 did after 49 minutes without a connection: "Error: Agent error: Connection error,

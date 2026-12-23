@@ -21,7 +21,7 @@ use serde_json::Value;
 
 use crate::connections::committed;
 use crate::gaps::normalize;
-use eevee_sandbox::spawn::Spawn;
+use eevee_os::spawn::Spawn;
 
 /// The tests that import a changed file through other files run only while that file's tests number
 /// at most this many, nearest first, as one change in a large app can reach most of its tests that way:

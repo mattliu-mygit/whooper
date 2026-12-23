@@ -3,7 +3,7 @@
 use std::path::{Path, PathBuf};
 
 use crate::fsx;
-use eevee_sandbox::spawn::Spawn;
+use eevee_os::spawn::Spawn;
 
 /// Ask n's own error output, which a swarm's or capture's ask, started in the background, keeps
 /// (swarm::start_ask): read_ask quotes its last lines when the ask's process ended without an answer.

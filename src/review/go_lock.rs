@@ -264,7 +264,7 @@ pub fn first(mut command: EnvCommand, memory: &str) -> EnvCommand {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use eevee_sandbox::spawn::Spawn;
+    use eevee_os::spawn::Spawn;
     use std::fs;
     use std::os::unix::fs::PermissionsExt;
     use std::path::Path;

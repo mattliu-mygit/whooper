@@ -80,7 +80,7 @@ use crate::config::{self, Whooper};
 use crate::fsx::{self, Object, Result, read_object, str_of};
 use crate::proc::{self, Ended};
 use crate::{clean, lock, status, sync, work};
-use eevee_sandbox::spawn::Spawn;
+use eevee_os::spawn::Spawn;
 
 /// Runs whooper <args> in a session of its own with no input, and returns its exit code; a stop of
 /// this command stops it.

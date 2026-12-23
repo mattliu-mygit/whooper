@@ -712,10 +712,11 @@ impl Remote {
                 let (puts, command) = env_place::store_ready(checkout, pack, None);
                 (
                     puts,
-                    Some((
+                    Some(runner::Checkout {
                         command,
-                        "the checkout from the dependency store".to_string(),
-                    )),
+                        doing: "the checkout from the dependency store".into(),
+                        limit: eevee::spec::DEFAULT_SETUP_TIMEOUT,
+                    }),
                 )
             }
             None => (Vec::new(), None),
@@ -727,9 +728,7 @@ impl Remote {
             request,
             puts,
             checkout,
-            checkout_limit: eevee::spec::DEFAULT_SETUP_TIMEOUT,
-            start: true,
-            hold: false,
+            start: runner::Start::Run,
             unset: vec![],
             deadline: retry_until,
             what: format!("the {} step", self.phase),
@@ -1512,7 +1511,7 @@ impl Read for Output {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use eevee_sandbox::spawn::Spawn;
+    use eevee_os::spawn::Spawn;
 
     #[test]
     fn a_steps_copy_links_packages_but_keeps_workspace_links_leading_into_the_copy() {

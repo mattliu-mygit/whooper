@@ -26,7 +26,7 @@ use serde_json::Value;
 use super::devin::{self, SESSIONS_DIR};
 use crate::config::{self, Whooper};
 use crate::fsx::{self, Result};
-use eevee_sandbox::spawn::Spawn;
+use eevee_os::spawn::Spawn;
 
 /// The opening words of each prompt Whooper starts a session with, by the job that sends it, before
 /// the first value it fills in.
