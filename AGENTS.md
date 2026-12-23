@@ -115,6 +115,8 @@ processes, and Whooper's state, which the environment doesn't hold; the environm
 login and reaches only `work_network`, so it is the boundary there. Codex has no rules by name, so its fix agent defaults to `auto`,
 its sandbox, and never to `full`. Keep the list to plainly harmful commands and paths, never to
 something a review or fix routinely runs, and keep `deny.rs` refusing Whooper's state but `runs`,
-where approvals wait. Its path rules bind only the CLI's file tools, not shell commands. The warning
+where approvals wait. Its commands and home paths are eevee-chat's base list
+(`eevee_chat::deny::COMMANDS` and `HOME`), which an Ask conversation's agent is refused too, so a
+command or home path goes there, in rust-eevee, and `deny.rs` adds only Whooper's own places. Its path rules bind only the CLI's file tools, not shell commands. The warning
 for a run at `full` prints once per process as the run starts (`once::warn_full`), never as the
 config loads, which every status read of the page does.

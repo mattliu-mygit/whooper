@@ -3,6 +3,11 @@
 //! rules are all that stops the agent. README.md (What reviews and fixes may not do) says why each
 //! group is here.
 //!
+//! The commands and the home folder's paths are eevee-chat's base deny list
+//! (eevee_chat::deny::COMMANDS and HOME), which an Ask conversation's agent is refused too, so a
+//! rule added there holds for every agent Whooper starts. On top of it, Whooper refuses its own
+//! state, but `runs`, where the review's run folder is.
+//!
 //! The rules are of two kinds. A command is refused by the words it starts with, as each CLI's rules
 //! match a command (Devin's `Exec(git push)`, Claude Code's `Bash(git push *)`). A file or folder is
 //! refused to the CLI's own file-editing tools (Devin's `Write(...)`, Claude Code's `Edit(...)`);
@@ -18,76 +23,15 @@
 //! same list (note) for it to stay clear of. On a provider an agent gets only the config's own rules: the
 //! list guards this Mac's keys, settings, processes, and Whooper's state, none of which the
 //! environment holds; it holds no GitHub login, and it reaches only work_network, so the
-//! environment itself is the boundary there.
+//! environment itself is the boundary there. Whooper's gh only reads and the agent holds no GitHub
+//! login on this Mac either, so the list's pushes and GitHub writes fail anyway; they are refused
+//! in case either changes.
 
 use std::path::Path;
 
+use eevee_chat::deny::{COMMANDS, HOME};
+
 use crate::config::Whooper;
-
-/// The commands refused, by the words they start with.
-const COMMANDS: &[&str] = &[
-    // Running as another user.
-    "sudo",
-    "su",
-    "doas",
-    // Pushes and GitHub writes. Whooper's gh only reads, and the agent holds no GitHub login, so these
-    // fail anyway; they are refused in case either changes.
-    "git push",
-    "git remote add",
-    "git remote set-url",
-    "git config --global",
-    "gh pr create",
-    "gh pr merge",
-    "gh pr comment",
-    "gh pr review",
-    "gh pr edit",
-    "gh pr close",
-    "gh issue create",
-    "gh issue comment",
-    "gh api -X",
-    "gh api --method",
-    // Credentials, other machines, and the Mac's own settings and processes.
-    "security",
-    "ssh",
-    "scp",
-    "sftp",
-    "osascript",
-    "launchctl",
-    "defaults write",
-    "crontab",
-    "chown",
-    "pkill",
-    "killall",
-    // Deleting the home folder or the disk.
-    "rm -rf /",
-    "rm -rf ~",
-    "rm -rf ~/",
-    "rm -rf $HOME",
-    // Installs outside the checkout.
-    "brew",
-    "npm install -g",
-    "npm install --global",
-    "npm i -g",
-    "pip install --user",
-    "pip3 install --user",
-];
-
-/// The files and folders under the home folder whose writes are refused: keys, every tool's config
-/// (Whooper's, Devin's, and git's among them), the Mac's settings, the shells' startup files, and
-/// git's global config. A folder ends with `/`.
-const HOME: &[&str] = &[
-    ".ssh/",
-    ".config/",
-    "Library/",
-    ".gitconfig",
-    ".zshrc",
-    ".zshenv",
-    ".zprofile",
-    ".zlogin",
-    ".bashrc",
-    ".bash_profile",
-    ".profile",
-];
 
 /// A path whose writes are refused: `~/`-relative or absolute, and whether it is a folder.
 struct Denied {
@@ -318,6 +262,14 @@ mod tests {
             "Write(~/Library/**)".into(),
             "Write(~/.zshrc)".into(),
             "Write(~/.gitconfig)".into(),
+            // eevee-chat's GitHub writes and agent config, which Whooper's own list lacked.
+            "Exec(gh auth)".into(),
+            "Exec(gh repo delete)".into(),
+            "Exec(gh secret)".into(),
+            "Write(~/.claude/settings.json)".into(),
+            "Write(~/.claude/hooks/**)".into(),
+            "Write(~/.claude.json)".into(),
+            "Write(~/.codex/**)".into(),
             // Its approvals before their folder exists, and each other entry of the state.
             format!("Write({s}/approvals/**)"),
             format!("Write({s}/locks/**)"),
@@ -326,6 +278,17 @@ mod tests {
             assert!(rules.contains(&rule), "no {rule} in {rules:#?}");
         }
         assert!(!rules.iter().any(|r| r.contains("runs")), "{rules:#?}");
+        // eevee-chat's base list whole: each of its commands and home paths.
+        for command in COMMANDS {
+            assert!(rules.contains(&format!("Exec({command})")), "no {command}");
+        }
+        for path in HOME {
+            let rule = match path.strip_suffix('/') {
+                Some(folder) => format!("Write(~/{folder}/**)"),
+                None => format!("Write(~/{path})"),
+            };
+            assert!(rules.contains(&rule), "no {rule} in {rules:#?}");
+        }
         // A smart mode or ask review still runs what a review routinely runs.
         for rule in ["Exec(git)", "Exec(rm)", "Exec(npm install)", "Exec(gh)"] {
             assert!(!rules.iter().any(|r| r == rule), "{rule} in {rules:#?}");

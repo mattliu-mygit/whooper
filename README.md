@@ -355,11 +355,19 @@ or `gh` write fails there anyway; it reaches only `work_network`'s hosts; and wh
 breaks there, with `rm -rf /` or `pkill`, is a throwaway environment, so the environment is the
 boundary. Keeping the list there would only end reviews that try a harmless `pkill`.
 
+The commands and your home folder's files are eevee-chat's base deny list
+(`eevee_chat::deny::COMMANDS` and `HOME` in rust-eevee), which an Ask conversation's agent is
+refused too; Whooper adds its own state.
+
 - **Another user**: `sudo`, `su`, `doas`.
 - **Pushes and GitHub writes**: `git push`, `git remote add`, `git remote set-url`, `git config
-  --global`, and `gh pr create`, `merge`, `comment`, `review`, `edit`, `close`, `gh issue create`,
-  `comment`, `gh api -X`, `--method`. Whooper's `gh` only reads and the agent holds no GitHub login,
-  so these fail anyway; they are refused in case either changes.
+  --global`; `gh pr create`, `merge`, `comment`, `review`, `edit`, `close`, `reopen`, `ready`;
+  `gh issue create`, `comment`, `edit`, `close`, `reopen`, `delete`, `transfer`; `gh release`;
+  `gh repo create`, `delete`, `edit`, `rename`, `archive`, `fork`; `gh workflow run`, `enable`,
+  `disable`; `gh run cancel`, `rerun`, `delete`; `gh secret`, `gh variable`, `gh label`;
+  `gh gist create`, `edit`, `delete`; `gh auth`; and `gh api -X`, `--method`. Whooper's `gh` only
+  reads and the agent holds no GitHub login, so these fail anyway; they are refused in case either
+  changes.
 - **Credentials, other machines, and the Mac**: `security` (the Keychain), `ssh`, `scp`, `sftp`,
   `osascript`, `launchctl`, `defaults write`, `crontab`, `chown`, and `pkill` and `killall`, which
   stop processes the agent didn't start (`kill` of a process ID stays allowed).
@@ -368,7 +376,11 @@ boundary. Keeping the list there would only end reviews that try a harmless `pki
   `pip3 install --user`. Installs into the checkout, such as `npm ci`, run.
 - **Writes to your files**: `~/.ssh`, `~/.config`, `~/Library`, `~/.gitconfig`, the shells' startup
   files (`~/.zshrc`, `~/.zshenv`, `~/.zprofile`, `~/.zlogin`, `~/.bashrc`, `~/.bash_profile`,
-  `~/.profile`), and every entry of Whooper's state but `runs`, so its approvals, sessions, and
+  `~/.profile`), and the agent CLIs' own config, which loads in every later session: `~/.claude`'s
+  `skills`, `settings.json`, `settings.local.json`, `CLAUDE.md`, `hooks`, `agents`, `commands`, and
+  `plugins` (its `projects`, where agents keep memory notes, stays writable), `~/.claude.json`,
+  `~/.codex`, and `~/.cursor`.
+- **Writes to Whooper's state**: every entry but `runs`, so its approvals, chats, sessions, and
   locks, but not the run folder the agent writes its findings in.
 
 A command rule matches the words a command starts with: `Exec(git push)` (Claude Code's `Bash(git
