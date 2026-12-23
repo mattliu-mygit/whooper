@@ -1097,17 +1097,35 @@ impl Review {
     /// folder keeps what it printed as setup.log. When it fails, its last line on stderr ends the
     /// reason, and failure.txt and failure.json keep its last lines. Returns what it printed on stdout,
     /// for the prompt, and the variables it added for the run.
+    ///
+    /// Before the script starts, session n's teardown script is left pending in checkout, the
+    /// session's checkout folder, so it runs even when a stop kills the review before its cleanup
+    /// (src/cleanups.rs); one an earlier review of the folder left pending runs first.
+    #[allow(clippy::too_many_arguments)]
     fn setup(
         &mut self,
         script: &Path,
+        n: usize,
         folder: &Path,
         work: &Path,
+        checkout: Option<&Path>,
         env: &[(String, String)],
     ) -> Result<(String, Vec<(String, String)>)> {
         self.step = "setup".into();
         self.phase("setup");
         self.act(|a| a.start("setup"));
         self.step_log = Some(folder.join("setup.log"));
+        if let Some(checkout) = checkout {
+            if crate::cleanups::run_pending(&self.whooper, checkout) {
+                self.note(
+                    "setup",
+                    "ran the teardown script an earlier review of this checkout folder left pending",
+                );
+            }
+            if self.pend_teardown(n, folder, checkout, env) {
+                crate::cleanups::watch(checkout);
+            }
+        }
         let (code, out, text) = self.run_repo_script(script, "setup", folder, work, env, None)?;
         eprint!("{text}");
         if code != 0 {
@@ -1128,8 +1146,52 @@ impl Review {
             )));
         }
         let extra = setup_env(&fsx::read_text(&work.join("setup.env")).unwrap_or_default());
+        // The teardown script gets the variables the setup script added too.
+        if let Some(checkout) = checkout {
+            self.pend_teardown(n, folder, checkout, &[env, &extra].concat());
+        }
         self.act(|a| a.end("setup", None));
         Ok((out.trim_end_matches('\n').to_string(), extra))
+    }
+
+    /// Session n's teardown script, script, as a failed cleanup names it: run with env for checkout,
+    /// the session's checkout folder, printing to log.
+    fn teardown_cleanup<'a>(
+        &'a self,
+        n: usize,
+        script: &'a Path,
+        env: &'a [(String, String)],
+        checkout: &'a Path,
+        log: &'a Path,
+    ) -> crate::cleanups::Failed<'a> {
+        crate::cleanups::Failed {
+            id: format!("{}-{n}", self.run_id),
+            kind: "review",
+            repo: str_of(&self.item, "repo").unwrap_or_default(),
+            pr: self.item.get("pr").and_then(Value::as_u64),
+            run_id: &self.run_id,
+            script,
+            env,
+            folder: checkout,
+            log,
+        }
+    }
+
+    /// Leaves session n's teardown script pending in checkout with env (cleanups::pend), its log in
+    /// folder; false when the repo has no teardown script.
+    fn pend_teardown(
+        &self,
+        n: usize,
+        folder: &Path,
+        checkout: &Path,
+        env: &[(String, String)],
+    ) -> bool {
+        let Some(script) = &self.repo.teardown else {
+            return false;
+        };
+        let log = folder.join("teardown.log");
+        crate::cleanups::pend(&self.teardown_cleanup(n, script, env, checkout, &log));
+        true
     }
 
     /// Runs the repo's setup or teardown script, named name, as run_script does with env and limit, with its
@@ -2240,7 +2302,8 @@ impl Review {
             // script removes it. The run directory keeps what it printed as setup.log. When it fails, its
             // last line on stderr ends the reason, and failure.txt and failure.json keep its last lines.
             let env = self.env.clone();
-            let (out, extra) = self.setup(&script, &run, &work, &env)?;
+            let checkout = self.slot.as_ref().map(|s| s.folder.clone());
+            let (out, extra) = self.setup(&script, 1, &run, &work, checkout.as_deref(), &env)?;
             setup = out;
             self.env.extend(extra);
             self.set_up = true;
@@ -2320,7 +2383,9 @@ impl Review {
                 if self.skips("setup") {
                     setup = self.setup_skipped();
                 } else if let Some(script) = self.repo.setup.clone() {
-                    let (out, extra) = self.setup(&script, &folder, &extra_work, &env)?;
+                    let (n, checkout) = (self.extras[i].n, self.extras[i].slot.folder.clone());
+                    let (out, extra) =
+                        self.setup(&script, n, &folder, &extra_work, Some(&checkout), &env)?;
                     setup = out;
                     env.extend(extra);
                     self.extras[i].env = env.clone();
@@ -3082,6 +3147,12 @@ impl Review {
             let repo = str_of(&self.item, "repo").unwrap_or_default();
             let restored = checkouts::restore(&slot.head(), head_sha)
                 && merge_base.is_some_and(|base| checkouts::restore(&slot.base(), base));
+            // The fix conversation's folder runs the teardown script for the services it takes
+            // over, so none is left pending here; should the hand-over fail, the review's cleanup
+            // still runs it, and only a stop that kills the review first leaves them running.
+            if restored {
+                crate::cleanups::unpend(&slot.folder);
+            }
             let handed = match restored {
                 true => crate::ask_workspace::hand_over(
                     &self.whooper,
@@ -3683,20 +3754,13 @@ impl Review {
                     );
                     if let Some(checkout) = checkout {
                         crate::cleanups::record(
-                            &crate::cleanups::Failed {
-                                id: format!("{}-{n}", self.run_id),
-                                kind: "review",
-                                repo: str_of(&self.item, "repo").unwrap_or_default(),
-                                pr: self.item.get("pr").and_then(Value::as_u64),
-                                run_id: &self.run_id,
-                                script: teardown,
-                                env,
-                                folder: checkout,
-                                log: &log,
-                            },
+                            &self.teardown_cleanup(*n, teardown, env, checkout, &log),
                             &why,
                         );
                     }
+                }
+                if let Some(checkout) = checkout {
+                    crate::cleanups::unpend(checkout);
                 }
                 proc::clear();
             }

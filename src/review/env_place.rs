@@ -91,7 +91,6 @@ use std::collections::BTreeMap;
 use std::fs;
 use std::os::unix::fs::PermissionsExt;
 use std::path::{Path, PathBuf};
-use std::process::{Command, Stdio};
 use std::sync::atomic::{AtomicBool, AtomicU32, Ordering};
 use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
@@ -794,30 +793,12 @@ pub fn spawn_reaper(run_id: &str, run: &Path, ask: Option<u64>) {
 
 /// Starts whooper clean --run run_id with args, as spawn_reaper says.
 fn spawn_clean(run_id: &str, run: &Path, args: &[String]) {
-    let Ok(me) = fsx::me() else {
-        return;
-    };
-    let mut command = Command::new("/bin/sh");
-    command
-        .args([
-            "-c",
-            "log=$1; shift; \"$@\" </dev/null >>\"$log\" 2>&1 &",
-            "sh",
-        ])
-        .arg(run.join(REAPER_LOG))
-        .arg(me)
-        .args(["clean", "--run", run_id])
-        .args(args)
-        .stdin(Stdio::null())
-        .stdout(Stdio::null())
-        .stderr(Stdio::null());
-    match proc::spawn(&mut command) {
-        Ok(mut child) => {
-            let _ = child.wait();
-        }
-        Err(e) => eprintln!(
+    let mut all = vec!["clean".to_string(), "--run".to_string(), run_id.to_string()];
+    all.extend_from_slice(args);
+    if let Err(e) = proc::spawn_apart(&all, &run.join(REAPER_LOG)) {
+        eprintln!(
             "whooper-review: couldn't start whooper clean --run {run_id} to delete what the review made on its provider: {e}"
-        ),
+        );
     }
 }
 
@@ -3177,6 +3158,7 @@ mod tests {
 
     use super::*;
     use eevee_sandbox::spawn::Spawn;
+    use std::process::Command;
 
     #[test]
     fn a_sandbox_is_gone_when_the_provider_says_its_container_stopped_or_it_doesnt_exist() {

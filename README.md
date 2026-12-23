@@ -4585,7 +4585,12 @@ that ignores TERM or a cleanup that hangs, with everything that started, so a st
 ends its round, the reviews, and their runs within about 4 seconds, before the SIGKILL Prompting
 Time sends whooper-run 5 seconds after its TERM; a review cut short so may leave its lock behind,
 with the files it made for itself in the lock, and the next review of the PR takes the lock over and
-deletes them. The next review to take its checkout folder cleans its worktrees, and its `tmp/` and
+deletes them. Its teardown script still runs: a review that runs the repo's setup script on this Mac
+first starts `whooper cleanup --pending <checkout folder>` in a session of its own, which the stop
+doesn't reach, and which, once the killed review lets its checkout folder go, runs the teardown script
+with the variables the setup script left, so what that started, such as a container or a dev server,
+stops; one that fails is a failed cleanup. A review that finds a teardown still pending in the checkout
+folder it takes, as when that process was killed too, runs it before its own setup script. The next review to take its checkout folder cleans its worktrees, and its `tmp/` and
 other scratch folders and refs go at the next round, or as whooper-run starts ([Disk use](#disk-use)). Once whooper-run or a round stops,
 it ignores a second Ctrl-C, which could otherwise leave its lock behind. Interrupt any other
 script with Ctrl-C, or stop a review with `kill $(cat ~/.local/state/whooper/locks/*/pid)`.
