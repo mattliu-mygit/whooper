@@ -17,6 +17,11 @@ bin/whooper restart   # whooper-run re-execs the new bin/whooper; running review
 
 A changed `prompting-time-plugin.json` (actions, groups) is read again when Prompting Time restarts.
 
+The restart stops each Ask conversation's running turn and closes its session. A chat on a
+provider saves its session and edits, then loses its environment: its next message resumes the
+conversation in a new one, waiting for the environment to start, and for the review's setup again
+when its snapshot is gone, with no builds or servers left running.
+
 ## Why `ask` has no confirmation
 
 Prompting Time shows its own dialog before an action marked `confirm: true` in

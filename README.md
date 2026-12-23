@@ -557,6 +557,9 @@ losing the reviews running now:
    `restart` waits while a sync runs, up to 150 seconds; try again when even that runs out. A whooper-run that has not marked `run.lock/takes-restart`
    and does not take the request while no sync runs is from before `restart` existed: stop and start
    that one in Prompting Time once while no review runs (`bin/whooper status` lists what runs).
+   Ask conversations live in whooper-run's host, so a restart stops each running turn, with a note,
+   and closes each chat's session; a chat on a provider loses its environment
+   ([Asks on a provider](#asks-on-a-provider)).
 
 A change to `page/` alone needs neither step: `npm run build` in `page/` rebuilds `page/dist`, which Prompting Time serves and whooper-run never reads.
 
@@ -4372,6 +4375,14 @@ and the agent, are told the next time the session opens: "The conversation's ear
 applied to the review's checkouts when its environment last started again, so it went on from the
 PR's head." Builds, running processes, databases, and what `start` runs don't carry: the new
 environment runs `start` again.
+
+`whooper restart`, and the end of `whooper run`, close every chat's session the same way, since
+the chats live in `whooper run`'s host: each saves its session and edits, then deletes its
+environment. The conversation is kept, with its messages, its agent's session, and its saved edits
+to the checkouts, and its next message resumes it. What is lost is the live environment: running
+builds, servers, and what `start` started, so the next message waits for a new environment, about
+as long as the first message did, and for setting the review's environment up again when its
+snapshot is gone. A turn that was running ends with a note, its queue held.
 
 The environment carries the labels `owner`, `product=whooper`, `run`, `job=ask`, `ask` (the
 conversation's number), and `phase=ask`. `whooper clean` leaves the run alone while a conversation
