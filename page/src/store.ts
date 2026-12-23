@@ -470,13 +470,14 @@ export const READ_RETRY_MS = 1000;
 
 /** The files in Whooper's state folder that no read prints anything from: what a running review's
  * agent writes as it works (its transcript, output logs, and prompt, and an ask's), the review's log
- * and its steps' logs, the clones and temporary files of a review in head/, base/, and tmp/, a review
+ * and its steps' logs, the clones and temporary files of a review in head/, base/, and tmp/ (and a
+ * session's in sessions/<n>/tmp/, where its agent's tests and package caches write), a review
  * lock's work folder, and Whooper's own logs; the open review's steps, activity.jsonl, and setup.log
  * read alone (ACTIVITY). They change many times a second while reviews run, so
  * the page reads nothing again for them. The Ask queues, asks/queue.json, are read, but only the page
  * changes them, so it reads nothing again for them either. */
 export const UNREAD =
-  /^chats\/|^runs\/[^/]+\/((head|base|tmp)(\/|$)|(log\.md|setup\.log|teardown\.log|fetch\.log|activity\.jsonl)$|(.*\/)?([^/]*\.)?(transcript\.jsonl?|stdout\.log|stderr\.log|prompt\.md)$|asks\/\.?queue\.json(\.[^/]*)?$|captures\/\d+\/boxes\.json$)|^locks\/[^/]+\/work(\/|$)|^[^/]+\.log$/;
+  /^chats\/|^runs\/[^/]+\/((head|base|tmp|sessions\/[^/]+\/tmp)(\/|$)|(log\.md|setup\.log|teardown\.log|fetch\.log|activity\.jsonl)$|(.*\/)?([^/]*\.)?(transcript\.jsonl?|stdout\.log|stderr\.log|prompt\.md)$|asks\/\.?queue\.json(\.[^/]*)?$|captures\/\d+\/boxes\.json$)|^locks\/[^/]+\/work(\/|$)|^[^/]+\.log$/;
 
 /** A chat of an Ask conversation on eevee-chat as its host writes it, chats/<id>/chat.json or
  * items.jsonl in Whooper's state folder, a few times a second while its agent works. Its path names no
