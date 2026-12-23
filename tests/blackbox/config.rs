@@ -109,6 +109,7 @@ fn settings_get_fills_in_whoopers_defaults() {
             "local": {"uncommitted": true, "skip": [], "swarm": 0},
             "fixes": {"auto": true, "timeout_minutes": 30.0},
             "runs_on": {"review": "claude", "ask": "claude", "poll": "claude", "rewrite_places": "claude", "swarm": "claude"},
+            "programs": {"slack_poll": "slackdump", "slack_search": "sqlite3"},
         })
     );
 }

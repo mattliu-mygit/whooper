@@ -295,7 +295,10 @@ fn the_manifest_names_only_bin_whooper_and_files_in_the_checkout() {
         .iter()
         .map(|p| p["command"].as_str().unwrap())
         .collect();
-    assert_eq!(commands, ["gh", "slackdump", "claude", "devin", "codex"]);
+    assert_eq!(
+        commands,
+        ["gh", "slackdump", "sqlite3", "claude", "devin", "codex"]
+    );
 }
 
 #[test]
@@ -363,19 +366,23 @@ fn each_agents_cli_is_needed_only_when_a_job_runs_on_it_and_the_page_speaks_the_
         .filter(|p| p.get("only_when").is_some())
         .map(|p| json!([p["command"], p["only_when"]]))
         .collect();
-    assert_eq!(
-        conditional,
-        ["claude", "devin", "codex"]
-            .map(|a| json!([a, {"setting": "runs_on", "value": a}]))
-            .to_vec()
-    );
-    // settings get prints runs_on, the CLI each job runs on, which the manifest's only_when reads.
+    let programs =
+        ["slackdump", "sqlite3"].map(|p| json!([p, {"setting": "programs", "value": p}]));
+    let agents =
+        ["claude", "devin", "codex"].map(|a| json!([a, {"setting": "runs_on", "value": a}]));
+    assert_eq!(conditional, [&programs[..], &agents[..]].concat());
+    // settings get prints runs_on, the CLI each job runs on, and programs, the Slack poll's with
+    // [slack], which the manifest's only_when reads.
     let w = Whooper::new();
     w.set_config("poll = \"claude\"", "poll = \"codex\"");
     let settings: Value = serde_json::from_str(&w.ok(&["settings", "get"])).unwrap();
     assert_eq!(
         settings["runs_on"],
         json!({"review": "claude", "ask": "claude", "poll": "codex", "rewrite_places": "claude", "swarm": "claude"})
+    );
+    assert_eq!(
+        settings["programs"],
+        json!({"slack_poll": "slackdump", "slack_search": "sqlite3"})
     );
     assert!(root.join("page/index.html").exists());
     let protocol = fs::read_to_string(root.join("page/src/protocol.ts")).unwrap();

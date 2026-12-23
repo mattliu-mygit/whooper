@@ -1384,7 +1384,8 @@ pub fn settings_schema() -> Result<Value> {
 /// The config's values for the settings in the schema, with Whooper's defaults for what it leaves
 /// out, and the AI choices as the form shows them (ai_settings). A setting with neither is left out.
 /// [review] parallel, local_parallel's old name, shows as local_parallel while that is absent.
-/// runs_on, which is no setting, gives the CLI each of JOBS runs on.
+/// runs_on, which is no setting, gives the CLI each of JOBS runs on, and programs, no setting either,
+/// the other programs the config's work runs.
 pub fn read_settings(values: &Object) -> Result<Value> {
     let mut all = values.clone();
     let mut with = |key: &str, defaults: Object| {
@@ -1476,6 +1477,13 @@ pub fn read_settings(values: &Object) -> Result<Value> {
         .map(|&job| (job.to_string(), json!(job_agent(values, job, None))))
         .collect::<Map<String, Value>>()
         .into();
+    // Not a setting either: the programs the config's work runs besides the AIs, for the manifest's
+    // prerequisites' only_when too. The Slack poll runs slackdump and reads its search with sqlite3.
+    settings["programs"] = if table(values, "slack").is_empty() {
+        json!({})
+    } else {
+        json!({"slack_poll": "slackdump", "slack_search": "sqlite3"})
+    };
     Ok(settings)
 }
 
@@ -1488,10 +1496,12 @@ pub fn read_settings(values: &Object) -> Result<Value> {
 /// The AI choices are saved in config.toml's own words (save_ai).
 pub fn write_settings(values: &Value) -> Result<()> {
     let schema = settings_schema()?;
-    // runs_on is no setting (read_settings), so a save of what settings get printed passes over it.
+    // runs_on and programs are no settings (read_settings), so a save of what settings get printed
+    // passes over them.
     let mut values = values.clone();
     if let Some(all) = values.as_object_mut() {
         all.remove("runs_on");
+        all.remove("programs");
     }
     let values = &values;
     if let Err(e) = crate::schema::check(values, &schema, "settings") {

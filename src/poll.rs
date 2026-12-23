@@ -904,7 +904,8 @@ fn load(path: &Path) -> Result<Value> {
         .map_err(|e| Exit::new(1, format!("whooper: {} is not JSON: {e}", path.display())))
 }
 
-/// whooper poll: lists the user's review work in poll/<UTC start time>.json and prints its path.
+/// whooper poll: lists the user's review work in poll/<UTC start time>.json and prints its path. A
+/// config without [slack] reads no Slack: the work is the GitHub review requests whooper fetch saved.
 pub fn poll(whooper: &Whooper) -> Result<()> {
     let poll = whooper.state.join("poll");
     fs::create_dir_all(&poll)?;
@@ -914,6 +915,43 @@ pub fn poll(whooper: &Whooper) -> Result<()> {
         .to_zoned(TimeZone::UTC)
         .strftime("%Y%m%dT%H%M%SZ")
         .to_string();
+    let slack = !table(&whooper.values, "slack").is_empty();
+    let (asks, slack_prs) = if slack {
+        let asks = slack_asks(whooper, &poll, &stamp, started)?;
+        let urls: BTreeSet<String> = asks
+            .iter()
+            .flat_map(|a| a["pr_urls"].as_array().cloned().unwrap_or_default())
+            .filter_map(|u| u.as_str().map(str::to_string))
+            .collect();
+        (asks, pull_requests(urls.iter().map(String::as_str))?)
+    } else {
+        (vec![], vec![])
+    };
+    let github = load(&poll.join("github.json"))?;
+    let mut items = poll_items(
+        &whooper.login,
+        github.as_array().map(Vec::as_slice).unwrap_or(&[]),
+        &asks,
+        &slack_prs,
+        now,
+    )
+    .map_err(|e| Exit::new(1, format!("whooper: {e}")))?;
+    let previous = crate::select::newest_poll(&poll)
+        .and_then(|p| crate::select::poll_output(&p))
+        .unwrap_or_default();
+    carry_asked(&mut items, &previous);
+    let out = poll.join(format!("{stamp}.json"));
+    fsx::write_file(&out, &fsx::pretty(&json!({"items": items})), false)?;
+    if slack {
+        fs::write(poll.join("cursor"), format!("{started}\n"))?;
+    }
+    println!("{}", out.display());
+    Ok(())
+}
+
+/// The review asks in the Slack ask channel and the user's DMs since poll/cursor, as the poll's agent
+/// picks them from slackdump's posts; its prompt, answer, and transcript stay in poll as its record.
+fn slack_asks(whooper: &Whooper, poll: &Path, stamp: &str, started: i64) -> Result<Vec<Value>> {
     let oldest = match fsx::read_text(&poll.join("cursor")) {
         Some(text) => match text.trim().parse::<i64>() {
             Ok(n) => n,
@@ -979,11 +1017,11 @@ pub fn poll(whooper: &Whooper) -> Result<()> {
     if let Err(said) = slackdump(&mut search, work.path(), "search.log")? {
         fail!("whooper-poll: the slackdump search for DMs failed: {said}");
     }
-    let bots = bot_ids(&poll, &workspace, work.path(), started)?;
+    let bots = bot_ids(poll, &workspace, work.path(), started)?;
     posts.extend(dm_posts(&search_rows(&found)?, since, &user, &bots, &links));
     let posts_text = fsx::pretty(&json!(posts));
     // The prompt, the answer, and the run's transcript stay next to the poll's output as its record.
-    let prefix = poll.join(&stamp);
+    let prefix = poll.join(stamp);
     let prompt = poll.join(format!("{stamp}.prompt.md"));
     fs::write(
         &prompt,
@@ -1036,31 +1074,7 @@ pub fn poll(whooper: &Whooper) -> Result<()> {
         eprintln!("whooper-poll: {problem}");
     }
     resolve_asks(&mut asks, &links, &workspace, work.path())?;
-    let urls: BTreeSet<String> = asks
-        .iter()
-        .flat_map(|a| a["pr_urls"].as_array().cloned().unwrap_or_default())
-        .filter_map(|u| u.as_str().map(str::to_string))
-        .collect();
-    let slack_prs = pull_requests(urls.iter().map(String::as_str))?;
-    let github = load(&poll.join("github.json"))?;
-    let items = poll_items(
-        &whooper.login,
-        github.as_array().map(Vec::as_slice).unwrap_or(&[]),
-        &asks,
-        &slack_prs,
-        now,
-    )
-    .map_err(|e| Exit::new(1, format!("whooper: {e}")))?;
-    let mut items = items;
-    let previous = crate::select::newest_poll(&poll)
-        .and_then(|p| crate::select::poll_output(&p))
-        .unwrap_or_default();
-    carry_asked(&mut items, &previous);
-    let out = poll.join(format!("{stamp}.json"));
-    fsx::write_file(&out, &fsx::pretty(&json!({"items": items})), false)?;
-    fs::write(poll.join("cursor"), format!("{started}\n"))?;
-    println!("{}", out.display());
-    Ok(())
+    Ok(asks)
 }
 
 #[cfg(test)]

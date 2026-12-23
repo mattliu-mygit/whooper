@@ -86,8 +86,8 @@ Whooper reads GitHub for them, read-only.
 
 ## Quick start
 
-Whooper needs `gh` and [slackdump](https://github.com/rusq/slackdump) signed in, `git`, `docker`,
-the CLI of the AI you pick signed in, and Rust 1.88 or later to build it.
+Whooper needs `gh` signed in, [slackdump](https://github.com/rusq/slackdump) signed in when it reads
+Slack, `git`, `docker`, the CLI of the AI you pick signed in, and Rust 1.88 or later to build it.
 [Set it up](#set-it-up) has the details.
 
 ```sh
@@ -116,11 +116,14 @@ agents hold no GitHub login: Whooper reads GitHub for them, read-only
 
 ## Set it up
 
-Whooper needs `gh` logged in, [slackdump](https://github.com/rusq/slackdump) logged in to the
-Slack workspace (`slackdump workspace new <name>`, through a browser), `sqlite3` (macOS has it),
-which reads slackdump's search results, the CLI of each AI the config uses signed in ([Choosing the AI](#choosing-the-ai)), `git`, and `docker`. Whooper is one
+Whooper needs `gh` logged in, the CLI of each AI the config uses signed in ([Choosing the AI](#choosing-the-ai)), `git`, and `docker`;
+and, when the config has `[slack]`, [slackdump](https://github.com/rusq/slackdump) logged in to the
+Slack workspace (`slackdump workspace new <name>`, through a browser) and `sqlite3` (macOS has it),
+which reads slackdump's search results. Without `[slack]`, the poll reads no Slack
+([The Slack poll](#the-slack-poll)). Whooper is one
 program, `bin/whooper`, with a subcommand for each command, such as `bin/whooper status`; a release
-archive ships it built for both Mac processors. In a checkout, build it with
+archive ships it built for both Mac processors, and another for Linux on x86_64
+([On Prompting Time's cloud instance](#on-prompting-times-cloud-instance)). In a checkout, build it with
 `mkdir -p bin && cargo build --release && install target/release/whooper bin/.whooper.new && mv bin/.whooper.new bin/whooper`
 (Rust 1.88 or later); the `mv` swaps it in whole, safe while Prompting Time runs the folder.
 [gopls](https://go.dev/gopls/) is optional: with it, a review links changed Go code to its callers with
@@ -2617,7 +2620,8 @@ Whooper's page acts on the reviews you select this way, with one call for all of
 
 Prompting Time reads `prompting-time-plugin.json`, which fits `schemas/prompting-time-plugin.json`:
 Whooper's name and version, the command it starts (`bin/whooper run`), the programs it checks for
-first (`gh`, slackdump, and the CLI of each AI a job runs on, which `settings get` prints as `runs_on`), the page,
+first (`gh`, the CLI of each AI a job runs on, which `settings get` prints as `runs_on`, and, with
+`[slack]`, slackdump and sqlite3, which it prints as `programs`), the page,
 the settings schema (`schemas/settings.json`), the groups whooper-status's status format 2 puts
 its items in and the actions their rows offer ([See reviews](#see-reviews)), and the commands it runs
 as actions. An action with `confirm: true` waits for the user's yes in Prompting Time; the actions
@@ -2922,20 +2926,56 @@ build. Solid is a peer dependency, which the page supplies. Versions are exact a
 a version is pinned; it was moved to just after `solid-ditto` 0.1.0 was published on 2026-12-10, so
 any package may be that new.
 
+### On Prompting Time's cloud instance
+
+Prompting Time's cloud instance, a Linux x86_64 machine, installs the `linux-x86_64` archive and runs
+`bin/whooper` as a Linux user of Whooper's own, with `HOME` a folder beside the install. It differs
+from a Mac in these ways:
+
+- **Config.** Whooper reads `~/.config/whooper/config.toml` in that `HOME`. A config without
+  `[slack]` lists only GitHub's review requests ([The Slack poll](#the-slack-poll)), and needs
+  neither slackdump nor sqlite3, which the instance doesn't have.
+- **GitHub.** `gh` reads the login from `GH_TOKEN` in Whooper's environment. Whooper's agents never
+  get it ([GitHub access of agents](#github-access-of-agents)).
+- **Folders.** What must survive stays in `$XDG_STATE_HOME/whooper`: run folders, approvals, chats,
+  Devin's sessions, and the polls' records. What Whooper makes again goes in
+  `$XDG_CACHE_HOME/whooper`: the repos' clones, the reviews' checkouts, the asks' checkouts, the Go
+  build cache, saved values, and skills ([Caches](#caches)).
+- **Reviews on the instance.** The instance has `claude`, `devin`, and `codex`, each signed in in
+  Whooper's `HOME`. It has no Docker, so a repo's setup script that needs Docker stops reviews with
+  "Docker isn't running"; no `go`, so a review links no changed Go code to its callers; and no
+  Chrome, so change capture uses the repo's own browser.
+- **Reviews on a provider.** eevee's CoreWeave provider reads its Forge API key from
+  `WANDB_API_KEY`, else the macOS Keychain, which Linux has not; a setup secret `from` `keychain`
+  fails the same way, so use `env` or `file` there. eevee's dependency stores are in
+  `$XDG_STATE_HOME/eevee`, which Whooper's user can't make, so each round's store sync says so and
+  goes on.
+- **Hosts.** Whooper reaches `github.com` and `api.github.com`, and `camo.githubusercontent.com`
+  and `private-user-images.githubusercontent.com` for a description's images; each AI's host:
+  `api.anthropic.com` (Claude), `server.codeium.com` (Devin), `api.openai.com` (Codex); and, for
+  reviews on CoreWeave, `api.cwsandbox.com` and `api.wandb.ai`. A review on the instance also runs
+  its repo's setup script, which reaches the hosts its packages come from.
+
 ### Releases
 
-The repo tracks no build output. A release is the archive `scripts/build-release [<tag>]` builds,
-`release/whooper-<version>.tar.gz` (HEAD's files plus `page/dist`) and its `.sha256`, attached to
-the GitHub release of the tag `v<version>`, `v` and the manifest's version; Prompting Time installs
-that archive, pinned by the tag and the checksum. GitHub Actions are off for this repository, so
-releases are built on a Mac, at the tagged commit, after the tests pass:
+The repo tracks no build output. A release is the two archives `scripts/build-release [<tag>]`
+builds, each HEAD's files plus `page/dist` and `bin/whooper`, with its `.sha256`:
+`release/whooper-<version>.tar.gz` for a Mac, with `bin/whooper` for both Mac processors, and
+`release/whooper-<version>-linux-x86_64.tar.gz` for Linux on x86_64, such as Prompting Time's cloud
+instance, with `bin/whooper` built in Docker, in Rust's Debian trixie image for `linux/amd64`, the
+Debian release of Prompting Time's server image, so it links against the glibc that image has. They
+are attached to the GitHub release of the tag `v<version>`, `v` and the manifest's version; Prompting
+Time installs the one for its machine, pinned by the tag and the checksum. GitHub Actions are off
+for this repository, so releases are built on a Mac with Docker running, at the tagged commit,
+after the tests pass:
 
 ```sh
 rustup target add aarch64-apple-darwin x86_64-apple-darwin
 git tag v<version> && git push origin v<version>
 scripts/build-release v<version>
 gh release create v<version> --verify-tag --title "Whooper <version>" --generate-notes \
-  release/whooper-<version>.tar.gz release/whooper-<version>.tar.gz.sha256
+  release/whooper-<version>.tar.gz release/whooper-<version>.tar.gz.sha256 \
+  release/whooper-<version>-linux-x86_64.tar.gz release/whooper-<version>-linux-x86_64.tar.gz.sha256
 ```
 
 `page/package.json` may not install a local (`file:`) package. `.github/workflows/release.yml` does
@@ -3348,6 +3388,10 @@ fails, when the run's answer does not fit `schemas/slack-asks.json`, or when the
 by someone else that links a PR, a stack, or a message and mentions the user or came in a DM.
 
 ### The Slack poll
+
+A config without `[slack]` reads no Slack: each poll lists the GitHub review requests that
+`whooper fetch` saved, and runs neither slackdump nor an AI. The rest of this section is about a
+config with it.
 
 Each poll reads the channel from a day before its cursor and keeps what is new since the cursor:
 new posts, new thread replies, and posts edited since, so a stack listed in a thread under an

@@ -7,7 +7,8 @@
   "start": ["bin/whooper", "run"],
   "prerequisites": [
     { "command": "gh", "purpose": "Reads your review requests and pull requests, and submits your reviews, with your GitHub login." },
-    { "command": "slackdump", "purpose": "Reads the review asks in your Slack channel." },
+    { "command": "slackdump", "purpose": "Reads the review asks in your Slack channel.", "only_when": { "setting": "programs", "value": "slackdump" } },
+    { "command": "sqlite3", "purpose": "Reads the DMs slackdump's search finds, for the Slack poll.", "only_when": { "setting": "programs", "value": "sqlite3" } },
     { "command": "claude", "purpose": "Claude Code: runs the jobs the AI setting gives it, signed in.", "only_when": { "setting": "runs_on", "value": "claude" } },
     { "command": "devin", "purpose": "Devin: runs the jobs the AI setting gives it, signed in.", "only_when": { "setting": "runs_on", "value": "devin" } },
     { "command": "codex", "purpose": "Codex CLI: runs the jobs the AI setting gives it, signed in with codex login.", "only_when": { "setting": "runs_on", "value": "codex" } }

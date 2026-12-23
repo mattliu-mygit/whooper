@@ -731,6 +731,35 @@ fn fetch_and_poll_list_review_requests_and_slack_asks() {
 }
 
 #[test]
+fn a_config_without_slack_polls_github_requests_alone_and_needs_no_slackdump() {
+    let w = Whooper::new();
+    fake_github_and_slack(
+        &w,
+        &[pr(3, &[LOGIN], vec![]), pr(7, &[], vec![])],
+        json!([]),
+        json!({"asks": [], "not_asks": []}),
+    );
+    // A poll that ran either would fail.
+    w.fake("slackdump", "exit 1");
+    w.fake("claude", "exit 1");
+    let slack = &CONFIG[CONFIG.find("[slack]").unwrap()..CONFIG.find("[jobs]").unwrap()];
+    w.set_config(slack, "");
+    let settings: Value = serde_json::from_str(&w.ok(&["settings", "get"])).unwrap();
+    assert_eq!(settings["programs"], json!({}));
+    w.ok(&["fetch"]);
+    let path = w.ok(&["poll"]);
+    let items = read_json(std::path::Path::new(path.trim()));
+    let found: Vec<(i64, &str)> = items["items"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|i| (i["pr"].as_i64().unwrap(), i["source"].as_str().unwrap()))
+        .collect();
+    assert_eq!(found, [(3, "github_request")]);
+    assert!(!w.state.join("poll/cursor").exists());
+}
+
+#[test]
 fn a_codex_poll_reads_only_its_prompt_in_the_read_only_sandbox_and_answers_with_its_last_message() {
     let w = Whooper::new();
     w.set_config("poll = \"claude\"", "poll = \"codex\"");
