@@ -88,7 +88,15 @@ pub fn refresh(targets: &[Target]) -> Result<()> {
         match fetched {
             Ok(_) => {
                 for (i, t) in targets.iter().enumerate() {
-                    if let Some(saved) = changes(&clone, &t.since, &t.head, &at(i, "base")) {
+                    let reviewed_base = crate::rebase::merge_base_at(&t.run, &t.since);
+                    let changed = changes(
+                        &clone,
+                        &t.since,
+                        reviewed_base.as_deref(),
+                        &t.head,
+                        &at(i, "base"),
+                    );
+                    if let Some(saved) = changed {
                         fsx::write_file(&t.run.join(FILE), &(fsx::pretty(&saved) + "\n"), false)?;
                     }
                 }
@@ -103,14 +111,21 @@ pub fn refresh(targets: &[Target]) -> Result<()> {
     Ok(())
 }
 
-/// What since.json holds for the review of `since` at `head`, whose base branch is the ref base in
-/// clone, or None when git cannot tell: for each file the author's commits change, by its path at the
+/// What since.json holds for the review of `since`, which read its change from reviewed_base when
+/// known, at `head`, whose base branch is the ref base in clone, or None when git cannot tell: for each file the author's commits change, by its path at the
 /// reviewed head, the line ranges they change or remove there and the lines they add code after, with
 /// whether the file is new.
-fn changes(clone: &Path, since: &str, head: &str, base: &str) -> Option<Value> {
+fn changes(
+    clone: &Path,
+    since: &str,
+    reviewed_base: Option<&str>,
+    head: &str,
+    base: &str,
+) -> Option<Value> {
     let merge_base = git(clone, &["merge-base", head, base]).ok()?;
     let merge_base = merge_base.trim();
-    let (from, found) = crate::follow_up::replayed_from(clone, since, base, merge_base)?;
+    let (from, found) =
+        crate::follow_up::replayed_from(clone, since, reviewed_base, base, merge_base)?;
     let attributes = format!("attr.tree={head}");
     let plain = |from: &str, to: &str| {
         let mut args = vec!["-c", &attributes];

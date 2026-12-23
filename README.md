@@ -2943,7 +2943,11 @@ replies. It also saves `follow-up.patch`, what the
 author changed since `since_head`, the head you commented on or the one a follow-up you did not post
 read: `git diff` from that head to the new one when the PR's merge base did not move, and when it
 moved, as after a rebase, the diff from that head's change replayed onto the new merge base (`git merge-tree`) to the new head, which leaves out what the base
-brought. When that replay conflicts, the patch is the plain diff, which holds the base's changes too,
+brought. That head's change starts at the merge base the review of that head read its diff from, its
+`run.json`'s `merge_base`, or `rebased.json`'s when a rebase carried the review there, so a stacked
+PR restacked onto a parent PR whose commits were amended replays only its own change: the merge base
+of the old head and the parent's new head is below the parent's old commits, whose replay onto their
+amended versions would conflict. When that replay conflicts, the patch is the plain diff, which holds the base's changes too,
 and the prompt says so. `prompts/review-follow-up.md` shows the agent each comment and reply as data
 and asks it to judge, by the code at the new head and what it runs, not by a reply's or a commit's
 word, whether each is `fixed`, with the file and line at the new head, `fixed_incorrectly`, a fix

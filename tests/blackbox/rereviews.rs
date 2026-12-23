@@ -11,7 +11,7 @@ use crate::common::*;
 use crate::follow_ups::{
     LIST, asked_now, changed_pr, conversation, listed, on_github, posted, sync,
 };
-use crate::rebases::{REPO, Rebases, lines};
+use crate::rebases::{REPO, RUN_ID, Rebases, lines};
 use serde_json::{Value, json};
 
 const REASON: &str = "New commits changed the code since this PR's last review, which you have not posted, so this run reviews the PR again.";
@@ -329,4 +329,47 @@ fn a_re_review_reads_the_whole_pr_when_its_change_since_conflicts_with_a_merged_
         read_json(&run.join("run.json"))["scope"],
         json!({"incremental": false, "since_head": first, "reason": "replaying onto the moved base conflicted"})
     );
+}
+
+#[test]
+fn a_re_review_of_a_stacked_pr_restacked_on_its_amended_parent_reads_only_the_childs_change() {
+    // PR 11 changes line 5; PR 12, stacked on it, changes line 15 and gets a review.
+    let r = Rebases::new();
+    let parent = r.commit(
+        "pr-11",
+        &[("a.txt", &lines().replace("line 5\n", "line five\n"))],
+        "the parent",
+    );
+    r.git(&["branch", "pr-12", "pr-11"]);
+    let child = lines().replace("line 5\n", "line five\n");
+    let first = r.commit(
+        "pr-12",
+        &[("a.txt", &child.replace("line 15\n", "line fifteen\n"))],
+        "the child",
+    );
+    r.review(RUN_ID, &r.item(12, &first, "pr-11"), "pr-11", "a.txt", 15);
+    // The parent's author amends its commit, rewriting line 5 again, and the child is restacked onto
+    // it and changes line 15 once more. The first head's merge base with the parent's new head is main,
+    // below the parent's old commit, whose line 5 conflicts with the amended one.
+    let amended = r.commit(
+        "pr-11-amended",
+        &[("a.txt", &lines().replace("line 5\n", "line 5, amended\n"))],
+        "the parent, amended",
+    );
+    r.rebase("pr-12", &amended, &parent);
+    let restacked = lines()
+        .replace("line 5\n", "line 5, amended\n")
+        .replace("line 15\n", "line fifteen, explained\n");
+    let second = r.commit("pr-12", &[("a.txt", &restacked)], "answer the review");
+    let run = rereview(&r, &r.item(12, &second, "pr-11-amended"));
+    assert_eq!(
+        read_json(&run.join("run.json"))["scope"],
+        json!({"incremental": true, "since_head": first, "reason": null})
+    );
+    let patch = fs::read_to_string(run.join("since.patch")).unwrap();
+    assert!(
+        patch.contains("-line fifteen\n+line fifteen, explained\n"),
+        "{patch}"
+    );
+    assert!(!patch.contains("line 5"), "{patch}");
 }

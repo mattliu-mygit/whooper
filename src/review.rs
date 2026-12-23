@@ -1868,6 +1868,9 @@ impl Review {
                 work,
             });
         }
+        // The review this one builds on: for a follow-up, the one its diff starts at.
+        let earlier = crate::rereview::earlier_review(&state, &self.item, &self.run_id);
+        let reviewed_base = earlier.as_ref().and_then(|e| e.merge_base.as_deref());
         // A follow-up's change since the PR's newest review, while the clone is this review's.
         let base_at = format!("refs/whooper/{}/base", self.run_id);
         let follow_up = self
@@ -1881,6 +1884,7 @@ impl Review {
                     &run,
                     crate::follow_up::PATCH,
                     since,
+                    reviewed_base,
                     &head_sha,
                     &base_at,
                     &merge_base,
@@ -1890,10 +1894,11 @@ impl Review {
                 let changed: crate::follow_up::Changed =
                     crate::follow_up::judged_heads(&state, &run, &self.item)
                         .into_iter()
-                        .map(|from| {
+                        .map(|(from, judged_base)| {
                             let files = crate::follow_up::changed_since(
                                 &core,
                                 &from,
+                                judged_base.as_deref(),
                                 &head_sha,
                                 &base_at,
                                 &merge_base,
@@ -1907,7 +1912,6 @@ impl Review {
         // the whole PR (src/rereview.rs). A replay, local work, and a reply check read as they always did.
         let scope =
             (as_of.is_none() && self.local.is_none() && self.reply_check.is_none()).then(|| {
-                let earlier = crate::rereview::earlier_review(&state, &self.item, &self.run_id);
                 let since = earlier.as_ref().map(|e| match &follow_up {
                     Some((found, _)) => *found,
                     None => crate::follow_up::incremental_diff(
@@ -1915,6 +1919,7 @@ impl Review {
                         &run,
                         crate::rereview::PATCH,
                         &e.head,
+                        reviewed_base,
                         &head_sha,
                         &base_at,
                         &merge_base,
@@ -1927,7 +1932,7 @@ impl Review {
                 if reason.is_some() {
                     let _ = fs::remove_file(run.join(crate::rereview::PATCH));
                 }
-                (earlier.map(|e| e.head), since, reason)
+                (earlier.as_ref().map(|e| e.head.clone()), since, reason)
             });
         // The user's drafts from the PR's previous review, with how their files' lines moved since. A
         // replay of a past review carries none: they are from after it.

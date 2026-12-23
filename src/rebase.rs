@@ -51,6 +51,16 @@ pub fn applies_to(run: &Path, ran: &Object) -> Option<String> {
         .or_else(|| str_of(ran, "head_sha").map(String::from))
 }
 
+/// The merge base run's review read head's change from: rebased.json's when it carried the review to
+/// head, run.json's when head is the head it read; None for another head or a run that saved none.
+pub fn merge_base_at(run: &Path, head: &str) -> Option<String> {
+    [REBASED, "run.json"]
+        .into_iter()
+        .filter_map(|file| read_object(&run.join(file)))
+        .find(|at| str_of(at, "head_sha") == Some(head))
+        .and_then(|at| str_of(&at, "merge_base").map(String::from))
+}
+
 /// The move from item's PR's newest review to item's head, when a carry could keep that review: the
 /// review finished with findings that fit, of item's kind, at another head than item's, which it
 /// was not carried to already, has its diff.patch, and the user did not park its PR. None too when
@@ -312,4 +322,24 @@ pub fn lines_at_head(run: &Path, comments: &[Value]) -> Option<Object> {
             })
             .collect(),
     )
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_runs_merge_base_is_the_one_it_read_at_the_head_asked_for() {
+        let dir = tempfile::tempdir().unwrap();
+        let run = dir.path();
+        let ran = json!({"head_sha": "h1", "merge_base": "b1"});
+        fs::write(run.join("run.json"), ran.to_string()).unwrap();
+        assert_eq!(merge_base_at(run, "h1").as_deref(), Some("b1"));
+        assert_eq!(merge_base_at(run, "h2"), None);
+        // Carried forward to h2, the review read h2's change from rebased.json's merge base.
+        let rebased = json!({"head_sha": "h2", "reviewed_head": "h1", "merge_base": "b2"});
+        fs::write(run.join(REBASED), rebased.to_string()).unwrap();
+        assert_eq!(merge_base_at(run, "h2").as_deref(), Some("b2"));
+        assert_eq!(merge_base_at(run, "h1").as_deref(), Some("b1"));
+    }
 }

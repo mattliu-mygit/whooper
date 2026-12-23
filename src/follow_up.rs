@@ -459,15 +459,17 @@ impl Since {
 /// a follow-up or rereview::PATCH for a re-review, what the author changed in the PR since `since`, the
 /// head the PR's newest review applied to (since_head), as
 /// git diff from that head to head with diff.patch's settings. When the PR's merge base moved from
-/// since's merge base with base (a ref of the base the review diffs against) to merge_base, since's
+/// the one since's change was read from (replayed_from, with reviewed_base) to merge_base, since's
 /// change is first replayed onto merge_base with git merge-tree, so the diff leaves out what the new
 /// base brought. since is fetched into refs/whooper/<run-id>/reviewed when the clone lacks it; the
 /// review's cleanup deletes that ref.
+#[allow(clippy::too_many_arguments)]
 pub fn incremental_diff(
     clone: &Path,
     run: &Path,
     patch: &str,
     since: &str,
+    reviewed_base: Option<&str>,
     head: &str,
     base: &str,
     merge_base: &str,
@@ -486,7 +488,7 @@ pub fn incremental_diff(
             return Since::Missing;
         }
     }
-    let Some((from, found)) = replayed_from(clone, since, base, merge_base) else {
+    let Some((from, found)) = replayed_from(clone, since, reviewed_base, base, merge_base) else {
         return Since::Missing;
     };
     let attributes = format!("attr.tree={head}");
@@ -500,18 +502,25 @@ pub fn incremental_diff(
 }
 
 /// Where a diff of what the author changed since `since` starts, with how it found that: since itself
-/// when its merge base with base (a ref of the base the review diffs against) is merge_base, the new
-/// head's; else since's change replayed onto merge_base with git merge-tree, as a tree, which leaves out
-/// what the new base brought; else, when that replay conflicts, since with the base's changes. None when
-/// git cannot read since. The clone must hold since; merge-tree writes the replayed tree into it.
+/// when since's change starts at merge_base, the new head's merge base; else since's change replayed
+/// onto merge_base with git merge-tree, as a tree, which leaves out what the new base brought; else,
+/// when that replay conflicts, since with the base's changes. since's change starts at reviewed_base,
+/// the merge base the review of since read its diff from (rebase::merge_base_at), when known, else at
+/// since's merge base with base (a ref of the base the review diffs against). The two differ for a
+/// stacked PR whose parent was amended or rebased: since's merge base with the parent's new head is
+/// below the parent's old commits, whose replay onto their rewritten selves conflicts. None when git
+/// cannot read since. The clone must hold since; merge-tree writes the replayed tree into it.
 pub fn replayed_from(
     clone: &Path,
     since: &str,
+    reviewed_base: Option<&str>,
     base: &str,
     merge_base: &str,
 ) -> Option<(String, Since)> {
-    let old_base = git(clone, &["merge-base", since, base])?;
-    let old_base = old_base.trim();
+    let old_base = match reviewed_base {
+        Some(reviewed) => reviewed.to_string(),
+        None => git(clone, &["merge-base", since, base])?.trim().to_string(),
+    };
     if old_base == merge_base {
         return Some((since.to_string(), Since::SameBase));
     }
@@ -651,25 +660,31 @@ fn judgments(state: &Path, repo: &str, pr: i64, this: &str) -> HashMap<Key, Judg
 }
 
 /// The heads earlier follow-ups of item's PR judged its items at, which run, a follow-up starting,
-/// diffs the PR's head from (changed_since) for settle.
-pub fn judged_heads(state: &Path, run: &Path, item: &Object) -> HashSet<String> {
+/// diffs the PR's head from (changed_since) for settle, each with the merge base the follow-up that
+/// judged there read its diff from (rebase::merge_base_at), when it saved one.
+pub fn judged_heads(state: &Path, run: &Path, item: &Object) -> HashMap<String, Option<String>> {
     let (Some(repo), Some(pr)) = (str_of(item, "repo"), item.get("pr").and_then(Value::as_i64))
     else {
-        return HashSet::new();
+        return HashMap::new();
     };
     judgments(state, repo, pr, &fsx::name_of(run))
         .into_values()
-        .map(|j| j.head)
-        .filter(|h| !h.is_empty())
+        .filter(|j| !j.head.is_empty())
+        .map(|j| {
+            let base = crate::rebase::merge_base_at(&state.join("runs").join(&j.run_id), &j.head);
+            (j.head, base)
+        })
         .collect()
 }
 
-/// The files the PR changed from `from`, a head an earlier follow-up read, to head, with since's
-/// replay when the base moved (replayed_from), and each renamed file under both names; None when git
-/// cannot read `from`, which it fetches when the clone lacks it. The clone must be this review's.
+/// The files the PR changed from `from`, a head an earlier follow-up read from reviewed_base, to head,
+/// with from's replay when the base moved (replayed_from), and each renamed file under both names;
+/// None when git cannot read `from`, which it fetches when the clone lacks it. The clone must be this
+/// review's.
 pub fn changed_since(
     clone: &Path,
     from: &str,
+    reviewed_base: Option<&str>,
     head: &str,
     base: &str,
     merge_base: &str,
@@ -681,7 +696,7 @@ pub fn changed_since(
         git(clone, &fetch)?;
         git(clone, &["cat-file", "-e", &commit])?;
     }
-    let (start, _) = replayed_from(clone, from, base, merge_base)?;
+    let (start, _) = replayed_from(clone, from, reviewed_base, base, merge_base)?;
     let names = git(
         clone,
         &["diff", "--name-only", "--no-renames", &start, head],
@@ -1645,7 +1660,7 @@ mod tests {
                 &follow,
                 json!({"repo": "o/r", "pr": 12}).as_object().unwrap()
             ),
-            HashSet::from(["h1".to_string()])
+            HashMap::from([("h1".to_string(), None)])
         );
         let items = saved_items(dir.path(), &follow, &changed(&["c.txt"]));
         let state: Vec<(&str, bool, Option<&str>)> = items
