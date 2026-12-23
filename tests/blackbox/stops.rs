@@ -1,7 +1,7 @@
 //! Black-box tests of how Whooper's commands stop: an interrupted review, a setup or teardown script
 //! that ignores TERM, what a stopped review leaves behind, a stop of whooper run before Prompting
 //! Time's SIGKILL, a second signal, a round stopped during a review, a park while a round runs the
-//! review, and a failed command's fixed reason.
+//! review, a failed command's fixed reason, and what a stopped poll leaves behind.
 
 use std::fs;
 use std::path::{Path, PathBuf};
@@ -333,6 +333,39 @@ fn a_killed_review_leaves_its_files_in_its_lock_for_the_next_review_not_in_tmpdi
         );
         assert!(!s.lock.exists(), "{waits}");
     }
+}
+
+/// A slackdump dump that keeps its database as the real one (4.5) does, in a slackdump-<n> folder it
+/// makes in TMPDIR and deletes only when it ends on its own, and then waits: a TERM, which slackdump
+/// does not catch, ends it with the folder left.
+const SLACKDUMP_WAITS: &str = r#"dir="${0%/*}"
+mktemp -d "${TMPDIR%/}/slackdump-XXXXXXXX" > "$dir/slackdump-folder" || exit 1
+exec sleep 600"#;
+
+#[test]
+fn a_stopped_poll_leaves_nothing_in_tmpdir_where_slackdump_keeps_its_database() {
+    let w = Whooper::new();
+    w.fake("slackdump", SLACKDUMP_WAITS);
+    let mut poll = w.start(&["poll"], &w.root().join("log"));
+    let folder = w.fakes.join("slackdump-folder");
+    wait_for("slackdump to make its folder", || {
+        fs::read_to_string(&folder).is_ok_and(|t| t.ends_with('\n'))
+            || poll.try_wait().unwrap().is_some()
+    });
+    let made = fs::read_to_string(&folder).unwrap();
+    assert!(Path::new(made.trim()).is_dir(), "{made}");
+    // A round's stop of the poll: a TERM to its process group (proc::stop_tree).
+    unsafe { libc::kill(-(poll.id() as i32), libc::SIGTERM) };
+    assert_eq!(ends(&mut poll, 15), Some(130));
+    let left: Vec<_> = fs::read_dir(w.temp.path())
+        .unwrap()
+        .map(|e| e.unwrap().file_name())
+        .collect();
+    assert_eq!(
+        left,
+        Vec::<std::ffi::OsString>::new(),
+        "slackdump made {made}"
+    );
 }
 
 #[test]

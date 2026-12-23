@@ -659,10 +659,19 @@ fn utc(at: i64, format: &str) -> Result<String> {
         .to_string())
 }
 
-/// Runs a slackdump command, its output in log: Ok(Err) with the log's last 3 lines when it fails.
-fn slackdump(command: &mut Command, log: &Path) -> Result<std::result::Result<(), String>> {
-    let out = fs::File::create(log)?;
+/// Runs a slackdump command, its output in work/log: Ok(Err) with the log's last 3 lines when it fails.
+/// slackdump dump keeps its database in a slackdump-<n> folder of TMPDIR that it deletes only when it
+/// ends on its own, and a TERM, which it does not catch, ends it at once, as a round's stop of the poll
+/// does; so TMPDIR is the poll's work folder, which the poll deletes as it ends.
+fn slackdump(
+    command: &mut Command,
+    work: &Path,
+    log: &str,
+) -> Result<std::result::Result<(), String>> {
+    let log = work.join(log);
+    let out = fs::File::create(&log)?;
     let ok = command
+        .env("TMPDIR", work)
         .stdin(Stdio::null())
         .stdout(out.try_clone()?)
         .stderr(out)
@@ -672,7 +681,7 @@ fn slackdump(command: &mut Command, log: &Path) -> Result<std::result::Result<()
     if ok {
         return Ok(Ok(()));
     }
-    let text = fsx::read_text(log).unwrap_or_default();
+    let text = fsx::read_text(&log).unwrap_or_default();
     let lines: Vec<&str> = text.lines().collect();
     Ok(Err(lines[lines.len().saturating_sub(3)..].join("\n")))
 }
@@ -711,7 +720,7 @@ fn bot_ids(poll: &Path, workspace: &str, work: &Path, now: i64) -> Result<HashSe
         "-q",
     ])
     .current_dir(&folder);
-    let listed = match slackdump(&mut list, &work.join("users.log"))? {
+    let listed = match slackdump(&mut list, work, "users.log")? {
         Ok(()) => fsx::entries(&folder)
             .into_iter()
             .find(|p| fsx::name_of(p).starts_with("users-") && fsx::name_of(p).ends_with(".json"))
@@ -789,7 +798,8 @@ fn linked_text(
     work: &Path,
     link: &SlackLink,
 ) -> Result<std::result::Result<String, String>> {
-    let out = work.join(format!("post-{}-{}", link.channel, link.ts));
+    let name = format!("post-{}-{}", link.channel, link.ts);
+    let out = work.join(&name);
     let mut dump = Command::new("slackdump");
     dump.args(["dump", "-workspace", workspace, "-files=false"]);
     let file = match &link.thread {
@@ -813,7 +823,7 @@ fn linked_text(
             format!("{}.json", link.channel)
         }
     };
-    if let Err(said) = slackdump(&mut dump, &out.with_extension("log"))? {
+    if let Err(said) = slackdump(&mut dump, work, &format!("{name}.log"))? {
         return Ok(Err(format!("slackdump failed: {said}")));
     }
     let dump = fsx::read_json(&out.join(file)).unwrap_or(Value::Null);
@@ -938,7 +948,7 @@ pub fn poll(whooper: &Whooper) -> Result<()> {
     ])
     .arg(work.path().join("slack"))
     .arg(&channel);
-    if let Err(said) = slackdump(&mut dump, &work.path().join("slackdump.log"))? {
+    if let Err(said) = slackdump(&mut dump, work.path(), "slackdump.log")? {
         fail!("whooper-poll: slackdump failed: {said}");
     }
     let mut posts = slack_posts(
@@ -966,7 +976,7 @@ pub fn poll(whooper: &Whooper) -> Result<()> {
         ])
         .arg(&found)
         .arg(&query);
-    if let Err(said) = slackdump(&mut search, &work.path().join("search.log"))? {
+    if let Err(said) = slackdump(&mut search, work.path(), "search.log")? {
         fail!("whooper-poll: the slackdump search for DMs failed: {said}");
     }
     let bots = bot_ids(&poll, &workspace, work.path(), started)?;
