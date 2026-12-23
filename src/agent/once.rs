@@ -169,9 +169,11 @@ pub(super) fn on_provider(mut once: Once, s: &mut Start, step: &Step) -> Result<
         _ => step.folders(),
     };
     // A conversation keeps its session between turns: carried across pauses, or, in its review's
-    // kept sandbox, where it never pauses, held there (src/kept.rs).
-    once.profile.keep_session =
-        step.carry.is_some() || step.kind == crate::review::env_place::StepKind::Ask;
+    // kept sandbox, where it never pauses, held there (src/kept.rs), which only Claude, a process
+    // a turn that resumes the turn before's, needs; Devin's and Codex's sessions live in one.
+    once.profile.keep_session = step.carry.is_some()
+        || (step.kind == crate::review::env_place::StepKind::Ask
+            && matches!(once.agent, eevee::spec::Agent::Claude { .. }));
     once.allow_full_locally = false;
     // A conversation's session resumes through eevee's Session (src/ask_host.rs).
     once.resume = None;
