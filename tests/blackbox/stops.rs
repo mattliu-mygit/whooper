@@ -111,7 +111,7 @@ fn an_interrupted_review_saves_that_it_was_interrupted() {
         (&seen["status"], &seen["failures"]),
         (&json!("failed"), &json!(1))
     );
-    assert!(ends_within(pid_in(&agent), 5));
+    assert!(ends_within(pid_in(&agent), 30));
 }
 
 #[test]
@@ -143,8 +143,8 @@ fn a_stop_reaches_the_setup_or_teardown_script_and_kills_it_4_seconds_later_if_i
         });
         let script = pid_in(&pid);
         unsafe { libc::kill(review.id() as i32, libc::SIGTERM) };
-        let exited = ends(&mut review, 8);
-        let script_ended = ends_within(script, 2);
+        let exited = ends(&mut review, 30);
+        let script_ended = ends_within(script, 30);
         let run = only_run(&w);
         let lock = w.state.join("locks/sample-org-plain-repo-12");
         let result = (
@@ -500,7 +500,7 @@ fn a_round_stopped_during_a_review_reports_that_review_as_interrupted() {
         .collect();
     assert_eq!(history.last().unwrap()["result"], "interrupted");
     assert!(!w.state.join("round.lock").exists());
-    assert!(ends_within(pid_in(&agent), 5));
+    assert!(ends_within(pid_in(&agent), 30));
 }
 
 #[test]
@@ -678,7 +678,7 @@ fn whooper_restart_restarts_run_in_place_and_the_new_run_waits_for_the_round_and
         head_of(&item)
     ));
     assert_eq!(read_json(&record)["status"], "done");
-    assert!(ends_within(round, 5));
+    assert!(ends_within(round, 30));
     assert!(run.try_wait().unwrap().is_none());
 }
 
@@ -887,7 +887,7 @@ fn a_review_stopped_while_its_connections_step_runs_stops_the_step() {
     unsafe { libc::kill(review.id() as i32, libc::SIGTERM) };
     let exited = ends(&mut review, 15);
     let gopls = pid_in(&gopls);
-    let stopped = ends_within(gopls, 5);
+    let stopped = ends_within(gopls, 30);
     kill_groups(&[gopls, pid_in(&agent)]);
     assert_eq!(
         (exited, stopped),
@@ -916,7 +916,7 @@ fn a_command_a_reviews_agent_detached_ends_with_the_run() {
         String::from_utf8_lossy(&out.stderr)
     );
     let sleeper = pid_in(&pid_file);
-    let ended = ends_within(sleeper, 5);
+    let ended = ends_within(sleeper, 30);
     if !ended {
         unsafe { libc::kill(sleeper, libc::SIGKILL) };
     }

@@ -304,7 +304,7 @@ fn poll_now_reviews_a_queued_re_review_outside_the_hours() {
     outside_hours(&w);
     let log = w.root().join("log");
     let mut round = w.start(&["round"], &log);
-    assert_eq!(ends(&mut round.0, 60), Some(0));
+    assert_eq!(ends(&mut round.0, 300), Some(0));
     let text = fs::read_to_string(&log).unwrap();
     assert_eq!(
         started_reviews(&text),

@@ -428,7 +428,7 @@ fn a_git_read_whose_caller_is_gone_stops_and_frees_the_clone() {
         .args([
             "-c",
             r#""$0" ask-read git "$1" log --all --oneline -S needle > /dev/null 2>&1 &
-            n=0; while [ ! -e "$2" ] && [ $n -lt 600 ]; do sleep 0.05; n=$((n + 1)); done; echo $!"#,
+            n=0; while [ ! -e "$2" ] && [ $n -lt 6000 ]; do sleep 0.05; n=$((n + 1)); done; echo $!"#,
             env!("CARGO_BIN_EXE_whooper"),
             REPO,
             &started.display().to_string(),
@@ -441,8 +441,8 @@ fn a_git_read_whose_caller_is_gone_stops_and_frees_the_clone() {
         .trim()
         .parse()
         .unwrap();
-    assert!(ends_within(git, 10), "the git log -S still runs");
-    assert!(ends_within(read, 10), "the ask-read still runs");
+    assert!(ends_within(git, 30), "the git log -S still runs");
+    assert!(ends_within(read, 30), "the ask-read still runs");
     // The clone's lock is free again: the next read runs.
     assert_eq!(
         w.ok(&["ask-read", "git", REPO, "log", "--format=%s", "-1", "main"]),

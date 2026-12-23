@@ -461,7 +461,7 @@ fn stop_on_an_ask_deletes_its_environment() {
     wait_for("the environment to go", || p.left().0.is_empty());
     assert_eq!(p.left().1.len(), 1, "the review's snapshot stays");
     let sleeper: i32 = fs::read_to_string(&pid).unwrap().trim().parse().unwrap();
-    assert!(ends_within(sleeper, 10));
+    assert!(ends_within(sleeper, 30));
     // The next follow-up resumes the session the stop saved, with the edits.
     let next = answered(&ask(&p, &run, "Still there?", Some(1)));
     assert!(

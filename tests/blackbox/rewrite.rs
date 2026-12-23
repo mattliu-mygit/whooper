@@ -51,7 +51,7 @@ echo $$ > "$fakes/claude.pid"
 if [ -e "$fakes/slow" ]; then
   echo '{"type": "assistant", "parent_tool_use_id": null, "message": {"content": [{"type": "tool_use", "name": "Read", "input": {"file_path": "'"$WHOOPER_RUN"'/places.patch"}}]}}'
   i=0
-  while [ ! -e "$fakes/go" ] && [ $i -lt 300 ]; do sleep 0.05; i=$((i+1)); done
+  while [ ! -e "$fakes/go" ] && [ $i -lt 3000 ]; do sleep 0.05; i=$((i+1)); done
 fi
 cat "$fakes/result""#,
         );

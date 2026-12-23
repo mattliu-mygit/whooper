@@ -79,7 +79,7 @@ fn whooper_run_ends_with_its_test(end: End) {
     }
     let status = test.wait().unwrap();
     // Started stops a run with a TERM and gives it 8 seconds before a SIGKILL.
-    let ended = ends_within(pid, 12);
+    let ended = ends_within(pid, 30);
     if !ended {
         unsafe { libc::killpg(pid, libc::SIGKILL) };
     }

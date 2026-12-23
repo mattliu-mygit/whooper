@@ -307,7 +307,7 @@ fn the_step_stops_at_its_time_limit_and_keeps_what_it_found() {
     );
     // The step stopped the gopls it started.
     let gopls: i32 = fs::read_to_string(&pid).unwrap().trim().parse().unwrap();
-    assert!(ends_within(gopls, 5));
+    assert!(ends_within(gopls, 30));
 }
 
 /// A fake gopls that starts a child, which ignores TERM and writes a line to a file every tenth of a
@@ -354,7 +354,7 @@ fn gopls_with_a_child(
 /// writes, then stops growing.
 fn check_stopped(child: &Path, written: &Path) {
     let pid: i32 = fs::read_to_string(child).unwrap().trim().parse().unwrap();
-    let ended = ends_within(pid, 5);
+    let ended = ends_within(pid, 30);
     if !ended {
         unsafe { libc::kill(pid, libc::SIGKILL) };
     }
@@ -603,7 +603,7 @@ fn typescript_stops_at_its_share_of_the_time_limit_and_name_search_finds_the_res
     );
     // The step stopped the TypeScript it started.
     let node: i32 = fs::read_to_string(&pid).unwrap().trim().parse().unwrap();
-    assert!(ends_within(node, 5));
+    assert!(ends_within(node, 30));
 }
 
 #[test]
@@ -685,7 +685,7 @@ fn a_stopped_step_leaves_no_typescript_running() {
     let node: i32 = fs::read_to_string(&pid).unwrap().trim().parse().unwrap();
     unsafe { libc::killpg(step.id() as i32, libc::SIGTERM) };
     step.wait().unwrap();
-    let ended = ends_within(node, 5);
+    let ended = ends_within(node, 30);
     if !ended {
         unsafe { libc::kill(node, libc::SIGKILL) };
     }

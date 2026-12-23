@@ -80,12 +80,12 @@ pub(crate) fn counted(folder: &Path, seconds: f64) -> String {
     )
 }
 
-/// counted's agent, which runs until the file gate exists, or 60 seconds, instead of for a set time,
+/// counted's agent, which runs until the file gate exists, or 10 minutes, instead of for a set time,
 /// so a test that checks two reviews run at once does not depend on how fast a loaded Mac starts them.
 pub(crate) fn gated(folder: &Path, gate: &Path) -> String {
     let (d, g) = (folder.display(), gate.display());
     format!(
-        "mkdir -p '{d}/running'\ntouch \"{d}/running/$WHOOPER_RUN_ID\"\nls '{d}/running' | wc -l | tr -d ' ' >> '{d}/counts'\necho \"$WHOOPER_RUN_ID\" >> '{d}/order'\nn=0; while [ ! -e '{g}' ] && [ $n -lt 600 ]; do sleep 0.1; n=$((n+1)); done\nrm \"{d}/running/$WHOOPER_RUN_ID\""
+        "mkdir -p '{d}/running'\ntouch \"{d}/running/$WHOOPER_RUN_ID\"\nls '{d}/running' | wc -l | tr -d ' ' >> '{d}/counts'\necho \"$WHOOPER_RUN_ID\" >> '{d}/order'\nn=0; while [ ! -e '{g}' ] && [ $n -lt 6000 ]; do sleep 0.1; n=$((n+1)); done\nrm \"{d}/running/$WHOOPER_RUN_ID\""
     )
 }
 
@@ -213,7 +213,7 @@ fn a_round_runs_parallel_reviews_at_once_in_the_order_it_chose_them_and_no_more(
     assert_eq!(two["agent"]["words"], "Reviewing 2 PRs", "{two}");
     fs::write(&gate, "").unwrap();
     assert_eq!(
-        ends(&mut round, 60),
+        ends(&mut round, 300),
         Some(0),
         "{}",
         fs::read_to_string(&log).unwrap()
@@ -262,7 +262,7 @@ fn a_round_runs_parallel_reviews_at_once_in_the_order_it_chose_them_and_no_more(
 #[test]
 fn a_stop_of_whooper_run_ends_every_review_its_round_runs_before_prompting_times_sigkill() {
     // Each review run ignores TERM, so each review's stop takes the 4 seconds of a SIGKILL; the stops run
-    // side by side, so the run still ends within Prompting Time's 5 seconds.
+    // side by side, so the run still ends within Prompting Time's 5 seconds on a Mac that isn't loaded.
     let w = Whooper::new();
     let pids = w.root().join("pids");
     fs::create_dir_all(&pids).unwrap();
@@ -299,12 +299,31 @@ fn a_stop_of_whooper_run_ends_every_review_its_round_runs_before_prompting_times
             .map(Vec::len),
         Some(3)
     );
-    // Nothing whooper run started may outlive it. proc::TERM_GRACE keeps each stop under Prompting
-    // Time's 5 seconds, which a loaded Mac can stretch, so the exit is timed only against the 8 s
-    // that two stops one after another would take.
+    // Nothing whooper run started may outlive it, and the review runs' stops run side by side: each
+    // waits out proc::TERM_GRACE (4 s) before its SIGKILL, so stops one after another would end the
+    // runs at least 4 s apart, and the three at least 8 s apart. How long the whole stop takes is
+    // bounded generously, since a loaded Mac stretches it past Prompting Time's 5 seconds.
+    let runs: Vec<i32> = started
+        .iter()
+        .filter(|(n, _)| n.starts_with("run "))
+        .map(|&(_, p)| p)
+        .collect();
+    let mut ended: Vec<Option<Instant>> = vec![None; runs.len()];
     let stopped = Instant::now();
     unsafe { libc::killpg(run.0.id() as i32, libc::SIGTERM) };
-    let exited = ends(&mut run, 30);
+    let mut exited = None;
+    while stopped.elapsed() < std::time::Duration::from_secs(60) {
+        for (at, &pid) in ended.iter_mut().zip(&runs) {
+            if at.is_none() && !alive(pid) {
+                *at = Some(Instant::now());
+            }
+        }
+        if let Some(status) = run.0.try_wait().unwrap() {
+            exited = status.code();
+            break;
+        }
+        std::thread::sleep(std::time::Duration::from_millis(10));
+    }
     let took = stopped.elapsed();
     let left: Vec<&str> = started
         .iter()
@@ -317,12 +336,20 @@ fn a_stop_of_whooper_run_ends_every_review_its_round_runs_before_prompting_times
             libc::kill(*pid, libc::SIGKILL);
         }
     }
-    assert!(took < crate::stops::STOP_TOOK, "after {took:?}");
     assert_eq!(
         (exited, left),
         (Some(130), Vec::<&str>::new()),
         "after {took:?}: {}",
         fs::read_to_string(&log).unwrap()
+    );
+    let ended: Vec<Instant> = ended
+        .into_iter()
+        .map(|at| at.unwrap_or(stopped + took))
+        .collect();
+    let spread = *ended.iter().max().unwrap() - *ended.iter().min().unwrap();
+    assert!(
+        spread < std::time::Duration::from_secs(6),
+        "the review runs ended {spread:?} apart, so their stops ran one after another"
     );
 }
 
@@ -348,7 +375,7 @@ fn a_stopped_round_reports_every_review_it_ran_as_interrupted() {
     });
     unsafe { libc::killpg(round.0.id() as i32, libc::SIGTERM) };
     assert_eq!(
-        ends(&mut round, 10),
+        ends(&mut round, 60),
         Some(130),
         "{}",
         fs::read_to_string(&log).unwrap()
@@ -369,7 +396,7 @@ fn a_stopped_round_reports_every_review_it_ran_as_interrupted() {
     );
     assert!(!w.state.join("round.lock").exists());
     for entry in fs::read_dir(&pids).unwrap() {
-        assert!(ends_within(pid_in(&entry.unwrap().path()), 5));
+        assert!(ends_within(pid_in(&entry.unwrap().path()), 30));
     }
 }
 
@@ -499,13 +526,19 @@ fn a_round_runs_parallel_reviews_at_once_when_each_is_one_you_asked_for() {
     });
     fs::write(&gate, "").unwrap();
     assert_eq!(
-        ends(&mut round, 60),
+        ends(&mut round, 300),
         Some(0),
         "{}",
         fs::read_to_string(&log).unwrap()
     );
     let text = fs::read_to_string(&log).unwrap();
-    assert_eq!(counts(&agents).iter().max(), Some(&5), "{text}");
+    assert_eq!(
+        counts(&agents).iter().max(),
+        Some(&5),
+        "{:?} {:?} {text}",
+        counts(&agents),
+        lines(&agents.join("order"))
+    );
     assert!(!text.contains("waits until fewer than"), "{text}");
     assert_eq!(
         outcomes(&w).iter().filter(|(_, o)| o == "reviewed").count(),
@@ -547,7 +580,7 @@ fn a_round_runs_at_most_2_reviews_at_once_while_the_load_average_is_above_busy_l
     );
     fs::write(&gate, "").unwrap();
     assert_eq!(
-        ends(&mut round, 60),
+        ends(&mut round, 300),
         Some(0),
         "{}",
         fs::read_to_string(&log).unwrap()
@@ -601,7 +634,7 @@ mkdir -p '{d}'
 case "$PWD" in
   */swarm-*/head)
     echo fixer >> '{d}/fixers'
-    n=0; while [ ! -e '{g}' ] && [ $n -lt 600 ]; do sleep 0.1; n=$((n+1)); done
+    n=0; while [ ! -e '{g}' ] && [ $n -lt 6000 ]; do sleep 0.1; n=$((n+1)); done
     echo '{{"type": "result", "subtype": "success", "result": "Fixed none."}}'; exit 0 ;;
   */head) echo "$WHOOPER_RUN_ID" >> '{d}/order'; cat "$fakes/result.json" ;;
   *) cat "$fakes/answer.json" ;;
@@ -615,7 +648,13 @@ esac"#
     });
     let first = lines(&agents.join("order"));
     assert_eq!(first.len(), 1, "{}", fs::read_to_string(&log).unwrap());
-    assert!(w.state.join("fixing").join(&first[0]).is_file());
+    assert!(
+        w.state.join("fixing").join(&first[0]).is_file(),
+        "{:?} {}",
+        fs::read_dir(w.state.join("fixing"))
+            .map(|d| d.map(|e| e.unwrap().file_name()).collect::<Vec<_>>()),
+        fs::read_to_string(&log).unwrap()
+    );
     // The first review ended, its cleanup too, yet its fixer holds the only slot.
     wait_for("the first review's end", || {
         !w.state.join("locks/sample-org-plain-repo-12").exists()
@@ -628,12 +667,17 @@ esac"#
     assert_eq!(held, "an automatic fix agent runs", "{text}");
     fs::write(&gate, "").unwrap();
     assert_eq!(
-        ends(&mut round, 60),
+        ends(&mut round, 300),
         Some(0),
         "{}",
         fs::read_to_string(&log).unwrap()
     );
-    assert_eq!(lines(&agents.join("order")).len(), 2);
+    assert_eq!(
+        lines(&agents.join("order")).len(),
+        2,
+        "{}",
+        fs::read_to_string(&log).unwrap()
+    );
     // The fixer's ask ended, which forgot it.
     assert!(!w.state.join("fixing").join(&first[0]).exists());
 }

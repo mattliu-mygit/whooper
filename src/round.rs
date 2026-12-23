@@ -1074,6 +1074,9 @@ pub fn round(user: bool) -> Result<()> {
             }
             // Reviews start in the queue's order, while fewer than parallel_for run. Once one
             // stopped at a cause that stops every review, the rest wait; those running go on.
+            // fixer_held says the next one waited for a slot a fix agent held, which may have ended
+            // since: the round then looks again rather than end with it unstarted.
+            let mut fixer_held = false;
             while next < selected_items.len() && !proc::stopping() {
                 if blocked.is_none() {
                     // A PR whose last review wrote its findings and still cleans up holds its lock
@@ -1097,6 +1100,7 @@ pub fn round(user: bool) -> Result<()> {
                     // How many reviews may start now, the next one among them.
                     let free = limit.saturating_sub(busy);
                     if busy >= limit {
+                        fixer_held = fixers > 0;
                         // round.json's held says why the queue waits, which its rows show.
                         let now = json!(why);
                         if record.get("held").unwrap_or(&Value::Null) != &now {
@@ -1275,7 +1279,7 @@ pub fn round(user: bool) -> Result<()> {
             let waits = blocked.is_none()
                 && !proc::stopping()
                 && (rest.iter().any(|item| finishing(&state, item))
-                    || (!rest.is_empty() && fixers(&whooper, on_provider) > 0));
+                    || (!rest.is_empty() && (fixer_held || fixers(&whooper, on_provider) > 0)));
             if running.is_empty()
                 && cleaning.is_empty()
                 && !waits

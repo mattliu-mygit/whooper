@@ -10,13 +10,14 @@ use crate::common::*;
 use crate::parallel::{counted, fake_prs, gated, lines, started_reviews};
 use serde_json::{Value, json};
 
-/// Sets [schedule] days to every day but today, so whooper run starts no scheduled round.
+/// Sets [schedule] days to every day but today and tomorrow, so whooper run starts no scheduled
+/// round, whatever the time of day: a test that runs past midnight is still a day from the next one.
 pub(crate) fn outside_hours(w: &Whooper) {
     let today = jiff::Zoned::now().weekday().to_monday_one_offset() as usize - 1;
     let days: Vec<String> = ["mon", "tue", "wed", "thu", "fri", "sat", "sun"]
         .iter()
         .enumerate()
-        .filter(|(i, _)| *i != today)
+        .filter(|(i, _)| *i != today && *i != (today + 1) % 7)
         .map(|(_, d)| format!("\"{d}\""))
         .collect();
     w.set_config(
@@ -252,7 +253,9 @@ fn stop_ends_a_teardown_that_hangs_after_the_review_wrote_its_findings() {
 fn a_rerun_while_every_slot_is_busy_starts_next_ahead_of_the_reviews_that_wait() {
     let w = Whooper::new();
     let agents = w.root().join("agents");
-    fake_prs(&w, &[12, 13, 14, 15], 2, &counted(&agents, 5.0));
+    // The reviews run until the test opens the gate, so both slots stay busy while it queues the rerun.
+    let gate = w.root().join("gate");
+    fake_prs(&w, &[12, 13, 14, 15], 2, &gated(&agents, &gate));
     fs::write(
         w.fakes.join("requested"),
         (13..=15)
@@ -276,6 +279,7 @@ fn a_rerun_while_every_slot_is_busy_starts_next_ahead_of_the_reviews_that_wait()
         detail(&w, &id),
         "plain-repo#12 · Rerun queued · starts next"
     );
+    fs::write(&gate, "").unwrap();
     wait_for("every review to start", || {
         lines(&agents.join("order")).len() == 4
     });

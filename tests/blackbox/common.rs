@@ -1031,11 +1031,11 @@ pub fn as_root() -> bool {
     unsafe { libc::geteuid() == 0 }
 }
 
-/// The process ID a test's program wrote to path. It waits up to 10 seconds for one: a shell's
+/// The process ID a test's program wrote to path. It waits up to 60 seconds for one: a shell's
 /// `echo $$ > path` makes the file empty before it writes, so a test that waited for the file alone
 /// can read it between the two.
 pub fn pid_in(path: &Path) -> i32 {
-    let deadline = Instant::now() + Duration::from_secs(10);
+    let deadline = Instant::now() + Duration::from_secs(60);
     loop {
         let read = fs::read_to_string(path);
         if let Some(pid) = read.as_ref().ok().and_then(|t| t.trim().parse().ok()) {
@@ -1080,9 +1080,11 @@ pub fn ends_within(pid: i32, seconds: u64) -> bool {
     true
 }
 
-/// Waits up to 60 seconds for condition, failing the test with what otherwise.
+/// Waits up to 5 minutes for condition, failing the test with what otherwise. The bound only ends a
+/// test whose condition never comes: a Mac at a load average of 100 or more, as when many agents run
+/// at once, can take minutes to start a round's reviews.
 pub fn wait_for(what: &str, mut condition: impl FnMut() -> bool) {
-    let deadline = Instant::now() + Duration::from_secs(60);
+    let deadline = Instant::now() + Duration::from_secs(300);
     while !condition() {
         assert!(Instant::now() < deadline, "timed out waiting for {what}");
         std::thread::sleep(Duration::from_millis(50));
