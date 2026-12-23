@@ -246,6 +246,26 @@ fn a_description_goes_to_the_review_agent_which_may_only_read_prs_with_gh() {
     );
 }
 
+#[test]
+fn a_devin_lookup_refuses_a_command_its_rules_dont_allow_and_goes_on() {
+    let w = Whooper::new();
+    four(&w);
+    w.set_config("review = \"claude\"", "review = \"devin\"");
+    w.fake_devin_print(
+        &["gh pr list --search ledger", "ls /usr"],
+        "example-org/example-repo#102",
+    );
+    let out = request(&w, &["the", "ledger", "rows", "stack"]);
+    assert_eq!(out["resolved_by"], "agent");
+    assert_eq!(numbers(&out), [101, 102, 103, 104]);
+    let calls = fs::read_to_string(w.fakes.join("calls")).unwrap();
+    assert_eq!(
+        calls,
+        "gh pr list --search ledger: ran\n\
+         ls /usr: refused: This run allows only the commands its prompt names, so this call is refused. Skip it and continue.\n"
+    );
+}
+
 /// A description's lookup run searches GitHub with gh through Whooper, which runs the search with the
 /// user's login, in the config's repos, while the run itself holds no login.
 #[test]

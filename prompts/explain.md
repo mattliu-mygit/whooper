@@ -18,7 +18,7 @@ nobody can answer a question from you, so decide and keep going.
 This run should be quick: about 15 tool calls, and at most 30. Read and search files with your
 file-reading and search tools, not the shell. The only commands this run may run are the ask-read
 command at the end and gh's PR read commands; any other command, such as `cat`, `ls`, `grep`, `git`,
-or `jq`, can end the run without an answer.
+or `jq`, may be refused.
 
 1. Read the PR's title and body in `github.json`, then the review's `overview.json`: its explainer
    or summary, places, and layers. Read `log.md` for what the review ran and found, and

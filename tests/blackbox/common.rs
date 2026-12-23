@@ -247,6 +247,55 @@ fn stand_in(name: &str, body: &str) -> String {
     }
 }
 
+/// A stand-in for `devin -p` that runs as Devin 3000.11.234 does for each command in fakes/commands:
+/// first its config's PreToolUse hooks, where one that exits 2 refuses the call and the run goes on;
+/// then a command a deny rule names ends the run with no answer, and one an allow rule names runs;
+/// and else its PermissionRequest hooks, where one that exits 2 refuses it, or the run ends with no
+/// answer, as no one is there to approve it. It writes fakes/calls, one line a call, saves its
+/// config in fakes/config.json, and answers with fakes/devin-answer in answer.md.
+const DEVIN_PRINT: &str = r#"use strict;
+use JSON::PP;
+(my $fakes = $0) =~ s{/[^/]*$}{};
+exit 0 if $ARGV[0] eq 'rm';
+my %arg;
+for my $i (0 .. $#ARGV - 1) { $arg{$ARGV[$i]} = $ARGV[$i + 1] if $ARGV[$i] =~ /\A--/ }
+sub slurp { local $/; open my $f, '<', $_[0] or die "$_[0]: $!"; <$f> }
+sub spew { open my $f, '>', $_[0] or die "$_[0]: $!"; print $f $_[1]; close $f }
+my $text = slurp($arg{'--config'});
+spew("$fakes/config.json", $text);
+my $config = decode_json($text);
+open my $calls, '>>', "$fakes/calls" or die;
+$calls->autoflush(1);
+sub hooks {
+  my ($event, $input) = @_;
+  for my $group (@{$config->{hooks}{$event} || []}) {
+    # Perl's empty pattern is the last one that matched, so an empty matcher is tested apart.
+    next unless $group->{matcher} eq '' || 'exec' =~ /$group->{matcher}/;
+    for my $hook (@{$group->{hooks}}) {
+      spew("$fakes/hook-in", encode_json({hook_event_name => $event, tool_name => 'exec', tool_input => $input}));
+      system('sh', '-c', "{ $hook->{command}\n} < '$fakes/hook-in' 2> '$fakes/hook-err'");
+      if ($? >> 8 == 2) { (my $why = slurp("$fakes/hook-err")) =~ s/\s+\z//; return $why }
+    }
+  }
+  return undef;
+}
+sub names {
+  my ($kind, $command) = @_;
+  return grep { /\AExec\((.*)\)\z/ && index("$command ", "$1 ") == 0 } @{$config->{permissions}{$kind} || []};
+}
+for my $command (split /\n/, slurp("$fakes/commands")) {
+  my $input = {command => $command};
+  if (defined(my $why = hooks('PreToolUse', $input))) { print $calls "$command: refused: $why\n"; next }
+  if (names('deny', $command)) { print $calls "$command: denied\n"; exit 0 }
+  if (names('allow', $command)) { print $calls "$command: ran\n"; next }
+  if (defined(my $why = hooks('PermissionRequest', $input))) { print $calls "$command: refused: $why\n"; next }
+  print STDERR "warning: rejected a tool call that requires confirmation. Running in non-interactive mode.\n";
+  exit 0;
+}
+spew('answer.md', slurp("$fakes/devin-answer"));
+spew($arg{'--export'}, '{"session_id": "s1", "steps": []}');
+"#;
+
 /// The first line of a claude stand-in after fake_claude, which has a session run CLAUDE_SESSION.
 pub const CLAUDE_SESSION_FIRST: &str = "case \" $* \" in *' --input-format '*) exec perl \"${0%/*}/claude-session.pl\" \"$@\" ;; esac\n";
 
@@ -586,6 +635,14 @@ while IFS= read -r line; do
 done"#
             ),
         );
+    }
+
+    /// Has `devin -p` run as DEVIN_PRINT: each of commands, then answer as its answer.
+    pub fn fake_devin_print(&self, commands: &[&str], answer: &str) {
+        fs::write(self.fakes.join("devin-print.pl"), DEVIN_PRINT).unwrap();
+        fs::write(self.fakes.join("commands"), commands.join("\n")).unwrap();
+        fs::write(self.fakes.join("devin-answer"), answer).unwrap();
+        self.fake("devin", r#"exec perl "${0%/*}/devin-print.pl" "$@""#);
     }
 
     /// Runs git in folder with the tests' environment and returns its output, failing the test unless

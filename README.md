@@ -4465,7 +4465,10 @@ WebSearch tools in `dontAsk` mode, which denies any call that would wait for an 
 allowed by name, git and every Slack tool denied, from an empty folder with `--setting-sources
 project` and `--strict-mcp-config`; Devin starts in an empty directory in accept-edits mode with
 your Devin config minus its allow rules, plus allow rules for the same commands and deny rules for
-git and every Slack tool.
+git and every Slack tool. `devin -p` would end such a run with no answer at the first call that waits
+for an approval, so a `PermissionRequest` hook refuses each one, and a `PreToolUse` hook refuses git,
+and the agent goes on without them; whooper request's lookup run on Devin gets the first hook too.
+A Slack tool's call still ends the run.
 Only Whooper's own commands write to GitHub, with the user's own login, each when the user chooses
 to: whooper-submit posts the one review the user chose in a run's `drafts.json`, and an approval of a
 run that is not safe to approve only after the user looked and passed `--approve-anyway`; editing the

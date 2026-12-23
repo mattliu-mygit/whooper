@@ -149,6 +149,38 @@ fn config(allow_none: bool, deny: &[&str]) -> Value {
     config
 }
 
+/// The hook of refuse_asking: Devin hands what it prints to the agent as the call's refusal.
+const REFUSE_ASKING: &str = "echo 'This run allows only the commands its prompt names, so this call is refused. Skip it and continue.' >&2; exit 2";
+
+/// Adds a `PermissionRequest` hook to the Devin config settings that refuses every call that would
+/// wait for an approval, for a `devin -p` run no one answers: without it, Devin ends the run at the
+/// first such call with no answer ("rejected a tool call that requires confirmation. Running in
+/// non-interactive mode"), and with it the agent is told the call is refused and goes on (seen with
+/// Devin 3000.11.234 on 2026-12-23). It only refuses, so the run may do no more than its rules allow.
+/// A call a deny rule names still ends the run: Devin decides those before it asks.
+fn refuse_asking(settings: &mut Value) -> Result<()> {
+    let hooks = settings
+        .as_object_mut()
+        .expect("config returns an object")
+        .entry("hooks")
+        .or_insert_with(|| json!({}));
+    let Some(asks) = hooks
+        .as_object_mut()
+        .map(|hooks| {
+            hooks
+                .entry("PermissionRequest")
+                .or_insert_with(|| json!([]))
+        })
+        .and_then(Value::as_array_mut)
+    else {
+        crate::fail!(
+            "whooper: ~/.config/devin/config.json has hooks or hooks.PermissionRequest of the wrong kind, so Whooper can't add its own"
+        );
+    };
+    asks.push(json!({"matcher": "", "hooks": [{"type": "command", "command": REFUSE_ASKING}]}));
+    Ok(())
+}
+
 /// The variable that moves Devin's session store.
 pub(super) const SESSIONS_DIR: &str = "DEVIN_SESSIONS_DIR";
 
@@ -478,10 +510,11 @@ pub(super) fn command(s: &mut Start, job: &Job) -> Result<Command> {
     match *job {
         Job::Resolve { prompt, prefix, .. } => {
             // None of the user's allow rules, only gh's read-only PR commands, and every Slack tool denied;
-            // anything else needs an approval nobody gives.
+            // anything else would wait for an approval, which refuse_asking refuses.
             let config_file = with_suffix(prefix, ".devin-config.json");
             let mut settings = config(true, &SLACK);
             settings["permissions"]["allow"] = json!(GH_READS.map(|c| format!("Exec({c})")));
+            refuse_asking(&mut settings)?;
             fsx::write_file(&config_file, &fsx::pretty(&settings), false)?;
             let text = format!(
                 "{}\nWrite your answer to answer.md in the working directory with your file-writing tool. Write no other file.\n",
@@ -514,14 +547,17 @@ pub(super) fn command(s: &mut Start, job: &Job) -> Result<Command> {
         } => {
             // None of the user's allow rules, any of which could approve a command or a write outside
             // its folder; only gh's PR read commands, whooper ask-read, and web fetches allowed; and git,
-            // as for Claude, and every Slack tool denied. Anything else needs an approval nobody gives.
+            // as for Claude, and every Slack tool denied. git is denied through eevee's reject hook,
+            // which refuses the call and lets the run go on, where a deny rule alone ends it; anything
+            // else would wait for an approval, which refuse_asking refuses.
             let config_file = with_suffix(prefix, ".devin-config.json");
-            let deny: Vec<&str> = std::iter::once("Exec(git)").chain(SLACK).collect();
-            let mut settings = config(true, &deny);
+            let mut settings = config(true, &SLACK);
             let mut allowed: Vec<String> = GH_ASK_READS.map(|c| format!("Exec({c})")).to_vec();
             allowed.push(format!("Exec({} ask-read)", fsx::me()?.display()));
             allowed.push("Fetch(https://*/*)".into());
             settings["permissions"]["allow"] = json!(allowed);
+            eevee::once::add_devin_reject(&mut settings, &["Exec(git)".to_string()])?;
+            refuse_asking(&mut settings)?;
             fsx::write_file(&config_file, &fsx::pretty(&settings), false)?;
             let text = format!(
                 "{}\nThis run allows only the commands above: read files with your file-reading and search tools, and write your answer to answer.md in the working directory with your file-writing tool. Write no other file.\n",
