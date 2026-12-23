@@ -51,7 +51,7 @@ Whooper reads GitHub for them, read-only.
   gets no GitHub credential; Whooper reads GitHub for them through an allowlist of reads.
 - 🥞 **Understands stacks.** Stacked PRs group together, a queued stacked PR diffs from its
   parent's current head, and a rebase that changed no code carries the review forward.
-- 🧪 **Reviews your local work too.** `bin/whooper review-local` gives a branch and its uncommitted
+- 🧪 **Reviews your local work too.** `bin/whooper review-local-work` gives a branch and its uncommitted
   changes the same review before any PR exists, for coding agents to call while they develop, and
   Swarm starts agents that each try to break a change from one angle.
 - 🎬 **Shows what a change does.** Capture runs the change at its base and its head, as screenshots
@@ -441,7 +441,7 @@ directory for changes:
 
 ```sh
 bin/whooper check          # asks whooper-run for a round now, even while paused; the page's Check now
-bin/whooper check -- make test   # runs a build or test of this checkout in a sandbox on the provider (Run builds and tests in a sandbox)
+bin/whooper sandbox run -- make test   # runs a build or test of this checkout in a sandbox on the provider (Run builds and tests in a sandbox)
 bin/whooper pause          # whooper-run skips each round it comes to, and logs that it did
 bin/whooper resume         # ends the pause
 bin/whooper restart        # restarts whooper-run in place with bin/whooper as it is now; running reviews go on
@@ -1652,7 +1652,7 @@ place. The player switches between Before and After every 1.2 seconds, like a sh
 change, with red boxes drawn over each screenshot at its scale and around each run of changed lines;
 Pause holds a side, Before and After show one, a checkbox hides the boxes, and j and k step through the
 frames. The capture's conversation is in the Ask panel as "Swarm · Change capture". Views turns the
-line off. For your own work, `bin/whooper review-local --capture --wait` runs a capture once the review
+line off. For your own work, `bin/whooper review-local-work --capture --wait` runs a capture once the review
 ends and returns its frames ([Review your local work](#review-your-local-work)).
 
 ## Fix the comments (fixes)
@@ -1673,7 +1673,7 @@ the top of the review's page, and the Fixes line says so. A follow-up in the fix
 `fixes_level` too; every other ask keeps the ask's mode (Claude's auto mode, Devin's smart mode, or
 Codex's workspace-write sandbox).
 A review starts its first fixes itself once its findings are final, unless `[fixes] auto = false`,
-which leaves them to Generate fixes; a review of local work (every `whooper review-local`, whose
+which leaves them to Generate fixes; a review of local work (every `whooper review-local-work`, whose
 checkout the agent that ran it is still changing), a reply check, a review with no
 included comment to fix, one already submitted, and one being stopped start none, and with eevee's
 config running asks on a provider none starts, since the fix conversation runs on this Mac only. On this Mac the fixer works in the review's own checkout, which
@@ -2029,7 +2029,7 @@ row's ⋯ menu tries it again.
 
 ## Review your local work
 
-`bin/whooper review-local [path] [options]` reviews work in one of your checkouts before it is a pull
+`bin/whooper review-local-work [path] [options]` reviews work in one of your checkouts before it is a pull
 request, with the review a PR gets: the repo's setup script, the untested changed lines, the callers
 of the changed code, your review skills and skill sets, the sessions, the walkthrough, the examples,
 and the mutation step. It is for coding agents to call while they develop: the agent starts it, waits,
@@ -2052,13 +2052,13 @@ No round selects, syncs, retries, re-reviews, or follows it up, and it runs at o
 process, beside the round's reviews and outside `[review] local_parallel`. It reads nothing from GitHub: it
 has no `github.json`, PR details, or stack, and its prompt says the work is local, with the branch,
 the checkout, and its commits since the merge base, the snapshot last. It writes no PR record. On the
-page its row and header name the branch and the checkout, and it is read-only: no decision, Submit,
+page its row names the branch and the repo, its header the checkout too, and it is read-only: no decision, Submit,
 Park, Rerun review, draft edits, Ask question box, Swarm, or Capture, since what they start would not
 reach the agent; the Ask panel shows the swarm's and the capture's conversations. It starts no fix
 agent, whatever `[fixes] auto` says ([Fix the comments](#fix-the-comments-fixes)). Once it ends, Remove
 on its row or in its header takes it off the list, as for a PR's review, and Restore in Past reviews
 puts it back.
-`review-local` reviews it again.
+`review-local-work` reviews it again.
 
 | Option | Setting it overrides | What it sets |
 | --- | --- | --- |
@@ -2092,10 +2092,10 @@ that can't start leaves the review's result whole. It refuses, before reviewing,
 agents than angles. It exits 1 when the review failed. With `--wait`, a signal that stops it stops the
 review too.
 
-**For coding agents.** `skills/whooper-local-review/SKILL.md` teaches an agent when to run it (after
+**For coding agents.** `skills/whooper-review-local-work/SKILL.md` teaches an agent when to run it (after
 a coherent change, not after every edit, since a review is a paid 10 to 30 minute run), how to read
 the result, and to check each finding, fix what holds, and say why it left the rest. Link it where
-your agents load skills, such as `ln -s ~/whooper-public/skills/whooper-local-review ~/.agents/skills/`
+your agents load skills, such as `ln -s ~/whooper-public/skills/whooper-review-local-work ~/.agents/skills/`
 and the same into `~/.claude/skills/`.
 
 ## Request a review
@@ -4002,7 +4002,10 @@ still live, the agent's included while it runs, and the snapshot, each until its
 a failed delete being noted in the review's error output; and what ran where (`ran`, such as
 `{"setup": "provider", "connections": "provider"}`; `connections` is "this Mac" for a diff with no Go,
 JavaScript, or TypeScript file, whose name search makes no environment), which a section Whooper adds
-to `log.md`, Where this review ran, says too.
+to `log.md`, Where this review ran, says too. whooper-status and whooper-reviews give each review
+`provider`, the provider `place` names, which a review writes as it starts there, else null; the page marks
+such a review, of a PR or of local work, with a cloud and the provider's name at the start of its
+row's details line, "☁ CoreWeave", and of its header's, "☁ Ran on CoreWeave".
 
 Reviews run all on this Mac or all on the provider, never mixed, so a round on a provider runs
 `[review] provider_parallel` reviews at once (5 by default, at most 32), whatever this Mac's load:
@@ -4027,7 +4030,7 @@ as any failed step does. The review's end deletes what the provider still lists 
 environments, and its own setup snapshot, a near miss's or a miss's (a review that started from a
 dependency store made none): a snapshot of 4 GB kept 14 days for each review filled CoreWeave's
 room for snapshots (`CWSANDBOX_FSS_QUOTA_EXCEEDED`). When an ask or a swarm agent uses it as the
-review ends, as `review-local --swarm` has its agents do, it stays until the last of
+review ends, as `review-local-work --swarm` has its agents do, it stays until the last of
 them ends, which deletes it. An ask or a swarm agent about the review later sets the review's
 environment up again at its first message ([Asks on a provider](#asks-on-a-provider)), and keeps
 that snapshot for the run's later asks, which `run.json`'s `place` records with the image's `PATH`
@@ -4212,7 +4215,7 @@ Devin, with the same warning a review on a provider gives). Its answer comes bac
 eevee's redaction, and nothing else of the environment does. Its environments carry the labels
 `owner`, `product=whooper`, `run`, `job=swarm`, `angle`, `ask`, and `phase` (`setup` or `swarm`).
 
-A swarm's agents start from one setup snapshot: the review's, when `review-local --swarm` with
+A swarm's agents start from one setup snapshot: the review's, when `review-local-work --swarm` with
 reviews on the same provider has it left for them, a dependency store that fits the PR, or one an
 earlier ask or agent of the run kept; any other swarm makes its own, as a review would now, in a
 setup environment of the first agent's, topping up the repo's newest dependency store (falling back
@@ -4324,8 +4327,8 @@ while more than its own limit and 5 minutes of that is left.
   checkouts don't carry. After the sandbox goes, asks open one from the store or the review's
   snapshot as before.
 - **A fix agent** stays on this Mac, since it pushes with your git login, which never goes into a
-  provider's environment. Its brief tells it to run builds and tests with `whooper check --pr <n>
-  --repo <owner/name> -- <command>`, which runs them in the review's sandbox (below), and to run on
+  provider's environment. Its brief tells it to run builds and tests with `whooper sandbox run --pr
+  <n> --repo <owner/name> -- <command>`, which runs them in the review's sandbox (below), and to run on
   this Mac only a check that needs it, such as one in a browser.
 - **Before each follow-up** uses the sandbox, what the one before it left goes: the processes of
   its user (the review's agent and steps, an ask's agent, checks each run as users of their own),
@@ -4344,9 +4347,9 @@ it at its lifetime, and `whooper run`, as it starts and before each round, start
 sandbox-keeper --sweep`, which deletes what is past its time, starts a keeper for each record whose
 keeper is gone, and, as it starts, deletes the check sandboxes no record names.
 
-#### Run builds and tests in a sandbox: whooper check
+#### Run builds and tests in a sandbox: whooper sandbox run
 
-`whooper check [--fresh] [--pr <n>] [--repo <owner/name>] -- <command> [args...]`, from a checkout
+`whooper sandbox run [--fresh] [--pr <n>] [--repo <owner/name>] -- <command> [args...]`, from a checkout
 of a repo with a dependency store ([Dependency stores](#dependency-stores)), runs the command on
 the provider eevee's config names for `[whooper] review` rather than on this Mac, as a coding
 agent's heavy builds and tests should, Devin's and Claude's sessions included. It:
@@ -4372,15 +4375,17 @@ Where it runs:
   its sandbox over, up to 5 minutes, and for another check running in the same sandbox.
 - **Else a check sandbox** of your checkout's own, opened from the repo's newest store with
   `[check] resources` (`{cpu = "8", memory = "16Gi"}` by default), which stays
-  `[review] sandbox_keep_minutes` after its last check; `whooper check --done` deletes it at once.
+  `[review] sandbox_keep_minutes` after its last check; `whooper sandbox delete [--repo
+  <owner/name>]` deletes it at once.
   `--fresh` opens a new one in its place. Check sandboxes count against `[review]
   provider_parallel` with the reviews running: a check that would pass it waits, saying so, and a
   round's reviews wait for them ("held: 1 check sandbox hold provider slots"). They carry the labels
   `owner`, `product=whooper`, `job=check`, and `check` (a hash of the checkout's path).
 
 Run on this Mac what only it can run, such as a test in a browser or one that needs macOS, and
-what the sandbox's image lacks. Measured on CoreWeave from a Whooper checkout, `whooper check --
-cargo test --test blackbox gaps` took 96 s the first time (a check sandbox opened in 14 s, the build
+what the sandbox's image lacks. `whooper check` only runs a review round now: given a command, it
+refuses and names `whooper sandbox run`. Measured on CoreWeave from a Whooper checkout, `whooper
+sandbox run -- cargo test --test blackbox gaps` took 96 s the first time (a check sandbox opened in 14 s, the build
 and 37 tests in 77 s) and 37 s the second (ready in 4 s, tests in 30 s).
 
 ## Approvals

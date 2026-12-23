@@ -100,7 +100,7 @@ pub fn run_clock() -> Timestamp {
         .unwrap_or_else(Timestamp::now)
 }
 
-/// The suffix of a local review's run ID, <stamp>-local (whooper review-local).
+/// The suffix of a local review's run ID, <stamp>-local (whooper review-local-work).
 pub const LOCAL_RUN: &str = "-local";
 
 /// When the local review run_id started, for a run ID of the form <stamp>-local, which parse_run_id
@@ -831,8 +831,8 @@ fn nearest_repo(state: &Path, run_id: &str, pr: i64) -> Option<String> {
         .map(|(_, repo)| repo)
 }
 
-/// The local reviews' run folders under runs/ (whooper review-local), newest first, each with its
-/// summary and the repo its run.json names, as run_folders reads a PR's.
+/// The local reviews' run folders under runs/ (whooper review-local-work), newest first, each with
+/// its summary and the repo its run.json names, as run_folders reads a PR's.
 fn local_run_folders(state: &Path) -> Result<Vec<RunFolder>> {
     let schema = findings_schema()?;
     let mut summaries = summaries(state, &schema);
@@ -1778,6 +1778,10 @@ impl<'a> Reader<'a> {
         }
         // What a review of a PR GitHub merged or closed before the review started says.
         record["nothing_to_review"] = ended_review("nothing_to_review");
+        record["provider"] = item
+            .and_then(|i| i.get("place"))
+            .and_then(|p| p["provider"].as_str())
+            .map_or(Value::Null, Value::from);
         record.as_object().cloned().unwrap()
     }
 }
@@ -2591,11 +2595,17 @@ pub fn drafts_apply(carried: usize) -> String {
 
 /// A local review's row in the group of local work: its branch, its repo and checkout, and how it went,
 /// with Remove once it ends, as a PR review's row has, and no other action, since the rest, such as
-/// Rerun review, act on a PR; whooper review-local reviews local work again.
+/// Rerun review, act on a PR; whooper review-local-work reviews local work again.
 fn local_item(review: &Object, now: &Zoned) -> Value {
     let outcome = review["outcome"].as_str().unwrap_or_default();
     let findings = review["findings"].as_u64().unwrap_or(0);
-    let mut detail = vec![review["repo"].as_str().unwrap_or("local work").to_string()];
+    let repo = review["repo"]
+        .as_str()
+        .map(|r| r.rsplit('/').next().unwrap_or(r));
+    let mut detail = vec![repo.unwrap_or("local work").to_string()];
+    if review.get("local").is_some_and(|l| l["snapshot"] == true) {
+        detail.push("uncommitted changes".into());
+    }
     let progress = (outcome == "running")
         .then(|| crate::watch::words(review.get("progress").unwrap_or(&Value::Null), now))
         .flatten();

@@ -1097,7 +1097,7 @@ pub fn round(user: bool) -> Result<()> {
                     // (fixers). A review holds its fixer's slot right before it begins to finish, so
                     // until the round sees it finishing, it counts twice for a moment.
                     let fixers = fixers(&whooper, on_provider);
-                    // `whooper check`'s sandboxes share provider_parallel with the reviews.
+                    // `whooper sandbox run`'s sandboxes share provider_parallel with the reviews.
                     let checks = match on_provider {
                         true => crate::kept::checks(&state),
                         false => 0,

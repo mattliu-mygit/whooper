@@ -1,5 +1,6 @@
 import { createEffect, createMemo, createSignal, For, onSettled, Show, untrack } from "solid-js";
 import { Button, ChevronsRightIcon, IconButton, StatusDot } from "solid-ditto";
+import { PlaceMark, providerName } from "./Details";
 import { createFeedback, FeedbackLine } from "./feedback";
 import { typing } from "./keys";
 import type { Dot, ListedReview, QueuedRequest } from "./protocol";
@@ -76,6 +77,9 @@ interface Member {
   status: string;
   dot: Dot;
   size_words: string | null;
+  /** The provider its review ran on, such as coreweave, which its line starts with; null for one that
+   * ran on this Mac or a PR with no review. */
+  provider: string | null;
   /** What the review says in one sentence: why its verdict is what it is, why the agent didn't
    * review the PR, what stopped it, or how a queued review starts. */
   reason: string | null;
@@ -110,6 +114,7 @@ function reviewMember(review: ListedReview, own: boolean, list: StackList, posit
     status: item ? (GROUPS.find((group) => group.id === item.group)?.title ?? item.group) : "Removed",
     dot: item?.dot ?? "idle",
     size_words: sizeWords(review),
+    provider: review.provider ?? null,
     reason: review.not_reviewed_reason || review.verdict_reason || review.cause?.summary || null,
     drafts: reviewed ? commentsWords(review.findings, review.carried_drafts ?? 0) : null,
     selectable: own && (list === "past" || actions.length > 0 || review.hold === "parked"),
@@ -134,6 +139,7 @@ function requestMember(request: QueuedRequest, position: number, size: number): 
     status: GROUPS.find((group) => group.id === "reviewing")!.title,
     dot: "idle",
     size_words: sizeWords(request),
+    provider: null,
     reason: request.words ?? (request.runs_now ? "Review starting…" : "Queued · next round"),
     drafts: null,
     selectable: false,
@@ -173,6 +179,7 @@ function memberOf(p: StackPr, list: StackList, size: number): Member {
     status: github ?? "Not reviewed",
     dot: "idle",
     size_words: null,
+    provider: null,
     reason: null,
     drafts: p.draft ? "draft" : null,
     selectable: false,
@@ -393,6 +400,14 @@ export function StackPanel(props: { store: PageStore; panel: StackPanelState; fi
                         {member().title}
                       </button>
                       <p class="stack-member-meta">
+                        <Show when={member().provider}>
+                          {(provider) => (
+                            <>
+                              <PlaceMark words={providerName(provider())} />
+                              {" · "}
+                            </>
+                          )}
+                        </Show>
                         <span class="stack-member-status">
                           <StatusDot status={member().dot} />
                           {member().status}

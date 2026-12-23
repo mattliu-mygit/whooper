@@ -531,6 +531,8 @@ fn a_review_on_a_provider_runs_setup_once_and_each_agent_step_from_its_snapshot(
         json!({"checkouts": "provider", "setup": "provider", "agent": "provider",
                "connections": "this Mac", "examples": "provider"})
     );
+    // whooper status passes the provider on, which the page marks the review with.
+    assert_eq!(p.w.status()["reviews"][0]["provider"], "fake");
 }
 
 #[test]
@@ -2644,7 +2646,7 @@ fn a_swarm_starts_from_the_snapshot_a_local_review_on_its_provider_keeps() {
     p.w.git(&top, &["commit", "--quiet", "-am", "Three"]);
     let out = p
         .whooper(&[
-            "review-local",
+            "review-local-work",
             top.to_str().unwrap(),
             "--committed",
             "--swarm",
@@ -2692,6 +2694,9 @@ fn a_swarm_starts_from_the_snapshot_a_local_review_on_its_provider_keeps() {
     let place = read_json(&run.join("run.json"))["place"].clone();
     assert_eq!(place["ran"]["swarm"], "provider", "{place}");
     assert_eq!(place["ran"]["agent"], "provider", "{place}");
+    // whooper reviews lists the local review with the provider it ran on, as a PR's review.
+    let listed: Value = serde_json::from_str(&p.w.ok(&["reviews"])).unwrap();
+    assert_eq!(listed["reviews"][0]["provider"], "fake", "{listed}");
 }
 
 #[test]

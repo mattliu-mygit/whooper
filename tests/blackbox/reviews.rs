@@ -221,6 +221,7 @@ impl Reviews {
             "stack": null});
         // Past json!'s limit of keys in one object.
         r["nothing_to_review"] = Value::Null;
+        r["provider"] = Value::Null;
         for (k, v) in fields.as_object().unwrap() {
             r[k] = v.clone();
         }

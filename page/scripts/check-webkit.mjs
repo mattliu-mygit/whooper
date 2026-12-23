@@ -19,7 +19,8 @@
 // that an approval's command and answers wrap inside its banner in a narrow pane, and that in a
 // 480-pixel pane the tabs fold so the list's buttons stay inside it, the Ask panel covers the
 // review and no longer says to select text in it, the walkthrough's scroller ends above the folded
-// Decide button, and the Diff is unified. Run
+// Decide button, and the Diff is unified, and that at 440 and 320 pixels each details line, a row's
+// and a review header's, keeps to one line, dropping whole what doesn't fit. Run
 // `npx playwright install webkit` once, then `npm run check:webkit`.
 import { cpSync, mkdtempSync, readdirSync, readFileSync, rmSync, statSync } from "node:fs";
 import { createServer } from "node:http";
@@ -744,6 +745,46 @@ async function main() {
       await pane.tab.close();
       console.log("ok: in a 480-pixel pane the list's buttons stay inside it, the Ask panel covers the review without its hint to select text in it, the walkthrough ends above the Decide button, and the Diff is unified");
     }
+
+    // Each details line, a list row's and a review header's, keeps to one line at 440 and 320 pixels
+    // wide: a part that doesn't fit drops out whole, with its " · ", none shows cut off, and the cloud
+    // of a review that ran on CoreWeave stays on its word's line.
+    for (const width of [440, 320]) {
+      const narrow = await open({ width, height: 800 });
+      /** The details lines shown, each with its height in parts' heights, the parts it shows cut off, and its marks' heights. */
+      const lines = () =>
+        narrow.pageFrame().evaluate(() =>
+          [...document.querySelectorAll(".w-details")]
+            .filter((line) => line.getBoundingClientRect().width > 0 && line.children.length > 0)
+            .map((line) => {
+              const box = line.getBoundingClientRect();
+              const parts = [...line.children].map((part) => part.getBoundingClientRect());
+              const shown = parts.filter((part) => part.top < box.bottom - 0.5);
+              return {
+                text: line.textContent.slice(0, 60),
+                lines: box.height / parts[0].height,
+                cut: shown.filter((part) => part.right > box.right + 0.5).length,
+                marks: [...line.querySelectorAll(".w-mark")].map((mark) => mark.getBoundingClientRect().height / parts[0].height),
+              };
+            }),
+        );
+      const check = async (where) => {
+        const found = await lines();
+        if (found.length === 0) throw new Error(`At ${width} pixels ${where} shows no details line.`);
+        const bad = found.filter((line) => line.lines > 1.05 || line.cut > 0 || line.marks.some((mark) => mark > 1.05));
+        if (bad.length > 0) throw new Error(`At ${width} pixels ${where} has details lines that wrap or show a part cut off: ${JSON.stringify(bad.slice(0, 3))}.`);
+        if (!found.some((line) => line.marks.length > 0)) throw new Error(`At ${width} pixels ${where} marks no review as run on CoreWeave.`);
+      };
+      await narrow.tab.goto(`${origin}/host/index.html?reviews=local`);
+      await narrow.frame.getByText("search-v2 · local work").first().waitFor();
+      await check("the list");
+      await narrow.tab.goto(`${origin}/host/index.html?reviews=local&review=${NAME_RUN}`);
+      await narrow.frame.getByRole("heading", { level: 1, name: "search-v2 · local work" }).waitFor();
+      await narrow.until("the header marks the review as run on CoreWeave", () => narrow.frame.getByText("Ran on CoreWeave").first().isVisible());
+      await check("a local review's header");
+      await narrow.tab.close();
+    }
+    console.log("ok: at 440 and 320 pixels each details line, a row's and a header's, keeps to one line, drops what doesn't fit whole, and keeps the cloud with its word");
   } finally {
     await browser.close();
     server.close();

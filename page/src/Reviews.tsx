@@ -12,6 +12,7 @@ import {
   type MenuItem,
 } from "solid-ditto";
 import manifest from "../../prompting-time-plugin.json";
+import { Details, providerName } from "./Details";
 import type { Dot, ListedReview, ListStack, Progress, QueuedRequest, QueuedReview, StatusItem, StatusReview } from "./protocol";
 import type { Outcome, PageStore, QueueTo, Span } from "./store";
 import { createFeedback, FeedbackLine, LineView, message, type Line } from "./feedback";
@@ -156,6 +157,9 @@ interface Row {
   running: boolean;
   /** Whether it reviews local work, which has no PR. */
   local?: boolean;
+  /** The provider its review ran on, such as coreweave, which its detail line starts with; none for
+   * one that ran on this Mac. */
+  provider?: string | null;
   /** For a review that waits to start, its PR, owner/repo#12, which Take off the queue names. */
   queuedPr?: string;
   /** Its PR, owner/repo#12, which says where a drag moved it; none for local work. */
@@ -611,6 +615,7 @@ export function ReviewsTab(props: { store: PageStore; filters: ListFilters; stac
       menu: sending ? [] : menu,
       running: review.outcome === "running",
       local: !!review.local,
+      provider: review.provider,
       pr: review.local || !review.repo ? undefined : `${review.repo}#${review.pr}`,
       progress: review.progress && item.progress_words ? { words: item.progress_words, value: review.progress } : undefined,
     };
@@ -824,6 +829,7 @@ export function PastTab(props: { store: PageStore; filters: ListFilters; stackPa
       // Rerun review reruns a removed PR's review too, which puts it back in the list.
       menu: !review.local && review.repo && review.outcome !== "running" && review.outcome !== "not_reviewed" ? ["restore", "retry"] : ["restore"],
       running: review.outcome === "running",
+      provider: review.provider,
     };
   };
   // whooper-reviews gives no item to a review the user removed, and to no other.
@@ -1324,15 +1330,14 @@ function RowList(props: {
     else await apply(fit, action, left);
   }
 
-  /** A row's detail line, with its PR's size, the day it started before today, and what an action does
-   * to it now; without its "@author" when its stack's group header names the author (byline). */
+  /** A row's detail line's parts, with its PR's size and file count, the day it started before today,
+   * and what an action does to it now; without its "@author" when its stack's group header names the
+   * author (byline). */
   const detailOf = (row: Row, byline = false) => {
     const now = acting();
     const said = row.progress ? row.detail.replace(row.progress.words, progressWords(row.progress.value, clock())) : row.detail;
-    const detail = byline && row.author ? said.split(" · ").filter((part) => part !== `@${row.author}`).join(" · ") : said;
-    return [detail, row.size, row.day, now?.ids.has(row.id) ? now.words : null, rewriting().has(row.id) ? ACTIONS.rewrite.row : null]
-      .filter(Boolean)
-      .join(" · ");
+    const detail = said.split(" · ").filter((part) => !(byline && row.author && part === `@${row.author}`));
+    return [...detail, ...(row.size?.split(" · ") ?? []), row.day, now?.ids.has(row.id) ? now.words : null, rewriting().has(row.id) ? ACTIONS.rewrite.row : null].filter(Boolean);
   };
 
   const selectedWords = () => {
@@ -1581,7 +1586,7 @@ function RowList(props: {
         <span class="w-row-title">{p.row.title}</span>
         <Show
           when={refused()?.id === p.row.id && refused()}
-          fallback={<span class="w-row-detail">{[p.place, detailOf(p.row, p.byline)].filter(Boolean).join(" · ")}</span>}
+          fallback={<Details class="w-row-detail" mark={p.row.provider ? providerName(p.row.provider) : null} parts={[p.place, ...detailOf(p.row, p.byline)]} />}
         >
           {(said) => (
             <span class="w-row-detail" data-refused="">

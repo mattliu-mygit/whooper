@@ -31,11 +31,9 @@ describe("the review's title", () => {
     // The header sits beside the page's body, which alone scrolls, so the title stays in view.
     expect(header.closest(".w-page-body")).toBeNull();
     expect(header.parentElement!.querySelector(":scope > .w-page-body")).toBeTruthy();
-    expect(within(header as HTMLElement).getByRole("link", { name: "example-org/widgets#131" })).toHaveAttribute(
-      "href",
-      "https://github.com/example-org/widgets/pull/131",
-    );
-    expect(heading.nextElementSibling).toHaveTextContent("example-org/widgets#131 · @sam · +10 −1 · 2 files");
+    expect(within(header as HTMLElement).getByRole("link", { name: "widgets#131" })).toHaveAttribute("href", "https://github.com/example-org/widgets/pull/131");
+    // The details line under the title, as a row's, by the repo's short name.
+    expect(heading.nextElementSibling).toHaveTextContent(/^widgets#131 · @sam · \+10 −1 · 2 files$/);
 
     fireEvent.click(screen.getByRole("button", { name: "Diff" }));
     await screen.findByRole("group", { name: "Diff layout" });

@@ -116,11 +116,13 @@ export function waitingText(count: number): string {
   return count === 0 ? "no reviews waiting" : `${count} ${count === 1 ? "review" : "reviews"} waiting`;
 }
 
-/** What a review reviewed, as a list names it: its PR, owner/repo#123, or for local work, which has
- * no PR, its repo and checkout, "owner/repo · local work in /Users/sam/widgets". */
+/** What a review reviewed, as a row's details line names it, by the repo's short name: its PR,
+ * "widgets#123", or for local work, which has no PR, its repo and whether it took in uncommitted
+ * changes, "widgets · uncommitted changes"; the row's title names the branch. */
 export function reviewedRef(review: Pick<StatusReview, "repo" | "pr" | "local">): string {
-  if (review.local) return `${review.repo ?? ""} · local work in ${review.local.path}`;
-  return review.repo ? `${review.repo}#${review.pr}` : `#${review.pr}`;
+  const name = review.repo?.split("/").pop() ?? "";
+  if (review.local) return [name || "local work", review.local.snapshot ? "uncommitted changes" : null].filter(Boolean).join(" · ");
+  return `${name}#${review.pr}`;
 }
 
 /** A PR's size as a list row says it, "+78 −1 · 2 files", or null when Whooper gave none. */

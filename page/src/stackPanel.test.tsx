@@ -140,7 +140,7 @@ describe("a stack's panel", () => {
   it("shows no Stack chip on a review outside any stack", async () => {
     renderWithFakeHost({ openOnReady: `/reviews/${NAME_RUN}` });
     await screen.findByRole("button", { name: "Back to the list" });
-    await screen.findByText("example-org/widgets#133");
+    await screen.findByText("widgets#133");
     expect(screen.queryByRole("button", { name: /^Stack · / })).toBeNull();
   });
 

@@ -1028,7 +1028,7 @@ function WalkthroughView(props: Props) {
                   extra={<Show when={examples()}>{(found) => <ExamplesLine examples={found()} onOpen={(button) => openView("inputs", button)} />}</Show>}
                 />
               </Show>
-              {/* A local review is read-only here: its agent starts captures with review-local --capture. */}
+              {/* A local review is read-only here: its agent starts captures with review-local-work --capture. */}
               <Show when={props.views.isOn("capture") && ((review().captures.length) > 0 || (!props.store.isLocal() && !props.store.earlier()))}>
                 <CaptureLine
                   store={props.store}

@@ -1,5 +1,6 @@
-//! whooper review-local: reviews work in one of the user's checkouts before it is a pull request, with
-//! the same review a PR gets (src/review.rs), for an agent's development loop and for the user's page.
+//! whooper review-local-work: reviews work in one of the user's checkouts before it is a pull
+//! request, with the same review a PR gets (src/review.rs), for an agent's development loop and for
+//! the user's page.
 //!
 //! The checkout is never changed: its HEAD is the head, and with uncommitted changes, tracked and
 //! untracked files that are not ignored, a commit made from a temporary index on top of HEAD, which no
@@ -19,12 +20,12 @@ use crate::proc::{self, Ended};
 use eevee_sandbox::spawn::Spawn;
 
 fn die(message: impl Into<String>) -> Exit {
-    Exit::new(1, format!("whooper-review-local: {}", message.into()))
+    Exit::new(1, format!("whooper-review-local-work: {}", message.into()))
 }
 
-const USAGE: &str = "usage: whooper review-local [path] [--repo owner/repo] [--base REF] [--committed] [--ai AI] [--model M] [--sessions N] [--skills a,b] [--timeout MIN] [--skip steps] [--swarm N] [--swarm-ai AI] [--swarm-model M] [--swarm-angles a,b] [--swarm-timeout MIN] [--capture] [--wait] [--json]";
+const USAGE: &str = "usage: whooper review-local-work [path] [--repo owner/repo] [--base REF] [--committed] [--ai AI] [--model M] [--sessions N] [--skills a,b] [--timeout MIN] [--skip steps] [--swarm N] [--swarm-ai AI] [--swarm-model M] [--swarm-angles a,b] [--swarm-timeout MIN] [--capture] [--wait] [--json]";
 
-/// What whooper review-local was asked to do.
+/// What whooper review-local-work was asked to do.
 #[derive(Default)]
 struct Options {
     path: Option<PathBuf>,
@@ -283,7 +284,7 @@ fn overlay(whooper: &Whooper, o: &Options) -> fsx::Object {
     overlay
 }
 
-/// whooper review-local: snapshots the checkout's work, writes a work item for it in
+/// whooper review-local-work: snapshots the checkout's work, writes a work item for it in
 /// <state>/local/, and runs `whooper review` on it with the options laid over the config. Without
 /// --wait it prints the run ID once the review made its run folder and leaves it running in a session
 /// of its own; with --wait it waits for the review, and with --swarm N for the swarm it then starts,
@@ -395,7 +396,7 @@ pub fn review_local(args: &[String]) -> Result<()> {
             );
         } else {
             println!(
-                "Reviewing {repo} {branch} as run {run_id}; whooper review-local --wait waits for the result, and Whooper's page shows it."
+                "Reviewing {repo} {branch} as run {run_id}; whooper review-local-work --wait waits for the result, and Whooper's page shows it."
             );
         }
         return Ok(());
@@ -479,9 +480,10 @@ pub fn review_local(args: &[String]) -> Result<()> {
 }
 
 /// Writes the work item text as a new file in folder, named by the UTC time to the millisecond, with
-/// -2, -3, and so on when a review-local started in the same millisecond took that name, and returns
-/// the name and the file. Its .out and .log beside it are this review's alone: two reviews that wrote
-/// one item would review the same work and print one run folder, so each would report the same run.
+/// -2, -3, and so on when a review-local-work started in the same millisecond took that name, and
+/// returns the name and the file. Its .out and .log beside it are this review's alone: two reviews
+/// that wrote one item would review the same work and print one run folder, so each would report the
+/// same run.
 fn new_item(folder: &Path, text: &str) -> Result<(String, PathBuf)> {
     use std::io::Write;
     let stamp = crate::status::run_clock()

@@ -5,7 +5,7 @@ import type { LocalWork, WhooperStatus } from "./protocol";
 import { renderWithFakeHost } from "./test/connect";
 import { SLOW, walkthrough } from "./test/review";
 
-// A review of local work (whooper review-local): fixtures' NAME_RUN review, as if it reviewed branch
+// A review of local work (whooper review-local-work): fixtures' NAME_RUN review, as if it reviewed branch
 // search-v2 in the user's checkout instead of a pull request.
 
 const LOCAL: LocalWork = { path: "/Users/sam/widgets", branch: "search-v2", snapshot: true };
@@ -15,7 +15,7 @@ function localStatus(): Partial<WhooperStatus> {
   return {
     reviews: all.reviews.map((r) => (r.run_id === NAME_RUN ? { ...r, pr: null, url: null, title: "search-v2 · local work", needs_you: false, local: LOCAL } : r)),
     items: all.items.map((i) =>
-      i.id === NAME_RUN ? { ...i, group: "local", title: "search-v2 · local work", detail: "example-org/widgets · needs a look · 2 comments", actions: ["remove"] } : i,
+      i.id === NAME_RUN ? { ...i, group: "local", title: "search-v2 · local work", detail: "widgets · uncommitted changes · needs a look · 2 comments", actions: ["remove"] } : i,
     ),
   };
 }
@@ -53,7 +53,7 @@ describe("a review of local work", () => {
     expect(dialog).not.toHaveTextContent(/pull request|Rerun/);
   }, 30_000);
 
-  it("shows in Past reviews once removed, named by its repo and checkout, with Restore", async () => {
+  it("shows in Past reviews once removed, named by its repo, with Restore", async () => {
     const status = localStatus();
     const removed = {
       reviews: status.reviews!.map((r) => (r.run_id === NAME_RUN ? { ...r, removed_by_user: true } : r)),
@@ -63,7 +63,9 @@ describe("a review of local work", () => {
     await waitFor(() => expect(document.querySelector('[data-section="removed"]')).toBeTruthy(), SLOW);
     const section = document.querySelector<HTMLElement>('[data-section="removed"]')!;
     const row = within(section).getByText("search-v2 · local work").closest("li")!;
-    expect(row).toHaveTextContent("example-org/widgets · local work in /Users/sam/widgets");
+    // The row's title names the branch; its details line says less, with no checkout path.
+    expect(row.querySelector(".w-row-detail")).toHaveTextContent(/^widgets · uncommitted changes · /);
+    expect(row).not.toHaveTextContent("/Users/sam/widgets");
     expect(row).not.toHaveTextContent("#null");
     fireEvent.click(within(section).getByRole("button", { name: "Actions for search-v2 · local work" }));
     expect(await screen.findByRole("menuitem", { name: "Restore to the list" })).toBeInTheDocument();
@@ -79,8 +81,10 @@ describe("a review of local work", () => {
     });
     await walkthrough();
     expect(await screen.findByRole("heading", { name: "search-v2 · local work" }, SLOW)).toBeInTheDocument();
-    expect(screen.getByText(/^Local work in \/Users\/sam\/widgets · example-org\/widgets · with uncommitted changes/)).toBeInTheDocument();
-    expect(screen.queryByRole("link", { name: /example-org\/widgets#/ })).toBeNull();
+    // Under the title, as a row's details line: its repo, that it took in uncommitted changes, its size, and the checkout last.
+    const details = screen.getByRole("heading", { name: "search-v2 · local work" }).nextElementSibling;
+    expect(details).toHaveTextContent(/^widgets · uncommitted changes · (.* · )?\/Users\/sam\/widgets$/);
+    expect(screen.queryByRole("link", { name: /widgets#/ })).toBeNull();
     await waitFor(() => expect(screen.queryByRole("button", { name: /^Decide/ })).toBeNull());
     for (const name of ["Park", "Rerun review"]) expect(screen.queryByRole("button", { name })).toBeNull();
     expect(screen.getByRole("button", { name: "Remove" })).toBeEnabled();
@@ -128,8 +132,8 @@ describe("a review of local work", () => {
     });
     const list = await screen.findByRole("list", { name: "Reviews it holds back" }, SLOW);
     expect(within(list).getAllByRole("button").map((b) => b.textContent)).toEqual([
-      "search-v2 · local workexample-org/widgets · local work in /Users/sam/widgets",
-      "search-v3 · local workexample-org/widgets · local work in /Users/sam/widgets-2",
+      "search-v2 · local workwidgets · uncommitted changes",
+      "search-v3 · local workwidgets",
     ]);
   }, 30_000);
 });

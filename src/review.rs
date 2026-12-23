@@ -584,7 +584,7 @@ struct Review {
     looked: Option<Option<String>>,
     /// The checkout folders of the review's sessions beyond the first (src/sessions.rs).
     extras: Vec<Extra>,
-    /// For a review of local work (whooper review-local), what stands in for the PR.
+    /// For a review of local work (whooper review-local-work), what stands in for the PR.
     local: Option<Local>,
     /// For a reply check, the earlier run whose review of this same head stands (reply_check_of).
     reply_check: Option<ReplyCheck>,

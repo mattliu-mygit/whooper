@@ -69,7 +69,7 @@ pub const STEP_USER: u32 = 10002;
 /// The steps that run in the review's sandbox, whose users are STEP_USER up, in this order; any
 /// other takes the uid after them.
 const STEPS: [&str; 4] = ["connections", "test-gaps", "mutation", "examples"];
-/// The user `whooper check`'s commands run as in a sandbox kept for follow-ups
+/// The user `whooper sandbox run`'s commands run as in a sandbox kept for follow-ups
 /// (src/sandbox_check.rs), after the steps' users and the uid any other step takes; its copies are
 /// at CHECK_COPY in STEPS_IN.
 pub const CHECK_USER: u32 = STEP_USER + STEPS.len() as u32 + 1;

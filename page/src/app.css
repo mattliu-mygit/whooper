@@ -526,18 +526,16 @@ ul {
   flex: 1;
 }
 
-/* The PR's title, the review's heading, on one line with its link, author, and size after it; a long
-   title ends in an ellipsis before them. The header sits above the part of the page that scrolls, so
-   the title stays in view in the walkthrough and the Diff. */
+/* The PR's title, the review's heading, on its own line, a long one ending in an ellipsis, then its
+   details line under it, at the same left edge, as a list's row has. The header sits above the part
+   of the page that scrolls, so the title stays in view in the walkthrough and the Diff. */
 .w-review-title {
-  display: flex;
-  align-items: baseline;
-  gap: var(--s-space-8);
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
   min-inline-size: 0;
 }
 
 .w-review-title h1 {
-  min-inline-size: 0;
   overflow: hidden;
   font-size: var(--s-size-base);
   font-weight: var(--s-weight-medium);
@@ -545,23 +543,40 @@ ul {
   white-space: nowrap;
 }
 
-.w-review-title .w-meta {
-  flex: none;
-  white-space: nowrap;
+/* A review's details line, a row's or its header's: one line of parts, most important first. A part
+   that doesn't fit moves to a second line, which is clipped, so it drops out whole, with the " · "
+   that starts it, and no part is cut mid-word; only a first part wider than the whole line ends in an
+   ellipsis. */
+.w-details {
+  display: flex;
+  flex-wrap: wrap;
+  min-inline-size: 0;
+  max-block-size: 1lh;
+  overflow: hidden;
 }
 
-/* Local work's line names its checkout's path, which can outrun the pane, so it shrinks first, and
-   the branch keeps up to 60% of the row. */
-.w-review-title .w-local-title {
-  flex: none;
-  max-inline-size: 60%;
-}
-
-.w-review-title .w-local-meta {
-  flex: 0 1 auto;
+.w-details > span {
   min-inline-size: 0;
   overflow: hidden;
   text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+/* Its leading " · " keeps its spaces at the start of its part. */
+.w-details .w-sep {
+  white-space: pre;
+}
+
+/* Where a review ran: the cloud inline beside its word, nudged down to sit on the word's baseline. */
+.w-mark {
+  white-space: nowrap;
+}
+
+.w-mark svg {
+  inline-size: 1.05em;
+  block-size: 1.05em;
+  margin-inline-end: var(--s-space-4);
+  vertical-align: -0.2em;
 }
 
 .w-pr-link {
@@ -1061,7 +1076,7 @@ ul {
 }
 
 .w-row-title,
-.w-row-open .w-row-detail {
+.w-row-open .w-row-detail:not(.w-details) {
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;

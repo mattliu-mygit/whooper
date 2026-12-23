@@ -572,12 +572,15 @@ describe("each row's pull request size", () => {
     // The day an older review started comes after its size.
     expect(detail(3)).toBe("widgets#3 · @alex · 1 finding · +5 −4 · 3 files · Jul 24");
     expect(detail(4)).toBe("widgets#4 · @alex · 1 finding");
-    // The size is plain text in the row's line, in its color: no element of its own.
-    expect(document.querySelector('[data-row$="Z-1"] .w-row-detail')!.children).toHaveLength(0);
+    // Each part of the row's line is one plain span, in the line's color, so a part that doesn't fit
+    // drops out whole: the size and the file count are two.
+    const parts = [...document.querySelector('[data-row$="Z-1"] .w-row-detail')!.children];
+    expect(parts.map((part) => part.textContent)).toEqual(["widgets#1", " · @alex", " · 1 finding", " · +78 −1", " · 2 files"]);
+    expect(parts.every((part) => part.tagName === "SPAN" && part.className === "")).toBe(true);
 
     click(tab("Past reviews"));
     await list("Removed");
-    expect(detail(5)).toMatch(/^example-org\/widgets#5 · @alex · [^·]+ · \+12 −7 · 4 files$/);
+    expect(detail(5)).toMatch(/^widgets#5 · @alex · [^·]+ · \+12 −7 · 4 files$/);
   });
 });
 

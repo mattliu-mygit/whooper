@@ -1,6 +1,6 @@
 //! Sandboxes kept for follow-ups: a review's sandbox on a provider that stays after the review, for
 //! the follow-ups that come next (the fix agent's checks, asks, fixes generated again), and the
-//! sandboxes `whooper check` opens from a repo's dependency store (src/sandbox_check.rs).
+//! sandboxes `whooper sandbox run` opens from a repo's dependency store (src/sandbox_check.rs).
 //!
 //! Each is a record in `<state>/sandboxes/<id>.json`: the provider, the repo, the PR, the review's
 //! run or the checkout a check sandbox is for, the commits whose objects its head checkout holds
@@ -57,7 +57,8 @@ const KEEPER_LOOK: Duration = Duration::from_millis(500);
 /// The keepers' and sweeps' log, in DIR.
 const LOG: &str = "keeper.log";
 
-/// The kinds of kept sandboxes: a review's, kept for its follow-ups, and one `whooper check` opened.
+/// The kinds of kept sandboxes: a review's, kept for its follow-ups, and one `whooper sandbox run`
+/// opened.
 pub const REVIEW: &str = "review";
 pub const CHECK: &str = "check";
 

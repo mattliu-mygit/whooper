@@ -6,7 +6,7 @@
 //! environment, or resumes in a new one from the same snapshot after a pause (src/ask_place.rs).
 //!
 //! A swarm's agents share one setup snapshot: the review's, while a process that uses it, such as
-//! review-local waiting to start the swarm (hold), kept the review from deleting it as it ended
+//! review-local-work waiting to start the swarm (hold), kept the review from deleting it as it ended
 //! (end_review); one an earlier ask or agent of the run kept; a dependency store that fits the PR;
 //! else one the first agent makes as the review would now (set_up_again), topping up the repo's
 //! newest store or from the image, with the checkouts and the repo's setup command in a setup
@@ -640,15 +640,17 @@ fn lock_until(run: &Path, deadline: Instant) -> Result<Flock> {
     }
 }
 
-/// Whether process pid still runs a whooper ask or a whooper review-local, as a user of the snapshot
-/// does; a process that exists counts too when ps couldn't say what it runs, so a failed ps never
-/// deletes a snapshot in use.
+/// Whether process pid still runs a whooper ask or a whooper review-local-work, as a user of the
+/// snapshot does, or review-local, its name before, which a copy from before the rename still runs
+/// across an update; a process that exists counts too when ps couldn't say what it runs, so a failed
+/// ps never deletes a snapshot in use.
 fn live(processes: &lock::Processes, pid: i64) -> bool {
     // SAFETY: kill with signal 0 only asks whether the process exists.
     let exists = pid > 0 && pid <= i32::MAX as i64 && unsafe { libc::kill(pid as i32, 0) } == 0;
     exists
         && (processes.is_empty()
             || processes.runs(pid, "whooper-ask")
+            || processes.runs(pid, "whooper-review-local-work")
             || processes.runs(pid, "whooper-review-local"))
 }
 
@@ -782,10 +784,10 @@ pub fn delete_unused(
     delete_held(run, name, provider)
 }
 
-/// Adds this process, review-local, to the users of the snapshot of the review whose run directory
-/// is run, once the review names its provider, so the review leaves it for the swarm's agents and
-/// the capture review-local starts once it ends; release takes it out. Gives up once the review
-/// ends without naming one, as one on this Mac.
+/// Adds this process, review-local-work, to the users of the snapshot of the review whose run
+/// directory is run, once the review names its provider, so the review leaves it for the swarm's
+/// agents and the capture review-local-work starts once it ends; release takes it out. Gives up once
+/// the review ends without naming one, as one on this Mac.
 pub fn hold(run: &Path, ended: &dyn Fn() -> bool) {
     let me = std::process::id() as i64;
     loop {
@@ -810,5 +812,20 @@ pub fn hold(run: &Path, ended: &dyn Fn() -> bool) {
             return;
         }
         std::thread::sleep(Duration::from_millis(250));
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_review_of_local_work_holds_the_snapshot_by_its_name_now_or_before_the_rename() {
+        let me = std::process::id() as i64;
+        let runs = |line: &str| live(&lock::Processes::listing(&[(me, line)]), me);
+        assert!(runs("/x/bin/whooper review-local-work --wait"));
+        assert!(runs("/x/bin/whooper review-local --wait --swarm 2"));
+        assert!(runs("/x/bin/whooper ask 20310727T010246Z-local q"));
+        assert!(!runs("/x/bin/whooper reviews"));
     }
 }

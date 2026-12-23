@@ -177,9 +177,12 @@ export interface WhooperStatus {
     repo: string | null;
     /** The PR's number; null for a review of local work, which local says. */
     pr: number | null;
-    /** For a review of work in one of the user's checkouts (whooper review-local), the checkout, its
-     * branch, and whether the review took in uncommitted changes; absent for a PR's review. */
+    /** For a review of work in one of the user's checkouts (whooper review-local-work), the checkout,
+     * its branch, and whether the review took in uncommitted changes; absent for a PR's review. */
     local?: LocalWork | null;
+    /** The provider the review ran on, as run.json's place names it once the review starts there,
+     * such as "coreweave"; null for a review that ran on this Mac. An older Whooper leaves it out. */
+    provider?: string | null;
     title: string | null;
     author: string | null;
     /** The lines the run's diff.patch adds and removes and the files it changes, null before the run
@@ -1000,7 +1003,7 @@ export interface Ask {
   swarm?: SwarmAngle | null;
 }
 
-/** What stands in for the PR in a review of local work (whooper review-local). */
+/** What stands in for the PR in a review of local work (whooper review-local-work). */
 export interface LocalWork {
   path: string;
   branch: string;

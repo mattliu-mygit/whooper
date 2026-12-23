@@ -357,7 +357,7 @@ impl Whooper {
             // ask's record, last 4 times as long, so a loaded machine doesn't run them out.
             .env("WHOOPER_WAIT_SCALE", "4")
             .env_remove("WHOOPER_RUN")
-            // The settings a review-local or swarm run lays over the config reach its agents, which
+            // The settings a review-local-work or swarm run lays over the config reach its agents, which
             // may run these tests; each test reads only its own config.
             .env_remove("WHOOPER_SETTINGS")
             .env_remove("DEVIN_SESSIONS_DIR")
