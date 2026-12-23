@@ -170,6 +170,9 @@ export interface WhooperStatus {
   sync?: { last: Omit<SyncResult, "prs"> | null; to_ask: number };
   /** What stops every review now, or null. */
   blocked: (Cause & { scope: "all"; since: string; waiting: number }) | null;
+  /** The home folder, which local work's checkout path shows as ~, such as ~/code/widgets; null when
+   * HOME is unset or empty. An older Whooper leaves it out. */
+  home?: string | null;
   /** The review runs that started in the last 30 days, newest first. */
   reviews: {
     run_id: string;

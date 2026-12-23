@@ -584,6 +584,12 @@ ul {
   white-space: nowrap;
 }
 
+/* The line clips what lies past its parts, as a focus ring drawn outside its link would, so a link in
+   it draws its ring inside its own box. */
+.w-details :focus-visible {
+  outline-offset: calc(-1 * var(--s-focus-ring-width));
+}
+
 /* The open review's place in its stack, which opens the stack's panel. */
 .w-stack-chip {
   padding: 0 var(--s-space-8);

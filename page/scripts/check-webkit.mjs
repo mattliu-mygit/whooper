@@ -20,7 +20,8 @@
 // 480-pixel pane the tabs fold so the list's buttons stay inside it, the Ask panel covers the
 // review and no longer says to select text in it, the walkthrough's scroller ends above the folded
 // Decide button, and the Diff is unified, and that at 440 and 320 pixels each details line, a row's
-// and a review header's, keeps to one line, dropping whole what doesn't fit. Run
+// and a review header's, keeps to one line, dropping whole what doesn't fit, and the header's PR link
+// shows its whole focus ring there. Run
 // `npx playwright install webkit` once, then `npm run check:webkit`.
 import { cpSync, mkdtempSync, readdirSync, readFileSync, rmSync, statSync } from "node:fs";
 import { createServer } from "node:http";
@@ -785,6 +786,35 @@ async function main() {
       await narrow.tab.close();
     }
     console.log("ok: at 440 and 320 pixels each details line, a row's and a header's, keeps to one line, drops what doesn't fit whole, and keeps the cloud with its word");
+
+    // The header's PR link sits in its clipped details line, so its focus ring, reached with ⌥Tab as
+    // WebKit reaches links, lies inside every box that clips it.
+    {
+      const header = await open();
+      await header.tab.goto(`${origin}/host/index.html?review=${REVIEW.run}`);
+      await header.frame.locator(".w-pr-link").waitFor();
+      const focused = () => header.pageFrame().evaluate(() => document.activeElement?.matches(".w-pr-link:focus-visible") ?? false);
+      for (let tries = 0; tries < 20 && !(await focused()); tries++) await header.tab.keyboard.press("Alt+Tab");
+      if (!(await focused())) throw new Error("⌥Tab never reached the header's PR link.");
+      const cut = await header.pageFrame().evaluate(() => {
+        const link = document.querySelector(".w-pr-link");
+        const style = getComputedStyle(link);
+        const box = link.getBoundingClientRect();
+        const out = parseFloat(style.outlineWidth) + parseFloat(style.outlineOffset);
+        const ring = { left: box.left - out, right: box.right + out, top: box.top - out, bottom: box.bottom + out };
+        const clips = [];
+        for (let at = link.parentElement; at; at = at.parentElement) {
+          if (getComputedStyle(at).overflow === "visible") continue;
+          const clip = at.getBoundingClientRect();
+          const past = Math.max(clip.left - ring.left, ring.right - clip.right, clip.top - ring.top, ring.bottom - clip.bottom);
+          if (past > 0.5) clips.push(`${at.className || at.tagName} by ${past.toFixed(1)} px`);
+        }
+        return style.outlineStyle === "none" ? ["the ring, which has no outline"] : clips;
+      });
+      if (cut.length > 0) throw new Error(`The header's PR link's focus ring is cut off: ${cut.join(", ")}.`);
+      await header.tab.close();
+      console.log("ok: the header's PR link shows its whole focus ring inside its one-line details line");
+    }
   } finally {
     await browser.close();
     server.close();

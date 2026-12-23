@@ -2750,8 +2750,9 @@ fn status_v2(status: &Object, now: &Zoned) -> Object {
 /// Whooper's status for whooper-status: whether whooper-run's round runs and what it reviews, whether
 /// Whooper is paused, when the next scheduled round starts, the reviews that start soon (queued, see
 /// Reader::queue), how the last round ended, what blocks
-/// every review, the reviews of the last 30 days, how many rounds started on each of the last 15 local
-/// days by result, and beside them the same status in Prompting Time's status format 2.
+/// every review, the reviews of the last 30 days, the home folder, how many rounds started on each of
+/// the last 15 local days by result, and beside them the same status in Prompting Time's status
+/// format 2.
 pub fn read_status(state: &Path, repos: &crate::config::Reviewed) -> Result<Value> {
     let read = |name: &str| fsx::read_text(&state.join(name));
     let (runs, reader) = read_runs(state, repos)?;
@@ -2824,6 +2825,9 @@ pub fn read_status(state: &Path, repos: &crate::config::Reviewed) -> Result<Valu
         // with Clean up (src/cleanups.rs).
         "cleanups": crate::cleanups::list(state),
         "reviews": reviews,
+        // The home folder, which the page shows as ~ at the start of local work's checkout path, as
+        // in ~/code/widgets; null when HOME is unset or empty.
+        "home": std::env::var("HOME").ok().filter(|home| !home.is_empty()),
         "rounds_by_day": days.iter().map(|day| {
             let mut entry = serde_json::Map::new();
             entry.insert("date".into(), json!(day.to_string()));

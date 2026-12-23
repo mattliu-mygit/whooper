@@ -1,4 +1,4 @@
-import { screen, waitFor } from "@testing-library/dom";
+import { screen, waitFor, within } from "@testing-library/dom";
 import { describe, expect, it } from "vitest";
 import { NAME_RUN, reviewRecords, status } from "./fixtures";
 import type { LocalWork, WhooperStatus } from "./protocol";
@@ -92,6 +92,23 @@ describe("where a review ran", () => {
     expect(rowLine(NAME_RUN)).toHaveTextContent(/^CoreWeave · widgets · uncommitted changes · needs a look · 2 comments/);
   }, 30_000);
 
+  it("marks a review a cause holds back that ran on a provider, as its row, with or without a title", async () => {
+    const docker = status().reviews.find((r) => r.cause?.id === "docker_unavailable")!.cause;
+    renderWithFakeHost({
+      openOnReady: "/causes/docker_unavailable",
+      status: {
+        reviews: status().reviews.map((r) =>
+          r.run_id === "20310727T013000Z-115" || r.run_id === "20310727T011502Z-107" ? { ...r, outcome: "waiting" as const, cause: docker, provider: "coreweave" } : r,
+        ),
+      },
+    });
+    const list = await screen.findByRole("list", { name: "Reviews it holds back" }, SLOW);
+    const held = within(list).getAllByRole("button");
+    // One with no title has its PR for a title, and the mark alone under it.
+    expect(held.map((b) => b.textContent)).toEqual(["widgets#115CoreWeave", "fix(store): make writers honor version constraintsCoreWeave · widgets#107"]);
+    for (const b of held) expect(b.querySelector(".w-details .w-mark svg")).toHaveAttribute("aria-hidden", "true");
+  }, 30_000);
+
   it("heads local work that ran on a provider with Ran on and the provider's name", async () => {
     const run = reviewRecords().find((r) => r.run_id === NAME_RUN)!;
     renderWithFakeHost({
@@ -100,7 +117,7 @@ describe("where a review ran", () => {
       shown: { [NAME_RUN]: { title: null, run: { repo: run.repo, pr: 0, head_sha: run.head_sha ?? undefined, local: LOCAL } } },
     });
     const line = await headerLine("search-v2 · local work");
-    // The checkout's path comes last, with the home folder as it is: the page doesn't know the home folder.
-    expect(line).toHaveTextContent(/^Ran on CoreWeave · widgets · uncommitted changes · (.* · )?\/Users\/sam\/widgets$/);
+    // The checkout's path comes last, the home folder as ~.
+    expect(line).toHaveTextContent(/^Ran on CoreWeave · widgets · uncommitted changes · (.* · )?~\/widgets$/);
   }, 30_000);
 });

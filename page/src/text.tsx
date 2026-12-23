@@ -125,6 +125,14 @@ export function reviewedRef(review: Pick<StatusReview, "repo" | "pr" | "local">)
   return `${name}#${review.pr}`;
 }
 
+/** A path as the page shows it, with the home folder as ~, "~/code/widgets" for /Users/sam/code/widgets
+ * when home is /Users/sam; a path outside it, or any path without a home, as it is. */
+export function homePath(path: string, home: string | null | undefined): string {
+  const top = home?.replace(/\/+$/, "");
+  if (!top) return path;
+  return path === top || path.startsWith(`${top}/`) ? `~${path.slice(top.length)}` : path;
+}
+
 /** A PR's size as a list row says it, "+78 −1 · 2 files", or null when Whooper gave none. */
 export function sizeWords(pr: { additions?: number | null; deletions?: number | null; changed_files?: number | null }): string | null {
   if (typeof pr.additions !== "number" || typeof pr.deletions !== "number") return null;

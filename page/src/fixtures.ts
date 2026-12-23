@@ -1017,6 +1017,7 @@ export function status(): WhooperStatus {
         safe_to_approve: false, submitted: null, needs_you: false, cause: null, head_sha: "0b7e2d91aa40",
         pr_head_sha: "c83d20e7f6a1", ...UNMARKED },
     ],
+    home: "/Users/sam",
     // Polls that failed two days in a row, Jul 16 and 17, as while GitHub can't be reached; rounds stopped
     // partway on Jul 15 and 24; an afternoon paused on Jul 22; no rounds on Jul 13, 19, and 20; and today,
     // the round above.

@@ -2051,7 +2051,8 @@ No round selects, syncs, retries, re-reviews, or follows it up, and it runs at o
 process, beside the round's reviews and outside `[review] local_parallel`. It reads nothing from GitHub: it
 has no `github.json`, PR details, or stack, and its prompt says the work is local, with the branch,
 the checkout, and its commits since the merge base, the snapshot last. It writes no PR record. On the
-page its row names the branch and the repo, its header the checkout too, and it is read-only: no decision, Submit,
+page its row names the branch and the repo, its header the checkout too, with your home folder as
+`~` (`~/code/widgets`), which whooper-status gives as `home`, and it is read-only: no decision, Submit,
 Park, Rerun review, draft edits, Ask question box, Swarm, or Capture, since what they start would not
 reach the agent; the Ask panel shows the swarm's and the capture's conversations. It starts no fix
 agent, whatever `[fixes] auto` says ([Fix the comments](#fix-the-comments-fixes)). Once it ends, Remove
@@ -4004,7 +4005,8 @@ JavaScript, or TypeScript file, whose name search makes no environment), which a
 to `log.md`, Where this review ran, says too. whooper-status and whooper-reviews give each review
 `provider`, the provider `place` names, which a review writes as it starts there, else null; the page marks
 such a review, of a PR or of local work, with a cloud and the provider's name at the start of its
-row's details line, "☁ CoreWeave", and of its header's, "☁ Ran on CoreWeave".
+row's details line, "☁ CoreWeave", as in its entry on the page of a cause that holds it back, and of
+its header's, "☁ Ran on CoreWeave".
 
 Reviews run all on this Mac or all on the provider, never mixed, so a round on a provider runs
 `[review] provider_parallel` reviews at once (5 by default, at most 32), whatever this Mac's load:

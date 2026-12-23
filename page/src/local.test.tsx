@@ -65,7 +65,7 @@ describe("a review of local work", () => {
     const row = within(section).getByText("search-v2 · local work").closest("li")!;
     // The row's title names the branch; its details line says less, with no checkout path.
     expect(row.querySelector(".w-row-detail")).toHaveTextContent(/^widgets · uncommitted changes · /);
-    expect(row).not.toHaveTextContent("/Users/sam/widgets");
+    expect(row).not.toHaveTextContent(/~\/widgets|\/Users\/sam\/widgets/);
     expect(row).not.toHaveTextContent("#null");
     fireEvent.click(within(section).getByRole("button", { name: "Actions for search-v2 · local work" }));
     expect(await screen.findByRole("menuitem", { name: "Restore to the list" })).toBeInTheDocument();
@@ -81,9 +81,10 @@ describe("a review of local work", () => {
     });
     await walkthrough();
     expect(await screen.findByRole("heading", { name: "search-v2 · local work" }, SLOW)).toBeInTheDocument();
-    // Under the title, as a row's details line: its repo, that it took in uncommitted changes, its size, and the checkout last.
+    // Under the title, as a row's details line: its repo, that it took in uncommitted changes, its size,
+    // and the checkout last, the home folder whooper-status names as ~.
     const details = screen.getByRole("heading", { name: "search-v2 · local work" }).nextElementSibling;
-    expect(details).toHaveTextContent(/^widgets · uncommitted changes · (.* · )?\/Users\/sam\/widgets$/);
+    expect(details).toHaveTextContent(/^widgets · uncommitted changes · (.* · )?~\/widgets$/);
     expect(screen.queryByRole("link", { name: /widgets#/ })).toBeNull();
     await waitFor(() => expect(screen.queryByRole("button", { name: /^Decide/ })).toBeNull());
     for (const name of ["Park", "Rerun review"]) expect(screen.queryByRole("button", { name })).toBeNull();

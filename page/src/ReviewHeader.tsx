@@ -8,7 +8,7 @@ import type { ReviewMode } from "./review/OverviewReview";
 import { REVIEW_VIEWS, viewHasData, viewListed, type ReviewViews } from "./review/views";
 import type { PageStore } from "./store";
 import { SinceImpactLine } from "./SinceImpact";
-import { aiLabel, PROGRESS_TICK_MS, progressWords, recoveryWords, scopeWords, shortDate, shortSha, sizeWords, startedText, startOf } from "./text";
+import { aiLabel, homePath, PROGRESS_TICK_MS, progressWords, recoveryWords, scopeWords, shortDate, shortSha, sizeWords, startedText, startOf } from "./text";
 
 /** "Review 2 · dc0c0bf · 3:12 PM": the version, the commit it reviewed, and when it ended or started. */
 export function versionLabel(review: StatusReview, number: number): string {
@@ -135,7 +135,7 @@ function ApprovalBanner(props: {
  * its Diff alike, since the header sits above the part that scrolls; under it, as a row's details
  * line, where the review ran, for one on a provider, the PR as repo#123, which a click opens on
  * GitHub in the browser, its author, and its size; for local work, its repo, whether it took in
- * uncommitted changes, its size, and its checkout's path. It reads the
+ * uncommitted changes, its size, and its checkout's path, the home folder as ~. It reads the
  * review as whooper-status lists it, else as whooper-show printed it, before the status arrives; a
  * review whose GitHub fetch failed has no title, and its PR heads it instead.
  */
@@ -165,7 +165,7 @@ function TitleRow(props: { store: PageStore; entry: StatusReview | null; onOpen(
   const mark = () => (props.entry?.provider ? `Ran on ${providerName(props.entry.provider)}` : null);
   const name = () => repo()?.split("/").pop() ?? null;
   const sizeParts = () => size()?.split(" · ") ?? [];
-  const localParts = () => [name(), local()!.snapshot ? "uncommitted changes" : null, ...sizeParts(), local()!.path];
+  const localParts = () => [name(), local()!.snapshot ? "uncommitted changes" : null, ...sizeParts(), homePath(local()!.path, props.store.state.status?.home)];
   const prPart = () => {
     const url = pullRequestUrl({ repo: repo(), pr: pr()!, url: props.entry?.url ?? null });
     if (!url) return `${name()}#${pr()}`;

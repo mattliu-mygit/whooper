@@ -166,6 +166,8 @@ fn a_local_review_reviews_the_branch_and_uncommitted_work_without_changing_the_c
                "actions": ["remove"]})
     );
     let status: Value = serde_json::from_str(&w.ok(&["status"])).unwrap();
+    // The home folder, which the page's header shows as ~ at the start of the checkout's path.
+    assert_eq!(status["home"], w.home.to_str().unwrap(), "{status}");
     assert!(
         status["status_v2"]["items"]
             .as_array()
