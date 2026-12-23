@@ -1192,7 +1192,7 @@ pub fn submit(state: &Path, run_id: &str, flags: &SubmitFlags) -> Result<()> {
         let next = if crate::request::runs_once(&item) {
             "It was requested to run once, so ask again with whooper request for a review of them."
         } else {
-            "Whooper reviews them in its next round; bin/whooper round runs that round now."
+            "Whooper reviews them in its next round; bin/whooper check runs that round now."
         };
         Ok(refuse(
             NEW_COMMITS_EXIT,

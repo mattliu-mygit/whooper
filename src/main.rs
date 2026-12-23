@@ -299,7 +299,9 @@ enum Command {
         #[arg(trailing_var_arg = true, allow_hyphen_values = true, num_args = 0..)]
         args: Vec<String>,
     },
-    /// Runs one round now: fetch, poll, select, and a review of each selected item. Posts nothing.
+    /// Runs one round now, in this process: fetch, poll, select, and a review of each selected item.
+    /// Posts nothing. whooper run starts one for each round; to start a round now, use whooper check.
+    #[command(hide = true)]
     Round {
         /// Reviews only what the user queued, with no poll, as whooper run does once the user queues a review.
         #[arg(long, hide = true)]

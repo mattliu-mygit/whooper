@@ -95,7 +95,8 @@ git clone https://github.com/mattliu-mygit/whooper.git && cd whooper
 mkdir -p bin && cargo build --release && install target/release/whooper bin/.whooper.new && mv bin/.whooper.new bin/whooper
 mkdir -p ~/.config/whooper && cp examples/config.example.toml ~/.config/whooper/config.toml   # fill it in
 git clone --filter=blob:none --no-checkout https://github.com/<owner>/<repo>.git ~/.cache/whooper/repos/<owner>-<repo>
-bin/whooper round      # one round now; bin/whooper run repeats rounds on the schedule
+bin/whooper run        # runs rounds on the schedule until you stop it
+bin/whooper check      # from another terminal: a round now
 bin/whooper status
 ```
 
@@ -450,8 +451,6 @@ bin/whooper status  # what runs, whether Whooper is paused, the next and last ro
 
 A pause lasts until whooper-resume ends it or whooper-run starts again: whooper-run deletes the
 pause when it starts, so when Prompting Time opens and starts whooper-run, Whooper runs.
-
-`bin/whooper round` also runs a round now, in the terminal's process, outside whooper-run.
 
 ### Check now
 
@@ -1063,7 +1062,7 @@ Each refusal posts nothing and exits with its own code, so Prompting Time can te
 
 | Exit | Why | What then |
 | --- | --- | --- |
-| 10 | The PR has new commits since the review. | The reviewed head's record says stale and the PR goes on the recheck list, as whooper-review does when the head moves during a review, so the next round reviews the new commits whatever brought the PR in; `bin/whooper round` runs that round at once. |
+| 10 | The PR has new commits since the review. | The reviewed head's record says stale and the PR goes on the recheck list, as whooper-review does when the head moves during a review, so the next round reviews the new commits whatever brought the PR in; `bin/whooper check` runs that round at once. |
 | 11 | The review approves, and the run is not safe to approve. | It lists why: a review that failed and the reason in its `failure.txt`, a review the run skipped and why, the verdict and its reason, the findings that are not nits, and the included left-out candidates that are not nits. `--approve-anyway` approves after the user has looked. The message tells a Prompting Time user to close the confirmation and press Approve anyway or Post as comment on the review's page. |
 | 12 | An included comment or the message @-mentions a GitHub user or team, so posting would notify them. | It lists each handle and where it is, and says a handle in backticks notifies no one. A handle in inline code or a code block is no mention. For each other handle, gh reads `users/<login>` or `orgs/<org>/teams/<slug>` once per submit. A handle GitHub answers 404 for is no mention, such as the npm package `@example-org/components` in plain text when example-org has no team named components. When gh can't tell, or the token lacks read:org for a team, the handle counts and the message says why. `--allow-mentions` posts without reading GitHub. |
 | 13 | The request is not the one whose fingerprint `--expect` gives, because the drafts changed since `--print` showed it. | `--print` shows the new request for another confirmation. |

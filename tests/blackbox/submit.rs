@@ -332,7 +332,7 @@ fn new_commits_post_nothing_and_leave_the_pr_to_the_next_round() {
         let result = s.submit(flags);
         assert_eq!(code(&result), Some(10));
         assert!(err(&result).contains("new commits"));
-        assert!(err(&result).contains("bin/whooper round"));
+        assert!(err(&result).contains("bin/whooper check"));
     }
     assert!(s.posted().is_empty());
     assert!(!s.run.join("submit.json").exists());
