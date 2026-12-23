@@ -20,14 +20,14 @@ path = "src/bin/whooper-fake-provider.rs"
 clap = { version = "4", features = ["derive"] }
 # A git dependency pinned by rev; bump the rev to take a new eevee. Feature `fake` builds the fake
 # provider into the whooper-fake-provider test binary; bins can't use dev-dependencies.
-eevee = { git = "https://github.com/mattliu-mygit/rust-eevee", rev = "2f8524b74782857e99dd12c1a88123d851ef438e" }
-eevee-sandbox = { git = "https://github.com/mattliu-mygit/rust-eevee", rev = "2f8524b74782857e99dd12c1a88123d851ef438e", features = ["fake"] }
+eevee = { git = "https://github.com/mattliu-mygit/rust-eevee", rev = "15e720c297096af1dffa9dd9d73a2450f2ebabe3" }
+eevee-sandbox = { git = "https://github.com/mattliu-mygit/rust-eevee", rev = "15e720c297096af1dffa9dd9d73a2450f2ebabe3", features = ["fake"] }
 # Environment files, setup secrets and steps, dependency stores, and the scripts that prepare an
 # environment.
-eevee-env = { git = "https://github.com/mattliu-mygit/rust-eevee", rev = "2f8524b74782857e99dd12c1a88123d851ef438e" }
+eevee-env = { git = "https://github.com/mattliu-mygit/rust-eevee", rev = "15e720c297096af1dffa9dd9d73a2450f2ebabe3" }
 # The chat layer Ask conversations run on (src/ask_chat.rs): its host in whooper run, its file store
 # in <state>/chats/, and the format the page reads.
-eevee-chat = { git = "https://github.com/mattliu-mygit/rust-eevee", rev = "2f8524b74782857e99dd12c1a88123d851ef438e" }
+eevee-chat = { git = "https://github.com/mattliu-mygit/rust-eevee", rev = "15e720c297096af1dffa9dd9d73a2450f2ebabe3" }
 # The gzip of an ask's workspace archive on a provider (src/ask_place.rs); the version eevee's
 # session carry already brought into Cargo.lock.
 flate2 = "=1.1.11"
