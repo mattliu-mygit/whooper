@@ -13,6 +13,7 @@ use std::path::{Path, PathBuf};
 use std::process::Output;
 
 use crate::common::*;
+use eevee_sandbox::spawn::Spawn;
 use serde_json::{Value, json};
 
 const RUN_ID: &str = "20310727T010246Z-12";
@@ -389,6 +390,73 @@ fn what_the_mode_asks_about_waits_for_the_confirmed_answer() {
         .cloned()
         .unwrap();
     assert_eq!(approval["status"], "answered");
+}
+
+#[test]
+fn the_confirmed_actions_refuse_a_chats_agent() {
+    let c = Chat::new();
+    let id = c.start(&["approve"]);
+    let chat = c.until(&id, "needs_you");
+    // The agent's CLI, and so each command it runs, has the chat's id in EEVEE_CHAT_AGENT.
+    let started = c.agent_log().into_iter().find(|e| e["event"] == "started");
+    assert_eq!(started.unwrap()["env"]["EEVEE_CHAT_AGENT"], id.as_str());
+    let approval = chat["chat"]["items"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|i| i["kind"] == "approval")
+        .cloned()
+        .unwrap();
+    let request = approval["id"].as_str().unwrap();
+    let allow = approval["options"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|o| o["kind"] == "allow_once")
+        .unwrap()["option_id"]
+        .as_str()
+        .unwrap()
+        .to_string();
+    let as_agent = |args: &[&str]| {
+        c.w.command(args)
+            .env("EEVEE_CHAT_AGENT", &id)
+            .output_locked()
+            .unwrap()
+    };
+    let answer = ["approval", RUN_ID, request, &allow, "--chat", &id];
+    // --print only shows the request, so the agent may run it.
+    let printed = as_agent(&[&answer[..], &["--print"]].concat());
+    assert!(printed.status.success());
+    let printed = String::from_utf8_lossy(&printed.stdout).into_owned();
+    let fingerprint = printed
+        .lines()
+        .find_map(|l| l.strip_prefix("fingerprint: "))
+        .unwrap()
+        .to_string();
+    // Every action Prompting Time confirms refuses a run that would act, with --expect or without.
+    let expect = ["--expect", &fingerprint];
+    for args in [
+        &[&answer[..], &expect[..]].concat()[..],
+        &["approval", RUN_ID, "a1", "allow", "--expect", &fingerprint],
+        &["submit", RUN_ID],
+        &["submit", RUN_ID, "--expect", &fingerprint],
+        &["review-message", "edit", RUN_ID, "new text"],
+        &["review-message", "comment", RUN_ID, "a comment"],
+        &["review-decision", "approve", RUN_ID],
+        &["review-decision", "withdraw", RUN_ID, "--message", "why"],
+    ] {
+        let out = as_agent(args);
+        let said = String::from_utf8_lossy(&out.stderr);
+        assert_eq!(out.status.code(), Some(1), "{args:?}: {said}");
+        assert!(
+            said.contains("refused: an Ask conversation's agent started this"),
+            "{args:?}: {said}"
+        );
+    }
+    assert_eq!(c.chat(&id)["chat"]["status"], "needs_you");
+    // The user's own run, from Prompting Time's confirmation, answers it.
+    c.w.ok(&[&answer[..], &expect[..]].concat());
+    c.until(&id, "idle");
 }
 
 #[test]

@@ -695,7 +695,46 @@ fn print_each(runs: &[String], done: Vec<Result<String>>) -> Result<()> {
     Ok(())
 }
 
+/// The name of a command Prompting Time runs as an action marked `confirm: true` in
+/// prompting-time-plugin.json, with whether this run only prints its request (--print); None for any
+/// other command.
+fn confirmed_action(command: &Command) -> Option<(&'static str, bool)> {
+    use ReviewDecisionAction as Decision;
+    use ReviewMessageAction as Message;
+    Some(match command {
+        Command::Approval { print, .. } => ("whooper approval", *print),
+        Command::Submit { print, .. } => ("whooper submit", *print),
+        Command::ReviewMessage {
+            action: Message::Edit { print, .. },
+        } => ("whooper review-message edit", *print),
+        Command::ReviewMessage {
+            action: Message::Comment { print, .. },
+        } => ("whooper review-message comment", *print),
+        Command::ReviewDecision {
+            action: Decision::Approve { print, .. },
+        } => ("whooper review-decision approve", *print),
+        Command::ReviewDecision {
+            action: Decision::Withdraw { print, .. },
+        } => ("whooper review-decision withdraw", *print),
+        _ => return None,
+    })
+}
+
 fn run(cli: Cli) -> Result<()> {
+    // The user confirms these in Prompting Time. An Ask conversation's agent runs many shell
+    // commands without asking (Claude's auto mode, Devin's smart mode), so one that ran these could
+    // answer its own approval or post as the user. A run that acts is refused whether or not it has
+    // --expect, since submit and the review-message and review-decision commands act without it;
+    // --print only shows the request. The marker is no boundary: an agent can unset it.
+    if let Some((command, false)) = confirmed_action(&cli.command)
+        && eevee_chat::started_by_agent()
+    {
+        fail!(
+            "{command}: refused: an Ask conversation's agent started this ({} is set); the user \
+             confirms it in Prompting Time",
+            eevee_chat::AGENT_VAR
+        )
+    }
     intent::migrate(&config::state_dir())?;
     match cli.command {
         Command::Settings { args } => {

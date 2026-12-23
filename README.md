@@ -2544,9 +2544,11 @@ Whooper's name and version, the command it starts (`bin/whooper run`), the progr
 first (`gh`, slackdump, and the CLI of each AI a job runs on, which `settings get` prints as `runs_on`), the page,
 the settings schema (`schemas/settings.json`), the groups whooper-status's status format 2 puts
 its items in and the actions their rows offer ([See reviews](#see-reviews)), and the commands it runs
-as actions. An action with `confirm: true` waits for the user's yes in Prompting Time; only the
-actions that post to GitHub have it: `submit`, `edit-review-message`, `comment-on-pr`,
-`approve-review`, and `withdraw-approval`.
+as actions. An action with `confirm: true` waits for the user's yes in Prompting Time; the actions
+that post to GitHub have it, `submit`, `edit-review-message`, `comment-on-pr`, `approve-review`, and
+`withdraw-approval`, and so does `answer-approval`. An Ask conversation's agent, whose commands carry
+`EEVEE_CHAT_AGENT`, can run their `--print` but not the run that posts or answers: that exits 1 with
+the reason, so the agent can't confirm them itself.
 
 Each action's `timeout_seconds` says how long Prompting Time lets it run before it kills the action's
 process group: 120 for the actions that read or write only Whooper's files, 300 to 600 for those that

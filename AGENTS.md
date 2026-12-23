@@ -61,7 +61,9 @@ the review, what the agent asks to run, the chosen option, and the guidance, and
 request. Guidance is part of the fingerprinted request, so text changed after the dialog showed it
 sends nothing. An approval is the very decision these levels ask the user for, and guidance is a
 message to an agent that runs tools, so a page alone, such as one a compromised npm package took
-over, must never be able to send either. Keep it confirmed.
+over, must never be able to send either. Keep it confirmed. For the same reason, every confirmed action
+refuses to act when an Ask conversation's agent runs it from its shell (`eevee_chat::started_by_agent`,
+`src/main.rs` `confirmed_action`): only `--print` runs there.
 
 The approval files live in Whooper's state (`<state>/approvals/<run-id>/`), never in the run folder
 or any other folder a review's agent may write, under 128-bit random ids, and the session sends only
