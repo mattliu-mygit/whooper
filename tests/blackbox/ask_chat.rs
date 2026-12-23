@@ -449,7 +449,9 @@ fn the_confirmed_actions_refuse_a_chats_agent() {
         let said = String::from_utf8_lossy(&out.stderr);
         assert_eq!(out.status.code(), Some(1), "{args:?}: {said}");
         assert!(
-            said.contains("refused: an Ask conversation's agent started this"),
+            said.contains(&format!(
+                "refused: an agent Whooper started ran this (EEVEE_CHAT_AGENT={id})"
+            )),
             "{args:?}: {said}"
         );
     }

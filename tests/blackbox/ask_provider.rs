@@ -158,6 +158,9 @@ fn a_follow_up_reuses_the_live_environment() {
     let starts = fs::read_to_string(p.w.fakes.join("devin-starts")).unwrap();
     assert!(starts.trim_end().ends_with("/workspace/head"), "{starts}");
     assert!(starts.contains("acp"), "{starts}");
+    // The agent there carries its job's marker too, which the confirmed actions refuse.
+    let markers = fs::read_to_string(p.w.fakes.join("devin-markers")).unwrap();
+    assert_eq!(markers, format!("ask:{}/1\n", run_id(&run)));
     // The follow-up sent only its question, which names the environment's paths, not this Mac's.
     let follow_up = fs::read_to_string(p.w.fakes.join("asks/2.prompt")).unwrap();
     assert!(follow_up.contains("And now?"), "{follow_up}");

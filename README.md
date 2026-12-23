@@ -2546,9 +2546,11 @@ the settings schema (`schemas/settings.json`), the groups whooper-status's statu
 its items in and the actions their rows offer ([See reviews](#see-reviews)), and the commands it runs
 as actions. An action with `confirm: true` waits for the user's yes in Prompting Time; the actions
 that post to GitHub have it, `submit`, `edit-review-message`, `comment-on-pr`, `approve-review`, and
-`withdraw-approval`, and so does `answer-approval`. An Ask conversation's agent, whose commands carry
-`EEVEE_CHAT_AGENT`, can run their `--print` but not the run that posts or answers: that exits 1 with
-the reason, so the agent can't confirm them itself.
+`withdraw-approval`, and so does `answer-approval`. Every agent Whooper starts, on this Mac or a
+provider, runs with `EEVEE_CHAT_AGENT` set: an Ask conversation's to its chat's id, and a review's,
+fix agent's, swarm agent's, capture's, or other ask's to its job, such as `review:<run-id>` or
+`fix:<run-id>/<n>`. The commands it runs inherit it, so it can run these actions' `--print` but not
+the run that posts or answers: that exits 1 with the reason, so no agent can confirm them itself.
 
 Each action's `timeout_seconds` says how long Prompting Time lets it run before it kills the action's
 process group: 120 for the actions that read or write only Whooper's files, 300 to 600 for those that

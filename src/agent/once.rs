@@ -218,7 +218,7 @@ pub(super) fn run(
         _ => "stream.jsonl",
     };
     let spec = match place {
-        Some(step) => provider_spec(&once, limit, broker, transcripts.path(), step),
+        Some(step) => provider_spec(&once, limit, broker, transcripts.path(), step, &s.marker),
         None => spec(s, &once, limit, broker, transcripts.path()),
     };
     // On a provider the review's deadline ends the run, setup included (provider_spec).
@@ -392,15 +392,18 @@ pub(super) fn brought_back(
 }
 
 /// The spec eevee runs once in on a provider, from step's snapshot, within limit, with broker
-/// reached through a bridge, and its transcript in a folder of its own in transcripts.
+/// reached through a bridge, the job's marker (agent::marker), and its transcript in a folder of its
+/// own in transcripts.
 pub(super) fn provider_spec(
     once: &Once,
     limit: Duration,
     broker: Option<&Broker>,
     transcripts: &Path,
     step: &Step,
+    marker: &str,
 ) -> RunSpec {
     let mut env = step.env.clone();
+    env.insert(eevee_chat::AGENT_VAR.to_string(), marker.to_string());
     env.insert(
         super::broker::VAR.to_string(),
         broker.map_or(String::new(), |b| Step::reader(b.pass())),
@@ -472,6 +475,7 @@ pub(super) fn spec(
         }
     }
     env.extend(s.env.iter().cloned());
+    env.insert(eevee_chat::AGENT_VAR.to_string(), s.marker.clone());
     if let Some(path) = &s.path {
         env.insert("PATH".into(), path.to_string_lossy().into_owned());
     }

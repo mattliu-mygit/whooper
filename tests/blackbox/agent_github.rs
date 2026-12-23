@@ -573,6 +573,57 @@ fn an_ordinary_variable_of_whoopers_environment_reaches_a_reviews_agent_on_any_c
     review_on_each_cli(&w, &item, passed_through);
 }
 
+/// A review's agent, on each CLI, runs with its job's marker, and a confirmed action its shell runs,
+/// such as whooper submit, is refused, posting nothing.
+#[test]
+fn a_reviews_agent_carries_its_marker_and_cant_run_a_confirmed_action() {
+    let w = Whooper::new();
+    let (item, _) = w.pull_request(&[("a.txt", "1\n")], &[("a.txt", "2\n")]);
+    review_fakes(&w);
+    review_on_each_cli(&w, &item, |env| {
+        let marker = lines(env)
+            .into_iter()
+            .find_map(|l| l.strip_prefix("EEVEE_CHAT_AGENT=").map(str::to_string));
+        let run_id = fs::read_dir(env.parent().unwrap().join("whooper/runs"))
+            .unwrap()
+            .flatten()
+            .map(|e| e.file_name().to_string_lossy().into_owned())
+            .max()
+            .unwrap();
+        assert_eq!(
+            marker,
+            Some(format!("review:{run_id}")),
+            "{}",
+            env.display()
+        );
+    });
+    // Claude's review runs whooper submit from its shell.
+    let me = env!("CARGO_BIN_EXE_whooper");
+    let tried = w.root().join("submit").display().to_string();
+    w.fake_claude(&format!(
+        "'{me}' submit \"${{WHOOPER_RUN##*/}}\" > /dev/null 2> '{tried}.err'; echo $? > '{tried}.code';"
+    ));
+    w.set_config("review = \"codex\"", "review = \"claude\"");
+    let out = w.run(&["review", item.to_str().unwrap()]);
+    assert!(
+        out.status.success(),
+        "{}",
+        String::from_utf8_lossy(&out.stderr)
+    );
+    let said = fs::read_to_string(format!("{tried}.err")).unwrap();
+    assert_eq!(
+        fs::read_to_string(format!("{tried}.code")).unwrap(),
+        "1\n",
+        "{said}"
+    );
+    assert!(
+        said.contains(
+            "whooper submit: refused: an agent Whooper started ran this (EEVEE_CHAT_AGENT=review:"
+        ),
+        "{said}"
+    );
+}
+
 /// A poll's agent, on each CLI eevee runs, gets none of the GitHub credentials Whooper's own
 /// environment holds.
 #[test]

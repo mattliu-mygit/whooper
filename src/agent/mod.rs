@@ -11,6 +11,9 @@
 //!   Whooper's process answers with the user's login for an allowlist of reads (broker.rs). That is
 //!   no OS sandbox: a program that means to can still read the user's login from the keychain or
 //!   ~/.ssh.
+//! - Every job's agent runs with eevee_chat::AGENT_VAR naming its job (marker), on this Mac and on a
+//!   provider, which the commands it runs inherit, so the actions the user confirms in Prompting
+//!   Time refuse a run it starts.
 //! - A review starts in the PR's head worktree and loads what a normal session there loads, with every
 //!   Slack write denied. It reads the other PRs
 //!   of its stack as an ask does, with whooper ask-read and its read-only checkouts. Claude returns
@@ -196,6 +199,33 @@ pub enum Job<'a> {
     },
 }
 
+/// What eevee_chat::AGENT_VAR holds in job's agent's environment, which the commands it runs inherit,
+/// on this Mac and on a provider: review:<run-id>, ask:<run-id>/<n> (a swarm agent's, a capture's,
+/// and any other ask's), fix:<run-id>/<n>, read:<run-id>, judge:<name>, or request:<folder>. The
+/// actions the user confirms in Prompting Time refuse a run that has it (src/main.rs
+/// confirmed_action), as they refuse an Ask conversation's agent, whose chat's id eevee-chat sets
+/// there instead (src/ask_chat.rs), so no agent Whooper starts can confirm them itself.
+fn marker(job: &Job) -> String {
+    let name = |path: &Path| {
+        path.file_name()
+            .map_or_else(String::new, |n| n.to_string_lossy().into_owned())
+    };
+    match job {
+        Job::Review { run, .. } => format!("review:{}", name(run)),
+        Job::Ask {
+            run, prefix, fix, ..
+        } => {
+            let kind = if fix.is_some() { "fix" } else { "ask" };
+            format!("{kind}:{}/{}", name(run), name(prefix))
+        }
+        Job::Read { run, .. } => format!("read:{}", name(run)),
+        Job::Judge { prefix, .. } => format!("judge:{}", name(prefix)),
+        Job::Resolve { prefix, .. } => {
+            format!("request:{}", prefix.parent().map(name).unwrap_or_default())
+        }
+    }
+}
+
 fn with_suffix(prefix: &Path, suffix: &str) -> PathBuf {
     PathBuf::from(format!("{}{suffix}", prefix.display()))
 }
@@ -229,6 +259,8 @@ struct Start<'a> {
     whooper: &'a Whooper,
     /// What the caller adds to the run's environment.
     env: &'a [(String, String)],
+    /// The job's value of eevee_chat::AGENT_VAR in the agent's environment (marker).
+    marker: String,
     /// Whooper's schemas/ folder.
     schemas: PathBuf,
     /// The empty folder of a run that starts in one (empty_folder), deleted once run returns.
@@ -310,6 +342,7 @@ pub fn run_watched(
     let mut s = Start {
         whooper,
         env,
+        marker: marker(job),
         schemas: config::root().join("schemas"),
         work: None,
         path: None,
@@ -324,6 +357,7 @@ pub fn run_watched(
         for (key, value) in env {
             command.env(key, value);
         }
+        command.env(eevee_chat::AGENT_VAR, &s.marker);
         if let Some(path) = &s.path {
             command.env("PATH", path);
         }
@@ -519,6 +553,7 @@ fn provider_once(
     let mut s = Start {
         whooper,
         env: &[],
+        marker: marker(job),
         schemas: config::root().join("schemas"),
         work: None,
         path: None,
@@ -573,7 +608,14 @@ pub fn open_provider_session(
         }
     };
     let transcripts = tempfile::tempdir()?;
-    let mut spec = once::provider_spec(&once, limit, broker.as_ref(), transcripts.path(), step);
+    let mut spec = once::provider_spec(
+        &once,
+        limit,
+        broker.as_ref(),
+        transcripts.path(),
+        step,
+        &marker(job),
+    );
     if let eevee::spec::Placement::Provider(placement) = &mut spec.placement {
         placement.idle = Some(idle);
     }

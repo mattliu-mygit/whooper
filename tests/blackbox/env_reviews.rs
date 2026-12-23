@@ -33,8 +33,9 @@ const DEVIN_SECRET: &str = "devin_api_key = \"devin-5ecret-1\"\n";
 
 /// A stand-in `devin acp`, in Perl, for sessions on the fake provider: it answers initialize,
 /// session/new (session s1, in smart mode, offering bypass), session/load, and the mode it is set to,
-/// which goes in <fakes>/devin-modes. Each prompt's text goes in <fakes>/asks/<k>.prompt, and each
-/// start's arguments and folder in <fakes>/devin-starts.
+/// which goes in <fakes>/devin-modes. Each prompt's text goes in <fakes>/asks/<k>.prompt, each
+/// start's arguments and folder in <fakes>/devin-starts, and its EEVEE_CHAT_AGENT in
+/// <fakes>/devin-markers.
 ///
 /// With <fakes>/swarm-ask there, a prompt is a swarm agent's: it keeps where it runs, the prompt, and
 /// what /workspace holds in <fakes>/swarm/<pid>/, runs that file as sh in a child, and answers
@@ -58,6 +59,7 @@ my $root = defined $ENV{FAKE_PROVIDER_ROOT} ? $ENV{FAKE_PROVIDER_ROOT} : '';
 my $store = "$root$ENV{HOME}/.local/share/devin/cli";
 system('mkdir', '-p', $store, "$fakes/asks");
 open(my $starts, '>>', "$fakes/devin-starts"); print $starts join(' ', @ARGV) . " in " . `pwd -P`; close $starts;
+open(my $markers, '>>', "$fakes/devin-markers"); print $markers ($ENV{EEVEE_CHAT_AGENT} // '') . "\n"; close $markers;
 my $started = `wc -l < "$fakes/devin-starts"`; $started =~ s/\s//g;
 my ($loaded, $child, $waiting, $answer) = ('none', 0, undef, '');
 my $modes = {currentModeId => 'smart', availableModes => [map { {id => $_, name => $_} } qw(smart bypass)]};

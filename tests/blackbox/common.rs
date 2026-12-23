@@ -360,7 +360,7 @@ impl Whooper {
             // The settings a review-local or swarm run lays over the config reach its agents, which
             // may run these tests; each test reads only its own config.
             .env_remove("WHOOPER_SETTINGS")
-            // An Ask conversation's agent that runs these tests has it, which the confirmed actions
+            // Any agent Whooper started that runs these tests has it, which the confirmed actions
             // refuse.
             .env_remove("EEVEE_CHAT_AGENT")
             .env_remove("DEVIN_SESSIONS_DIR")

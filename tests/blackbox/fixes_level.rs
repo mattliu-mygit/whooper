@@ -13,12 +13,13 @@ use sha2::Digest;
 
 use crate::common::*;
 use crate::fixes::{RUN_ID, answered, review};
+use eevee_sandbox::spawn::Spawn;
 
 /// A finished review whose fix agent runs on Devin, its stand-in answering the session; with ask, its
 /// prompt asks to run `git commit` and, approved, commits the fix of comment 1 in its working
 /// directory. It writes .whooper-fixes/fixes.json either way and answers "Fixed 1." or "Declined 1.".
-/// It saves each mode it is set to in fakes/modes, the answer to its request in fakes/permission, and
-/// the config it runs with in fakes/config.json.
+/// It saves each mode it is set to in fakes/modes, the answer to its request in fakes/permission, the
+/// config it runs with in fakes/config.json, and the EEVEE_CHAT_AGENT its commands get in fakes/marker.
 fn on_devin(ask: bool) -> (Whooper, std::path::PathBuf) {
     let (w, run) = review();
     w.set_config("[jobs]\n", "[jobs]\nswarm = \"devin\"\n");
@@ -61,6 +62,7 @@ while IFS= read -r line; do
     *'"method":"session/set_mode"'*) printf '%s\n' "$line" >> "$fakes/modes"; reply "$id" null ;;
     *'"method":"session/prompt"'*)
       printf '%s\n' "$line" >> "$fakes/prompts"
+      printf '%s' "$EEVEE_CHAT_AGENT" > "$fakes/marker"
       {asks}
       mkdir -p .whooper-fixes
       case "$answer" in
@@ -152,7 +154,25 @@ fn a_fix_agent_at_fixes_level_ask_waits_on_your_approval_and_commits_once_you_ap
                "answer": "Yes", "option_id": "yes-once", "kind": "allow_once"})
     );
     assert!(!w.fakes.join("permission").exists(), "--print answered");
-    w.ok(&["approval", RUN_ID, id, "yes-once", "--expect", fingerprint]);
+    // The fix agent's commands carry its job's marker, so the answer it ran itself is refused.
+    let marker = fs::read_to_string(w.fakes.join("marker")).unwrap();
+    assert_eq!(marker, format!("fix:{RUN_ID}/{ask}"));
+    let answer = ["approval", RUN_ID, id, "yes-once", "--expect", fingerprint];
+    let out = w
+        .command(&answer)
+        .env("EEVEE_CHAT_AGENT", &marker)
+        .output_locked()
+        .unwrap();
+    let said = String::from_utf8_lossy(&out.stderr);
+    assert_eq!(out.status.code(), Some(1), "{said}");
+    assert!(
+        said.contains(&format!(
+            "refused: an agent Whooper started ran this (EEVEE_CHAT_AGENT={marker})"
+        )),
+        "{said}"
+    );
+    assert!(!w.fakes.join("permission").exists(), "the agent answered");
+    w.ok(&answer);
     let record = answered(&run, ask);
     assert_eq!(record["answer"], "Fixed 1.", "{record}");
     let answer: Value =
@@ -213,6 +233,9 @@ fn a_fix_agent_at_fixes_level_auto_runs_in_smart_mode_where_what_it_asks_is_reje
         "{answer}"
     );
     assert!(!w.state.join("approvals").exists());
+    // Whooper's own ACP client gives the agent its job's marker too.
+    let marker = fs::read_to_string(w.fakes.join("marker")).unwrap();
+    assert_eq!(marker, format!("fix:{RUN_ID}/{ask}"));
     // Whooper's deny list holds at auto too.
     assert!(denied(&w).iter().any(|r| r == "Exec(sudo)"));
     // So does its reject hook, in the config Whooper's own ACP client writes.

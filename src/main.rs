@@ -721,18 +721,21 @@ fn confirmed_action(command: &Command) -> Option<(&'static str, bool)> {
 }
 
 fn run(cli: Cli) -> Result<()> {
-    // The user confirms these in Prompting Time. An Ask conversation's agent runs many shell
-    // commands without asking (Claude's auto mode, Devin's smart mode), so one that ran these could
-    // answer its own approval or post as the user. A run that acts is refused whether or not it has
-    // --expect, since submit and the review-message and review-decision commands act without it;
-    // --print only shows the request. The marker is no boundary: an agent can unset it.
+    // The user confirms these in Prompting Time. Every agent Whooper starts runs with
+    // eevee_chat::AGENT_VAR set (an Ask conversation's by eevee-chat, every other by agent::marker),
+    // and many run shell commands without asking (Claude's auto mode, Devin's smart mode, a fix agent
+    // at full), so one that ran these could answer its own approval or post as the user. A run that
+    // acts is refused whether or not it has --expect, since submit and the review-message and
+    // review-decision commands act without it; --print only shows the request. The marker is no
+    // boundary: an agent can unset it.
     if let Some((command, false)) = confirmed_action(&cli.command)
-        && eevee_chat::started_by_agent()
+        && let Some(agent) = std::env::var_os(eevee_chat::AGENT_VAR)
     {
         fail!(
-            "{command}: refused: an Ask conversation's agent started this ({} is set); the user \
-             confirms it in Prompting Time",
-            eevee_chat::AGENT_VAR
+            "{command}: refused: an agent Whooper started ran this ({}={}); the user confirms it in \
+             Prompting Time",
+            eevee_chat::AGENT_VAR,
+            agent.to_string_lossy()
         )
     }
     intent::migrate(&config::state_dir())?;

@@ -106,7 +106,9 @@ pub(super) fn run(
     once.export = None;
     let transcripts = tempfile::tempdir()?;
     let spec = match place {
-        Some(step) => super::once::provider_spec(&once, limit, broker, transcripts.path(), step),
+        Some(step) => {
+            super::once::provider_spec(&once, limit, broker, transcripts.path(), step, &s.marker)
+        }
         None => super::once::spec(s, &once, limit, broker, transcripts.path()),
     };
     // On a provider the review's deadline counts the environment's setup too, as run_once's does.
