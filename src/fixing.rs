@@ -62,7 +62,11 @@ pub fn running(state: &Path) -> usize {
                     crate::ask::read_ask(&asks.join(format!("{n}.json")))
                         .is_some_and(|ask| ask["status"] == "asking")
                 }
-                (None, Some(pid)) => crate::lock::runs(pid, "whooper-review"),
+                (None, Some(pid)) => {
+                    // A live process ps didn't list means ps failed, as it can on a loaded Mac,
+                    // which says nothing about the review: its marker stays until a look that can.
+                    holds(&crate::lock::Processes::of([pid]), pid)
+                }
                 (None, None) => false,
             };
             if !asking {
@@ -71,6 +75,22 @@ pub fn running(state: &Path) -> usize {
             asking
         })
         .count()
+}
+
+/// Whether review pid still holds its slot, given what ps listed: it runs whooper-review, or ps
+/// didn't list it though it lives.
+fn holds(seen: &crate::lock::Processes, pid: i64) -> bool {
+    seen.runs(pid, "whooper-review") || (!seen.listed(pid) && alive(pid))
+}
+
+/// Whether a process pid exists, by kill's check, which needs no other program.
+fn alive(pid: i64) -> bool {
+    let Ok(pid) = i32::try_from(pid) else {
+        return false;
+    };
+    pid > 0
+        && (unsafe { libc::kill(pid, 0) } == 0
+            || std::io::Error::last_os_error().raw_os_error() == Some(libc::EPERM))
 }
 
 /// Forgets run_id's fix agent once ask, its ask, ended; a marker that names another ask stays.
@@ -102,6 +122,20 @@ mod tests {
         mark(state.path(), "r1", 3).unwrap();
         clear(state.path(), "r1");
         assert!(!path.exists());
+    }
+
+    #[test]
+    fn a_review_ps_could_not_list_still_holds_its_slot_while_it_lives() {
+        let me = i64::from(std::process::id());
+        // ps that failed lists nothing: a live review keeps its slot, a gone one doesn't.
+        let failed = crate::lock::Processes::listing(&[]);
+        assert!(holds(&failed, me));
+        assert!(!holds(&failed, 99_998_765));
+        // ps that listed it as something else, a reused process ID, frees the slot.
+        let other = crate::lock::Processes::listing(&[(me, "/bin/zsh")]);
+        assert!(!holds(&other, me));
+        let review = crate::lock::Processes::listing(&[(me, "/x/whooper review item.json")]);
+        assert!(holds(&review, me));
     }
 
     #[test]
