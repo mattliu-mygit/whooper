@@ -3,14 +3,20 @@ import { Button, Markdown, StatusDot, Textarea } from "solid-ditto";
 import { newestAtCause } from "./Causes";
 import { createFeedback, FeedbackLine } from "./feedback";
 import { ReviewSteps } from "./ReviewSteps";
+import { AskChatView } from "./review/Ask";
 import { askStatus, type Shown, type StatusReview } from "./protocol";
-import type { PageStore } from "./store";
+import { askThreads, type PageStore } from "./store";
 import { answerMarkdown, shortSha, startedText, startOf, startWords, waitingText } from "./text";
 
 /** The PR's title above the card, only for a review without run.json: the header's title row names
  * the PR, its repo, and its author from run.json, so the column would repeat them. */
 function ColumnTitle(props: { shown: Shown }) {
   return <Show when={!props.shown.run && props.shown.title}>{(title) => <h1>{title()}</h1>}</Show>;
+}
+
+/** A chat's first question, which names its conversation on the screen. */
+function chatTitle(chat: { chat: { items: readonly { kind: string; text?: string }[] } }): string {
+  return chat.chat.items.find((i) => i.kind === "user")?.text?.split("\n")[0] ?? "Ask why";
 }
 
 /** What a running review reviews: the PR, owner/repo#123, or "your local work on search-v2". */
@@ -23,8 +29,12 @@ function reviewedWords(shown: Shown): string {
 /**
  * A review that failed or waits, which has no findings to draw, as Prompting Time drew it itself
  * before page protocol 2: the PR, the cause whooper-show names, why the review failed as
- * whooper-review recorded it, and the answers to earlier questions. Ask why runs whooper-ask with the
- * user's question and adds the answer; the header has Rerun review. A review that waits on a cause
+ * whooper-review recorded it, and the answers to earlier questions. Ask why asks the user's question
+ * in the review's newest Ask conversation on eevee-chat, or starts one, which the screen draws with
+ * AgentChat, as the Ask panel does, so its answers stay, and its Stop and the approvals its agent's
+ * mode asks about work here; the form waits until the turn ends or waits on the user. Answers to
+ * asks of the old format, such as about a review that ran on a provider, show as text. The header
+ * has Rerun review. A review that waits on a cause
  * that stops every review links to that cause's screen. Once a rerun is queued, what it shows is the
  * previous attempt, and it says so, with how the rerun starts, "Rerun starting…".
  */
@@ -44,8 +54,17 @@ export function FailedReview(props: { store: PageStore; shown: Shown }) {
   const [question, setQuestion] = createSignal(untrack(waiting) ? "Why is this review waiting?" : "Why did this review fail?");
   const [busy, setBusy] = createSignal(false);
   const [error, setError] = createSignal<string | null>(null);
-  // An ask still being answered, or one that got none, shows once it has its answer.
-  const answers = () => [...props.shown.asks.filter((a) => askStatus(a) === "answered"), ...store.state.answers];
+  // An ask of the old format still being answered, or one that got none, shows once it has its
+  // answer; one the page asked shows from its reply until whooper show lists it.
+  const answers = () => askThreads(props.shown.asks, store.state.asked).flat().filter((a) => askStatus(a) === "answered");
+  const chats = () => props.shown.chats ?? [];
+  // The chat Ask why sent its question to, whose turn the form waits for.
+  const [waitingOn, setWaitingOn] = createSignal<string | null>(null);
+  const turnRuns = () => {
+    const chat = chats().find((c) => c.id === waitingOn());
+    return !!chat && ["waiting", "running", "stopping"].includes(chat.chat.status);
+  };
+  const turnAsking = () => busy() || turnRuns();
   const blocking = () => (props.shown.cause?.scope === "all" ? props.shown.cause : null);
   // The rerun whooper-reviews lists for this review, queued and not yet started.
   const rerun = () =>
@@ -59,11 +78,18 @@ export function FailedReview(props: { store: PageStore; shown: Shown }) {
   async function ask(event: SubmitEvent) {
     event.preventDefault();
     const text = question().trim();
-    if (!text || busy()) return;
+    if (!text || turnAsking()) return;
     setBusy(true);
     setError(null);
     try {
-      await store.ask(text);
+      const newest = chats().at(-1);
+      if (newest) {
+        await store.chat(newest.id).send(text);
+        setWaitingOn(newest.id);
+      } else {
+        const started = await store.askInPanel(text, null);
+        if ("chat" in started) setWaitingOn(started.chat);
+      }
       setQuestion("");
       setAsking(false);
     } catch (e) {
@@ -118,8 +144,8 @@ export function FailedReview(props: { store: PageStore; shown: Shown }) {
         </Show>
         <ReviewSteps shown={props.shown} />
         <div class="w-thread-actions">
-          <Button disabled={asking()} onClick={() => setAsking(true)}>
-            Ask why
+          <Button disabled={asking() || turnAsking()} onClick={() => setAsking(true)}>
+            {turnAsking() ? "Asking…" : "Ask why"}
           </Button>
           <Show when={blocking()}>
             {(cause) => <Button onClick={() => store.open(`/causes/${cause().id}`)}>See all {waitingText(sameCause())}</Button>}
@@ -127,12 +153,12 @@ export function FailedReview(props: { store: PageStore; shown: Shown }) {
         </div>
         <Show when={asking()}>
           <form class="w-ask" onSubmit={(event) => void ask(event)}>
-            <Textarea label="Question" rows={2} value={question()} disabled={busy()} onInput={(e) => setQuestion(e.currentTarget.value)} />
+            <Textarea label="Question" rows={2} value={question()} disabled={turnAsking()} onInput={(e) => setQuestion(e.currentTarget.value)} />
             <div class="w-thread-actions">
-              <Button type="submit" variant="primary" disabled={busy() || !question().trim()}>
-                {busy() ? "Asking…" : "Ask"}
+              <Button type="submit" variant="primary" disabled={turnAsking() || !question().trim()}>
+                {turnAsking() ? "Asking…" : "Ask"}
               </Button>
-              <Button disabled={busy()} onClick={() => setAsking(false)}>
+              <Button disabled={turnAsking()} onClick={() => setAsking(false)}>
                 Cancel
               </Button>
               <span class="w-hint">Whooper's agent answers from the review's record. Nothing posts.</span>
@@ -162,6 +188,18 @@ export function FailedReview(props: { store: PageStore; shown: Shown }) {
           </ol>
         </section>
       </Show>
+      {/* By id, so a new read of a chat passes AgentChat its new state rather than drawing it again. */}
+      <For each={chats().map((c) => c.id)}>
+        {(id) => (
+          <Show when={chats().find((c) => c.id === id)}>
+            {(chat) => (
+              <section class="w-card failed-review-chat" aria-label={`Conversation: ${chatTitle(chat())}`}>
+                <AskChatView store={store} chat={chat()} drafts={false} />
+              </section>
+            )}
+          </Show>
+        )}
+      </For>
     </section>
   );
 }

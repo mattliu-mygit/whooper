@@ -73,12 +73,10 @@
 //                              bin/whooper-draft: changes the drafts and prints them; add puts a
 //                              comment on a line of the diff, the user's own or, with --from-ask or
 //                              --from-chat, an Ask answer's; remove deletes an added comment
-//   ask <run-id> <question> --wait
-//                              bin/whooper-ask: Ask why on a failed or waiting review; prints the
-//                              answer once its turn ends
 //   ask <run-id> <question> (--quote <text> --from <where> | --thread <n>)? --json
 //                              bin/whooper-ask: the Ask panel's question, about selected text or a
-//                              follow-up in conversation n; prints the saved Ask, or, for a review
+//                              follow-up in conversation n, and Ask why on a failed or waiting
+//                              review; prints the saved Ask, or, for a review
 //                              that ran on this Mac, {chat, state}: the Ask conversation on
 //                              eevee-chat it started (AskChat)
 //   ask <run-id> --chat <id> (<message> | --stop | --steer <text> | --steer-queued <qid> |

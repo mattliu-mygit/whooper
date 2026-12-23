@@ -193,7 +193,7 @@ describe("the page store", () => {
   it("holds no button while an ask runs, so other actions stay usable, and every button for HOLD_MS after its reply", async () => {
     const { store, send, lastCall, held } = storeWithHost();
     send({ type: "open", route: "/reviews/r1" });
-    const asked = store.ask("Why?");
+    const asked = store.askInPanel("Why?", null);
     expect(held()).toBe(false);
 
     // Park runs and ends while the ask still runs, and holds the buttons HOLD_MS after its reply.
@@ -204,10 +204,11 @@ describe("the page store", () => {
     vi.advanceTimersByTime(HOLD_MS);
     expect(held()).toBe(false);
 
-    send({ type: "result", reply_to: lastCall("ask"), json: "It timed out.\n" });
-    expect(await asked).toBe("It timed out.");
+    const saved = { id: 1, thread: 1, question: "Why?", finding: null, status: "answered", answer: "It timed out." };
+    send({ type: "result", reply_to: lastCall("ask"), json: saved });
+    expect(await asked).toEqual(saved);
     expect(held()).toBe(true);
-    expect(store.state.answers).toEqual([{ question: "Why?", answer: "It timed out." }]);
+    expect(store.state.asked).toEqual([saved]);
     vi.advanceTimersByTime(HOLD_MS - 1);
     expect(held()).toBe(true);
     vi.advanceTimersByTime(1);
@@ -217,10 +218,11 @@ describe("the page store", () => {
   it("leaves the hold to an action that still runs when an ask's reply arrives", async () => {
     const { store, send, lastCall, held } = storeWithHost();
     send({ type: "open", route: "/reviews/r1" });
-    const asked = store.ask("Why?");
+    const asked = store.askInPanel("Why?", null);
     const submitted = store.submit();
-    send({ type: "error", reply_to: lastCall("ask"), message: "whooper-ask: the review is still running" });
-    await expect(asked).rejects.toThrow("still running");
+    const saved = { id: 1, thread: 1, question: "Why?", finding: null, status: "answered", answer: "It timed out." };
+    send({ type: "result", reply_to: lastCall("ask"), json: saved });
+    expect(await asked).toEqual(saved);
     vi.advanceTimersByTime(HOLD_MS);
     expect(held()).toBe(true);
     send({ type: "result", reply_to: lastCall("submit"), json: "posted\n" });

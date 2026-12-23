@@ -118,8 +118,6 @@ export interface PageState {
   sessions: Record<string, number>;
   /** Why the last read failed, or null. */
   loadError: string | null;
-  /** This session's answers to Ask why on a failed or waiting review. */
-  answers: { question: string; answer: string }[];
   /** The Ask panel's answers this session, which whooper-show lists too once it reads the review again. */
   asked: Ask[];
   /** Each review's Ask queues, by run and then by the number of the ask that started the
@@ -519,7 +517,6 @@ export function createPageStore(link: HostLink) {
     review: null,
     sessions: {},
     loadError: null,
-    answers: [],
     asked: [],
     askQueues: {},
     draftsSaid: null,
@@ -1291,7 +1288,6 @@ export function createPageStore(link: HostLink) {
       s.shown = null;
       s.review = null;
       s.loadError = null;
-      s.answers = [];
       s.asked = [];
       s.draftsSaid = null;
       // A review the user opens after an approval ended leaves its word behind; one still posting
@@ -1655,18 +1651,9 @@ export function createPageStore(link: HostLink) {
         throw e;
       }
     },
-    ask: async (question: string) => {
-      const id = runId();
-      // --wait: about a review that ran on this Mac, the question is an Ask conversation, whose answer
-      // whooper ask prints once its turn ends.
-      const answer = String(await holdingAsk(() => call("ask", [id, question, "--wait"]))).trim();
-      setState((s) => {
-        if (openRun() === id) s.answers.push({ question, answer });
-      });
-      return answer;
-    },
-    /** The Ask panel's new question: about text the user selected, with where it sits, or else about
-     * the whole review. Resolves with the saved ask. */
+    /** The Ask panel's new question, and Ask why's on a failed review: about text the user selected,
+     * with where it sits, or else about the whole review. Resolves with the saved ask, or the Ask
+     * conversation it started. */
     askInPanel: async (question: string, quote: { quote: string; from: string } | null): Promise<Ask | StartedChat> => {
       const id = runId();
       const args = [id, question];

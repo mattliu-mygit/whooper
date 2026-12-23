@@ -2706,7 +2706,10 @@ Ask's own, so another Ask can run beside it; the 600 ms hold of the action butto
 reply. An Ask button is enabled whenever its question isn't blank. Check now, whose round takes a minute or
 more to start its reviews, disables only its own button while its call runs. A
 review that runs, waits, or failed shows why instead, with whooper-review's reason, the answers to
-earlier questions, and Ask why.
+earlier questions, and Ask why. Ask why asks in the review's newest Ask conversation, or starts one
+([Ask conversations](#ask-conversations)), which the screen draws as the Ask panel does, so its
+answers stay, and Stop and what its agent asks about work there; its form waits until the turn
+ends or waits on you.
 
 A finished review that wrote an overview opens on its walkthrough instead, and the header's
 Walkthrough | Diff | Steps switches to the diff above, or to how the review ran

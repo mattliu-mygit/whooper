@@ -723,9 +723,10 @@ function otherLabel(thread: Ask[]): string {
  * with its composer, queue, Stop, and the approvals and questions its agent's mode asks about, whose
  * answers go through Prompting Time's confirmation (answer-approval). Once its turn ended with an
  * answer, the answer adds as a draft comment on the line the conversation's quote sits on, or to the
- * review's message, as an ask's does. Why Whooper refused an action shows under it.
+ * review's message, as an ask's does, unless `drafts` is false, as on a failed review's screen,
+ * which has no drafts. Why Whooper refused an action shows under it.
  */
-function AskChatView(props: { store: PageStore; chat: AskChat }) {
+export function AskChatView(props: { store: PageStore; chat: AskChat; drafts?: boolean }) {
   const feedback = createFeedback();
   const [refused, setRefused] = createSignal<string | null>(null);
   const go = (work: () => Promise<void>) => {
@@ -761,7 +762,7 @@ function AskChatView(props: { store: PageStore; chat: AskChat }) {
         label="Ask a follow-up"
         renderText={(text) => <Markdown content={answerMarkdown(text())} />}
       />
-      <Show when={answer() && !props.store.locked() ? answer() : null}>
+      <Show when={props.drafts !== false && answer() && !props.store.locked() ? answer() : null}>
         {(text) => (
           <div class="ask-chat-draft">
             <Button

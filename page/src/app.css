@@ -743,6 +743,15 @@ ul {
   list-style: none;
 }
 
+/* An Ask why conversation on a failed review (AgentChat): the card holds the conversation and its
+   composer, scrolling the conversation once it is taller than most of the window. */
+.failed-review-chat {
+  display: flex;
+  flex-direction: column;
+  max-block-size: 80vh;
+  padding: 0;
+}
+
 .w-cause-review {
   display: flex;
   justify-content: space-between;
