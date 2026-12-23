@@ -1411,12 +1411,16 @@ export interface SinceParts {
  * candidates not discarded, and added comments) sit where the author's commits since the review
  * change code. Only the author's own change counts: base says the reviewed change was replayed onto a
  * moved base (replayed) or the base did not move (same_base), or that the replay conflicted, so the
- * counts may include the base branch's changes (base_changes). files is how many files the commits
- * change; at is when Whooper worked it out. */
+ * counts may include the base branch's changes (base_changes), or that it kept the reviewed side where
+ * the base edited the same lines (resolved), so in resolved's files they may include the base's edits.
+ * files is how many files the commits change; at is when Whooper worked it out. */
 export interface SinceImpact {
   reviewed_head: string;
   head: string;
-  base: "same_base" | "replayed" | "base_changes";
+  base: "same_base" | "replayed" | "resolved" | "base_changes";
+  /** For base resolved: the files where the base and the reviewed change edited the same lines, and
+   * the merge bases the base moved between. Null otherwise; an older Whooper leaves it out. */
+  resolved?: { files: string[]; old_base: string; new_base: string } | null;
   at: string;
   files: number;
   places: SinceParts;

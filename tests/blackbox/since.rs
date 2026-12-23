@@ -201,3 +201,32 @@ fn the_pages_check_fails_when_github_cannot_be_read() {
     assert!(!out.status.success());
     assert!(!r.w.state.join("sync/last.json").exists());
 }
+
+#[test]
+fn after_a_merge_of_a_base_that_edited_the_prs_lines_the_files_both_edited_are_named() {
+    let (r, run, _first) = reviewed_pr();
+    // main changes the PR's line 15 and line 2, and the author merges it, keeping their own line 15
+    // and taking main's line 2.
+    let main = lines()
+        .replace("line 2\n", "line two\n")
+        .replace("line 15\n", "line XV\n");
+    r.commit("main", &[("a.txt", &main)], "main moves");
+    let merged = changed_a().replace("line 2\n", "line two\n");
+    let head = r.commit(
+        "pr-12-merged",
+        &[("a.txt", &merged), ("b.txt", "b1\nb2\n")],
+        "merge main",
+    );
+    answer(&r, &head);
+    r.w.ok(&["sync"]);
+    let saved = read_json(&run.join("since.json"));
+    assert_eq!(
+        (&saved["base"], &saved["resolved"]["files"]),
+        (&json!("resolved"), &json!(["a.txt"]))
+    );
+    // The replay kept the PR's line 15 and took main's line 2, so the author changed nothing since.
+    assert_eq!(saved["files"], json!({}));
+    let impact = impact(&r);
+    assert_eq!(impact["base"], "resolved");
+    assert_eq!(impact["resolved"]["files"], json!(["a.txt"]));
+}

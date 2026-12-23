@@ -69,6 +69,15 @@ describe("what the new commits change of a review", () => {
     expect(await waitFor(impactLine, SLOW)).toHaveTextContent("The counts may include the base branch's changes");
   }, 30_000);
 
+  it("names the files whose counts may hold the base's edits when the replay kept the reviewed side of a conflict", async () => {
+    const since_impact = { ...impact({ places: ["p1"] }, "resolved"), resolved: { files: ["src/retry.rs"], old_base: "a".repeat(40), new_base: "b".repeat(40) } };
+    openReview(RUN, { since_impact });
+    await walkthrough();
+    expect(await waitFor(impactLine, SLOW)).toHaveTextContent(
+      "In src/retry.rs, the counts may include the base branch's changes, as the base edited the same lines as the reviewed change.",
+    );
+  }, 30_000);
+
   it("offers Rerun review beside the line, which reruns the review", async () => {
     const host = openReview(RUN, { since_impact: impact({ places: ["p1"] }) });
     await walkthrough();

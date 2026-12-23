@@ -1999,7 +1999,7 @@ impl Review {
         let scope =
             (as_of.is_none() && self.local.is_none() && self.reply_check.is_none()).then(|| {
                 let since = earlier.as_ref().map(|e| match &follow_up {
-                    Some((found, _)) => *found,
+                    Some((found, _)) => found.clone(),
                     None => crate::follow_up::incremental_diff(
                         &core,
                         &run,
@@ -2017,6 +2017,10 @@ impl Review {
                 );
                 if reason.is_some() {
                     let _ = fs::remove_file(run.join(crate::rereview::PATCH));
+                    // A follow-up keeps follow-up.patch, which its prompt reads beside base-edits.patch.
+                    if follow_up.is_none() {
+                        let _ = fs::remove_file(run.join(crate::follow_up::BASE_EDITS));
+                    }
                 }
                 (earlier.as_ref().map(|e| e.head.clone()), since, reason)
             });
@@ -2045,10 +2049,10 @@ impl Review {
         ran.insert("as_of".into(), json!(as_of));
         ran.insert("agent".into(), json!(agent_name));
         ran.insert("worktrees".into(), worktrees.clone());
-        if let Some((since_head, _, reason)) = &scope {
+        if let Some((since_head, since, reason)) = &scope {
             ran.insert(
                 "scope".into(),
-                crate::rereview::scope(since_head.as_deref(), *reason),
+                crate::rereview::scope(since_head.as_deref(), since.as_ref(), *reason),
             );
         }
         // Every skill the review can load, linked into the run, with a content hash and the source
@@ -2499,7 +2503,7 @@ impl Review {
                         },
                     ),
                     // The follow-up's section says how its patch was made.
-                    since.filter(|_| !follow_up_saved),
+                    since.as_ref().filter(|_| !follow_up_saved),
                 )?,
                 _ => String::new(),
             };

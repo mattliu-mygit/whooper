@@ -314,14 +314,65 @@ fn a_re_review_reads_the_whole_pr_when_the_earlier_review_read_this_same_head() 
 }
 
 #[test]
-fn a_re_review_reads_the_whole_pr_when_its_change_since_conflicts_with_a_merged_base() {
-    // The author merges a base that changed the PR's line: its change since doesn't replay onto it.
+fn a_re_review_whose_change_since_conflicts_with_a_merged_base_replays_the_reviewed_side_and_names_the_files()
+ {
+    // The author merges a base that changed the PR's line 15 too, keeps their own line 15, and rewrites
+    // line 15b; main also changes line 2, which the PR leaves alone.
     let (r, _, first, _) = changed_pr();
-    r.commit(
+    let main = r.commit(
         "main",
-        &[("a.txt", &lines().replace("line 15\n", "line XV\n"))],
+        &[(
+            "a.txt",
+            &lines()
+                .replace("line 2\n", "line two\n")
+                .replace("line 15\n", "line XV\n"),
+        )],
         "main moves",
     );
+    let merged = lines()
+        .replace("line 2\n", "line two\n")
+        .replace("line 15\n", "line fifteen\nline 15b, merged\n");
+    let head = r.commit("pr-12-merged", &[("a.txt", &merged)], "merge main");
+    let run = rereview(&r, &r.item(12, &head, "main"));
+    let reviewed_base = r.git(&["rev-parse", &format!("{first}~1")]);
+    assert_eq!(
+        read_json(&run.join("run.json"))["scope"],
+        json!({"incremental": true, "since_head": first, "reason": null,
+               "resolved": {"files": ["a.txt"], "old_base": reviewed_base, "new_base": main}})
+    );
+    // The replay kept the PR's line 15 over main's, so the change since is the author's line 15b, and
+    // main's line 2 stays out.
+    let patch = fs::read_to_string(run.join("since.patch")).unwrap();
+    assert!(patch.contains("-line 15b\n+line 15b, merged\n"), "{patch}");
+    assert!(!patch.contains("line two"), "{patch}");
+    let prompt = fs::read_to_string(run.join("prompt.md")).unwrap();
+    for line in [
+        format!(
+            "Where both edited the same lines, in `a.txt`, `{}` may show the base's edits as if the author made them.",
+            run.join("since.patch").display()
+        ),
+        format!(
+            "`{}` holds the base's own changes to those files since `{}`'s merge base: before you call a change in those files the author's, check that the base did not make it.",
+            run.join("base-edits.patch").display(),
+            &first[..12]
+        ),
+    ] {
+        assert!(prompt.contains(&line), "{line}\n---\n{prompt}");
+    }
+    // The base's own change to a.txt: line 15 is the one both edited, and line 2 is the base's alone.
+    let edits = fs::read_to_string(run.join("base-edits.patch")).unwrap();
+    assert!(edits.contains("-line 15\n+line XV\n"), "{edits}");
+    assert!(edits.contains("-line 2\n+line two\n"), "{edits}");
+}
+
+#[test]
+fn a_re_review_reads_the_whole_pr_when_its_change_since_does_not_replay_even_with_its_side_winning()
+{
+    // main deletes a.txt, which the PR changes, and the author merges main keeping their a.txt: a
+    // conflict over the whole file, which no side of a hunk settles.
+    let (r, _, first, _) = changed_pr();
+    r.git(&["rm", "--quiet", "a.txt"]);
+    r.git(&["commit", "--quiet", "-m", "main deletes a.txt"]);
     let merged = lines().replace("line 15\n", "line fifteen\nline 15b, merged\n");
     let head = r.commit("pr-12-merged", &[("a.txt", &merged)], "merge main");
     let run = rereview(&r, &r.item(12, &head, "main"));

@@ -99,15 +99,21 @@ pub fn full_review_reason(
         match since {
             Since::Missing => Some("the reviewed head is gone"),
             Since::BaseChanges => Some("replaying onto the moved base conflicted"),
-            Since::SameBase | Since::Replayed => None,
+            Since::SameBase | Since::Replayed | Since::Resolved(_) => None,
         }
     }
 }
 
 /// run.json's scope: whether the review read only what changed since since_head, the head of the review
-/// it builds on, if any, and else why it read the whole PR.
-pub fn scope(since_head: Option<&str>, reason: Option<&str>) -> Value {
-    json!({"incremental": reason.is_none(), "since_head": since_head, "reason": reason})
+/// it builds on, if any, and else why it read the whole PR; for one that read a change since whose
+/// replay kept the earlier head's side of conflicts with the base (Since::Resolved), resolved too.
+pub fn scope(since_head: Option<&str>, since: Option<&Since>, reason: Option<&str>) -> Value {
+    let mut scope =
+        json!({"incremental": reason.is_none(), "since_head": since_head, "reason": reason});
+    if let Some(found @ Since::Resolved(_)) = since.filter(|_| reason.is_none()) {
+        scope["resolved"] = found.resolved_json();
+    }
+    scope
 }
 
 #[cfg(test)]

@@ -5,7 +5,9 @@
 //! reviewed head. Only the author's own change counts: when the PR's base moved, as after a rebase or
 //! a merge of the base branch, the reviewed change is first replayed onto the new base
 //! (follow_up::replayed_from) and the diff runs from that replay, so the base branch's changes are
-//! left out, and its line numbers are mapped back to the reviewed head's.
+//! left out, and its line numbers are mapped back to the reviewed head's. Where the base edited the
+//! same lines as the reviewed change, the replay keeps the reviewed side (base resolved), so the base's
+//! edits of those lines count as the author's in the files resolved names: the page says so.
 //!
 //! whooper show reads since.json, while it is of the review's head and the PR's newest head, as the
 //! review's since_impact: which of the overview's places, its layers, and the draft comments sit on
@@ -166,7 +168,7 @@ fn changes(
     }
     Some(json!({
         "reviewed_head": since, "head": head, "merge_base": merge_base, "base": found.word(),
-        "at": fsx::iso(&fsx::now()), "files": files,
+        "resolved": found.resolved_json(), "at": fsx::iso(&fsx::now()), "files": files,
     }))
 }
 
@@ -231,8 +233,8 @@ fn of_parts(parts: impl Iterator<Item = (String, bool)>) -> Value {
 /// review's head, at `head`, the PR's newest. Else which of the overview's places (by their lines, on
 /// the merge base's side in a file the PR deletes), its layers (by any of their files), and the
 /// review's draft comments (findings, the left-out candidates the user kept, and added comments, each
-/// by its line) the commits change, with how the diff left out the base's changes (base) and how many
-/// files they change.
+/// by its line) the commits change, with how the diff left out the base's changes (base, with resolved
+/// for a replay that kept the reviewed side of conflicts) and how many files they change.
 pub fn impact(
     run: &Path,
     since: Option<&str>,
@@ -282,7 +284,8 @@ pub fn impact(
         )
     }));
     json!({
-        "reviewed_head": since, "head": head, "base": saved.get("base"), "at": saved.get("at"),
+        "reviewed_head": since, "head": head, "base": saved.get("base"),
+        "resolved": saved.get("resolved").filter(|r| r.is_object()), "at": saved.get("at"),
         "files": files.len(), "places": places, "layers": layers, "drafts": drafts,
     })
 }

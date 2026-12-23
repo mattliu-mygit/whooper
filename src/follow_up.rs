@@ -47,6 +47,7 @@
 //! comments c1, c2, ... and its message m; items reads it in the same form, and it still shows.
 
 use std::collections::{HashMap, HashSet};
+use std::fs;
 use std::path::{Path, PathBuf};
 use std::process::{Command, Stdio};
 
@@ -430,18 +431,34 @@ pub fn git(clone: &Path, args: &[&str]) -> Option<String> {
 }
 
 /// How incremental_diff found what changed since the head it diffs from (since_head).
-#[derive(Clone, Copy)]
+#[derive(Clone, Debug, PartialEq)]
 pub enum Since {
     /// The base the PR builds on did not move: the diff from the old head to the new one.
     SameBase,
     /// The base moved, by a rebase or a merge of the base branch: the diff from the old head's change
     /// replayed onto the new base to the new head, which leaves out what the base brought.
     Replayed,
-    /// The base moved and the old head's change does not replay onto it without conflicts: the plain diff,
-    /// which holds the base's changes too.
+    /// As Replayed, but the base's own commits edited some of the lines the old head's change edits,
+    /// so the replay keeps the old head's side of each such conflict (git merge-tree -X theirs). In
+    /// those files the diff shows the base's edits of those lines as if the author made them; elsewhere
+    /// it leaves out what the base brought. A re-review and a follow-up save the base's changes to
+    /// those files as BASE_EDITS, for the agent to check against.
+    Resolved(Resolved),
+    /// The base moved and the old head's change does not replay onto it even with its side winning
+    /// conflicts, as when one side deleted a file the other edited: the plain diff, which holds the
+    /// base's changes too.
     BaseChanges,
     /// git could not read the old head.
     Missing,
+}
+
+/// The files whose conflicts a Since::Resolved replay settled with the old head's side, and the merge
+/// bases the PR's base moved between, the one the old head's change started at and the new one.
+#[derive(Clone, Debug, PartialEq)]
+pub struct Resolved {
+    pub files: Vec<String>,
+    pub old_base: String,
+    pub new_base: String,
 }
 
 impl Since {
@@ -449,8 +466,20 @@ impl Since {
         match self {
             Since::SameBase => "same_base",
             Since::Replayed => "replayed",
+            Since::Resolved(_) => "resolved",
             Since::BaseChanges => "base_changes",
             Since::Missing => "missing",
+        }
+    }
+
+    /// What run.json's scope, follow-up.json, and since.json save as resolved: the Resolved files and
+    /// bases, or null for any other way.
+    pub fn resolved_json(&self) -> Value {
+        match self {
+            Since::Resolved(r) => {
+                json!({"files": r.files, "old_base": r.old_base, "new_base": r.new_base})
+            }
+            _ => Value::Null,
         }
     }
 }
@@ -461,8 +490,11 @@ impl Since {
 /// git diff from that head to head with diff.patch's settings. When the PR's merge base moved from
 /// the one since's change was read from (replayed_from, with reviewed_base) to merge_base, since's
 /// change is first replayed onto merge_base with git merge-tree, so the diff leaves out what the new
-/// base brought. since is fetched into refs/whooper/<run-id>/reviewed when the clone lacks it; the
-/// review's cleanup deletes that ref.
+/// base brought. When that replay kept since's side of conflicts (Since::Resolved), BASE_EDITS holds
+/// the base's own changes to those files between the two merge bases, which the prompt points the
+/// agent to; when git cannot write it, the diff is the plain one (Since::BaseChanges). since is
+/// fetched into refs/whooper/<run-id>/reviewed when the clone lacks it; the review's cleanup deletes
+/// that ref.
 #[allow(clippy::too_many_arguments)]
 pub fn incremental_diff(
     clone: &Path,
@@ -488,23 +520,44 @@ pub fn incremental_diff(
             return Since::Missing;
         }
     }
-    let Some((from, found)) = replayed_from(clone, since, reviewed_base, base, merge_base) else {
+    let Some((mut from, mut found)) = replayed_from(clone, since, reviewed_base, base, merge_base)
+    else {
         return Since::Missing;
     };
     let attributes = format!("attr.tree={head}");
-    let mut args = vec!["-c", &attributes];
-    args.extend(crate::review::PLAIN_DIFF);
-    args.extend(["--abbrev=12", &from, head]);
-    match git(clone, &args) {
+    let diff = |from: &str, to: &str, files: &[String]| {
+        let mut args = vec!["-c", &attributes];
+        args.extend(crate::review::PLAIN_DIFF);
+        args.extend(["--abbrev=12", from, to, "--"]);
+        args.extend(files.iter().map(String::as_str));
+        git(clone, &args)
+    };
+    let _ = fs::remove_file(run.join(BASE_EDITS));
+    if let Since::Resolved(r) = &found {
+        // merge-tree read these files at both merge bases, so the clone holds them.
+        let saved = diff(&r.old_base, &r.new_base, &r.files)
+            .is_some_and(|edits| fsx::write_file(&run.join(BASE_EDITS), &edits, false).is_ok());
+        if !saved {
+            (from, found) = (since.to_string(), Since::BaseChanges);
+        }
+    }
+    match diff(&from, head, &[]) {
         Some(diff) if fsx::write_file(&run.join(patch), &diff, false).is_ok() => found,
         _ => Since::Missing,
     }
 }
 
+/// In a re-review's or a follow-up's run folder, beside its change since, when that change's replay
+/// kept the reviewed head's side of conflicts with the base (Since::Resolved): the base's own changes
+/// to the files where that happened, between the merge base the reviewed head's change started at and
+/// the new one.
+pub const BASE_EDITS: &str = "base-edits.patch";
+
 /// Where a diff of what the author changed since `since` starts, with how it found that: since itself
 /// when since's change starts at merge_base, the new head's merge base; else since's change replayed
-/// onto merge_base with git merge-tree, as a tree, which leaves out what the new base brought; else,
-/// when that replay conflicts, since with the base's changes. since's change starts at reviewed_base,
+/// onto merge_base with git merge-tree, as a tree, which leaves out what the new base brought; when
+/// the base edited some of the same lines, that replay with since's side of each conflict (Resolved);
+/// else, when even that fails, since with the base's changes. since's change starts at reviewed_base,
 /// the merge base the review of since read its diff from (rebase::merge_base_at), when known, else at
 /// since's merge base with base (a ref of the base the review diffs against). The two differ for a
 /// stacked PR whose parent was amended or rebased: since's merge base with the parent's new head is
@@ -525,16 +578,41 @@ pub fn replayed_from(
         return Some((since.to_string(), Since::SameBase));
     }
     let merge_base_arg = format!("--merge-base={old_base}");
-    let replay = [
-        "merge-tree",
-        "--write-tree",
-        "--no-messages",
-        &merge_base_arg,
-        merge_base,
-        since,
-    ];
-    Some(match git(clone, &replay) {
-        Some(tree) => (tree.trim().to_string(), Since::Replayed),
+    // merge-tree exits 1 for a conflict, printing the tree and the conflicted files' names, and
+    // otherwise above 1 for an error.
+    let replay = |favor: &[&str]| -> Option<(bool, String, Vec<String>)> {
+        let out = Command::new("git")
+            .arg("-C")
+            .arg(clone)
+            .args(["merge-tree", "--write-tree", "--name-only", "--no-messages"])
+            .args(favor)
+            .args([merge_base_arg.as_str(), merge_base, since])
+            .stdin(Stdio::null())
+            .stderr(Stdio::null())
+            .output_locked()
+            .ok()?;
+        let clean = match out.status.code() {
+            Some(0) => true,
+            Some(1) => false,
+            _ => return None,
+        };
+        let printed = String::from_utf8_lossy(&out.stdout);
+        let mut lines = printed.lines().filter(|l| !l.is_empty()).map(String::from);
+        Some((clean, lines.next()?, lines.collect()))
+    };
+    Some(match replay(&[]) {
+        Some((true, tree, _)) => (tree, Since::Replayed),
+        Some((false, _, conflicted)) => match replay(&["-X", "theirs"]) {
+            Some((true, tree, _)) => (
+                tree,
+                Since::Resolved(Resolved {
+                    files: conflicted,
+                    old_base,
+                    new_base: merge_base.to_string(),
+                }),
+            ),
+            _ => (since.to_string(), Since::BaseChanges),
+        },
         None => (since.to_string(), Since::BaseChanges),
     })
 }
@@ -678,7 +756,10 @@ pub fn judged_heads(state: &Path, run: &Path, item: &Object) -> HashMap<String, 
 }
 
 /// The files the PR changed from `from`, a head an earlier follow-up read from reviewed_base, to head,
-/// with from's replay when the base moved (replayed_from), and each renamed file under both names;
+/// with from's replay when the base moved (replayed_from), and each renamed file under both names. A
+/// file where the base edited the same lines as from's change (Since::Resolved) may count as changed
+/// for the base's edits alone: settle then checks its items again, which costs a judgment and hides
+/// no change;
 /// None when git cannot read `from`, which it fetches when the clone lacks it. The clone must be this
 /// review's.
 pub fn changed_since(
@@ -1057,6 +1138,7 @@ pub fn save(
         "items": items,
         "threads_read": found.is_some(),
         "since": since.word(),
+        "resolved": since.resolved_json(),
         "patch": if matches!(since, Since::Missing) { Value::Null } else { json!(PATCH) },
         // How many replies in the threads were new when sync queued it, which it checks too; null for
         // a follow-up of a code change alone.

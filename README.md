@@ -2294,12 +2294,15 @@ when the PR's base moved, as after a rebase or a merge of the base branch, the r
 replayed onto the new merge base with `git merge-tree`, as for a follow-up's `follow-up.patch`, the
 diff runs from that replay (`base` says `replayed`), and its line numbers are mapped back to the
 reviewed head's, so lines the base branch brought or moved count for nothing. When the base did not
-move, `base` says `same_base`; when the replay conflicts, the diff runs from the reviewed head, with
-the base branch's changes in it (`base_changes`). A rebase that changed no code saves none.
+move, `base` says `same_base`. When the base edited some of the same lines, the replay keeps the
+reviewed side of each conflict (`base` says `resolved`, and `resolved` names the files where that
+happened), so in those files the base's edits of those lines count as the author's, and the page
+says so; when even that replay fails, the diff runs from the reviewed head, with the base branch's
+changes in it (`base_changes`). A rebase that changed no code saves none.
 
 whooper-show gives `since_impact` while `since.json` is of the review's head and the PR's newest head:
 `places`, `layers`, and `drafts`, each with every part's `ids` and the `changed` ones, `files`, how
-many files the commits change, `base`, and `at`. A place changed when the commits change one of its
+many files the commits change, `base`, `resolved`, and `at`. A place changed when the commits change one of its
 lines or add code between two of them (in a file the PR deletes, any change to the file); a layer
 when they change any of its files; a draft comment, of findings.json's findings, the left-out
 candidates you did not discard, and your added comments, when they change its line, or, for one on
@@ -2902,10 +2905,11 @@ on unchanged code whose behavior the change alters, such as a caller of a functi
 changed. The approval and the overview still cover the whole PR at the head. Whooper reviews the
 whole PR instead when there is no earlier review to build on, when the earlier review did not read the
 whole diff (its agent declined the PR), when it read this same head, as a rerun of it, when the
-reviewed head is gone from GitHub, when replaying the earlier change onto the moved base conflicts,
-and when you ask with `bin/whooper rerun --full` (Review anyway). `run.json`'s `scope` says which,
-`{"incremental": true, "since_head": "<sha>", "reason": null}` or with `incremental` false and the
-reason, such as `"the reviewed head is gone"`, and the review page's header shows it: `Reviewed what
+reviewed head is gone from GitHub, when replaying the earlier change onto the moved base fails even
+with the earlier head's side winning each conflict, and when you ask with `bin/whooper rerun --full`
+(Review anyway). `run.json`'s `scope` says which, `{"incremental": true, "since_head": "<sha>",
+"reason": null}`, with `resolved` as `follow-up.json` has it when the replay kept the earlier head's
+side of conflicts with the base, or with `incremental` false and the reason, such as `"the reviewed head is gone"`, and the review page's header shows it: `Reviewed what
 changed since abc1234`, or `Full review: the reviewed head is gone`. A replay, a review of local work,
 and a reply check have no `scope`. For example, the re-review of `def5678` above reads only the line
 the author changed since `abc1234`, and can still flag a caller of that line whose result changed.
@@ -2957,8 +2961,20 @@ brought. That head's change starts at the merge base the review of that head rea
 `run.json`'s `merge_base`, or `rebased.json`'s when a rebase carried the review there, so a stacked
 PR restacked onto a parent PR whose commits were amended replays only its own change: the merge base
 of the old head and the parent's new head is below the parent's old commits, whose replay onto their
-amended versions would conflict. When that replay conflicts, the patch is the plain diff, which holds the base's changes too,
-and the prompt says so. `prompts/review-follow-up.md` shows the agent each comment and reply as data
+amended versions would conflict. When the base's own commits edited some of the same lines as that
+head's change, the replay conflicts there, and Whooper replays it again with that head's side winning
+each conflict (`git merge-tree -X theirs`): the patch then leaves out what the base brought elsewhere,
+but in the files where both edited the same lines it may show the base's edits as the author's.
+`follow-up.json`'s `since` says `resolved`, its `resolved` names those `files` and the merge bases
+the base moved between (`old_base`, `new_base`), `base-edits.patch` beside the patch holds the base's
+own changes to those files between the two (`git diff <old_base> <new_base> -- <files>`), and the
+prompt names the files and tells the agent to check a change there against `base-edits.patch` before
+it calls the change the author's. When git cannot write `base-edits.patch`, the patch is the plain
+diff, as below. For example, the author merges main, whose commit renamed
+a variable on the same line the PR changed: the patch shows that rename as a change since the review,
+and the prompt names the file. When even that replay fails, as when one side deleted a file the
+other edited, the patch is the plain diff, which holds the base's changes too, and the prompt says
+so. `prompts/review-follow-up.md` shows the agent each comment and reply as data
 and asks it to judge, by the code at the new head and what it runs, not by a reply's or a commit's
 word, whether each is `fixed`, with the file and line at the new head, `fixed_incorrectly`, a fix
 that doesn't hold, `answered` in its thread or by an edit to the PR's body, quoting the reply or the
