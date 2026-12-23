@@ -475,7 +475,7 @@ fn a_reviews_old_asks_convert_once_into_chats_and_a_swarms_stay() {
         .map(|a| a["id"].as_i64().unwrap())
         .collect();
     assert_eq!(asks_left, [3]);
-    assert!(!asks.join("1.prompt.md").exists());
+    assert!(!asks.join("1.json").exists() && !asks.join("2.json").exists());
     let backup = fs::read_dir(&run)
         .unwrap()
         .flatten()
@@ -484,6 +484,31 @@ fn a_reviews_old_asks_convert_once_into_chats_and_a_swarms_stay() {
         .path();
     assert!(backup.join("1.json").is_file() && backup.join("3.json").is_file());
     assert_eq!(shown["ask_queue"], json!({}));
+
+    // The converted asks' numbers stay taken: a swarm agent started now is ask 4, after the swarm's
+    // ask 3, not ask 1 again, which a draft comment added from the old ask 1 still names; and the
+    // prompts that keep them taken show as no ask.
+    w.fake(
+        "claude",
+        r#"printf '{"type": "result", "subtype": "success", "result": "Nothing broke."}\n'"#,
+    );
+    let out = w.run(&["ask", RUN_ID, "--swarm", "inputs", "--json"]);
+    assert!(
+        out.status.success(),
+        "{}",
+        String::from_utf8_lossy(&out.stderr)
+    );
+    let swarm: Value = serde_json::from_slice(&out.stdout).unwrap();
+    assert_eq!(swarm["id"], 4, "{swarm}");
+    let shown: Value = serde_json::from_str(&w.ok(&["show", RUN_ID, "--asks"])).unwrap();
+    let ids: Vec<&Value> = shown["asks"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|a| &a["id"])
+        .collect();
+    assert_eq!(ids, [&json!(3), &json!(4)]);
+    assert_eq!(shown["chats"].as_array().unwrap().len(), 1);
 }
 
 #[test]

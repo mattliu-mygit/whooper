@@ -2,7 +2,11 @@
 //! chats (src/ask_chat.rs), once, as whooper run's host starts: for each review whose asks/ holds a
 //! conversation that converts, asks/ is first copied whole to asks.bak-<date>-<time>/ beside it, then
 //! each such conversation becomes a chat listed in the run's chats.json, and its asks' files leave
-//! asks/, so the next start finds nothing to convert.
+//! asks/, so the next start finds nothing to convert, but for each ask's <n>.prompt.md: whooper ask
+//! takes a new ask's number by creating the first <n>.prompt.md that doesn't exist (src/ask.rs), so
+//! the prompt stays to keep its number taken, and a later swarm, capture, or fix ask gets a new one,
+//! not one a draft comment's `ask` may still name. Every reader of asks/ lists asks by <n>.json, so
+//! the prompt alone shows as no ask and converts no more.
 //!
 //! A conversation converts when it is a plain one the user started on this Mac: not a swarm agent's,
 //! a capture's, or a fix agent's, which stay on today's path, nor one that ran on a provider, nor one
@@ -106,7 +110,8 @@ pub fn convert(state: &Path, run: &Path) -> std::result::Result<usize, String> {
         for ask in thread {
             let n = ask["id"].to_string();
             for file in fsx::entries(&asks) {
-                if fsx::name_of(&file).starts_with(&format!("{n}.")) {
+                let name = fsx::name_of(&file);
+                if name.starts_with(&format!("{n}.")) && name != format!("{n}.prompt.md") {
                     let _ = fs::remove_dir_all(&file).or_else(|_| fs::remove_file(&file));
                 }
             }
