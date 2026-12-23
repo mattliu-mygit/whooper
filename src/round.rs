@@ -1349,6 +1349,17 @@ pub fn round(user: bool) -> Result<()> {
                     );
                     "not_reviewed"
                 }
+                // The head only rebased, so the PR's newest review carried forward to it, as select
+                // carries one, and no review ran (crate::rebase::carry_asked).
+                Ended::Exited(0)
+                    if !run.as_os_str().is_empty() && crate::rebase::carried_by_review(run) =>
+                {
+                    println!(
+                        "review of {pr} ended: {}",
+                        crate::rebase::still_applies(run)
+                    );
+                    "rebased"
+                }
                 Ended::Exited(0) => {
                     let findings =
                         fsx::read_json(&run.join("findings.json")).unwrap_or(Value::Null);

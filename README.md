@@ -858,7 +858,7 @@ and the PR's records name, the one it learned last. The two differ once the PR h
 the review, and `pr_head_sha` is null when nothing names the PR. whooper-show gives `head_sha` too.
 `rebased` is the run's `rebased.json` when a rebase that changed none of the PR's own lines carried
 the review forward to a newer head ([No-op rebases](#no-op-rebases)), else null: `head_sha`, that
-head, `reviewed_head`, `merge_base` there, `at`, `by`, `select` or `sync`, and `beside`, each hunk
+head, `reviewed_head`, `merge_base` there, `at`, `by`, `select`, `sync`, or `review`, and `beside`, each hunk
 whose surrounding lines the base changed, as `{path, line}` at the new head. While that head is
 `pr_head_sha`, the item's line says `rebased, no code change`, or with `beside`, `rebased, the base
 changed code beside 1 hunk`, in place of the new commits, and
@@ -1953,7 +1953,9 @@ failed while Docker was not running, asks whooper-run to start it now, and print
 ([Reviews you ask for start now](#reviews-you-ask-for-start-now)). It reads the PR's head with your
 gh login, puts the run's work item at that head on the recheck list, and marks that head's record
 `retry`. Whooper reviews it whatever earlier reviews at that head did: you asked for it, so
-the limit of 3 failures at a head does not hold it back. When a round's
+the limit of 3 failures at a head does not hold it back. When the head only rebased since the PR's
+newest review, the review that starts keeps that review instead and runs no agent
+([No-op rebases](#no-op-rebases)): the row then says `rebased, no code change`. When a round's
 poll lists the PR at that head, as while its review request stands, the round reviews the poll's
 item instead, once. Once the new review starts,
 its record counts toward both limits as usual, and as the PR's newest run it supersedes the run you
@@ -2164,7 +2166,9 @@ parked it ([Park a review](#park-a-review)), with the note `you parked it; unpar
 again`, or a review of its head runs now; its
 `notes` say which, and also `reviewed at this head` (its record at the head is done), `already
 queued`, and `draft`. `selected` is what `--queue` queues without `--pick`: each queueable PR not
-reviewed at its head and not already queued.
+reviewed at its head and not already queued. A queued PR whose head only rebased since its newest
+review keeps that review once its review starts, without running the agent
+([No-op rebases](#no-op-rebases)); a later request then notes it `reviewed at this head`.
 
 `--queue` queues a review of each selected PR, or with `--pick <owner/repo#123>`, given once a PR,
 of exactly those, and says so in each PR's `queued` and the count in the top-level `queued`. It
@@ -3189,13 +3193,23 @@ naming the new head, and `rebased.patch`, the change there; the record at the ne
 `carried_from` naming the run, so whooper-select drops the head's items, saying `rebased with no change
 to the PR's own lines; review <run-id> still applies`, and takes the PR off the recheck list. The findings and
 drafts stay, their lines counted in `diff.patch` as the page shows them, and whooper-submit posts them
-on the new head. A change that differs in any added or removed line, a head the user asked to review with Rerun,
-Review anyway, or `request --queue`, and a review that failed, runs, waits, or whose PR you parked get a
-review as before, as does any item when git cannot tell, as when the fetch fails, which select and
-sync say on their error output. For example, PR #12 changes line 15 of `a.txt`; main gains 5 lines at
-the top of `a.txt`, and the author rebases: the poll lists #12 at its new head, select starts nothing,
-the row says `rebased, no code change`, and Submit posts the
+on the new head. A change that differs in any added or removed line, and a review that failed, runs,
+waits, or whose PR you parked get a review as before, as does any item when git cannot tell, as when
+the fetch fails, which select and sync say on their error output. For example, PR #12 changes line 15
+of `a.txt`; main gains 5 lines at the top of `a.txt`, and the author rebases: the poll lists #12 at
+its new head, select starts nothing, the row says `rebased, no code change`, and Submit posts the
 finding on line 15 at the new head as a comment on line 20.
+
+A rebase does not get a review because you asked for one either. A head you asked to review with
+Rerun or `request --queue` gets past select and sync, which leave such a head to the review, and
+whooper-review makes the same comparison as it starts, before it makes a run folder or sets anything
+up. When the head only rebased, it carries the review forward the same way, with `by` `review` in
+`rebased.json`, makes no run folder, prints the run whose review still applies, and the round says
+`review of <pr> ended: rebased with no change to the PR's own lines; review <run-id> still applies`
+and notes the review's outcome `rebased` in `last-round.json`. So a requested stack whose lower PRs only
+rebased onto their restacked parents runs the agent only on the PRs whose own lines changed. Only
+Review anyway (`whooper rerun --full`) reviews such a head again, and so does a follow-up of new
+replies in your comments' threads, which only a review can judge.
 
 A PENDING review or a thread reply does not count as reviewing. Slack text is untrusted: an ask
 must name a post, thread reply, or DM slackdump read, and only plain
@@ -4857,7 +4871,7 @@ the recheck list while the commands above write to it.
   Without it a poll reads the last 24 hours.
 - `prs/<owner>-<repo>-<pr>/<head>.<kind>.json`: a record of work on one head:
   `{"status": "running" | "done" | "failed" | "stale" | "retry", "failures": <n>, "started_at": "<ISO 8601 time>"}`.
-  A record whooper-select or whooper-sync wrote for a no-op rebase says done and names the review it
+  A record whooper-select, whooper-sync, or whooper-review wrote for a no-op rebase says done and names the review it
   carries forward as `carried_from` ([No-op rebases](#no-op-rebases)).
   whooper-review writes running when it starts and failed, with one more failure, when it stops
   without findings, and then puts the review on the recheck list. whooper-review writes done when
@@ -4944,7 +4958,8 @@ the recheck list while the commands above write to it.
   (`done`, `poll_failed`, or `interrupted`), how many items it selected, the PRs whose reviews waited
   for their PR to settle (`settling`), and each review's PR and
   outcome, in the order the reviews ended, where each review the round stopped in is `interrupted`, and one it did not start after
-  another stopped at a cause that stops every review is `waiting`.
+  another stopped at a cause that stops every review is `waiting`, and one that found its head only
+  rebased, which kept the PR's newest review, is `rebased` ([No-op rebases](#no-op-rebases)).
 - `rounds.jsonl`: the rounds that started in the last 15 days, oldest
   first, one JSON object a line, which whooper-round adds as each round ends and whooper-run as it
   skips one while paused: the round's start and end as Unix

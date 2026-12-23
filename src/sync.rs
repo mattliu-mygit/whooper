@@ -645,7 +645,7 @@ fn check_rebases(
         item.remove("base_sha");
         item.remove(crate::base_change::FIELD);
         item.remove("force_full");
-        if let Some(m) = crate::rebase::candidate(state, &item) {
+        if let Some(m) = crate::rebase::unasked_candidate(state, &item) {
             moves.push(m);
             at.push(*i);
         }

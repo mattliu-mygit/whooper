@@ -373,3 +373,82 @@ fn a_re_review_of_a_stacked_pr_restacked_on_its_amended_parent_reads_only_the_ch
     );
     assert!(!patch.contains("line 5"), "{patch}");
 }
+
+/// Puts PR 12's review at head on the recheck list with its record retry, as whooper request --queue
+/// and whooper rerun leave a review the user asked for; full as Review anyway asks for one.
+fn asked(r: &Rebases, head: &str, full: bool) -> Value {
+    let mut item = r.item(12, head, "main");
+    item["source"] = json!("request");
+    if full {
+        item["force_full"] = json!(true);
+    }
+    fs::create_dir_all(r.w.state.join("rechecks")).unwrap();
+    fs::write(r.w.state.join(LIST), item.to_string()).unwrap();
+    let record = r.w.state.join(format!(
+        "prs/sample-org-plain-repo-12/{head}.first_review.json"
+    ));
+    fs::create_dir_all(record.parent().unwrap()).unwrap();
+    fs::write(
+        &record,
+        json!({"status": "retry", "failures": 0, "asked": true, "started_at": "2031-07-27T01:00:00Z"})
+            .to_string(),
+    )
+    .unwrap();
+    item
+}
+
+#[test]
+fn a_re_review_the_user_asked_for_of_a_head_that_only_rebased_runs_no_agent_and_keeps_the_review() {
+    let (r, run, head) = crate::rebases::rebased_pr();
+    // The agent leaves a mark when it runs.
+    r.w.fake_claude(r#"touch "${0%/*}/agent-ran""#);
+    asked(&r, &head, false);
+    let out = r.w.run(&["round", "--user"]);
+    let text =
+        String::from_utf8_lossy(&out.stdout).into_owned() + &String::from_utf8_lossy(&out.stderr);
+    assert!(out.status.success(), "{text}");
+    assert!(
+        text.contains(&format!(
+            "review of {REPO}#12 ended: rebased with no change to the PR's own lines; review {RUN_ID} still applies"
+        )),
+        "{text}"
+    );
+    assert!(!r.w.fakes.join("agent-ran").exists(), "{text}");
+    // No run folder beside the review that still applies, which carries to the head as select's
+    // carry does.
+    let runs: Vec<String> = fs::read_dir(r.w.state.join("runs"))
+        .unwrap()
+        .map(|e| e.unwrap().file_name().to_string_lossy().into_owned())
+        .collect();
+    assert_eq!(runs, [RUN_ID], "{text}");
+    let record = r.record(12, &head).unwrap();
+    assert_eq!(
+        (&record["status"], &record["carried_from"]),
+        (&json!("done"), &json!(RUN_ID))
+    );
+    let rebased = read_json(&run.join("rebased.json"));
+    assert_eq!(
+        (&rebased["head_sha"], &rebased["by"]),
+        (&json!(head), &json!("review"))
+    );
+    let detail = r.item_of(RUN_ID)["detail"].as_str().unwrap().to_string();
+    assert!(detail.ends_with(" · rebased, no code change"), "{detail}");
+    // The next select finds the head done and takes it off the list.
+    r.poll(&[]);
+    let (work, said) = r.select();
+    assert!(work.is_empty(), "{said}");
+    assert_eq!(listed(&r), None, "{said}");
+}
+
+#[test]
+fn a_full_review_the_user_asked_for_of_a_head_that_only_rebased_still_reviews() {
+    let (r, run, head) = crate::rebases::rebased_pr();
+    let item = asked(&r, &head, true);
+    let new = rereview(&r, &item);
+    assert_ne!(new, run);
+    assert_eq!(
+        read_json(&new.join("run.json"))["scope"]["reason"],
+        "you asked for a full review"
+    );
+    assert!(!run.join("rebased.json").exists());
+}

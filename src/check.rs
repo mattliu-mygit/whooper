@@ -224,7 +224,7 @@ fn capitalized(words: &str) -> String {
 /// How the reviews a round selected started, from its round.json or last-round.json.
 #[derive(Debug, Default, PartialEq)]
 struct Starts {
-    /// Running now, or already ended.
+    /// Running now, or already ended, as one that found its head only rebased did.
     started: usize,
     /// In the round's queue, for a free slot.
     waiting: usize,
@@ -248,7 +248,8 @@ impl Starts {
             })
         };
         Starts {
-            started: count("reviewing") + outcomes(&["reviewed", "failed", "interrupted"]),
+            started: count("reviewing")
+                + outcomes(&["reviewed", "failed", "interrupted", "rebased"]),
             waiting: count("queued"),
             settling: count("settling"),
             not_started: outcomes(&["not_reviewed"]),

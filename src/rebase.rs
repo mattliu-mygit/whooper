@@ -5,7 +5,9 @@
 //! run keeps its findings and drafts, whose lines stay counted in diff.patch, as the page shows them,
 //! and whooper-submit posts them on the new head, each on the same line of the same hunk there
 //! (diff::remap_line). The record at the new head says done, with carried_from naming the run, so
-//! whooper-select starts no review of that head.
+//! whooper-select starts no review of that head. A head the user asked to review, with Rerun or a
+//! request, gets past select and sync, and whooper-review makes the same check as it starts
+//! (carry_asked); only Review anyway's full review, or a follow-up of new replies, reviews such a head.
 //!
 //! The PR's change at a head is git diff from the merge base of that head and the base the review would
 //! diff against, the base branch, or the parent PR's head a request of a stacked PR names, to the head;
@@ -61,16 +63,29 @@ pub fn merge_base_at(run: &Path, head: &str) -> Option<String> {
         .and_then(|at| str_of(&at, "merge_base").map(String::from))
 }
 
+/// The move select and sync check: candidate's, but None when the user asked for this review, with a
+/// rerun or a request, which marks the record at item's head retry: whooper-review checks that one
+/// itself as it starts (carry_asked), so its run says it carried the review.
+pub fn unasked_candidate(state: &Path, item: &Object) -> Option<Move> {
+    if read_object(&record_path(state, item)).is_some_and(|r| str_of(&r, "status") == Some("retry"))
+    {
+        return None;
+    }
+    candidate(state, item)
+}
+
 /// The move from item's PR's newest review to item's head, when a carry could keep that review: the
 /// review finished with findings that fit, of item's kind, at another head than item's, which it
 /// was not carried to already, has its diff.patch, and the user did not park its PR. None too when
-/// the user asked for this review, with a rerun or a request, which marks the record at item's head
-/// retry, or asked for a full review.
+/// the user asked for a full review (Review anyway), or for a follow-up that names new replies,
+/// which only a review can judge.
 pub fn candidate(state: &Path, item: &Object) -> Option<Move> {
     let head = str_of(item, "head_sha").filter(|h| is_sha(h))?;
     if item.get("force_full") == Some(&json!(true))
-        || read_object(&record_path(state, item))
-            .is_some_and(|r| str_of(&r, "status") == Some("retry"))
+        || item
+            .get("follow_up")
+            .and_then(|f| f["new_replies"].as_u64())
+            .is_some_and(|n| n > 0)
     {
         return None;
     }
@@ -222,7 +237,8 @@ fn carry(
 }
 
 /// Checks each move with git, one fetch for each repo's moves, and carries forward each review whose
-/// PR's change is the same at the new head; by, select or sync, says which command found the move.
+/// PR's change is the same at the new head; by, select, sync, or review, says which command found the
+/// move.
 /// Returns, for each move, Some(true) when it carried the review, Some(false) when the change differs,
 /// and None when git could not tell, as when the fetch failed, which says why on the error output: the
 /// item then gets a review as before.
@@ -259,6 +275,43 @@ pub fn carry_forward(state: &Path, moves: &[Move], by: &str) -> Result<Vec<Optio
         }
     }
     Ok(results)
+}
+
+/// For whooper-review, holding the PR's lock before it makes a run folder: carries item's PR's newest
+/// review forward to item's head when the head only rebased, as select carries one (candidate,
+/// carry_forward, by review), also for a head the user asked to review with Rerun or a request.
+/// Returns the run whose review now applies at the head, or None when item gets a review.
+pub fn carry_asked(state: &Path, item: &Object) -> Result<Option<PathBuf>> {
+    if candidate(state, item).is_none() {
+        return Ok(None);
+    }
+    // Under the sync lock, as select carries, so a sync carrying the same review elsewhere waits.
+    let _sync = crate::sync::lock(state)?;
+    let Some(m) = candidate(state, item) else {
+        return Ok(None);
+    };
+    let moves = [m];
+    let carried = carry_forward(state, &moves, BY_REVIEW)?;
+    let [m] = moves;
+    Ok((carried == [Some(true)]).then_some(m.run))
+}
+
+/// rebased.json's by when whooper-review carried the review (carry_asked).
+pub const BY_REVIEW: &str = "review";
+
+/// Whether run is one whooper-review carried forward rather than a review it ran: its rebased.json
+/// says by review. A review's own run has no rebased.json when it ends, since only a later move adds
+/// one.
+pub fn carried_by_review(run: &Path) -> bool {
+    read_object(&run.join(REBASED)).is_some_and(|r| str_of(&r, "by") == Some(BY_REVIEW))
+}
+
+/// The words select and whooper-review say for a head whose rebase kept run's review.
+pub fn still_applies(run: &Path) -> String {
+    format!(
+        "rebased with no change to the PR's own lines; review {} still applies",
+        fsx::name_of(run)
+    )
 }
 
 /// Whether run's review, of the change reviewed, carries to the change patch at a new head: Some with

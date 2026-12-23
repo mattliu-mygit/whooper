@@ -163,7 +163,8 @@ export interface WhooperStatus {
     ended_at: string;
     result: "done" | "poll_failed" | "interrupted";
     selected: number | null;
-    reviews: { pr: string; outcome: "reviewed" | "failed" | "interrupted" | "waiting" | "not_reviewed" }[];
+    /** rebased: the review found its head only rebased, so the PR's newest review carried to it. */
+    reviews: { pr: string; outcome: "reviewed" | "failed" | "interrupted" | "waiting" | "not_reviewed" | "rebased" }[];
   } | null;
   /** The last sync, without its PRs, or null before the first, and how many PRs a sync would ask
    * GitHub about now. An older Whooper leaves it out. */
@@ -588,7 +589,9 @@ export interface Rebased {
   reviewed_head: string | null;
   merge_base: string;
   at: string;
-  by: "select" | "sync";
+  /** The command that found the rebase; review when whooper-review found it as a review the user asked
+   * for started. */
+  by: "select" | "sync" | "review";
   /** Each hunk whose unchanged lines the base changed, at its first line at the new head; no finding
    * or added comment sits in one. Empty or left out when the rebase changed nothing. */
   beside?: { path: string; line: number }[];
