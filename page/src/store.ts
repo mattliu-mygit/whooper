@@ -1471,9 +1471,10 @@ export function createPageStore(link: HostLink) {
         s.review = reviewOf(shown, n);
       });
     },
-    /** Whether the open review takes no more changes: submitted, or superseded by a newer run. */
+    /** Whether the open review takes no more changes: submitted, its fixes pushed but the review not
+     * posted, which whooper-submit won't submit again, or superseded by a newer run. */
     // A review of local work only shows here: the agent that ran whooper review-local-work acts on it.
-    locked: () => isLocal() || state.shown?.submitted != null || earlier(),
+    locked: () => isLocal() || state.shown?.submitted != null || state.shown?.unposted != null || earlier(),
     ready: () => link.post({ version: PROTOCOL_VERSION, type: "ready" }),
     /** Shows another route, as a link inside the page does. */
     open,

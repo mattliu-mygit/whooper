@@ -904,9 +904,14 @@ fn run(cli: Cli) -> Result<()> {
                     activity: true,
                     ..
                 } => println!("{}", fsx::pretty(&status::show_activity(&state, &run_id)?)),
-                Command::Show { run_id, .. } => {
-                    println!("{}", fsx::pretty(&status::show_review(&state, &run_id)?))
-                }
+                Command::Show { run_id, .. } => println!(
+                    "{}",
+                    fsx::pretty(&status::show_review(
+                        &state,
+                        &run_id,
+                        &config::github_login(&config.values)
+                    )?)
+                ),
                 Command::Draft { args } => submit::draft(&state, &args)?,
                 Command::Submit {
                     run_id,
@@ -918,6 +923,7 @@ fn run(cli: Cli) -> Result<()> {
                 } => submit::submit(
                     &state,
                     &run_id,
+                    &config::github_login(&config.values),
                     &submit::SubmitFlags {
                         print,
                         allow_mentions,
@@ -1014,11 +1020,7 @@ fn run(cli: Cli) -> Result<()> {
                 )?,
                 Command::Reviews { since } => {
                     let since = since.as_deref().map(status::since_time).transpose()?;
-                    let login = config::table(&config.values, "user")
-                        .get("github_login")
-                        .and_then(serde_json::Value::as_str)
-                        .unwrap_or_default()
-                        .to_string();
+                    let login = config::github_login(&config.values);
                     println!(
                         "{}",
                         fsx::pretty(&status::list_reviews(&state, repos, &login, since)?)

@@ -600,6 +600,84 @@ fn approving_with_fixes_counts_the_fixed_comments_as_addressed_and_warns_of_last
     );
 }
 
+/// Writes the run's github.json as GitHub has a PR that author wrote.
+fn written_by(run: &std::path::Path, author: &str) {
+    fs::write(
+        run.join("github.json"),
+        json!({"pr": {"title": "Capitalize a.txt", "author": author}}).to_string(),
+    )
+    .unwrap();
+}
+
+#[test]
+fn approving_the_users_own_pr_pushes_nothing_and_leaves_the_run_unclaimed() {
+    let (w, run, bare, head) = generated();
+    written_by(&run, "sam-example");
+    w.ok(&["draft", RUN_ID, "approve"]);
+    for args in [
+        &["--with-fixes", "--print"][..],
+        &["--with-fixes", "--approve-anyway"],
+    ] {
+        let out = submit(&w, args);
+        assert_eq!(out.status.code(), Some(1));
+        let stderr = String::from_utf8_lossy(&out.stderr);
+        assert!(
+            stderr.contains("nothing pushed or posted: GitHub doesn't let you approve your own pull request, and sam-example wrote this one"),
+            "{stderr}"
+        );
+    }
+    assert_eq!(w.git(&bare, &["rev-parse", "pr-12"]), head);
+    assert!(!run.join("submit.json").exists());
+    assert!(!w.fakes.join("posted-0.json").exists());
+}
+
+/// GitHub refusing the review after the push leaves submit.json saying posting, so no second submit
+/// pushes the fixes again, now with GitHub's answer, which whooper show gives the page as unposted.
+#[test]
+fn a_review_github_refuses_after_the_push_keeps_githubs_answer_for_the_page() {
+    let (w, run, bare, head) = generated();
+    let gh = fs::read_to_string(w.fakes.join("gh")).unwrap();
+    let refuse = r#"echo '{"message":"Unprocessable Entity","errors":["Can not approve your own pull request"],"status":"422"}'
+    echo 'gh: Unprocessable Entity (HTTP 422)' >&2
+    exit 1"#;
+    let refusing = gh.replacen(
+        r#"[ -f "$fakes/on-post" ] && sh "$fakes/on-post""#,
+        refuse,
+        1,
+    );
+    assert_ne!(refusing, gh);
+    w.fake("gh", &refusing);
+    let show = || -> Value { serde_json::from_str(&w.ok(&["show", RUN_ID])).unwrap() };
+    assert_eq!(show()["unposted"], Value::Null);
+    let out = submit(&w, &["--with-fixes"]);
+    assert_eq!(out.status.code(), Some(1));
+    let stderr = String::from_utf8_lossy(&out.stderr);
+    assert!(
+        stderr.contains("pushed the fixes, but posting the review failed"),
+        "{stderr}"
+    );
+    let new = w.git(&bare, &["rev-parse", "pr-12"]);
+    assert_ne!(new, head);
+    let saved = read_json(&run.join("submit.json"));
+    assert_eq!(saved["status"], "posting");
+    assert_eq!(saved["fixes"]["head"], new.as_str());
+    let error = saved["error"].as_str().unwrap();
+    assert!(
+        error.starts_with("gh: Unprocessable Entity (HTTP 422)\n")
+            && error.contains("Can not approve your own pull request"),
+        "{error}"
+    );
+    let shown = show();
+    assert_eq!(
+        shown["unposted"],
+        json!({"fixes": saved["fixes"], "error": error})
+    );
+    assert_eq!(shown["submitted"], Value::Null);
+    // A second submit pushes nothing.
+    assert_eq!(submit(&w, &["--with-fixes"]).status.code(), Some(1));
+    assert_eq!(w.git(&bare, &["rev-parse", "pr-12"]), new);
+}
+
 #[test]
 fn submit_with_fixes_pushes_the_patches_it_hashed_though_the_run_folder_changes_after() {
     let (w, run, bare, head) = generated();

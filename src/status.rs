@@ -462,7 +462,7 @@ fn summaries(state: &Path, schema: &Value) -> cache::Index {
 }
 
 /// The PR's title and its author's login in the run's github.json, each None when missing.
-fn title_and_author(run: &Path) -> (Value, Value) {
+pub fn title_and_author(run: &Path) -> (Value, Value) {
     let github = read_object(&run.join("github.json")).unwrap_or_default();
     let pr = github
         .get("pr")
@@ -3182,7 +3182,24 @@ pub fn line_drafts(findings: Option<&Value>, drafts: Option<&Value>) -> Vec<Valu
         .collect()
 }
 
-pub fn show_review(state: &Path, run_id: &str) -> Result<Value> {
+/// A submit that pushed its fixes and then failed to post the review, from submit.json, which stays
+/// saying posting so no second submit pushes them again: the pushed fixes, as submit.json's fixes, and
+/// GitHub's answer, error, null from a Whooper before it saved one. null for any other run.
+fn unposted(run: &Path) -> Value {
+    match read_object(&run.join("submit.json")) {
+        Some(s)
+            if str_of(&s, "status") == Some("posting")
+                && s.get("fixes").is_some_and(|f| !f.is_null()) =>
+        {
+            json!({"fixes": s["fixes"], "error": s.get("error").cloned().unwrap_or(Value::Null)})
+        }
+        _ => Value::Null,
+    }
+}
+
+/// whooper-show: the review in run_id's folder, as the review page reads it. login, [user]
+/// github_login, is the login Whooper posts as, which own_pr compares with the PR's author.
+pub fn show_review(state: &Path, run_id: &str, login: &str) -> Result<Value> {
     let run = state.join("runs").join(run_id);
     let Some((started, pr)) = parse_run_id(run_id)
         .or_else(|| parse_local_run_id(run_id).map(|at| (at, 0)))
@@ -3374,6 +3391,9 @@ pub fn show_review(state: &Path, run_id: &str) -> Result<Value> {
     // Past serde_json's json! limit of keys in one object: the agents' captures of what the change
     // does, with Whooper's red boxes (src/capture.rs).
     shown["captures"] = crate::capture::read_all(&run);
+    // Whether the user wrote the PR, whose approval GitHub refuses, so the page offers only Comment.
+    shown["own_pr"] = json!(submit::own_pr(&run, login));
+    shown["unposted"] = unposted(&run);
     // The fixes made for the review's comments, with their patches (src/fixes.rs).
     shown["fixes"] = crate::fixes::read_all(&run);
     // The review's steps and their lines, and setup.log's last lines (src/activity.rs), while it runs

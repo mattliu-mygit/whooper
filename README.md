@@ -1073,7 +1073,10 @@ someone wrote on the same line since the review, and a link outside the configur
 stop it. It refuses a review that is still running, since a Devin review may still change its
 `findings.json`, a review that did not finish, a run whose `run.json` it cannot read, a review that
 includes no comment, has no message, and does not approve, and a run it already submitted, so a
-review never posts twice.
+review never posts twice. It refuses an approval of a PR whose author, in the run's `github.json`, is
+`[user] github_login`, before it pushes or posts anything, since GitHub refuses an approval of your own
+pull request; the review posts as a comment instead (`bin/whooper draft <run-id> comment`).
+whooper-show's `own_pr` says whether you wrote the PR, and the page offers only Comment there.
 
 ### Edit the posted message
 
@@ -1774,6 +1777,10 @@ and Approve, while at least one fix is included.
      `Pushed fixes:` and a line per commit, such as `- a1b2c3d Fix: Line 1`. submit.json's `fixes`
      holds the new `head` and each commit's `sha`, `subject`, and `comment`; follow-ups and
      `review-decision` count the review as on that head, so your own fix commits bring no follow-up.
+     When GitHub then refuses the review, `submit.json` keeps saying `posting`, with `fixes` and
+     GitHub's answer in `error`, so no second submit pushes the fixes again; whooper-show gives the
+     two as `unposted`, and the review's page says "Fixes pushed, review not posted" with the error.
+     Post the review on GitHub by hand, then mark the review done.
    - Rejected as no fast-forward, since the author pushed meanwhile: nothing posts, and the review
      is refused with exit 10 as for any new commits, so the next round reviews them.
    - Refused, as GitHub refuses a user without write access, or not tried, for a fork whose author
@@ -2653,7 +2660,9 @@ and offers Post anyway, which submits again with `--allow-mentions`; Prompting T
 submit too. The page tells the refusals apart by the exit code Prompting Time passes back. When an included comment sits on a line
 outside the PR's diff (exit 14), no flag helps: the bar says "Some included comments sit on lines
 outside this PR's change. Leave them out or make the point in the review's message." and names each
-such comment as whooper-submit does. After you press an action button (Park,
+such comment as whooper-submit does. On a PR you wrote, the bars offer Comment and no Approve, since
+GitHub refuses an approval of your own pull request, and drafts that approve, as a safe run's start,
+become a comment with whooper-draft as you press Submit review. After you press an action button (Park,
 Remove, Rerun review, Pause, Resume, Submit review, the refusal buttons, or Ask), the page disables
 the action buttons until 600 ms after the action's reply, and 600 ms more when Prompting Time opens
 another item in that time, so a second click can't act on the item Prompting Time moved on to.

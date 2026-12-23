@@ -299,6 +299,15 @@ pub fn table<'a>(values: &'a Object, key: &str) -> &'a Object {
         .unwrap_or_else(|| EMPTY.get_or_init(Map::new))
 }
 
+/// [user] github_login, the login Whooper reads and posts to GitHub as, or "" when the config has none.
+pub fn github_login(values: &Object) -> String {
+    table(values, "user")
+        .get("github_login")
+        .and_then(Value::as_str)
+        .unwrap_or_default()
+        .to_string()
+}
+
 /// A string the config must hold, such as [user] github_login.
 pub fn required<'a>(values: &'a Object, section: &str, key: &str) -> Result<&'a str> {
     match table(values, section).get(key).and_then(Value::as_str) {
@@ -1109,11 +1118,7 @@ pub fn read_sync(values: &Object) -> Result<SyncSettings> {
             config_path().display()
         )
     };
-    let login = table(values, "user")
-        .get("github_login")
-        .and_then(Value::as_str)
-        .unwrap_or_default()
-        .to_string();
+    let login = github_login(values);
     Ok(SyncSettings {
         interval_minutes,
         settle_minutes,

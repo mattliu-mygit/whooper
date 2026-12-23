@@ -748,6 +748,13 @@ export interface Shown {
   setup_tail?: string | null;
   /** submit.json once whooper-submit posted. */
   submitted: Submitted | null;
+  /** Whether the user, the login Whooper posts as, wrote the PR. GitHub refuses an approval of one's
+   * own PR, so the page offers only Comment on it. An older Whooper leaves it out. */
+  own_pr?: boolean;
+  /** A submit that pushed its fixes and then failed to post the review, so submit.json still says
+   * posting and no submit pushes them again: what it pushed, and GitHub's answer, error, null from a
+   * Whooper before it saved one. null for any other review; an older Whooper leaves it out. */
+  unposted?: { fixes: unknown; error: string | null } | null;
   cause: Cause | null;
   head_sha: string | null;
   /** rebased.json, with where each finding and added comment sits at the new head by ID, or null for

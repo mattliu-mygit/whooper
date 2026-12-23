@@ -457,6 +457,21 @@ export function ReviewHeader(props: {
                 />
               )}
             </For>
+            {/* whooper-submit pushed the fixes, then GitHub refused the review, so submit.json still
+                says posting and no submit pushes them again. */}
+            <Show when={store.state.shown?.run_id === review().run_id ? store.state.shown.unposted : null}>
+              {(unposted) => (
+                <div class="w-banner" role="alert">
+                  <div class="w-banner-text">
+                    <strong>Fixes pushed, review not posted</strong> · Whooper pushed the fixes to the PR's branch, then GitHub refused the review
+                    {unposted().error ? ":" : "."}
+                    <Show when={unposted().error}>{(error) => <pre class="w-log">{error()}</pre>}</Show>
+                    Post your review on GitHub by hand, then mark this review done from the list. Whooper won't submit it again, since that would push
+                    the fixes twice.
+                  </div>
+                </div>
+              )}
+            </Show>
             <Show when={removed()}>
               <div class="w-banner" role="note">
                 <span>

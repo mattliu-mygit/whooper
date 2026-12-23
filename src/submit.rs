@@ -1112,6 +1112,13 @@ fn on_carried_head(run: &Path, comments: Vec<(Value, String)>) -> Result<Vec<(Va
     Ok(moved)
 }
 
+/// Whether login, the login Whooper posts as ([user] github_login), wrote the run's PR, as its
+/// github.json says. GitHub refuses an approval of one's own PR, so the page offers only Comment on
+/// one, and whooper-submit refuses to approve it.
+pub fn own_pr(run: &Path, login: &str) -> bool {
+    !login.is_empty() && crate::status::title_and_author(run).1 == login
+}
+
 /// The flags whooper-submit takes.
 pub struct SubmitFlags {
     pub print: bool,
@@ -1126,8 +1133,9 @@ pub struct SubmitFlags {
 /// tells apart, writes submit-request.json, and unless --print, claims submit.json saying posting,
 /// posts the request with gh, and marks submit.json posted with GitHub's response. With --with-fixes it
 /// pushes the included fixes first (src/push.rs) and posts at the head they make, or, when GitHub
-/// refuses the push, posts each fix with its comment.
-pub fn submit(state: &Path, run_id: &str, flags: &SubmitFlags) -> Result<()> {
+/// refuses the push, posts each fix with its comment. login is the login it posts as, [user]
+/// github_login.
+pub fn submit(state: &Path, run_id: &str, login: &str, flags: &SubmitFlags) -> Result<()> {
     let given = run_dir(state, run_id, "whooper-submit")?;
     let run = fs::canonicalize(&given).unwrap_or(given.clone());
     if !run.join("run.json").exists() {
@@ -1222,6 +1230,13 @@ pub fn submit(state: &Path, run_id: &str, flags: &SubmitFlags) -> Result<()> {
         .iter()
         .partition(|(f, _)| addressed.iter().any(|id| f["id"] == id.as_str()));
     let event = drafts["event"].as_str().unwrap_or("COMMENT");
+    // GitHub refuses it (422 "Can not approve your own pull request"), which with --with-fixes would
+    // come only after the push.
+    if event == "APPROVE" && own_pr(&run, login) {
+        fail!(
+            "whooper-submit: nothing pushed or posted: GitHub doesn't let you approve your own pull request, and {login} wrote this one. Post the review as a comment instead: choose Comment on the review's page, or run bin/whooper draft {run_id} comment."
+        );
+    }
     let mut message = drafts["message"].as_str().unwrap_or_default().to_string();
     // A comment with no line comment, no fix, and no message posts no review, only its thread replies.
     let posts_review = !comments.is_empty() || event != "COMMENT" || !message.trim().is_empty();
@@ -1507,11 +1522,11 @@ pub fn submit(state: &Path, run_id: &str, flags: &SubmitFlags) -> Result<()> {
             Ok(response) => response,
             Err(printed) if !pushed["head"].is_null() => {
                 // The commits are on the PR, so submit.json stays, saying posting, which keeps a second
-                // submit from pushing them again.
-                let claim = json!({"status": "posting", "request": request, "fixes": pushed});
+                // submit from pushing them again; with GitHub's answer, which the page shows.
+                let claim = json!({"status": "posting", "request": request, "fixes": pushed, "error": printed.trim()});
                 fsx::write_file(&run.join("submit.json"), &fsx::pretty(&claim), false)?;
                 fail!(
-                    "whooper-submit: pushed the fixes, but posting the review failed; check the PR, post the review on GitHub by hand, then delete submit.json:\n{printed}"
+                    "whooper-submit: pushed the fixes, but posting the review failed; check the PR, post the review on GitHub by hand, then mark the review done; submitting again would push the fixes twice:\n{printed}"
                 )
             }
             Err(printed) => {

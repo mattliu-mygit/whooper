@@ -9,7 +9,7 @@ import { highlighterProblem } from "./highlighter";
 import { createNarrowFold } from "./narrowFold";
 import { readPatch, showsLine, type PatchFile } from "./patch";
 import { createSameMemo } from "./same";
-import { createDecision, SubmitRefusal } from "./decision";
+import { createDecision, OWN_PR, SubmitRefusal } from "./decision";
 import { MessageMarkers, pendingOn, PendingDraft, useDraftView } from "./review/answerDrafts";
 import { PostedMessage, postedReview } from "./PostedMessage";
 import type { Finding, Review } from "./protocol";
@@ -382,10 +382,12 @@ function SubmitBar(props: { store: PageStore }) {
             <input type="radio" name="event" checked={event() === "COMMENT"} disabled={busy() || locked()} onChange={() => decision.choose("COMMENT")} />
             Comment
           </label>
-          <label>
-            <input type="radio" name="event" checked={event() === "APPROVE"} disabled={busy() || locked()} onChange={() => decision.choose("APPROVE")} />
-            Approve
-          </label>
+          <Show when={!decision.ownPr()} fallback={<span class="w-hint">{OWN_PR}</span>}>
+            <label>
+              <input type="radio" name="event" checked={event() === "APPROVE"} disabled={busy() || locked()} onChange={() => decision.choose("APPROVE")} />
+              Approve
+            </label>
+          </Show>
         </span>
         <Show when={decision.fixable()}>
           <span class="w-radios">

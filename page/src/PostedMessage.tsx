@@ -313,9 +313,12 @@ export function PostedMessage(props: { store: PageStore; submitted: Submitted })
                   {message().trim() ? "Edit message" : "Add a comment"}
                 </Button>
               </Show>
-              <Button ref={(element: HTMLButtonElement) => (decideButton = element)} disabled={busy()} onClick={openDecision}>
-                {decision() === "APPROVE" ? "Withdraw approval" : "Approve"}
-              </Button>
+              {/* GitHub refuses an approval of the user's own PR. */}
+              <Show when={decision() === "APPROVE" || !props.store.state.shown?.own_pr}>
+                <Button ref={(element: HTMLButtonElement) => (decideButton = element)} disabled={busy()} onClick={openDecision}>
+                  {decision() === "APPROVE" ? "Withdraw approval" : "Approve"}
+                </Button>
+              </Show>
             </div>
           </Show>
         }
