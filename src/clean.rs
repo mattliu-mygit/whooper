@@ -713,8 +713,14 @@ fn leftovers_on(
             ),
         )
     })?;
+    // A sandbox kept for follow-ups is its keeper's until it is due (src/kept.rs).
+    let kept_ids = crate::kept::kept_ids(state);
+    environments.retain(|(id, _)| !kept_ids.contains(id));
     for env in listed {
         // A dependency store's build is eevee's, whose environments carry its own labels.
+        if kept_ids.contains(&env.id.0) {
+            continue;
+        }
         if !env.labels.get("run").is_some_and(|r| live.runs.contains(r))
             && !environments.iter().any(|(id, _)| *id == env.id.0)
         {

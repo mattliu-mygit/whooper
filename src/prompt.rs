@@ -1711,6 +1711,11 @@ notes = "notes.md"
                 local_parallel: 3,
                 provider_parallel: 5,
                 sessions: 1,
+                sandbox_keep: config::SANDBOX_KEEP_MINUTES,
+                check_resources: eevee_sandbox::types::Resources {
+                    cpu: "8".into(),
+                    memory: "16Gi".into(),
+                },
                 busy_load_per_cpu: 1.5,
                 go_cache_gb: 20.0,
                 node_modules_gb: config::NODE_MODULES_GB,

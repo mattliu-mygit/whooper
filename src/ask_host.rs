@@ -772,6 +772,11 @@ impl Served<'_> {
                 let _ = fs::remove_file(state(self.asks, self.thread));
                 let _ = fs::remove_file(file(self.asks, self.thread, "state.json"));
             }
+            // eevee gave the agent's user the kept sandbox's /workspace: the copies of the
+            // checks there go back to their user (env_place::GIVE_BACK).
+            if let Some(place) = conversation.place.as_ref() {
+                place.step.give_back(false);
+            }
             conversation.session = Some(session);
             self.conversation = Some(conversation);
         }
@@ -848,6 +853,7 @@ impl Served<'_> {
             return failed(1, "the conversation has no place".into());
         };
         let provider = place.provider.clone();
+        place.touch();
         let path = |key: &str| PathBuf::from(request[key].as_str().unwrap_or_default());
         let (prompt, answer, prefix) = (path("prompt"), path("answer"), path("prefix"));
         let job = Job::Ask {

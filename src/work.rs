@@ -775,6 +775,8 @@ pub fn done(state: &Path, r: &str, undo: bool) -> Result<String> {
         at,
     };
     crate::intent::write(state, &pr.repo, pr.pr, &done)?;
+    // The review's sandbox kept for its follow-ups goes (src/kept.rs).
+    crate::kept::end_run_later(state, run_id);
     Ok(format!(
         "marked {name} done{short}; new commits bring a re-review, and bin/whooper done {r} --undo unmarks it"
     ))
@@ -847,6 +849,7 @@ pub fn remove(
     crate::intent::write(state, &pr.repo, pr.pr, &removed)?;
     if let Some(run_id) = &removed_run {
         crate::review::env_place::delete_snapshot_later(run_id, &state.join("runs").join(run_id));
+        crate::kept::end_run_later(state, run_id);
     }
     // The running round drops a review its queue holds; this waits for it, so whooper status agrees
     // once it ends.
@@ -874,6 +877,7 @@ fn remove_local(state: &Path, run_id: &str, undo: bool) -> Result<String> {
     }
     fs::write(&mark, "")?;
     crate::review::env_place::delete_snapshot_later(run_id, &run);
+    crate::kept::end_run_later(state, run_id);
     Ok(format!(
         "marked {run_id} as removed; its files stay, and bin/whooper remove {run_id} --undo unmarks it"
     ))

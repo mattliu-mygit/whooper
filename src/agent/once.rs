@@ -168,7 +168,10 @@ pub(super) fn on_provider(mut once: Once, s: &mut Start, step: &Step) -> Result<
         eevee::spec::Agent::Devin { .. } => Vec::new(),
         _ => step.folders(),
     };
-    once.profile.keep_session = step.carry.is_some();
+    // A conversation keeps its session between turns: carried across pauses, or, in its review's
+    // kept sandbox, where it never pauses, held there (src/kept.rs).
+    once.profile.keep_session =
+        step.carry.is_some() || step.kind == crate::review::env_place::StepKind::Ask;
     once.allow_full_locally = false;
     // A conversation's session resumes through eevee's Session (src/ask_host.rs).
     once.resume = None;

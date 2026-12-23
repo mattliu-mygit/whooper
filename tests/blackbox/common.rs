@@ -93,6 +93,9 @@ timeout_minutes = 45
 # One session, so a test runs one review agent unless it sets more (tests/blackbox/sessions.rs).
 sessions = 1
 skills = ["review-skill", "language-skill"]
+# Keeps no review's sandbox for its follow-ups, so a test's provider is empty once its review
+# ended, unless it sets one (tests/blackbox/kept.rs).
+sandbox_keep_minutes = 0
 
 # Skills from the home folder only, so no test fetches the public skills repository.
 [skills]

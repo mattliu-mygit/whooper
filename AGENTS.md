@@ -42,7 +42,9 @@ other ask about a review that ran on a provider (`src/ask_place.rs`) runs there 
 Matt decided on 2026-12-18, its conversation one eevee session that a host process holds between
 messages (`src/ask_host.rs`). Both run in an environment that holds only the model login and reaches
 only `work_network`, with no GitHub login and nothing of this Mac's; the fix conversation, which
-pushes with the user's git login, never runs there. The host's socket, in a folder only the
+pushes with the user's git login, never runs there. Its builds and tests may (`whooper check`,
+`src/sandbox_check.rs`): that sends only the checkout's files, never a login, and runs them as a
+user kept from the agent's login when the sandbox is the review's (`src/kept.rs`). The host's socket, in a folder only the
 user can open, takes the same requests an ask's command line does.
 
 ## Why `answer-approval` has confirmation

@@ -137,9 +137,18 @@ pub struct Agent {
     pub start: bool,
     /// The file in the run directory that keeps what the snapshot's setup printed.
     pub setup_log: &'static str,
+    /// An ask's use of its review's kept sandbox (src/kept.rs), where its agent runs.
+    lease: Option<crate::kept::Lease>,
 }
 
 impl Agent {
+    /// Counts a message of the conversation as activity in the kept sandbox it runs in, if any.
+    pub fn touch(&self) {
+        if let Some(lease) = &self.lease {
+            crate::kept::touch(lease.state(), &lease.id);
+        }
+    }
+
     /// Leaves the clean a stop starts to the end of the agent's use (Place::reap_at_end).
     pub fn reap_at_end(&self) {
         if let Some(place) = &self.place {
@@ -150,6 +159,12 @@ impl Agent {
 
 impl Drop for Agent {
     fn drop(&mut self) {
+        // The kept sandbox's /workspace goes back to root, its steps' and checks' copies to
+        // their users, as after a review's agent (env_place::GIVE_BACK).
+        if self.lease.is_some() {
+            self.step.give_back(true);
+        }
+        drop(self.lease.take());
         if let Some(place) = self.place.take() {
             place.reap_if_stopping();
             place.end_agent();
@@ -291,6 +306,7 @@ pub fn start(
         step,
         provider: name,
         start,
+        lease: None,
     })
 }
 
@@ -467,17 +483,40 @@ pub fn start_ask(
             list.push(json!(me));
         }
     })?;
-    let used = match own {
-        Some((id, path)) => {
+    // The review's sandbox, while it is kept for its follow-ups and no other ask uses it, holds
+    // the ask's agent (src/kept.rs); a conversation that resumes from its archive needs an
+    // environment it can pause in.
+    let lease = match carry.restore {
+        true => None,
+        false => kept_for_ask(whooper, &name, agent, run, n, deadline)?,
+    };
+    let used = match (&lease, own) {
+        (Some(lease), _) => {
+            let record = &lease.record;
+            let snapshot = record
+                .get("snapshot")
+                .and_then(Value::as_str)
+                .or(recorded["store"]["snapshot"].as_str())
+                .unwrap_or("kept");
+            place.use_kept(
+                crate::kept::str(record, "id"),
+                snapshot,
+                crate::kept::str(record, "path"),
+            );
+            progress("The ask runs in the review's sandbox, kept for its follow-ups.");
+            ready_kept(&place, lease, n);
+            Ok(())
+        }
+        (None, Some((id, path))) => {
             place.use_snapshot(SnapshotId(id), path, archived);
             used_now(run, &name);
             Ok(())
         }
-        None if store => from_store(whooper, &mut place, run, &recorded),
+        (None, None) if store => from_store(whooper, &mut place, run, &recorded),
         // The review's snapshot is gone, as a near miss's or a miss's review deletes it as it
         // ends, or the store it started from is: the ask sets up again, which the run's next asks
         // then start from.
-        None => set_up_again(whooper, &mut place, run, &recorded, progress),
+        (None, None) => set_up_again(whooper, &mut place, run, &recorded, progress),
     };
     drop(held);
     if let Err(e) = used {
@@ -498,7 +537,64 @@ pub fn start_ask(
         step,
         provider: name,
         start,
+        lease,
     })
+}
+
+/// A lease on the sandbox the review of run keeps for its follow-ups on provider name, for ask n
+/// on agent, whose CLI's login it holds, when one is kept that lasts until deadline and no other
+/// ask uses it.
+fn kept_for_ask(
+    whooper: &Whooper,
+    name: &str,
+    agent: &str,
+    run: &Path,
+    n: u64,
+    deadline: Instant,
+) -> Result<Option<crate::kept::Lease>> {
+    let run_id = fsx::name_of(run);
+    let follow_up = format!("ask:{run_id}:{n}");
+    let want = crate::kept::Want {
+        what: "ask",
+        follow_up: &follow_up,
+        alone: true,
+        need: deadline.saturating_duration_since(Instant::now()),
+    };
+    let pick = |r: &serde_json::Map<String, Value>| {
+        crate::kept::str(r, "kind") == crate::kept::REVIEW
+            && crate::kept::str(r, "run_id") == run_id
+            && crate::kept::str(r, "provider") == name
+            && crate::kept::str(r, "agent") == agent
+    };
+    Ok(
+        match crate::kept::try_lease(&whooper.state, &pick, &want)? {
+            crate::kept::Leased::Got(lease) => Some(lease),
+            _ => None,
+        },
+    )
+}
+
+/// Readies the kept sandbox lease holds for ask n's agent: what the follow-up before it left
+/// running stops, and the checkouts go back as the review left them (kept::reset).
+fn ready_kept(place: &Place, lease: &crate::kept::Lease, n: u64) {
+    let hooks = crate::kept::KeptHooks {
+        labels: std::collections::BTreeMap::new(),
+        created: None,
+        command: "whooper-ask",
+    };
+    let Some(runner) = crate::kept::runner_of(place.provider_arc(), &lease.record, hooks) else {
+        return;
+    };
+    let follow_up = format!("ask:{}:{n}", crate::kept::str(&lease.record, "run_id"));
+    crate::kept::reset(
+        &runner,
+        &lease.record,
+        lease,
+        &follow_up,
+        &[eevee::user::AGENT_ID],
+        true,
+        "whooper-ask",
+    );
 }
 
 /// A provider's message, said by whooper-review, as command's.

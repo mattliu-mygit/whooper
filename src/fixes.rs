@@ -362,7 +362,12 @@ pub fn question(run: &Path, n: u64) -> Result<(String, Option<String>)> {
         .and_then(|a| a["id"].as_u64())
         .map(|id| id.to_string());
     let carried = thread.is_none() && has_carried(run);
-    Ok((brief(&comments, thread.is_some(), carried), thread))
+    let mut question = brief(&comments, thread.is_some(), carried);
+    // Builds and tests run in the review's sandbox, not on this Mac (src/sandbox_check.rs).
+    if let Some(note) = crate::sandbox_check::fix_note(run) {
+        question = format!("{question}\n\n{note}");
+    }
+    Ok((question, thread))
 }
 
 /// The generation an ask of run collects into when it ends: its own, for a generation's ask, or else,

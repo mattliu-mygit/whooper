@@ -885,6 +885,8 @@ pub fn round(user: bool) -> Result<()> {
             write_selected(&items, &selected_items)?;
         } else {
             sweep(&state)?;
+            // Sandboxes kept for follow-ups past their time go, in a process of their own.
+            crate::kept::sweep_later(&state, false);
             // Each round starts with a sync, so select sees merged PRs' reviews skipped. A sync that fails
             // only logs: the round goes on without it.
             match config::read_sync(&whooper.values).and_then(|s| sync::sync(&state, &s)) {
@@ -1092,8 +1094,20 @@ pub fn round(user: bool) -> Result<()> {
                     // (fixers). A review holds its fixer's slot right before it begins to finish, so
                     // until the round sees it finishing, it counts twice for a moment.
                     let fixers = fixers(&whooper, on_provider);
-                    let busy = running.len() + fixers;
-                    let why = why.or_else(|| fixers_hold(fixers));
+                    // `whooper check`'s sandboxes share provider_parallel with the reviews.
+                    let checks = match on_provider {
+                        true => crate::kept::checks(&state),
+                        false => 0,
+                    };
+                    let busy = running.len() + fixers + checks;
+                    let why = why.or_else(|| fixers_hold(fixers)).or_else(|| {
+                        (checks > 0).then(|| {
+                            format!(
+                                "{} hold provider slots",
+                                fsx::plural(checks, "check sandbox", "check sandboxes")
+                            )
+                        })
+                    });
                     // How many reviews may start now, the next one among them.
                     let free = limit.saturating_sub(busy);
                     if busy >= limit {
@@ -1998,6 +2012,8 @@ pub fn run() -> Result<()> {
         // What reviews killed with an earlier whooper run left; the reviews of a round this process
         // started before it restarted in place go on, and keep their files.
         sweep(&state)?;
+        // And the sandboxes kept for follow-ups whose keepers a restart or a crash ended.
+        crate::kept::sweep_later(&state, true);
         if restarted {
             println!("=== {} restarted in place", local_clock());
             // The round this process started before the exec, still its child, goes on with its reviews:

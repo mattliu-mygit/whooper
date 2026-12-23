@@ -58,7 +58,7 @@ const _: () = assert!(crate::gaps::MUTATION_SECONDS <= LONGEST_STEP_MINUTES * 60
 /// How long a question asked of the environment, such as where a program is, may take.
 pub(crate) const ASK_LIMIT: Duration = Duration::from_secs(60);
 /// Where a step in the review's sandbox gets its own copies of the checkouts, in /workspace.
-const STEPS_IN: &str = ".whooper-steps";
+pub(crate) const STEPS_IN: &str = ".whooper-steps";
 /// The first uid and gid a step's commands run as in the review's sandbox, which holds the agent's
 /// login: each step's a user of its own (step_user), neither root, as whom the agent and eevee's
 /// steps run there and whose processes' variables hold the login, nor eevee's agent user (10001),
@@ -69,6 +69,11 @@ pub const STEP_USER: u32 = 10002;
 /// The steps that run in the review's sandbox, whose users are STEP_USER up, in this order; any
 /// other takes the uid after them.
 const STEPS: [&str; 4] = ["connections", "test-gaps", "mutation", "examples"];
+/// The user `whooper check`'s commands run as in a sandbox kept for follow-ups
+/// (src/sandbox_check.rs), after the steps' users and the uid any other step takes; its copies are
+/// at CHECK_COPY in STEPS_IN.
+pub const CHECK_USER: u32 = STEP_USER + STEPS.len() as u32 + 1;
+pub const CHECK_COPY: &str = "check";
 
 /// The uid and gid step phase's commands run as in the review's sandbox.
 pub fn step_user(phase: &str) -> u32 {
@@ -84,11 +89,16 @@ pub fn step_user(phase: &str) -> u32 {
 pub fn step_owners() -> Vec<String> {
     STEPS
         .iter()
-        .flat_map(|s| {
-            let user = step_user(s);
-            [s.to_string(), format!("{user}:{user}")]
-        })
+        .map(|s| (s.to_string(), step_user(s)))
+        .chain([(CHECK_COPY.to_string(), CHECK_USER)])
+        .flat_map(|(s, user)| [s, format!("{user}:{user}")])
         .collect()
+}
+
+/// Every step's user, which a follow-up in a kept sandbox stops what they left running of
+/// (src/kept.rs).
+pub fn all_step_users() -> Vec<u32> {
+    (STEP_USER..=CHECK_USER).collect()
 }
 
 /// Every step's user but phase's, which phase's user is checked apart from.
@@ -103,7 +113,7 @@ fn other_step_users(phase: &str) -> Vec<u32> {
 /// own, named by its uid and the sandbox (so two tests' sandboxes, folders on one Mac, don't share
 /// one): the image's caches, under /workspace, are root's, and the dependencies there are the
 /// step user's to read, never to write.
-fn step_home(user: u32, sandbox: &str) -> String {
+pub(crate) fn step_home(user: u32, sandbox: &str) -> String {
     let sandbox: String = sandbox
         .chars()
         .filter(|c| c.is_ascii_alphanumeric() || *c == '-')
@@ -116,7 +126,7 @@ fn step_home(user: u32, sandbox: &str) -> String {
 /// step user's home, caches (Go's build cache, npm's, Bun's), and temporary folder, all in its
 /// home, and git's safe.directory for any folder, since the checkouts the copies are worktrees of
 /// are root's.
-fn step_env(home: &str) -> Vec<(String, String)> {
+pub(crate) fn step_env(home: &str) -> Vec<(String, String)> {
     [
         ("HOME", home.to_string()),
         ("XDG_CACHE_HOME", format!("{home}/.cache")),

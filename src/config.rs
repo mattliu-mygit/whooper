@@ -40,6 +40,15 @@ pub const PROVIDER_SNAPSHOT_DAYS: i64 = 14;
 /// pauses it, deleting its environment (src/ask_host.rs), when the config's [ask] leaves out
 /// provider_idle_minutes.
 pub const PROVIDER_IDLE_MINUTES: f64 = 15.0;
+/// How long a review's sandbox on a provider stays after the review for its follow-ups, without
+/// one, when the config's [review] leaves out sandbox_keep_minutes (src/kept.rs); 0 keeps none.
+pub const SANDBOX_KEEP_MINUTES: f64 = 10.0;
+/// The most [review] sandbox_keep_minutes may be: a kept sandbox lives kept::KEEP_LIFETIME at most.
+pub const MAX_SANDBOX_KEEP_MINUTES: f64 = 120.0;
+/// The CPUs and memory of a sandbox `whooper check` opens (src/sandbox_check.rs) when the
+/// config's [check] leaves out resources.
+pub const CHECK_CPU: &str = "8";
+pub const CHECK_MEMORY: &str = "16Gi";
 /// A fix agent's time limit (whooper fixes) when the config's [fixes] leaves out timeout_minutes.
 pub const FIXES_TIMEOUT_MINUTES: f64 = 30.0;
 /// The test-gaps step's time limit (src/gaps.rs) when the config's [review] leaves out
@@ -324,6 +333,11 @@ pub struct Limits {
     pub provider_parallel: usize,
     /// [review] sessions: the review agent's sessions per review, merged by code (src/sessions.rs).
     pub sessions: usize,
+    /// [review] sandbox_keep_minutes: how long a review's sandbox on a provider stays for its
+    /// follow-ups without one (src/kept.rs); 0 keeps none.
+    pub sandbox_keep: f64,
+    /// [check] resources: the CPUs and memory of a sandbox `whooper check` opens.
+    pub check_resources: eevee_sandbox::types::Resources,
     /// [swarm] agents, angles, and timeout_minutes: how many agents whooper swarm starts, the angles
     /// it gives them, in order, and each agent's time limit, else [ask] timeout_minutes.
     pub swarm_agents: usize,
@@ -623,6 +637,20 @@ pub fn check(values: &Object) -> Result<Limits> {
             config_path().display()
         )
     };
+    let sandbox_keep = match table(values, "review").get("sandbox_keep_minutes") {
+        None => Some(SANDBOX_KEEP_MINUTES),
+        Some(v) if v.is_number() => v.as_f64(),
+        Some(_) => None,
+    };
+    let Some(sandbox_keep) =
+        sandbox_keep.filter(|&n| (0.0..=MAX_SANDBOX_KEEP_MINUTES).contains(&n))
+    else {
+        fail!(
+            "whooper: [review] sandbox_keep_minutes takes a number of minutes from 0 (keep none) to {MAX_SANDBOX_KEEP_MINUTES}; see {}",
+            config_path().display()
+        )
+    };
+    let check_resources = check_resources(table(table(values, "check"), "resources"))?;
     let busy = match table(values, "review").get("busy_load_per_cpu") {
         None => Some(BUSY_LOAD_PER_CPU),
         Some(v) if v.is_number() => v.as_f64(),
@@ -842,6 +870,8 @@ pub fn check(values: &Object) -> Result<Limits> {
         local_parallel: local_parallel as usize,
         provider_parallel: provider_parallel as usize,
         sessions: sessions as usize,
+        sandbox_keep,
+        check_resources,
         swarm_agents: swarm_agents as usize,
         swarm_angles,
         swarm_timeout,
@@ -854,6 +884,26 @@ pub fn check(values: &Object) -> Result<Limits> {
         history_days,
         clone_gb,
         warnings,
+    })
+}
+
+/// [check] resources, `{cpu = "8", memory = "16Gi"}`, as Kubernetes quantities: either left out
+/// takes its default (CHECK_CPU, CHECK_MEMORY).
+fn check_resources(given: &Object) -> Result<eevee_sandbox::types::Resources> {
+    let quantity = |key: &str, default: &str| -> Result<String> {
+        match given.get(key) {
+            None => Ok(default.to_string()),
+            Some(Value::String(s)) if !s.trim().is_empty() => Ok(s.trim().to_string()),
+            Some(Value::Number(n)) => Ok(n.to_string()),
+            Some(_) => fail!(
+                "whooper: [check] resources' {key} takes a Kubernetes quantity, such as \"{default}\"; see {}",
+                config_path().display()
+            ),
+        }
+    };
+    Ok(eevee_sandbox::types::Resources {
+        cpu: quantity("cpu", CHECK_CPU)?,
+        memory: quantity("memory", CHECK_MEMORY)?,
     })
 }
 
@@ -1351,6 +1401,7 @@ pub fn read_settings(values: &Object) -> Result<Value> {
         "review",
         json!({"local_parallel": table(values, "review").get("parallel").cloned().unwrap_or(json!(REVIEW_PARALLEL)),
                "provider_parallel": PROVIDER_PARALLEL, "sessions": REVIEW_SESSIONS,
+               "sandbox_keep_minutes": SANDBOX_KEEP_MINUTES,
                "stall_minutes": REVIEW_STALL_MINUTES, "test_gaps_minutes": TEST_GAPS_MINUTES,
                "skip": REVIEW_SKIP})
             .as_object()
@@ -2807,6 +2858,11 @@ mod tests {
                 local_parallel: 3,
                 provider_parallel: 5,
                 sessions: 1,
+                sandbox_keep: SANDBOX_KEEP_MINUTES,
+                check_resources: eevee_sandbox::types::Resources {
+                    cpu: "8".into(),
+                    memory: "16Gi".into(),
+                },
                 busy_load_per_cpu: 1.5,
                 go_cache_gb: GO_CACHE_GB,
                 node_modules_gb: NODE_MODULES_GB,
@@ -2863,6 +2919,11 @@ mod tests {
                 local_parallel: 3,
                 provider_parallel: 5,
                 sessions: 1,
+                sandbox_keep: SANDBOX_KEEP_MINUTES,
+                check_resources: eevee_sandbox::types::Resources {
+                    cpu: "8".into(),
+                    memory: "16Gi".into(),
+                },
                 busy_load_per_cpu: 1.5,
                 go_cache_gb: GO_CACHE_GB,
                 node_modules_gb: NODE_MODULES_GB,

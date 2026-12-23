@@ -167,6 +167,13 @@
           "minimum": 1,
           "maximum": 32
         },
+        "sandbox_keep_minutes": {
+          "title": "Minutes a review's sandbox stays for follow-ups",
+          "description": "How long a review's sandbox on a provider stays after the review with no follow-up using it: the automatic fix agent's checks, asks, and fixes generated again run in it rather than open one of their own. 0 keeps none. From 0 to 120; 10 when left out.",
+          "type": "number",
+          "minimum": 0,
+          "maximum": 120
+        },
         "sessions": {
           "title": "Agent sessions per review",
           "description": "How many sessions of the review agent each review runs at the same time, on the same model, each in its own checkouts. Whooper merges their findings without another model: a comment more than one session found says so, and one a session left out is marked disputed and checked. A review with several sessions still counts as one of the reviews at once. From 1 to 4; 2 when left out.",

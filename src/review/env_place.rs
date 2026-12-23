@@ -430,6 +430,23 @@ pub struct Place {
     losses: AtomicU32,
     /// When the place was made, near the review's start, which `seconds` counts from too.
     started: Instant,
+    /// What the review keeps its sandbox for once it ends (set_keep): its follow-ups' record.
+    keep: Option<Keep>,
+    /// When the review's sandbox's lifetime on the provider ends, in Unix milliseconds, as its
+    /// request asked.
+    sandbox_until: Mutex<Option<i64>>,
+    /// The kept sandbox (src/kept.rs) an ask's agent runs in (use_kept).
+    kept: Option<String>,
+}
+
+/// What a review keeps its sandbox for, for its follow-ups (src/kept.rs): how long it waits for
+/// one, and the PR it is about.
+#[derive(Clone, Debug)]
+pub struct Keep {
+    pub minutes: f64,
+    pub repo: String,
+    pub pr: Option<i64>,
+    pub head: String,
 }
 
 /// The review's sandbox: opening, on a thread of its own, which gives what came of it, then
@@ -918,6 +935,9 @@ impl Place {
             discards: Vec::new(),
             losses: AtomicU32::new(0),
             started,
+            keep: None,
+            sandbox_until: Mutex::new(None),
+            kept: None,
         };
         update_place(run, &place.name, |_| {})?;
         place.watch_stop();
@@ -951,6 +971,19 @@ impl Place {
     /// for (ask_sandbox_early, open_sandbox).
     pub fn set_test_gaps(&mut self, limit: Duration) {
         self.test_gaps = limit;
+    }
+
+    /// Has the review keep its sandbox for its follow-ups once it ends (keep_sandbox), before the
+    /// sandbox is asked for, so it is asked to live that much longer.
+    pub fn set_keep(&mut self, keep: Keep) {
+        if matches!(self.job, Job::Review) && keep.minutes > 0.0 {
+            self.keep = Some(keep);
+        }
+    }
+
+    /// Whether the review keeps its sandbox for its follow-ups once it ends, while it is open.
+    pub fn keeps_sandbox(&self) -> bool {
+        self.keep.is_some() && self.sandbox_opened() && !proc::stopping()
     }
 
     /// When the review's time limit passes, which the setup and the agent's steps share.
@@ -1061,12 +1094,22 @@ impl Place {
             // The test-gaps step, beside the agent, which may start just before the review's
             // deadline, and the steps after both, examples and mutation, may run past it, each to
             // its own limit; the provider's longest lifetime at most.
+            // A review that keeps its sandbox for its follow-ups has it live KEEP_LIFETIME more at
+            // most; its keeper deletes it once no follow-up uses it (src/kept.rs).
             lifetime: self.deadline.saturating_duration_since(Instant::now())
                 + self.test_gaps
                 + AFTER_AGENT
-                + LIFETIME_MARGIN,
+                + LIFETIME_MARGIN
+                + match self.keep {
+                    Some(_) => crate::kept::KEEP_LIFETIME,
+                    None => Duration::ZERO,
+                },
             key: format!("{}-{key}-{}", self.run_id, self.owner),
         });
+        if key != "sandbox-early" || self.keep.is_some() {
+            *self.sandbox_until.lock().unwrap_or_else(|e| e.into_inner()) =
+                Some(crate::kept::now_ms() + request.definition.lifetime_seconds as i64 * 1000);
+        }
         Some((cli, request))
     }
 
@@ -1776,7 +1819,10 @@ impl Place {
     /// skills the review loaded, carrying its conversation's state.
     pub fn ask_step(&self, skills: &[String], carry: Carry) -> Step {
         let mut step = self.step_of(StepKind::Ask, &self.run, skills, "ask");
-        step.carry = Some(carry);
+        // A session in a kept sandbox never pauses, so it carries nothing (use_kept).
+        if self.kept.is_none() {
+            step.carry = Some(carry);
+        }
         step
     }
 
@@ -1829,7 +1875,8 @@ impl Place {
             checkout: self.checkout.clone(),
             sandbox: match kind {
                 StepKind::Review => self.sandbox(),
-                StepKind::Swarm | StepKind::Ask => None,
+                StepKind::Ask => self.kept.clone(),
+                StepKind::Swarm => None,
             },
             cli_check: self.cli_check().map(|check| {
                 (
@@ -1886,26 +1933,52 @@ impl Place {
             let _ = discard.join();
         }
         // The review's sandbox gets the repo's teardown command first, as each environment the
-        // review made for a step did, but for a stop.
+        // review made for a step did, but for a stop, or when the review keeps it for its
+        // follow-ups, whose keeper runs it before the delete (src/kept.rs).
         // The sandbox's teardown goes without the agent's login, as the steps' commands there do.
         let mut peak = None;
+        let mut kept = None;
         if let Some(id) = self.sandbox()
             && !proc::stopping()
         {
-            let unset: Vec<String> = self.secret.iter().cloned().collect();
-            self.runner
-                .teardown(&EnvironmentId(id.clone()), &unset, TEARDOWN_LIMIT);
             peak = self.note_peak(&id);
+            match self.keep.is_some() {
+                true => kept = Some(id),
+                false => {
+                    let unset: Vec<String> = self.secret.iter().cloned().collect();
+                    self.runner
+                        .teardown(&EnvironmentId(id.clone()), &unset, TEARDOWN_LIMIT);
+                }
+            }
         }
         if let Some(mut sandbox) = self.held.lock().unwrap_or_else(|e| e.into_inner()).take() {
             sandbox.release();
         }
         self.ended.store(true, Ordering::SeqCst);
-        if let Err(e) = self.runner.sweep(&run_labels(&self.owner, &self.run_id)) {
+        let swept = self
+            .provider
+            .list(&run_labels(&self.owner, &self.run_id))
+            .map(|listed| {
+                for env in listed
+                    .into_iter()
+                    .filter(|e| Some(&e.id.0) != kept.as_ref())
+                {
+                    self.runner.delete(&env.id);
+                }
+            });
+        if let Err(e) = swept {
             eprintln!(
                 "whooper-review: provider {} couldn't list the review's environments: {e}",
                 self.name
             );
+        }
+        if let Some(id) = kept {
+            self.keep_sandbox(&id);
+        }
+        if let Some(keep) = &self.keep
+            && let Some(pr) = keep.pr
+        {
+            crate::kept::clear_pending(&self.state, &keep.repo, pr);
         }
         // The review's own snapshot, a near miss's or a miss's, goes with it, or once the asks and
         // swarm agents that use it now end; a later ask sets up again (src/swarm_place.rs). A
@@ -1918,6 +1991,78 @@ impl Place {
         }
         let _ = fs::remove_dir_all(&self.staging);
         peak
+    }
+
+    /// Hands the review's sandbox id to its follow-ups (src/kept.rs): records it as kept, with what
+    /// a follow-up needs of it, takes it out of run.json's environments, whose cleanup would
+    /// otherwise delete it, and starts its keeper. Says so in the review's log.
+    fn keep_sandbox(&self, id: &str) {
+        let Some(keep) = &self.keep else {
+            return;
+        };
+        // The commits whose objects the sandbox's head checkout holds, which a check's pack
+        // leaves out (src/sandbox_check.rs): the store's, the head, and the merge base.
+        let ran = fsx::read_json(&self.run.join("run.json")).unwrap_or_default();
+        let store = ran["place"]["store"]["commit"]
+            .as_str()
+            .filter(|_| matches!(self.checkout, Some(StoreCheckout::Checkout { .. })));
+        let have: Vec<String> = store
+            .into_iter()
+            .chain([keep.head.as_str()])
+            .chain(ran["merge_base"].as_str())
+            .map(str::to_string)
+            .collect();
+        let expires_at = self
+            .sandbox_until
+            .lock()
+            .unwrap_or_else(|e| e.into_inner())
+            .unwrap_or_else(crate::kept::now_ms);
+        let mut record = Object::new();
+        for (key, value) in [
+            ("id", json!(id)),
+            ("kind", json!(crate::kept::REVIEW)),
+            ("provider", json!(self.name)),
+            ("repo", json!(keep.repo)),
+            ("pr", json!(keep.pr)),
+            ("run_id", json!(self.run_id)),
+            ("agent", json!(self.agent)),
+            ("secret", json!(self.secret)),
+            (
+                "snapshot",
+                json!(self.snapshot.as_ref().map(|s| s.0.clone())),
+            ),
+            ("path", json!(self.path)),
+            ("have", json!(have)),
+            ("head", json!(keep.head)),
+            ("expires_at", json!(expires_at)),
+            ("keep_ms", json!((keep.minutes * 60_000.0) as i64)),
+            ("follow_up", json!("")),
+        ] {
+            record.insert(key.into(), value);
+        }
+        if let Err(e) = crate::kept::keep(&self.state, record) {
+            eprintln!(
+                "whooper-review: couldn't keep the review's sandbox for its follow-ups, so it goes: {}",
+                e.message
+            );
+            self.runner.delete(&EnvironmentId(id.to_string()));
+            return;
+        }
+        let _ = remove_environment(&self.run, &self.name, id);
+        eprintln!(
+            "whooper-review: the review's sandbox stays for its follow-ups until {} pass without one",
+            crate::kept::span(keep.minutes * 60.0)
+        );
+    }
+
+    /// Has an ask's agent run in the kept sandbox id of its review (src/kept.rs), from snapshot,
+    /// as eevee records it, with the image's PATH path: no environment of its own, no session
+    /// carried, since a session there never pauses.
+    pub fn use_kept(&mut self, id: &str, snapshot: &str, path: &str) {
+        self.snapshot = Some(SnapshotId(snapshot.to_string()));
+        self.path = path.to_string();
+        self.checkout = None;
+        self.kept = Some(id.to_string());
     }
 
     /// Notes in run.json's place the peak memory of the review's sandbox id and its out-of-memory
@@ -1973,6 +2118,11 @@ impl Place {
     /// The provider, for a swarm agent's lease on the swarm's snapshot (src/swarm_place.rs).
     pub fn provider(&self) -> &Provider {
         &self.provider
+    }
+
+    /// The provider, shared, for a runner of a kept sandbox (src/kept.rs).
+    pub fn provider_arc(&self) -> Arc<Provider> {
+        Arc::clone(&self.provider)
     }
 
     /// Starts the swarm agent's steps from snapshot, which another agent or the review made.

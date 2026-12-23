@@ -1707,6 +1707,19 @@ impl Review {
             place.set_test_gaps(Duration::from_secs_f64(
                 self.whooper.limits.test_gaps * 60.0,
             ));
+            // Its sandbox stays for its follow-ups once it ends (src/kept.rs).
+            place.set_keep(env_place::Keep {
+                minutes: self.whooper.limits.sandbox_keep,
+                repo: repo_name.clone(),
+                pr: self
+                    .item
+                    .get("pr")
+                    .and_then(Value::as_i64)
+                    .filter(|_| self.local.is_none()),
+                head: str_of(&self.item, "head_sha")
+                    .unwrap_or_default()
+                    .to_string(),
+            });
             // The review's sandbox, from the newest dependency store, is asked for now, while
             // this Mac fetches and reads GitHub, as most reviews start from that store.
             if !self.left_out("setup") {
@@ -2973,6 +2986,14 @@ impl Review {
         }
         let _ = fs::write(this.lock.join(crate::status::FINISHING), "");
         drop(this.watch.take());
+        // A check the fix agent runs before the review handed its sandbox over waits for it.
+        if this.place.as_ref().is_some_and(|p| p.keeps_sandbox())
+            && let Some(pr) = this.item.get("pr").and_then(Value::as_i64)
+            && this.local.is_none()
+        {
+            let repo = str_of(&this.item, "repo").unwrap_or_default();
+            crate::kept::pending(&this.whooper.state, repo, pr);
+        }
         // After FINISHING, since an ask refuses a review that still runs (status::running_runs).
         if let Some(comments) = fixes {
             this.start_fixes(comments);

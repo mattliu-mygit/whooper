@@ -441,6 +441,7 @@ directory for changes:
 
 ```sh
 bin/whooper check          # asks whooper-run for a round now, even while paused; the page's Check now
+bin/whooper check -- make test   # runs a build or test of this checkout in a sandbox on the provider (Run builds and tests in a sandbox)
 bin/whooper pause          # whooper-run skips each round it comes to, and logs that it did
 bin/whooper resume         # ends the pause
 bin/whooper restart        # restarts whooper-run in place with bin/whooper as it is now; running reviews go on
@@ -585,7 +586,7 @@ tests run side by side instead of one file after another; a new file there needs
 `bin/whooper settings get` prints the settings `schemas/settings.json` describes as JSON, with
 Whooper's defaults for what the config leaves out. They are the ones a settings form may edit:
 the AI each job runs on, `[schedule]`, `[poll] timeout_minutes`, each AI's models, `[review]`
-`timeout_minutes`, `stall_minutes`, `test_gaps_minutes`, `local_parallel`, `provider_parallel`, `sessions`, `skip`, and `skills`, `[ask] timeout_minutes`,
+`timeout_minutes`, `stall_minutes`, `test_gaps_minutes`, `local_parallel`, `provider_parallel`, `sessions`, `sandbox_keep_minutes`, `skip`, and `skills`, `[ask] timeout_minutes`,
 `stall_minutes`, `provider_snapshot_days`, and `provider_idle_minutes`, `[fixes] auto` and
 `timeout_minutes`, and `[sync]`.
 `bin/whooper settings set '{"schedule": {"interval_minutes": 30}}'` saves part of them. It checks
@@ -4291,6 +4292,85 @@ snapshot.
 A message whose conversation can't go on there, as one whose provider eevee's config no longer
 names, or whose repo has no environment file, runs on this Mac, in a checkout folder of its
 conversation's, from the conversation so far, and its record's `place_note` says why. The conversation's host, if one still runs, stops, deleting its environment.
+
+#### The review's sandbox stays for its follow-ups
+
+When a review on a provider ends, its sandbox, where its agent and its steps ran, stays for the
+follow-ups that come next: the fix agent a review starts on its own (`[fixes] auto`), which starts
+right after it, asks, and fixes generated again. It goes once `[review] sandbox_keep_minutes` (10
+by default, at most 120; 0 keeps none) pass with no follow-up using it, or at once when you mark the
+review done or remove it. A follow-up that starts there, a check that runs there, or an ask's
+message counts as use; while a follow-up holds it, it stays. The review asks the provider for the
+sandbox's lifetime plus 3 hours, at most the provider's longest, and a follow-up starts there only
+while more than its own limit and 5 minutes of that is left.
+
+- **An ask's agent** runs in it, in the review's checkouts, rather than in an environment of its
+  own: no restore, no start. It runs as asks on a provider do, at `full`, holding only the agent's
+  login, reaching only `work_network`'s hosts; the sandbox holds the login of the AI the review
+  ran on, so an ask on another AI, a second conversation at once, or a conversation that resumes
+  from its archive opens its own as before. A session there never pauses: once its host exits,
+  the conversation's next message starts anew from the conversation so far, and its edits to the
+  checkouts don't carry. After the sandbox goes, asks open one from the store or the review's
+  snapshot as before.
+- **A fix agent** stays on this Mac, since it pushes with your git login, which never goes into a
+  provider's environment. Its brief tells it to run builds and tests with `whooper check --pr <n>
+  --repo <owner/name> -- <command>`, which runs them in the review's sandbox (below), and to run on
+  this Mac only a check that needs it, such as one in a browser.
+- **Before each follow-up** uses the sandbox, what the one before it left goes: the processes of
+  its user (the review's agent and steps, an ask's agent, checks each run as users of their own),
+  and, for an ask, what was added or changed in the checkouts; build caches, ignored files, and
+  the store's dependencies stay. When the follow-up is another than the one before (the review
+  itself, whose start command held its services until it ended, counts as one), the repo's
+  `teardown` command runs, then its `start` command again, so its databases start as for the
+  review. There is no hook to reset a database's data.
+
+Each kept sandbox has a record in `sandboxes/<id>.json` in Whooper's state, and a keeper, `whooper
+sandbox-keeper <id>`, a process of its own that runs the repo's `teardown` and deletes it once it is
+due, logging to `sandboxes/keeper.log`. Its environment keeps its labels (`owner`,
+`product=whooper`, `run`, `phase=sandbox`); `run.json` no longer lists it, and `whooper clean`
+leaves it alone while its record holds it. A crash or a restart can't leave one: the provider ends
+it at its lifetime, and `whooper run`, as it starts and before each round, starts `whooper
+sandbox-keeper --sweep`, which deletes what is past its time, starts a keeper for each record whose
+keeper is gone, and, as it starts, deletes the check sandboxes no record names.
+
+#### Run builds and tests in a sandbox: whooper check
+
+`whooper check [--fresh] [--pr <n>] [--repo <owner/name>] -- <command> [args...]`, from a checkout
+of a repo with a dependency store ([Dependency stores](#dependency-stores)), runs the command on
+the provider eevee's config names for `[whooper] review` rather than on this Mac, as a coding
+agent's heavy builds and tests should, Devin's and Claude's sessions included. It:
+
+1. makes a commit of the checkout's files as they are, committed or not (what git ignores left
+   out), and sends a pack of the objects it holds that the sandbox's head checkout lacks (the
+   store's commit, and a review's head and merge base), as a review's checkout from a store does;
+2. checks it out in a copy of the head checkout of its own, as a user of its own, with the
+   store's installed dependencies linked in, as a review's steps' copies are;
+3. runs the command there, in the folder that matches the one you ran it from, with the store's
+   tool settings (such as Go's offline module proxy), streams what it prints, with the copy's
+   path shown as your checkout's, and exits with the command's exit code (124 past 60 minutes).
+
+The copy and the user's home stay between checks, so what git ignores there, such as `target/`
+or `node_modules/.cache`, and the home's caches (Go's build cache, npm's) make the second check
+faster; what a check left running stops once it ends. A Cargo home the user can't write, as a
+store's, is replaced by one in its home that links the store's downloads.
+
+Where it runs:
+
+- **The sandbox a review kept** for the PR (`--pr`, else the review whose head your checkout's
+  HEAD contains), while it is alive. A check waits for a review of the PR that is still handing
+  its sandbox over, up to 5 minutes, and for another check running in the same sandbox.
+- **Else a check sandbox** of your checkout's own, opened from the repo's newest store with
+  `[check] resources` (`{cpu = "8", memory = "16Gi"}` by default), which stays
+  `[review] sandbox_keep_minutes` after its last check; `whooper check --done` deletes it at once.
+  `--fresh` opens a new one in its place. Check sandboxes count against `[review]
+  provider_parallel` with the reviews running: a check that would pass it waits, saying so, and a
+  round's reviews wait for them ("held: 1 check sandbox hold provider slots"). They carry the labels
+  `owner`, `product=whooper`, `job=check`, and `check` (a hash of the checkout's path).
+
+Run on this Mac what only it can run, such as a test in a browser or one that needs macOS, and
+what the sandbox's image lacks. Measured on CoreWeave from a Whooper checkout, `whooper check --
+cargo test --test blackbox gaps` took 96 s the first time (a check sandbox opened in 14 s, the build
+and 37 tests in 77 s) and 37 s the second (ready in 4 s, tests in 30 s).
 
 ## Approvals
 
