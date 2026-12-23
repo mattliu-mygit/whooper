@@ -1693,7 +1693,11 @@ asks it to:
 2. Fix only nits, bug fixes, and removing redundant code; never delete a feature or make a design
    decision (a schema, a table, an API's shape, reworking a large part of the PR); fix only when the
    fix changes just the code the comment is about and its tests, and adds no new file, public API,
-   dependency, or migration. Otherwise record `declined` with why, such as "needs a schema change".
+   dependency, or migration; never choose one of several reasonable behaviors (which of two
+   conflicting values wins, what a fallback returns, whether to add a flag, a gate, or a setting),
+   even when the comment calls the current behavior a bug. Otherwise record `declined` with why,
+   such as "needs a schema change", or for a choice of behavior, which choice the author needs to
+   make.
 3. Make the smallest fix, with a test for a bug, run the nearest tests, and commit only that change
    as `Fix: <title>`, one commit per comment.
 
