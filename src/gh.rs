@@ -105,6 +105,33 @@ pub fn post_review(repo: &str, pr: &str, request: &Value) -> std::result::Result
     post(&format!("repos/{repo}/pulls/{pr}/reviews"), request)
 }
 
+/// Creates request, without its event, as a pending review of repo's pull request pr, which only the
+/// user sees until it is submitted or deleted, so GitHub checks its comments and message without
+/// posting them; GitHub's response, whose id names the review, or why it failed, as post says. GitHub
+/// keeps one pending review per user and PR, so it refuses while the user has one open.
+pub fn create_pending_review(
+    repo: &str,
+    pr: &str,
+    request: &Value,
+) -> std::result::Result<Value, String> {
+    let mut draft = request.clone();
+    if let Some(d) = draft.as_object_mut() {
+        d.remove("event");
+    }
+    post(&format!("repos/{repo}/pulls/{pr}/reviews"), &draft)
+}
+
+/// Deletes pending review review_id of repo's pull request pr; GitHub's response, or why it failed, as
+/// post says.
+pub fn delete_pending_review(
+    repo: &str,
+    pr: &str,
+    review_id: i64,
+) -> std::result::Result<Value, String> {
+    let endpoint = format!("repos/{repo}/pulls/{pr}/reviews/{review_id}");
+    send(&["api", "--method", "DELETE", &endpoint], None)
+}
+
 /// Posts body as a reply in the thread of review comment comment_id of repo's pull request pr, with
 /// GitHub's replies endpoint, and returns GitHub's response, or gh's error output and output when it
 /// fails.

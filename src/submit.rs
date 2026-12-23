@@ -1483,6 +1483,13 @@ pub fn submit(state: &Path, run_id: &str, login: &str, flags: &SubmitFlags) -> R
         let outcome = match wont_push {
             Some(why) => Pushed::Refused(why),
             None => {
+                // GitHub checks the review before anything is pushed, so a review it refuses
+                // leaves the PR's branch as it was.
+                if posts_review {
+                    check_on_github(&repo, &pr, &review).inspect_err(|_| {
+                        let _ = unclaim();
+                    })?;
+                }
                 let patches: Vec<_> = fixes
                     .iter()
                     .zip(&patches)
@@ -1586,6 +1593,30 @@ fn at_pushed_head(
     let gap = if body.is_empty() { "" } else { "\n\n" };
     review["body"] = json!(format!("{body}{gap}Pushed fixes:{listed}"));
     review["commit_id"] = json!(new);
+}
+
+/// Creates review, the review a submit with fixes posts, as it stands at the PR's head before the push,
+/// as a pending review that only the user sees, then deletes it: GitHub refuses there what it would
+/// refuse once the fixes are pushed, such as a comment on a line outside the diff, while nothing is
+/// pushed yet. Fails, pushing nothing, when GitHub refuses it or the pending review can't be deleted,
+/// which would keep GitHub from taking the review the submit posts.
+fn check_on_github(repo: &str, pr: &str, review: &Value) -> Result<()> {
+    fsx::progress("Checking the review with GitHub");
+    let draft = gh::create_pending_review(repo, pr, review).map_err(|printed| {
+        Exit::new(
+            1,
+            format!(
+                "whooper-submit: nothing pushed or posted: GitHub refused the review:\n{printed}"
+            ),
+        )
+    })?;
+    let id = draft["id"].as_i64().unwrap_or_default();
+    if let Err(printed) = gh::delete_pending_review(repo, pr, id) {
+        fail!(
+            "whooper-submit: nothing pushed or posted: couldn't delete the draft review Whooper made to check this one, so it stays on GitHub as your pending review; delete it on the PR's page, then submit again:\n{printed}"
+        );
+    }
+    Ok(())
 }
 
 /// What post_review_and_replies posts and records in submit.json.

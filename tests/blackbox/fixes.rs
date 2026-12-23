@@ -302,11 +302,27 @@ case "$*" in
     [ -x "$fakes/on-rules" ] && "$fakes/on-rules"
     cat "$fakes/rules" ;;
   "api --method POST repos/sample-org/plain-repo/pulls/12/reviews --input "*)
-    [ -f "$fakes/on-post" ] && sh "$fakes/on-post"
     for arg; do [ "$previous" = --input ] && input="$arg"; previous="$arg"; done
+    # A review without an event is a draft (pending) review, which submit makes to check one.
+    if ! grep -q '"event"' "$input"; then
+      n=$(ls "$fakes" | grep -c '^pending-')
+      cp "$input" "$fakes/pending-$n.json"
+      if [ -f "$fakes/refuse-check" ]; then
+        printf '{"message":"Unprocessable Entity","errors":["%s"],"status":"422"}\n' "$(cat "$fakes/refuse-check")"
+        echo 'gh: Unprocessable Entity (HTTP 422)' >&2
+        exit 1
+      fi
+      echo '{"id": 6001, "state": "PENDING"}'
+      exit 0
+    fi
+    [ -f "$fakes/on-post" ] && sh "$fakes/on-post"
     n=$(ls "$fakes" | grep -c '^posted-')
     cp "$input" "$fakes/posted-$n.json"
     echo '{"id": 7001, "html_url": "https://github.com/sample-org/plain-repo/pull/12#pullrequestreview-7001"}' ;;
+  "api --method DELETE repos/sample-org/plain-repo/pulls/12/reviews/6001")
+    if [ -f "$fakes/delete-fails" ]; then echo 'gh: Bad Gateway (HTTP 502)' >&2; exit 1; fi
+    echo 6001 >> "$fakes/deleted"
+    echo '{}' ;;
   *) echo "fake gh: unexpected call: gh $*" >&2; exit 1 ;;
 esac"#,
     );
@@ -714,6 +730,93 @@ fn a_review_github_refuses_after_the_push_keeps_githubs_answer_for_the_page() {
     // A second submit pushes nothing.
     assert_eq!(submit(&w, &["--with-fixes"]).status.code(), Some(1));
     assert_eq!(w.git(&bare, &["rev-parse", "pr-12"]), new);
+}
+
+/// The comments of a review request, each (path, side).
+fn placed(review: &Value) -> Vec<(String, String)> {
+    review["comments"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|c| {
+            let text = |key: &str| c[key].as_str().unwrap_or_default().to_string();
+            (text("path"), text("side"))
+        })
+        .collect()
+}
+
+#[test]
+fn the_check_sends_the_review_at_the_prs_head_without_an_event() {
+    let (w, _run, bare, head) = generated();
+    let out = submit(&w, &["--with-fixes"]);
+    assert!(
+        out.status.success(),
+        "{}",
+        String::from_utf8_lossy(&out.stderr)
+    );
+    let checked = read_json(&w.fakes.join("pending-0.json"));
+    assert_eq!(checked["commit_id"], head.as_str());
+    assert!(checked.get("event").is_none(), "{checked}");
+    let posted = read_json(&w.fakes.join("posted-0.json"));
+    assert_eq!(placed(&checked), placed(&posted));
+    assert_eq!(
+        posted["commit_id"],
+        w.git(&bare, &["rev-parse", "pr-12"]).as_str()
+    );
+    assert_eq!(
+        fs::read_to_string(w.fakes.join("deleted")).unwrap(),
+        "6001\n"
+    );
+}
+
+#[test]
+fn a_review_github_refuses_at_the_check_pushes_nothing_and_keeps_the_fixes_included() {
+    let (w, run, bare, head) = generated();
+    fs::write(
+        w.fakes.join("refuse-check"),
+        "User can only have one pending review per pull request",
+    )
+    .unwrap();
+    let out = submit(&w, &["--with-fixes"]);
+    assert_eq!(out.status.code(), Some(1));
+    let stderr = String::from_utf8_lossy(&out.stderr);
+    assert!(
+        stderr.contains("nothing pushed or posted: GitHub refused the review"),
+        "{stderr}"
+    );
+    assert!(
+        stderr.contains("one pending review per pull request"),
+        "{stderr}"
+    );
+    assert_eq!(w.git(&bare, &["rev-parse", "pr-12"]), head);
+    assert!(!run.join("submit.json").exists());
+    assert!(!w.fakes.join("posted-0.json").exists());
+    // The fixes are still included: once the user deals with it, a submit pushes and posts.
+    fs::remove_file(w.fakes.join("refuse-check")).unwrap();
+    let again = submit(&w, &["--with-fixes"]);
+    assert!(
+        again.status.success(),
+        "{}",
+        String::from_utf8_lossy(&again.stderr)
+    );
+    assert_ne!(w.git(&bare, &["rev-parse", "pr-12"]), head);
+    assert!(w.fakes.join("posted-0.json").exists());
+}
+
+#[test]
+fn a_check_whose_draft_cannot_be_deleted_pushes_nothing_and_says_the_draft_stays() {
+    let (w, run, bare, head) = generated();
+    fs::write(w.fakes.join("delete-fails"), "").unwrap();
+    let out = submit(&w, &["--with-fixes"]);
+    assert_eq!(out.status.code(), Some(1));
+    let stderr = String::from_utf8_lossy(&out.stderr);
+    assert!(
+        stderr.contains("stays on GitHub as your pending review"),
+        "{stderr}"
+    );
+    assert_eq!(w.git(&bare, &["rev-parse", "pr-12"]), head);
+    assert!(!run.join("submit.json").exists());
+    assert!(!w.fakes.join("posted-0.json").exists());
 }
 
 /// A submit that pushed the fixes of the user's own PR and then had its approval refused, as an older
