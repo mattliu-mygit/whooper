@@ -640,16 +640,18 @@ fn lock_until(run: &Path, deadline: Instant) -> Result<Flock> {
     }
 }
 
-/// Whether process pid still runs a whooper ask or a whooper review-local, as a user of the snapshot
-/// does; a process that exists counts too when ps couldn't say what it runs, so a failed ps never
-/// deletes a snapshot in use.
+/// Whether process pid still runs a whooper ask, a whooper review-local, or a whooper run, whose
+/// host holds the Ask chats on a provider (src/ask_chat.rs), as a user of the snapshot does; a
+/// process that exists counts too when ps couldn't say what it runs, so a failed ps never deletes
+/// a snapshot in use.
 fn live(processes: &lock::Processes, pid: i64) -> bool {
     // SAFETY: kill with signal 0 only asks whether the process exists.
     let exists = pid > 0 && pid <= i32::MAX as i64 && unsafe { libc::kill(pid as i32, 0) } == 0;
     exists
         && (processes.is_empty()
             || processes.runs(pid, "whooper-ask")
-            || processes.runs(pid, "whooper-review-local"))
+            || processes.runs(pid, "whooper-review-local")
+            || processes.runs(pid, "whooper-run"))
 }
 
 /// Whether a process still uses the snapshot run.json's place records, so whooper clean leaves the
@@ -665,7 +667,8 @@ pub fn in_use(place: &Value) -> bool {
     users.iter().any(|&pid| live(&processes, pid))
 }
 
-/// Takes process me out of the users of run's snapshot, with those that are gone, under the flock.
+/// Takes process me out of the users of run's snapshot once, as it added itself once for each use,
+/// such as each of whooper run's chats, with those that are gone, under the flock.
 /// The last user of the snapshot of a review that ended while it was in use deletes it
 /// (ENDED_REVIEWS); any other stays for the run's asks until the review is removed or cleaned
 /// (src/clean.rs) or eevee's [stores] budget_gb's eviction deletes it (src/stores.rs).
@@ -684,13 +687,15 @@ pub fn release(run: &Path, me: i64) {
     let Some(name) = place["provider"].as_str() else {
         return;
     };
-    let users: Vec<i64> = place[USERS]
+    let mut users: Vec<i64> = place[USERS]
         .as_array()
         .into_iter()
         .flatten()
         .filter_map(Value::as_i64)
-        .filter(|&pid| pid != me)
         .collect();
+    if let Some(at) = users.iter().position(|&pid| pid == me) {
+        users.remove(at);
+    }
     let processes = lock::Processes::of(users.iter().copied());
     let left: Vec<i64> = users
         .into_iter()

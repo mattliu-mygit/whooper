@@ -4,6 +4,11 @@
 //! servers, no GitHub login, and a GitHub reader of its own (broker.rs); but as an eevee session that
 //! eevee-chat's host keeps between messages, which gets the review's instructions once, as its system
 //! prompt, and each of the user's messages as a turn.
+//!
+//! A conversation about a review that ran on a provider runs there instead (provider_spec), as an ask
+//! there ran: at full, denied only the config's ask rules for a review there, in an environment that
+//! holds only the CLI's login and reaches only the environment file's work_network, with its GitHub
+//! reader reached through a bridge.
 
 use std::fs;
 use std::path::{Path, PathBuf};
@@ -46,9 +51,8 @@ pub struct ChatAsk<'a> {
     pub reads: PathBuf,
 }
 
-/// The spec of ask's session on agent_name, and what it needs while it lives. The instructions go
-/// in as Claude's appended system prompt, given again each turn, which keeps Claude Code's own; and
-/// as Devin's and Codex's system prompt, which eevee sends with a new session's first message.
+/// The spec of ask's session on agent_name, and what it needs while it lives, with its instructions
+/// (instruct).
 pub fn spec(whooper: &Whooper, agent_name: &str, ask: &ChatAsk) -> Result<(RunSpec, Kept)> {
     let cli = agent(agent_name)?;
     fs::create_dir_all(ask.files)?;
@@ -93,21 +97,7 @@ pub fn spec(whooper: &Whooper, agent_name: &str, ask: &ChatAsk) -> Result<(RunSp
         }
     };
     let mut spec = once::spec(&s, &once, ask.limit, broker.as_ref(), ask.transcripts);
-    spec.resume = None;
-    match &mut spec.agent {
-        eevee::spec::Agent::Claude { options, .. } => {
-            options.extra_args_unchecked.extend([
-                "--append-system-prompt".to_string(),
-                ask.instructions.to_string(),
-            ]);
-        }
-        eevee::spec::Agent::Devin { options, .. } => {
-            // A session answers with its last message, not a file.
-            options.answer_file = None;
-            spec.system_prompt = Some(ask.instructions.to_string());
-        }
-        _ => spec.system_prompt = Some(ask.instructions.to_string()),
-    }
+    instruct(&mut spec, ask.instructions);
     Ok((
         spec,
         Kept {
@@ -115,4 +105,96 @@ pub fn spec(whooper: &Whooper, agent_name: &str, ask: &ChatAsk) -> Result<(RunSp
             broker,
         },
     ))
+}
+
+/// An Ask conversation's session on a provider: the review's run directory, the instructions its
+/// first message comes with, with the environment's paths in place of this Mac's (swarm_place::shown),
+/// the folder its files go in, each turn's time limit, where eevee keeps its transcript, the GitHub
+/// reader's log, and the step its agent runs as (swarm_place::start_ask).
+pub struct ProviderAsk<'a> {
+    pub run: &'a Path,
+    pub instructions: &'a str,
+    pub files: &'a Path,
+    pub limit: Duration,
+    pub transcripts: &'a Path,
+    pub reads: PathBuf,
+    pub step: &'a crate::review::env_place::Step,
+    /// The empty folder on this Mac the spec starts in, the same each time the session opens, so
+    /// eevee-chat doesn't tell the agent its working folder moved: in the environment it starts in
+    /// the head's checkout, wherever this is.
+    pub workdir: &'a Path,
+}
+
+/// The spec of ask's session on agent_name on its provider, as an ask there ran (Job::Ask with its
+/// place), and what it needs while it lives. The instructions go in as spec does, with what the
+/// CLI's adapter adds to an ask's prompt there, such as the rules it is refused. eevee-chat keeps
+/// the session open between messages, so eevee pauses none (`idle`).
+pub fn provider_spec(
+    whooper: &Whooper,
+    agent_name: &str,
+    ask: &ProviderAsk,
+) -> Result<(RunSpec, Kept)> {
+    fs::create_dir_all(ask.files)?;
+    let prompt = ask.files.join("instructions.md");
+    fs::write(&prompt, ask.instructions)?;
+    let (answer, prefix) = (ask.files.join("answer.md"), ask.files.join("turn"));
+    let job = Job::Ask {
+        prompt: &prompt,
+        answer: &answer,
+        prefix: &prefix,
+        run: ask.run,
+        workspace: None,
+        resume: None,
+        fix: None,
+        place: Some(ask.step),
+    };
+    let (once, work) = super::provider_once(whooper, agent_name, &job)?;
+    let broker = match Broker::start_bridged(ask.reads.clone()) {
+        Ok(broker) => Some(broker),
+        Err(e) => {
+            eprintln!(
+                "whooper: could not start the agent's GitHub reader, so it reads no GitHub: {e}"
+            );
+            None
+        }
+    };
+    let mut spec = once::provider_spec(
+        &once,
+        ask.limit,
+        broker.as_ref(),
+        ask.transcripts,
+        ask.step,
+        &super::marker(&job),
+    );
+    instruct(&mut spec, &once.prompt);
+    fs::create_dir_all(ask.workdir)?;
+    spec.workdir = ask.workdir.to_path_buf();
+    Ok((
+        spec,
+        Kept {
+            _work: work,
+            broker,
+        },
+    ))
+}
+
+/// Gives spec's session instructions: as Claude's appended system prompt, given again each turn,
+/// which keeps Claude Code's own; and as Devin's and Codex's system prompt, which eevee sends with a
+/// new session's first message. The host resumes the session the chat keeps, not spec's.
+fn instruct(spec: &mut RunSpec, instructions: &str) {
+    spec.resume = None;
+    match &mut spec.agent {
+        eevee::spec::Agent::Claude { options, .. } => {
+            options.extra_args_unchecked.extend([
+                "--append-system-prompt".to_string(),
+                instructions.to_string(),
+            ]);
+        }
+        eevee::spec::Agent::Devin { options, .. } => {
+            // A session answers with its last message, not a file.
+            options.answer_file = None;
+            spec.system_prompt = Some(instructions.to_string());
+        }
+        _ => spec.system_prompt = Some(instructions.to_string()),
+    }
 }

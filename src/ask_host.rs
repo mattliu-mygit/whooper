@@ -1,5 +1,9 @@
-//! An ask conversation on a provider as one eevee Session, which a host process of the conversation's
-//! own holds between its messages.
+//! A swarm agent's conversation on a provider as one eevee Session, which a host process of the
+//! conversation's own holds between its messages: the agent's own run (src/swarm_place.rs), then the
+//! user's follow-ups, which follow it there (src/ask_place.rs). Every other Ask conversation on a
+//! provider is a chat, which whooper run's host holds (src/ask_chat.rs). A follow-up opens the
+//! conversation again from the review's or the swarm's snapshot (swarm_place::start_ask) once its
+//! host has ended, so the host keeps both ways in.
 //!
 //! Each `whooper ask` is a process of its own that ends once its answer is saved, so a session it
 //! started would end with it. The conversation's first message on a provider therefore starts its

@@ -145,6 +145,8 @@ fn write(
         from: text(&first["from"]),
         finding: text(&first["finding"]),
         started_at: text(&first["started_at"]).unwrap_or_default(),
+        provider: None,
+        ask: None,
     };
     let settings = settings.to_json();
     let chat = store

@@ -7,7 +7,7 @@
 //! this Mac under the test's provider/envs/.
 
 use std::fs;
-use std::path::{Path, PathBuf};
+use std::path::PathBuf;
 use std::process::{Output, Stdio};
 use std::time::{Duration, Instant};
 
@@ -58,24 +58,6 @@ fn end_kept(p: &OnProvider) {
         }
     }
     assert!(records(p).is_empty(), "{:?}", records(p));
-}
-
-/// What run's asks logged, for a failure's message.
-fn asks_log(run: &Path) -> String {
-    fs::read_dir(run.join("asks"))
-        .into_iter()
-        .flatten()
-        .map(|e| e.unwrap().path())
-        .filter(|p| !p.to_string_lossy().ends_with("transcript.jsonl") && p.is_file())
-        .map(|p| {
-            format!(
-                "== {}\n{}",
-                p.display(),
-                fs::read_to_string(&p).unwrap_or_default()
-            )
-        })
-        .collect::<Vec<_>>()
-        .join("\n")
 }
 
 fn keeper_log(p: &OnProvider) -> String {
@@ -299,13 +281,32 @@ fn an_ask_runs_in_the_reviews_kept_sandbox_with_what_the_follow_up_before_left_g
     fs::write(head.join("leftover.txt"), "x\n").unwrap();
     fs::write(head.join("a.txt"), "junk\n").unwrap();
     let run_id = run.file_name().unwrap().to_str().unwrap().to_string();
+    // The conversation is a chat, which whooper run's host answers (src/ask_chat.rs).
+    crate::run_now::outside_hours(&p.w);
+    let log = p.w.root().join("run.log");
+    let host = Started::spawn(
+        p.whooper(&["run"])
+            .stdout(fs::File::create(&log).unwrap())
+            .stderr(fs::File::options().append(true).open(&log).unwrap()),
+    );
     let out = p
-        .whooper(&["ask", &run_id, "Hello.", "--json"])
+        .whooper(&["ask", &run_id, "Hello.", "--wait", "--json"])
         .output_locked()
         .unwrap();
-    assert!(out.status.success(), "{}\n{}", err(&out), asks_log(&run));
-    let record: Value = serde_json::from_slice(&out.stdout).unwrap();
-    assert_eq!(record["status"], "answered", "{record}");
+    assert!(
+        out.status.success(),
+        "{}\n{}",
+        err(&out),
+        fs::read_to_string(&log).unwrap_or_default()
+    );
+    let told: Value = serde_json::from_slice(&out.stdout).unwrap();
+    let items = told["state"]["items"].as_array().unwrap();
+    assert!(
+        items
+            .iter()
+            .any(|i| i["kind"] == "assistant" && i["text"] == "Answered."),
+        "{told}"
+    );
     // No environment of the ask's own: it ran in the review's sandbox, in the checkout as the
     // review left it.
     assert_eq!(creates(&p, "ask"), 0, "{:?}", p.sent("create"));
@@ -319,7 +320,8 @@ fn an_ask_runs_in_the_reviews_kept_sandbox_with_what_the_follow_up_before_left_g
     assert!(!head.join("leftover.txt").exists());
     let kept = records(&p);
     assert_eq!(kept[0]["follow_up"], format!("ask:{run_id}:1"));
-    crate::env_reviews::stop_hosts(&run);
+    // whooper run's stop closes the chat's session, which gives the sandbox back.
+    drop(host);
     end_kept(&p);
 }
 

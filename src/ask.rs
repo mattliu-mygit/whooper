@@ -356,13 +356,14 @@ pub fn ask(args: &[String]) -> Result<()> {
             run.display()
         )));
     }
-    // A conversation the user starts about a review that ran on this Mac runs as a chat, which the
-    // host in whooper run keeps (src/ask_chat.rs); its prompt is made here first, so a finding or a
-    // run it can't ask about is refused now rather than as its turn starts.
+    // A conversation the user starts runs as a chat, which the host in whooper run keeps
+    // (src/ask_chat.rs), on this Mac or on the provider its review ran on, unless that provider can
+    // no longer run it (src/ask_place.rs); its prompt is made here first, so a finding or a run it
+    // can't ask about is refused now rather than as its turn starts.
     if swarm.is_none()
         && thread.is_none()
         && retry.is_none()
-        && crate::ask_chat::runs_here(&whooper, &run, &agent)?
+        && crate::ask_chat::runs_as_chat(&whooper, &run)?
     {
         let question = question.as_deref().unwrap_or_default();
         let context = crate::prompt::AskContext {
@@ -529,25 +530,7 @@ pub fn ask(args: &[String]) -> Result<()> {
                 conversation: &answered(&conversation),
             };
             let text = crate::prompt::ask(&whooper, &agent, &run, question, &context)?;
-            fs::create_dir_all(&asks)?;
-            // Of two asks started at once each takes its own number, and a number an earlier ask took
-            // is not used again.
-            let mut n: u64 = 1;
-            loop {
-                let path = asks.join(format!("{n}.prompt.md"));
-                match fs::OpenOptions::new()
-                    .write(true)
-                    .create_new(true)
-                    .open(&path)
-                {
-                    Ok(mut file) => {
-                        file.write_all(text.as_bytes())?;
-                        break;
-                    }
-                    Err(e) if e.kind() == std::io::ErrorKind::AlreadyExists => n += 1,
-                    Err(_) => return Err(die(format!("cannot write {}", path.display()))),
-                }
-            }
+            let n = take_number(&asks, &text)?;
             let thread = root.and_then(|a| a["id"].as_u64()).unwrap_or(n);
             let mut record = asking(
                 n,
@@ -994,10 +977,11 @@ const CONTINUE: &str = "Your last turn was cut off: Whooper lost the connection 
 /// conversation so far, and its steps say so. The run's answer so far and steps stream to
 /// asks/<n>.partial.md and asks/<n>.steps.txt meanwhile.
 ///
-/// An ask on a provider runs as a turn of its conversation's session there instead, which the
-/// conversation's host holds (src/ask_host.rs, src/ask_place.rs), from the review's or the swarm's
-/// snapshot (src/swarm_place.rs); placed says where it ran, and why on this Mac when its conversation
-/// ran on a provider.
+/// A swarm agent's ask on a provider, or a follow-up of one, runs as a turn of its conversation's
+/// session there instead, which the conversation's host holds (src/ask_host.rs, src/ask_place.rs),
+/// from the review's or the swarm's snapshot (src/swarm_place.rs); placed says where it ran, and why
+/// on this Mac when its conversation ran on a provider. A conversation the user starts is a chat
+/// (src/ask_chat.rs), wherever it runs.
 fn run_ask(
     whooper: &Whooper,
     agent: &str,
@@ -1407,6 +1391,29 @@ fn run_ask(
     }
     notes.push(text.trim().to_string());
     Ok(notes.join("\n\n"))
+}
+
+/// Takes a new ask number in asks by writing text as its <n>.prompt.md, the first that doesn't
+/// exist: of two asks started at once each takes its own number, and a number an earlier ask, or
+/// a chat on a provider (src/ask_chat.rs), took is not used again.
+pub fn take_number(asks: &Path, text: &str) -> Result<u64> {
+    fs::create_dir_all(asks)?;
+    let mut n: u64 = 1;
+    loop {
+        let path = asks.join(format!("{n}.prompt.md"));
+        match fs::OpenOptions::new()
+            .write(true)
+            .create_new(true)
+            .open(&path)
+        {
+            Ok(mut file) => {
+                file.write_all(text.as_bytes())?;
+                return Ok(n);
+            }
+            Err(e) if e.kind() == std::io::ErrorKind::AlreadyExists => n += 1,
+            Err(_) => return Err(die(format!("cannot write {}", path.display()))),
+        }
+    }
 }
 
 /// Where an ask ran: the provider, or with None this Mac, and why on this Mac when its conversation

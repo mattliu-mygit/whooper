@@ -1551,7 +1551,7 @@ runs this.
 
 ### Ask conversations
 
-A new question about a review that ran on this Mac starts an Ask conversation: a chat in
+A new question about a review starts an Ask conversation: a chat in
 [eevee-chat](https://github.com/mattliu-mygit/rust-eevee)'s store in Whooper's state folder,
 `~/.local/state/whooper/chats/<id>/`, which the run folder's `chats.json` lists, and which
 `whooper run` keeps on an eevee session between messages (`src/ask_chat.rs`). The page's Ask panel
@@ -1569,7 +1569,8 @@ bin/whooper show <run-id> --asks                            # "chats": each in e
 `--wait` prints the answer once the turn ends, and fails when the turn failed, was stopped, or waits
 on your answer. Without `whooper run` a message waits until it starts.
 
-The conversation runs exactly as an ask on this Mac did, on the same AI and model
+About a review that ran on a provider, the chat runs there, as [Asks on a provider](#asks-on-a-provider)
+says. On this Mac, the conversation runs exactly as an ask on this Mac did, on the same AI and model
 (`[jobs] ask`, `ask_model`): Claude's auto mode, Devin's smart mode, or Codex's workspace-write
 sandbox, with your own settings and MCP servers, never `full`; the review's instructions
 (`prompts/ask.md`, the record's files, the finding and quote, the workspace, and the stack) come
@@ -1593,8 +1594,8 @@ next message resumes the session.
 
 An answer adds as a draft comment on the line its conversation's quote sits on, or to the review's
 message, with `whooper draft <run-id> add <path> <side> <line> <text> --from-chat <id>`. Swarm
-agents, captures, and fix agents keep their asks, as do conversations about a review that ran on a
-provider, and one whose provider can't run it, which runs on this Mac as below.
+agents, captures, and fix agents keep their asks, as does a conversation about a review whose
+provider can no longer run it, which runs on this Mac as below.
 
 As `whooper run` starts it converts each review's earlier conversations into chats, once: it copies
 `asks/` whole to `asks.bak-<date>-<time>/`, then each plain conversation that ran on this Mac and
@@ -4309,9 +4310,10 @@ session with its changes to the checkouts ([Asks on a provider](#asks-on-a-provi
 #### Asks on a provider
 
 An ask runs where its review ran ([Ask about a review](#ask-about-a-review)): a new conversation
-about a review whose agent ran on a provider (`run.json`'s `place.ran.agent`) runs on that provider,
-and each later message of a conversation runs where its first did, which that ask's record names as
-`place`, such as `"place": "coreweave"`. A swarm agent's conversation runs where the swarm ran. The fix
+about a review whose agent ran on a provider (`run.json`'s `place.ran.agent`) is a chat that runs on
+that provider, which `whooper show --asks` lists with `"provider"` and `"ask"`, the ask number its
+environments' labels carry. A swarm agent's conversation runs where the swarm ran, each later message
+where its first did, which that ask's record names as `place`, such as `"place": "coreweave"`. The fix
 conversation ([Fix the comments](#fix-the-comments-fixes)) and a change capture's run on this Mac: the
 fix agent pushes with your git login, which never goes into a provider's environment, and a capture's
 frames are read from this Mac's checkout. `[whooper] ask` in eevee's config moves no ask; while it
@@ -4322,30 +4324,33 @@ swarm agent does. A review deletes its own snapshot as it ends, so the first mes
 starts from a dependency store that fits the PR, as a hit's review did, or sets the review's
 environment up again, from one kept for the run's asks, topping up the repo's newest store as a
 near miss's review does, or from the image as a miss's does, and keeps that snapshot for the
-run's later asks; the message's steps say so ("Setting up the review's environment again, about 4
+run's later asks; the chat shows it as it goes ("Setting up the review's environment again, about 4
 minutes: ..."), with the time the review's own setup took. Each runs after the repo's `start` command, reaching only `work_network`'s hosts and
 holding only the agent's login secret, with the review's record at `/whooper/run` and the checkouts
 at `/workspace/head`, where it starts, and `/workspace/base`. It runs at level `full` on every AI, the
 environment being what bounds it, as a review at `full` there (Devin's ACP server in bypass mode; a
-swarm agent's conversation at its AI's `review_level`, as the swarm agent ran). Its output streams
-back through eevee's line redactor, so the ask shows its steps and its answer so far as on this Mac.
+swarm agent's conversation at its AI's `review_level`, as the swarm agent ran). It reads GitHub with
+`ask-read` through its reader's bridge; Whooper's own tools, which a chat on this Mac calls, don't
+run there.
 
-Each `whooper ask` ends once its answer is saved, so the conversation's session lives in a host
-process of its own, `whooper ask <run-id> --host <thread>`, which the conversation's first message
-on the provider starts, and which each message talks to over a socket in your temporary folder,
-named in `asks/<thread>.host.json` (`<thread>` is the number of the conversation's first ask; the
-host writes what it says to `<thread>.host.log`). The host answers one message at a time, so of two
-follow-ups sent at once the second waits for the first. The first message waits for the environment
-to start, about 30 to 60 seconds on CoreWeave; a follow-up goes to the live environment and takes a
-few seconds plus the agent's own time.
+`whooper run`'s host holds a chat's session between messages, as it does a chat on this Mac. The
+first message waits for the environment to start, about 30 to 60 seconds on CoreWeave, and the chat
+says "Working in an environment on provider <name>, which stays while the conversation goes on."; a
+follow-up goes to the live environment and takes a few seconds plus the agent's own time, and one
+sent while a turn runs waits in the chat's queue. A swarm agent's conversation, which isn't a chat,
+lives in a host process of its own, `whooper ask <run-id> --host <thread>`, which each of its
+messages talks to over a socket in your temporary folder, named in `asks/<thread>.host.json`
+(`<thread>` is the number of the conversation's first ask; the host writes what it says to
+`<thread>.host.log`), and which exits a minute after the pause below.
 
-After `[ask] provider_idle_minutes` (15 by default, at most 1440) without a message, the
-conversation pauses: the agent stops, and what it needs next time comes back to the run's `asks/`
-folder before its environment is deleted:
+After `[ask] provider_idle_minutes` (15 by default, at most 1440) without a message, or a Stop, the
+conversation's session closes: the agent stops, and what it needs next time comes back to Whooper's
+state before its environment is deleted, for a chat into its folder, `chats/<id>/provider/` (a swarm
+agent's conversation's into the run's `asks/` folder, as `<thread>.state.tar.gz` and
+`<thread>.workspace/`):
 
-- `<thread>.state.tar.gz`: the CLI's session, never with its login (eevee's README, Session carry),
-  with the session's ID and the drafts as the last message started in `<thread>.state.json`.
-- `<thread>.workspace/`: what the agent changed in the checkouts, as `head.patch` and `base.patch`,
+- `state.tar.gz`: the CLI's session, never with its login (eevee's README, Session carry).
+- `workspace/`: what the agent changed in the checkouts, as `head.patch` and `base.patch`,
   binary `git diff`s of each checkout's files, untracked ones included and ignored ones, such as
   builds, left out, against the snapshot's, which a command run as the agent writes before each
   save and eevee reads back through its redaction.
@@ -4353,28 +4358,28 @@ folder before its environment is deleted:
 The next message resumes the session in a new environment, which takes as long as the first
 message's start: a command records each checkout's files as the snapshot has them and applies the
 patches. eevee also saves both a second or so after each answer, so an environment lost mid-answer
-costs only that answer; a host killed before that save, as by a crash, loses that answer's turn, and
-the next message resumes from the save before it. A message whose provider has no room for the new
-environment fails, saying so, and leaves the archive for the next. When either patch no longer applies, neither is applied, and the next answer starts with
-"The conversation's earlier edits no longer applied to the review's checkouts when its environment
-started again, so it went on from the PR's head." When git can't record a checkout's edits, as with a
-git repository with no commit left in it, or the patches pass 32 MiB, which leaves the rest of eevee's
-64 MiB put for the next environment's other files, nothing carries, and the answer after the pause
-starts with "The conversation's edits to the checkouts from before its environment paused didn't
-carry, so this answer started from the PR's head:" and why. Builds, running processes, databases, and
-what `start` runs don't carry: the new environment runs `start` again. A minute after the pause the
-host exits; the next message starts a new host, which resumes the session from the archive the
-same way.
+costs only that answer. A message whose provider has no room for the new environment, or ran out of
+time starting it, fails, saying so, and leaves the session for the next; a session that can't be
+resumed for any other reason starts anew, without the earlier messages, and the chat says so. When
+git can't record a checkout's edits, as with a git repository with no commit left in it, or the
+patches pass 32 MiB, which leaves the rest of eevee's 64 MiB put for the next environment's other
+files, nothing carries, and the chat says, as the session opens again, "The conversation's edits to
+the checkouts from before its environment paused didn't carry, so this answer starts from the PR's
+head:" and why; the agent is told too, before your message. When either patch no longer applies as
+an environment starts, neither is applied; a save of that environment brings that back, so the chat,
+and the agent, are told the next time the session opens: "The conversation's earlier edits no longer
+applied to the review's checkouts when its environment last started again, so it went on from the
+PR's head." Builds, running processes, databases, and what `start` runs don't carry: the new
+environment runs `start` again.
 
-Stop on a message stops the host: it interrupts the answer, saves the session and the edits one last
-time, and deletes the environment, as a swarm agent's stop does; the next message resumes from that
-save. The environment carries the labels `owner`, `product=whooper`, `run`, `job=ask`, `ask` (the
-conversation's number), and `phase=ask`. `whooper clean` leaves the run alone while a host uses its
-snapshot.
+The environment carries the labels `owner`, `product=whooper`, `run`, `job=ask`, `ask` (the
+conversation's number), and `phase=ask`. `whooper clean` leaves the run alone while a conversation
+uses its snapshot: `whooper run`, for a chat whose session is open.
 
 A message whose conversation can't go on there, as one whose provider eevee's config no longer
 names, or whose repo has no environment file, runs on this Mac, in a checkout folder of its
-conversation's, from the conversation so far, and its record's `place_note` says why. The conversation's host, if one still runs, stops, deleting its environment.
+conversation's, and the chat says why. A conversation about such a review that starts then isn't a
+chat: it runs on this Mac as asks did before chats, its record's `place_note` saying why.
 
 #### The review's sandbox stays for its follow-ups
 
@@ -4391,9 +4396,8 @@ while more than its own limit and 5 minutes of that is left.
   own: no restore, no start. It runs as asks on a provider do, at `full`, holding only the agent's
   login, reaching only `work_network`'s hosts; the sandbox holds the login of the AI the review
   ran on, so an ask on another AI, a second conversation at once, or a conversation that resumes
-  from its archive opens its own as before. A session there never pauses: once its host exits,
-  the conversation's next message starts anew from the conversation so far, and its edits to the
-  checkouts don't carry. After the sandbox goes, asks open one from the store or the review's
+  from its archive opens its own as before. Once its session closes, the conversation's next
+  message opens an environment of its own. After the sandbox goes, asks open one from the store or the review's
   snapshot as before.
 - **A fix agent** stays on this Mac, since it pushes with your git login, which never goes into a
   provider's environment. Its brief tells it to run builds and tests with `whooper check --pr <n>
