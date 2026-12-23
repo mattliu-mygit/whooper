@@ -1598,9 +1598,10 @@ agents, captures, and fix agents keep their asks, as does a conversation about a
 provider can no longer run it, which runs on this Mac as below.
 
 As `whooper run` starts it converts each review's earlier conversations into chats, once: it copies
-`asks/` whole to `asks.bak-<date>-<time>/`, then each plain conversation that ran on this Mac and
-has no ask still being answered becomes a chat with its questions, answers, how each ended, and a
-note naming the copy and any queued follow-ups; its checkout folder and agent session go with it.
+`asks/` whole to `asks.bak-<date>-<time>/`, then each plain conversation that has no ask still being
+answered becomes a chat with its questions, answers, how each ended, and a note naming the copy and
+any queued follow-ups; its checkout folder and agent session go with it, or, for one that ran on a
+provider, its saved session and edits there ([Asks on a provider](#asks-on-a-provider)).
 
 ### Stop an ask
 
@@ -4380,6 +4381,10 @@ A message whose conversation can't go on there, as one whose provider eevee's co
 names, or whose repo has no environment file, runs on this Mac, in a checkout folder of its
 conversation's, and the chat says why. A conversation about such a review that starts then isn't a
 chat: it runs on this Mac as asks did before chats, its record's `place_note` saying why.
+
+Conversations on a provider from before they were chats become chats as `whooper run` starts, as
+those on this Mac do: the host that may still hold one's session is stopped first, which saves it,
+and its archive and patches move into the chat's folder, so its next message resumes the session.
 
 #### The review's sandbox stays for its follow-ups
 

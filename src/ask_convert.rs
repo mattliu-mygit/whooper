@@ -8,16 +8,24 @@
 //! not one a draft comment's `ask` may still name. Every reader of asks/ lists asks by <n>.json, so
 //! the prompt alone shows as no ask and converts no more.
 //!
-//! A conversation converts when it is a plain one the user started on this Mac: not a swarm agent's,
-//! a capture's, or a fix agent's, which stay on today's path, nor one that ran on a provider, nor one
-//! with an ask still being answered, which converts at a later start. Its chat holds each question,
-//! its answer, or the answer so far of one that failed or was stopped, how each turn ended, and a note
-//! saying where the original is, with the follow-ups that were queued and not sent. Its checkout
-//! folder becomes the chat's, and the chat resumes the agent session the folder kept, where eevee
-//! still can; otherwise its next message starts a new one, with a note (eevee-chat).
+//! A conversation converts when it is a plain one the user started: not a swarm agent's, a
+//! capture's, or a fix agent's, which stay on today's path, nor one with an ask still being
+//! answered, which converts at a later start. Its chat holds each question, its answer, or the
+//! answer so far of one that failed or was stopped, how each turn ended, and a note saying where the
+//! original is, with the follow-ups that were queued and not sent. Its checkout folder becomes the
+//! chat's, and the chat resumes the agent session the folder kept, where eevee still can; otherwise
+//! its next message starts a new one, with a note (eevee-chat).
+//!
+//! A conversation that ran on a provider (its first ask's `place`) stays there as a chat, under its
+//! number, which its environments' labels carry (ask_chat::Settings::ask). The host that may still
+//! hold its session (src/ask_host.rs) is stopped first, which saves the session one last time and
+//! deletes its environment; one that doesn't end within HOST_END leaves the conversation for a later
+//! start. Its session archive and its checkouts' patches move into the chat's folder, `provider/`,
+//! and the chat resumes the session the archive holds.
 
 use std::fs;
 use std::path::Path;
+use std::time::{Duration, Instant};
 
 use eevee::events::EndReason;
 use eevee_chat::HostId;
@@ -50,15 +58,35 @@ pub fn convert_all(state: &Path) {
     }
 }
 
+/// How long the conversion waits for the host of a conversation on a provider to end: its last save
+/// and its environment's delete.
+const HOST_END: Duration = Duration::from_secs(120);
+
 /// Whether the conversation whose asks are `asks`, oldest first, converts (the module says when).
 fn converts(asks: &[Value]) -> bool {
     let first = &asks[0];
     ["swarm", "capture", "fixes"]
         .iter()
         .all(|key| first[*key].is_null())
-        && asks
-            .iter()
-            .all(|ask| ask["place"].is_null() && ask["status"] != "asking")
+        && asks.iter().all(|ask| ask["status"] != "asking")
+}
+
+/// Whether no host holds conversation thread's session in asks any longer: stops the one that
+/// does, if any, and waits for it to end, at most HOST_END.
+fn host_ended(asks: &Path, run_id: &str, thread: u64) -> bool {
+    let lock = asks.join(format!("{thread}.host.lock"));
+    if !lock.exists() {
+        return true;
+    }
+    crate::ask_host::stop_host(asks, run_id, thread);
+    let deadline = Instant::now() + HOST_END;
+    loop {
+        match crate::lock::try_exclusive(&lock) {
+            Ok(Some(_)) => return true,
+            Ok(None) if Instant::now() < deadline => std::thread::sleep(Duration::from_millis(100)),
+            _ => return false,
+        }
+    }
 }
 
 /// Converts run's conversations that convert, and returns how many did.
@@ -75,16 +103,27 @@ pub fn convert(state: &Path, run: &Path) -> std::result::Result<usize, String> {
         }
     }
     threads.retain(|t| t[0]["id"] == t[0]["thread"] && converts(t));
+    let asks = run.join("asks");
+    let run_id = fsx::name_of(run);
+    threads.retain(|t| {
+        let thread = t[0]["id"].as_u64().unwrap_or(0);
+        let ended = t[0]["place"].is_null() || host_ended(&asks, &run_id, thread);
+        if !ended {
+            eprintln!(
+                "whooper-run: kept {run_id}'s Ask conversation {thread} as it was: its host on the provider didn't end within {} s",
+                HOST_END.as_secs()
+            );
+        }
+        ended
+    });
     if threads.is_empty() {
         return Ok(0);
     }
-    let asks = run.join("asks");
     let stamp = jiff::Timestamp::now().strftime("%Y%m%d-%H%M%S").to_string();
     let name = format!("asks.bak-{stamp}");
     copy(&asks, &run.join(&name))?;
     let store = FileStore::new(state).map_err(|e| e.message)?;
     let host = HostId::new().map_err(|e| e.message)?;
-    let run_id = fsx::name_of(run);
     let mut queue = crate::ask::read_queue(run);
     for thread in &threads {
         let key = thread[0]["id"].to_string();
@@ -138,6 +177,7 @@ fn write(
 ) -> std::result::Result<eevee_chat::ChatId, String> {
     let first = &thread[0];
     let text = |value: &Value| value.as_str().map(str::to_string);
+    let provider = text(&first["place"]);
     let settings = crate::ask_chat::Settings {
         run_id: run_id.to_string(),
         agent: text(&first["agent"]).unwrap_or_else(|| "claude".into()),
@@ -145,16 +185,30 @@ fn write(
         from: text(&first["from"]),
         finding: text(&first["finding"]),
         started_at: text(&first["started_at"]).unwrap_or_default(),
-        provider: None,
-        ask: None,
+        ask: provider.as_ref().and_then(|_| first["id"].as_u64()),
+        provider,
     };
-    let settings = settings.to_json();
+    let carried = settings.ask.is_some();
+    let agent = json!(settings.agent);
     let chat = store
-        .create(settings, Some(crate::ask_chat::context(run, run_id)))
+        .create(
+            settings.to_json(),
+            Some(crate::ask_chat::context(run, run_id)),
+        )
         .map_err(|e| e.message)?;
     store.claim(&chat, host).map_err(|e| e.message)?;
     let mut steps: Vec<Step> = items(thread, note).into_iter().map(Step::Item).collect();
-    if let Some(session) = hand_over(run_id, &first["id"], &chat, &first["agent"]) {
+    let local = hand_over(run_id, &first["id"], &chat, &first["agent"]);
+    let session = match carried {
+        true => carry_over(
+            &run.join("asks"),
+            &first["id"],
+            &store.folder(&chat),
+            &agent,
+        )?,
+        false => local,
+    };
+    if let Some(session) = session {
         steps.push(Step::Session(session));
     }
     steps.push(Step::Release);
@@ -250,6 +304,33 @@ fn hand_over(
     session
 }
 
+/// Moves what conversation `thread` on a provider carries, its session archive and its
+/// checkouts' patches (asks/<thread>.state.tar.gz and .workspace/), into the chat's folder, where
+/// the chat's session on the provider takes them (ask_chat::Asks::equip_on), and returns the
+/// session the archive holds, when agent ran it.
+fn carry_over(
+    asks: &Path,
+    thread: &Value,
+    folder: &Path,
+    agent: &Value,
+) -> std::result::Result<Option<String>, String> {
+    let kept = folder.join("provider");
+    fs::create_dir_all(&kept).map_err(|e| format!("can't make {}: {e}", kept.display()))?;
+    let mut archived = false;
+    for (from, to) in [("state.tar.gz", "state.tar.gz"), ("workspace", "workspace")] {
+        let from = asks.join(format!("{thread}.{from}"));
+        if from.exists() {
+            fs::rename(&from, kept.join(to))
+                .map_err(|e| format!("can't move {}: {e}", from.display()))?;
+            archived |= to == "state.tar.gz";
+        }
+    }
+    let record = fsx::read_json(&asks.join(format!("{thread}.state.json")));
+    Ok(record
+        .filter(|r| archived && r["agent"] == *agent)
+        .and_then(|r| r["id"].as_str().map(str::to_string)))
+}
+
 /// Copies folder `from` to `to`, with everything in it.
 fn copy(from: &Path, to: &Path) -> std::result::Result<(), String> {
     let failed = |what: &str, path: &Path, error: std::io::Error| {
@@ -273,7 +354,7 @@ mod tests {
     use super::*;
 
     #[test]
-    fn swarm_capture_fix_provider_and_running_conversations_stay() {
+    fn swarm_capture_fix_and_running_conversations_stay() {
         let plain = json!({"id": 1, "thread": 1, "status": "answered"});
         assert!(converts(std::slice::from_ref(&plain)));
         for key in ["swarm", "capture", "fixes"] {
@@ -281,8 +362,9 @@ mod tests {
             first[key] = json!(1);
             assert!(!converts(&[first]), "{key}");
         }
+        // A conversation on a provider converts too, staying there.
         let provider = json!({"id": 2, "thread": 1, "status": "answered", "place": "fake"});
-        assert!(!converts(&[plain.clone(), provider]));
+        assert!(converts(&[plain.clone(), provider]));
         let asking = json!({"id": 2, "thread": 1, "status": "asking"});
         assert!(!converts(&[plain, asking]));
     }
