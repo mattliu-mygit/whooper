@@ -7,6 +7,8 @@ use std::os::unix::fs::PermissionsExt;
 use std::os::unix::process::CommandExt;
 use std::path::{Path, PathBuf};
 use std::process::{Child, Command, Output};
+use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::{Arc, mpsc};
 use std::time::{Duration, Instant};
 
 use eevee_sandbox::spawn::Spawn;
@@ -134,6 +136,78 @@ pub struct Whooper {
     pub config: PathBuf,
     pub state: PathBuf,
     pub home: PathBuf,
+    limit: TimeLimit,
+}
+
+/// How long a black-box test may run, from its Whooper::new, before TimeLimit kills its processes;
+/// WHOOPER_TEST_SECONDS sets another. The slowest tests took up to 41 seconds with 4 test threads at
+/// a load average near 25 (ask_provider, env_reviews, gaps; 2026-12-23), so 300 leaves room for a
+/// loaded Mac and still stops a hang long before the 17 minutes one ask_provider test once waited.
+const TEST_SECONDS: u64 = 300;
+
+/// A black-box test's time limit. libtest has none, so one test waiting on a process that never ends
+/// would stall the whole run. Past the limit, a thread kills each process whose command line or
+/// environment names the test's folder, which ends the test's waits on them, and says so in the
+/// test's output; dropping the Whooper then fails the test. Other tests go on. It cannot stop a test
+/// that waits on no process, such as a loop of its own, nor kill what running_in cannot see.
+struct TimeLimit {
+    done: Option<mpsc::Sender<()>>,
+    passed: Arc<AtomicBool>,
+    seconds: u64,
+}
+
+impl TimeLimit {
+    fn start(root: &Path) -> TimeLimit {
+        let seconds = std::env::var("WHOOPER_TEST_SECONDS")
+            .ok()
+            .and_then(|s| s.parse().ok())
+            .unwrap_or(TEST_SECONDS);
+        let (done, wait) = mpsc::channel::<()>();
+        let passed = Arc::new(AtomicBool::new(false));
+        let (root, flag) = (root.to_path_buf(), passed.clone());
+        // Named for the test, so its output, which libtest captures, says which test ran out.
+        let test = std::thread::current()
+            .name()
+            .unwrap_or("the test")
+            .to_string();
+        std::thread::spawn(move || {
+            if wait.recv_timeout(Duration::from_secs(seconds))
+                != Err(mpsc::RecvTimeoutError::Timeout)
+            {
+                return;
+            }
+            flag.store(true, Ordering::SeqCst);
+            eprintln!("{test} ran past its {seconds}-second limit; killing its processes:");
+            for _ in 0..10 {
+                let left = running_in(&root);
+                if left.is_empty() {
+                    break;
+                }
+                let pids: Vec<String> = left.iter().map(i32::to_string).collect();
+                if let Ok(named) = Command::new("ps")
+                    .args(["-ww", "-o", "pid=,command=", "-p", &pids.join(",")])
+                    .output_locked()
+                {
+                    eprint!("{}", String::from_utf8_lossy(&named.stdout));
+                }
+                for pid in left {
+                    unsafe { libc::kill(pid, libc::SIGKILL) };
+                }
+                std::thread::sleep(Duration::from_millis(200));
+            }
+        });
+        TimeLimit {
+            done: Some(done),
+            passed,
+            seconds,
+        }
+    }
+
+    /// Ends the limit, and says whether the test ran past it.
+    fn end(&mut self) -> bool {
+        self.done.take();
+        self.passed.load(Ordering::SeqCst)
+    }
 }
 
 /// Writes body as an executable shell script at path. On macOS, /bin/sh only starts bash in its POSIX
@@ -313,6 +387,7 @@ impl Whooper {
         fs::create_dir_all(mode.parent().unwrap()).unwrap();
         fs::write(mode, "off").unwrap();
         Whooper {
+            limit: TimeLimit::start(&root),
             state: root.join("whooper"),
             tmp,
             temp: tempfile::tempdir().unwrap(),
@@ -770,11 +845,12 @@ impl std::ops::DerefMut for Holder {
 impl Drop for Whooper {
     /// Fails the test if it left a process running whose command line or environment names the
     /// throwaway folder, and kills it; then gives back write permission on the asks' read-only
-    /// checkouts, without which TempDir could not delete them. A test may end while background
-    /// commands it started still end on their own, as a swarm's asks do, so it waits for them up to
-    /// 15 seconds: 3 was too few for a swarm's asks on a loaded Mac. Only a test that leaves a process
-    /// waits that long.
+    /// checkouts, without which TempDir could not delete them; then fails the test if it ran past its
+    /// time limit (TimeLimit). A test may end while background commands it started still end on their
+    /// own, as a swarm's asks do, so it waits for them up to 15 seconds: 3 was too few for a swarm's
+    /// asks on a loaded Mac. Only a test that leaves a process waits that long.
     fn drop(&mut self) {
+        let ran_out = self.limit.end();
         let root = self.root();
         let deadline = Instant::now() + Duration::from_secs(15);
         let mut left = running_in(&root);
@@ -806,6 +882,12 @@ impl Drop for Whooper {
                 .arg("u+w")
                 .arg(&trees)
                 .status_locked();
+        }
+        if ran_out && !std::thread::panicking() {
+            panic!(
+                "the test ran past its {}-second limit, and its processes were killed",
+                self.limit.seconds
+            );
         }
     }
 }
