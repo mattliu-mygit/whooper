@@ -814,6 +814,16 @@ fn cleared_line(swept: &crate::clean::Swept, keepers: usize) -> String {
             fsx::plural(keepers, "sandbox record", "sandbox records")
         );
     }
+    if let Some(first) = swept.unremoved.first() {
+        if !line.is_empty() {
+            line += "; ";
+        }
+        line += &format!(
+            "couldn't remove {}, such as {}; the next round tries again",
+            fsx::plural(swept.unremoved.len(), "folder", "folders"),
+            first.display()
+        );
+    }
     match line.is_empty() {
         true => "nothing was left behind".into(),
         false => line,
@@ -824,7 +834,12 @@ fn cleared_line(swept: &crate::clean::Swept, keepers: usize) -> String {
 /// keeper for each kept sandbox's record with no keeper; prints what it did on one line.
 fn clear(state: &Path) -> Result<()> {
     let records = keeperless(state, &ps());
-    let swept = crate::clean::left_in_state(state, true);
+    let mut swept = crate::clean::left_in_state(state, true);
+    for folder in &mut swept.unremoved {
+        if let Ok(shown) = folder.strip_prefix(state) {
+            *folder = shown.to_path_buf();
+        }
+    }
     for record in &records {
         kept::spawn(state, &[kept::str(record, "id").to_string()]);
     }
@@ -1209,6 +1224,14 @@ mod tests {
         );
         let none = crate::clean::Swept::default();
         assert_eq!(cleared_line(&none, 0), "nothing was left behind");
+        let stuck = crate::clean::Swept {
+            unremoved: vec!["runs/r1/tmp".into(), "runs/r2/tmp".into()],
+            ..Default::default()
+        };
+        assert_eq!(
+            cleared_line(&stuck, 0),
+            "couldn't remove 2 folders, such as runs/r1/tmp; the next round tries again"
+        );
         assert_eq!(
             cleared_line(&none, 2),
             "started a keeper for 2 sandbox records, which deletes each once it is due"

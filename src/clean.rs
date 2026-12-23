@@ -177,7 +177,7 @@ pub fn size(bytes: u64) -> String {
 }
 
 /// What a sweep removed, or for a dry run would remove.
-#[derive(Default)]
+#[derive(Default, Debug)]
 pub struct Swept {
     /// Each folder of a run whose review no longer runs that only the review used (review_folders),
     /// with its size.
@@ -195,6 +195,8 @@ pub struct Swept {
     pub locks: Vec<(PathBuf, u64)>,
     /// The fix agents' markers under <state>/fixing whose ask no longer asks (fixing::stale).
     pub markers: usize,
+    /// The folders and locks it found but failed to remove, which the next sweep tries again.
+    pub unremoved: Vec<PathBuf>,
 }
 
 impl Swept {
@@ -273,7 +275,7 @@ fn stale_lock(seen: &lock::Processes, pid: i64) -> bool {
 /// is still making; a dry run reads under the shared flock, as live_runs does. It also keeps the lock
 /// of a run whose teardown script is still pending (cleanups::pending_runs), which runs, after the
 /// killed review, with the variables file in the lock's work/ (WHOOPER_SETUP_ENV).
-fn stale_locks(state: &Path, remove: bool) -> Vec<(PathBuf, u64)> {
+fn stale_locks(state: &Path, remove: bool, unremoved: &mut Vec<PathBuf>) -> Vec<(PathBuf, u64)> {
     let locks = state.join("locks");
     if !locks.is_dir() {
         return vec![];
@@ -303,7 +305,8 @@ fn stale_locks(state: &Path, remove: bool) -> Vec<(PathBuf, u64)> {
         }
         let bytes = disk_usage(&folder);
         // A lock it cannot remove stays, and the next sweep tries again.
-        if remove && fs::remove_dir_all(&folder).is_err() {
+        if remove && fsx::remove_all(&folder).is_err() {
+            unremoved.push(folder);
             continue;
         }
         stale.push((folder, bytes));
@@ -331,9 +334,9 @@ pub fn left_in_state(state: &Path, remove: bool) -> Swept {
             }
             for folder in review_folders(&run) {
                 let bytes = disk_usage(&folder);
-                // A folder it cannot remove, as for a file without write permission, stays, and the
-                // next sweep tries again.
-                if remove && fs::remove_dir_all(&folder).is_err() {
+                // A folder it cannot remove stays, and the next sweep tries again.
+                if remove && fsx::remove_all(&folder).is_err() {
+                    swept.unremoved.push(folder);
                     continue;
                 }
                 swept.folders.push((folder, bytes));
@@ -342,7 +345,7 @@ pub fn left_in_state(state: &Path, remove: bool) -> Swept {
     } else {
         swept.runs_skipped = true;
     }
-    swept.locks = stale_locks(state, remove);
+    swept.locks = stale_locks(state, remove, &mut swept.unremoved);
     swept.markers = crate::fixing::stale(state, remove);
     swept
 }
@@ -1227,6 +1230,26 @@ mod tests {
     }
 
     #[test]
+    fn a_sweep_removes_a_dead_runs_scratch_with_folders_it_may_not_write_and_says_what_stayed() {
+        use std::os::unix::fs::PermissionsExt;
+        let state = tempfile::tempdir().unwrap();
+        let run = state.path().join("runs/20310727T010246Z-12");
+        // A Go module or checkout copied in keeps its folders read-only, so nothing in them can go.
+        let locked = run.join("tmp/pr/cmd");
+        fs::create_dir_all(&locked).unwrap();
+        fs::write(locked.join("main.go"), "package main").unwrap();
+        fs::set_permissions(&locked, fs::Permissions::from_mode(0o555)).unwrap();
+        fs::set_permissions(run.join("tmp/pr"), fs::Permissions::from_mode(0o555)).unwrap();
+        fs::write(run.join("findings.json"), "{}").unwrap();
+        assert_eq!(left_in_state(state.path(), false).folders.len(), 1);
+        let swept = left_in_state(state.path(), true);
+        assert_eq!(swept.folders.len(), 1, "{swept:?}");
+        assert!(swept.unremoved.is_empty(), "{swept:?}");
+        assert!(!run.join("tmp").exists());
+        assert!(run.join("findings.json").is_file());
+    }
+
+    #[test]
     fn a_runs_review_folders_include_its_sessions_scratch_and_keep_their_files() {
         let run = tempfile::tempdir().unwrap();
         let run = run.path();
@@ -1290,20 +1313,20 @@ mod tests {
         fs::create_dir_all(&pending).unwrap();
         fs::write(pending.join("org-repo-0.json"), r#"{"run_id": "r4"}"#).unwrap();
 
-        let listed = stale_locks(state.path(), false);
+        let listed = stale_locks(state.path(), false, &mut vec![]);
         let names: Vec<&PathBuf> = listed.iter().map(|(l, _)| l).collect();
         assert_eq!(names, [&dead]);
         assert!(listed[0].1 >= 16 * 1024, "{}", listed[0].1);
         assert!(dead.is_dir());
 
-        assert_eq!(stale_locks(state.path(), true).len(), 1);
+        assert_eq!(stale_locks(state.path(), true, &mut vec![]).len(), 1);
         assert!(!dead.exists());
         assert!(live.join("pid").is_file() && making.is_dir());
         assert!(tearing_down.join("work/provider").is_file());
         assert!(locks.join("connections.0").is_file());
         let _ = reviewer.kill();
         let _ = reviewer.wait();
-        assert!(stale_locks(&state.path().join("none"), true).is_empty());
+        assert!(stale_locks(&state.path().join("none"), true, &mut vec![]).is_empty());
     }
 
     #[test]

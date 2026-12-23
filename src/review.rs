@@ -3838,7 +3838,7 @@ impl Review {
         }
         // tmp/, and the folders the agent made for scratch, such as a Terraform provider cache.
         for folder in crate::clean::review_folders(&self.run) {
-            let _ = fs::remove_dir_all(folder);
+            let _ = fsx::remove_all(&folder);
         }
         let _ = &self.item_path;
         self.act(|a| a.end("cleanup", None));

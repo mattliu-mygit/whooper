@@ -167,6 +167,35 @@ pub fn parse_time(text: &str) -> Option<Timestamp> {
     text.parse::<Timestamp>().ok()
 }
 
+/// Removes folder and everything in it, as fs::remove_dir_all does, also when a folder in it is
+/// read-only, as a Go module or a checkout copied from one keeps its folders, which leaves nothing in
+/// them removable: it gives the owner write permission on each folder in it, never following a
+/// symlink, and tries again.
+pub fn remove_all(folder: &Path) -> std::io::Result<()> {
+    if fs::remove_dir_all(folder).is_ok() || fs::symlink_metadata(folder).is_err() {
+        return Ok(());
+    }
+    writable(folder);
+    fs::remove_dir_all(folder)
+}
+
+/// Gives the owner read, write, and search permission on folder and each folder in it (remove_all).
+fn writable(folder: &Path) {
+    let Ok(meta) = fs::symlink_metadata(folder) else {
+        return;
+    };
+    if !meta.is_dir() {
+        return;
+    }
+    let mode = meta.permissions().mode();
+    if mode & 0o700 != 0o700 {
+        let _ = fs::set_permissions(folder, fs::Permissions::from_mode(mode | 0o700));
+    }
+    for entry in entries(folder) {
+        writable(&entry);
+    }
+}
+
 /// The entries of folder, sorted by name, or none when it cannot be read.
 pub fn entries(folder: &Path) -> Vec<PathBuf> {
     let mut found: Vec<PathBuf> = fs::read_dir(folder)
