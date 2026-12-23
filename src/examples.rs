@@ -50,6 +50,44 @@ pub fn example_value(line: &Value) -> String {
     line["result"].to_string()
 }
 
+/// error with each scratch file of names, given as (scratch file, path in the tree), under its path in
+/// the tree. go names a file by its path from the folder it ran in when that is shorter than the
+/// absolute one: ../../tmp/.tmpX/whooper_examples_test.go in a review, whose TMPDIR is the run's tmp/
+/// beside head/. go knows that folder as the system spells it, /private/var/... on macOS, where
+/// TMPDIR may say /var/..., so every spelling of both counts.
+fn in_tree(mut error: String, folder: &Path, names: &[(String, String)]) -> String {
+    let spelled = |path: &Path| -> Vec<PathBuf> {
+        let mut ways = vec![path.to_path_buf()];
+        ways.extend(fs::canonicalize(path).ok().filter(|p| p != path));
+        ways
+    };
+    let mut spellings: Vec<(String, &str)> = vec![];
+    for (backing, path) in names {
+        for file in spelled(Path::new(backing)) {
+            spellings.push((file.display().to_string(), path));
+            for from in spelled(folder) {
+                spellings.push((walk(&from, &file).display().to_string(), path));
+            }
+        }
+    }
+    // The longest first, so a short spelling never replaces part of a longer one.
+    spellings.sort_by_key(|(spelling, _)| std::cmp::Reverse(spelling.len()));
+    for (spelling, path) in spellings {
+        error = error.replace(&spelling, path);
+    }
+    error
+}
+
+/// The path from the folder from to the file to, both absolute, as filepath.Rel spells it: ../ for each
+/// folder up, then the rest of to.
+fn walk(from: &Path, to: &Path) -> PathBuf {
+    let (from, to): (Vec<_>, Vec<_>) = (from.components().collect(), to.components().collect());
+    let shared = from.iter().zip(&to).take_while(|(a, b)| a == b).count();
+    let mut path: PathBuf = from[shared..].iter().map(|_| "..").collect();
+    path.extend(&to[shared..]);
+    path
+}
+
 /// JSON as Python's json.dumps writes it by default: ", " and ": " between items.
 fn python_json(value: &Value) -> String {
     match value {
@@ -334,10 +372,7 @@ pub fn examples_within(run: &Path, seconds: f64) -> Result<()> {
             .iter()
             .any(|e| e["Action"] == "run" && e["Test"] == "TestWhooperExamples")
         {
-            let mut error = build_error(&events, &err);
-            for (backing, path) in &names {
-                error = error.replace(backing.as_str(), path);
-            }
+            let error = in_tree(build_error(&events, &err), &folder, &names);
             return (
                 Ran::Broken,
                 results,
@@ -450,4 +485,44 @@ pub fn examples_within(run: &Path, seconds: f64) -> Result<()> {
         ));
     }
     write(json!(functions), json!(rows), limits)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_scratch_file_reads_as_its_path_in_the_tree_however_go_spells_it() {
+        let names = vec![
+            (
+                "/r/run/tmp/.tmpA/whooper_examples_test.go".to_string(),
+                "prices/whooper_examples_test.go".to_string(),
+            ),
+            (
+                "/r/run/tmp/.tmpA/head-1.go".to_string(),
+                "prices/prices.go".to_string(),
+            ),
+        ];
+        let folder = Path::new("/r/run/head/prices");
+        for (printed, want) in [
+            (
+                "../../tmp/.tmpA/whooper_examples_test.go:14:35: no",
+                "prices/whooper_examples_test.go:14:35: no",
+            ),
+            (
+                "/r/run/tmp/.tmpA/head-1.go:3:1: no",
+                "prices/prices.go:3:1: no",
+            ),
+            (
+                "../../tmp/.tmpA/head-1.go:3:1: no",
+                "prices/prices.go:3:1: no",
+            ),
+        ] {
+            assert_eq!(in_tree(printed.to_string(), folder, &names), want);
+        }
+        assert_eq!(
+            walk(Path::new("/a/b/c"), Path::new("/a/d/e.go")),
+            Path::new("../../d/e.go")
+        );
+    }
 }

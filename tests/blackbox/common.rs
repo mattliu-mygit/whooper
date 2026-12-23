@@ -126,7 +126,9 @@ pub struct Whooper {
     #[allow(dead_code)]
     pub tmp: tempfile::TempDir,
     /// The commands' TMPDIR, beside the throwaway folder rather than in it, as the user's is: a round
-    /// deletes old go-build folders there.
+    /// deletes old go-build folders there. Spelled as the system spells it, /private/var/... on macOS,
+    /// as the folder is, so go names a file there by its shorter path from a folder in the throwaway
+    /// folder, ../../../../.tmpX/..., as it does a review's tmp/ from head/.
     pub temp: tempfile::TempDir,
     pub fakes: PathBuf,
     pub config: PathBuf,
@@ -344,7 +346,7 @@ impl Whooper {
             .env("XDG_STATE_HOME", self.root())
             .env("XDG_CACHE_HOME", self.root().join("cache"))
             .env("HOME", &self.home)
-            .env("TMPDIR", self.temp.path())
+            .env("TMPDIR", fs::canonicalize(self.temp.path()).unwrap())
             .env("GIT_CONFIG_GLOBAL", self.home.join(".gitconfig"))
             .env("GIT_CONFIG_NOSYSTEM", "1")
             .env("GIT_AUTHOR_NAME", "Sam")
