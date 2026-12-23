@@ -2150,6 +2150,32 @@ body.ask-resizing {
   translate: none;
 }
 
+/* An Ask conversation on eevee-chat: Other conversations and the quote above AgentChat, whose
+   conversation fills the tab above its own composer, then the answer's Add button and what Whooper
+   refused. */
+.ask-chat-view {
+  display: flex;
+  flex: 1;
+  flex-direction: column;
+  min-block-size: 0;
+}
+
+.ask-chat-view > .ask-others,
+.ask-chat-view > .sc-quote {
+  margin: var(--s-space-8) var(--s-space-12) 0;
+}
+
+.ask-chat {
+  flex: 1;
+  min-block-size: 0;
+  --sc-thread-padding: var(--s-space-12);
+  --sc-steps-font-size: var(--s-size-xs);
+}
+
+.ask-chat-draft {
+  padding: var(--s-space-8) var(--s-space-12);
+}
+
 .ask-composer {
   padding: var(--s-space-12);
   border-block-start: var(--s-border-thin) var(--s-border-style) var(--s-border);

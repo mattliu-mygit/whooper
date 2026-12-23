@@ -11,6 +11,7 @@ import {
   PROTOCOL_VERSION,
   readPageMessage,
   type Ask,
+  type AskChat,
   type BatchResults,
   type Drafts,
   type FileLines,
@@ -136,6 +137,11 @@ export interface FakeHostOptions {
   /** What a call of action with args waits for before it runs, as a slow command keeps the page
    * waiting; undefined runs it at once. */
   wait?: (action: string, args: string[]) => Promise<void> | undefined;
+  /** Whether whooper ask starts a new question as an Ask conversation on eevee-chat, as it does about
+   * a review that ran on this Mac, rather than as a saved ask, as about one that ran on a provider. */
+  askChats?: boolean;
+  /** Whether a chat's turn about `text` asks for an approval, "Run make test", before it answers. */
+  chatApproval?: (text: string) => boolean;
   /** What whooper explain-code saves for `name` in path; a canned explanation without it. */
   codeExplanation?: (path: string, name: string) => CodeExplanation;
   /** What whooper-ask answers to question, with the ask's arguments after it; without it, a sentence
@@ -372,6 +378,12 @@ export function createFakeHost(send: (message: HostMessage) => void, options: Fa
   const explains = new Map<string, ExplainRecord>();
   // whooper explain-code's records by run, oldest first.
   const codeExplains = new Map<string, CodeExplainRecord[]>();
+  /** Each run's Ask conversations on eevee-chat, which whooper ask starts with options.askChats. */
+  const chats = new Map<string, AskChat[]>();
+  function chatsOf(runId: string): AskChat[] {
+    if (!chats.has(runId)) chats.set(runId, structuredClone(options.shown?.[runId]?.chats ?? []));
+    return chats.get(runId)!;
+  }
   // What ends the wait of each ask being answered, by "<run-id> <id>", for --stop.
   const stops = new Map<string, () => void>();
   function asksOf(runId: string): Ask[] {
@@ -744,6 +756,7 @@ export function createFakeHost(send: (message: HostMessage) => void, options: Fa
       ...structuredClone(r.extras),
       ...structuredClone(options.shown?.[runId]),
       ...(asks.has(runId) ? { asks: structuredClone(asks.get(runId)!) } : {}),
+      ...(chats.has(runId) ? { chats: structuredClone(chats.get(runId)!) } : {}),
       ...(activities.has(runId) ? { activity: structuredClone(activities.get(runId)!) } : {}),
       ...(captures.has(runId) ? { captures: structuredClone(captures.get(runId)!) } : {}),
       ...fixesShown(runId),
@@ -820,6 +833,10 @@ export function createFakeHost(send: (message: HostMessage) => void, options: Fa
     } else if (op === "add") {
       const flag = rest.indexOf("--from-ask");
       const fromAsk = flag >= 0 ? rest.splice(flag, 2)[1] : undefined;
+      const chatFlag = rest.indexOf("--from-chat");
+      const fromChat = chatFlag >= 0 ? rest.splice(chatFlag, 2)[1] : undefined;
+      if (fromChat !== undefined && !chatsOf(runId).some((c) => c.id === fromChat))
+        throw new Error(`whooper-draft: the run has no Ask conversation ${fromChat}; --from-chat takes the id of one of its chats`);
       const placeFlag = rest.indexOf("--from-place");
       const fromPlace = placeFlag >= 0 ? rest.splice(placeFlag, 2)[1] : undefined;
       if (fromPlace !== undefined) suggestingPlace(runId, fromPlace);
@@ -835,7 +852,9 @@ export function createFakeHost(send: (message: HostMessage) => void, options: Fa
       let k = 1;
       while (taken.has(`you-${k}`)) k++;
       const id = `you-${k}`;
-      const origin = fromAsk
+      const origin = fromChat
+        ? { origin: "ask" as const, chat: fromChat }
+        : fromAsk
         ? { origin: "ask" as const, ask: Number(fromAsk) }
         : fromPlace
           ? { origin: "place" as const, place: fromPlace }
@@ -1107,6 +1126,27 @@ export function createFakeHost(send: (message: HostMessage) => void, options: Fa
     if (refusal) throw new Error(refusal);
     const [runId, ...rest] = args;
     const flag = (name: string) => (rest.includes(name) ? rest[rest.indexOf(name) + 1] : undefined);
+    const chatId = flag("--chat");
+    if (chatId !== undefined) return chatAction(runId, chatId, rest.filter((_, i) => rest[i] !== "--chat" && rest[i - 1] !== "--chat"));
+    const plain = ["--thread", "--retry", "--stop", "--queue", "--resume"].every((f) => !rest.includes(f));
+    if (options.askChats && plain && rest.includes("--json")) {
+      const id = (chatsOf(runId).length + 1).toString(16).padStart(32, "0");
+      const r = record(runId);
+      const chat: AskChat = {
+        id,
+        run_id: runId,
+        agent: "claude",
+        quote: flag("--quote") ?? null,
+        from: flag("--from") ?? null,
+        finding: null,
+        started_at: new Date().toISOString(),
+        context: `Whooper review: ${r.repo}#${r.pr}`,
+        chat: { format: 1, id, status: "idle", items: [], queue: [], queue_held: false },
+      };
+      chatsOf(runId).push(chat);
+      startTurn(runId, chat, rest[0]);
+      return { chat: id, state: structuredClone(chat.chat) };
+    }
     const queue = flag("--queue");
     if (queue !== undefined) {
       if (!asksOf(runId).some((a) => a.id === Number(queue) && a.thread === a.id))
@@ -1190,6 +1230,98 @@ export function createFakeHost(send: (message: HostMessage) => void, options: Fa
     const done: Ask = { ...answered, status: "answered", answer };
     saveAsk(runId, done);
     return structuredClone(done);
+  }
+
+  let chatItems = 0;
+  const chatItem = () => `item-${++chatItems}`;
+  /** Runs a turn of chat with text, as whooper run's host would: running until `wait` lets it go,
+   * then the agent's answer, or with options.chatApproval, an approval the user answers first. */
+  function startTurn(runId: string, chat: AskChat, text: string) {
+    const state = chat.chat;
+    state.items.push({ kind: "user", id: chatItem(), text, at: Date.now() });
+    state.status = "running";
+    changed([`chats/${chat.id}/items.jsonl`]);
+    const turn = state.items.length;
+    void Promise.resolve(options.wait?.("ask", [runId, text])).then(() => {
+      // A stop or steer ended this turn meanwhile.
+      if (state.status !== "running" || state.items.slice(turn).some((i) => i.kind === "ended")) return;
+      if (options.chatApproval?.(text)) {
+        state.items.push({ kind: "approval", id: chatItem(), title: "Run make test", detail: null, status: "waiting", answer: null, options: [
+          { option_id: "allow", label: "Allow", kind: "allow_once" },
+          { option_id: "reject", label: "Reject", kind: "reject_once" },
+        ] });
+        state.status = "needs_you";
+        changed([`chats/${chat.id}/items.jsonl`]);
+        return;
+      }
+      endTurn(runId, chat, options.answer?.(text, []) ?? fakeAnswer(text));
+    });
+  }
+
+  /** Ends chat's turn with answer, and runs its next queued message unless the queue is held. */
+  function endTurn(runId: string, chat: AskChat, answer: string) {
+    const state = chat.chat;
+    state.items.push({ kind: "assistant", id: chatItem(), text: answer, streaming: false });
+    state.items.push({ kind: "ended", id: chatItem(), reason: "completed", error: null });
+    state.status = "idle";
+    changed([`chats/${chat.id}/items.jsonl`]);
+    const next = state.queue_held ? undefined : state.queue.shift();
+    if (next) startTurn(runId, chat, next.text);
+  }
+
+  let queuedIds = 0;
+  /** whooper ask <run-id> --chat <id> ...: what AgentChat does to a chat (src/ask_chat.rs). */
+  function chatAction(runId: string, id: string, rest: string[]): string {
+    const chat = chatsOf(runId).find((c) => c.id === id);
+    if (!chat) throw new Error(`whooper-ask: review ${runId} has no chat ${id}`);
+    const state = chat.chat;
+    const interrupt = () => {
+      state.items.push({ kind: "ended", id: chatItem(), reason: "interrupted", error: null });
+      for (const item of state.items) if ((item.kind === "approval" || item.kind === "question") && item.status === "waiting") item.status = "cancelled";
+      state.status = "idle";
+    };
+    const [what, ...more] = rest;
+    if (what === "--stop") {
+      if (state.status === "idle") throw new Error(`whooper-ask: chat ${id} runs no turn`);
+      interrupt();
+      state.queue_held = true;
+    } else if (what === "--queue-resume") {
+      state.queue_held = false;
+      const next = state.status === "idle" ? state.queue.shift() : undefined;
+      if (next) startTurn(runId, chat, next.text);
+    } else if (what === "--queue-edit") state.queue = state.queue.map((q) => (q.id === more[0] ? { ...q, text: more[1] } : q));
+    else if (what === "--queue-remove") state.queue = state.queue.filter((q) => q.id !== more[0]);
+    else if (what === "--steer" || what === "--steer-queued") {
+      const text = what === "--steer" ? more[0] : state.queue.find((q) => q.id === more[0])?.text;
+      if (text === undefined) throw new Error(`whooper-ask: chat ${id} has no queued message ${more[0]}`);
+      state.queue = state.queue.filter((q) => q.id !== more[0]);
+      if (state.status !== "idle") interrupt();
+      startTurn(runId, chat, text);
+    } else if (what !== undefined && !what.startsWith("--")) {
+      if (state.status === "idle" && !state.queue.length) startTurn(runId, chat, what);
+      else state.queue.push({ id: `queued-${++queuedIds}`, text: what });
+    } else throw new Error("whooper-ask: usage: whooper ask <run-id> --chat <id> ...");
+    changed([`chats/${id}/items.jsonl`]);
+    return `chat ${id}\n`;
+  }
+
+  /** whooper approval <run-id> <request> <option> --chat <id>: answers what a chat's agent asks, once
+   * Prompting Time's confirmation showed the chat, its review, and the answer; the turn then goes on
+   * to its answer. */
+  async function answerChat(runId: string, request: string, option: string, id: string): Promise<string> {
+    const chat = chatsOf(runId).find((c) => c.id === id);
+    const item = chat?.chat.items.find((i) => i.id === request);
+    if (!chat || item?.kind !== "approval" || item.status !== "waiting")
+      throw new CallError(`whooper approval: chat ${id} of review ${runId} waits on no request ${request}`, { stage: "preview", exit_code: 1 });
+    const chosen = item.options.find((o) => o.option_id === option);
+    if (!chosen) throw new CallError(`whooper approval: request ${request} has no option ${option}`, { stage: "preview", exit_code: 1 });
+    const shown = { chat: chat.context, agent_asks: item.title, answer: chosen.label };
+    if (!(await options.confirmApproval?.(JSON.stringify(shown, null, 2)))) throw new CallError("Nothing ran: the confirmation was cancelled.", { stage: "cancelled" });
+    item.status = "answered";
+    item.answer = option;
+    chat.chat.status = "running";
+    endTurn(runId, chat, options.answer?.(item.title, []) ?? fakeAnswer(item.title));
+    return `Answered request ${request} of chat ${id}\n`;
   }
 
   /** whooper swarm: starts --agents agents, 4 unless it says, each an ask on its angle that answers at
@@ -1470,7 +1602,7 @@ export function createFakeHost(send: (message: HostMessage) => void, options: Fa
           const saved = shownAsSaved(runId);
           return { run_id: runId, activity: saved.activity ?? [], setup_tail: saved.setup_tail ?? null };
         }
-        return rest[0] === "--asks" ? { run_id: runId, asks: show(runId).asks, ask_queue: show(runId).ask_queue } : show(runId);
+        return rest[0] === "--asks" ? { run_id: runId, asks: show(runId).asks, ask_queue: show(runId).ask_queue, chats: show(runId).chats ?? [] } : show(runId);
       case "details": {
         // As whooper details reads the PR now: its pending checks have passed since, and a PR read
         // for the first time has no labels, reviewers, or checks.
@@ -1658,6 +1790,7 @@ export function createFakeHost(send: (message: HostMessage) => void, options: Fa
       case "answer-approval": {
         if (args.some((arg) => arg.startsWith("--print") || arg.startsWith("--expect")))
           throw new Error("answer-approval asks to confirm first, so Prompting Time adds --print and --expect itself.");
+        if (rest.includes("--chat")) return answerChat(runId, rest[0], rest[1], rest[rest.indexOf("--chat") + 1]);
         // As whooper approval: Prompting Time confirms the request --print wrote, and then the review's
         // agent goes on, so the approval leaves its progress.
         const [id, option] = rest;

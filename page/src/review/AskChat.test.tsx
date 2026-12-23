@@ -1,0 +1,91 @@
+import { screen, waitFor, within } from "@testing-library/dom";
+import { describe, expect, it, vi } from "vitest";
+import { NAME_RUN } from "../fixtures";
+import type { AskChat } from "../protocol";
+import { fireEvent, openReview, walkthrough } from "../test/review";
+
+// The Ask panel's conversations about a review that ran on this Mac: Ask conversations on eevee-chat
+// (src/ask_chat.rs), which AgentChat draws from the chat whooper show reads, and whose actions are
+// whooper ask --chat, with answers to what the agent asks confirmed (answer-approval --chat).
+
+const RUN = NAME_RUN;
+const panel = () => screen.queryByRole("complementary", { name: "Ask about this PR" });
+const askBox = () => within(panel()!).getByRole("textbox", { name: "Question" });
+
+function gate() {
+  let open!: () => void;
+  const promise = new Promise<void>((resolve) => (open = resolve));
+  return { promise, open };
+}
+
+/** Opens the panel on a new question about the whole PR and asks `text`. */
+async function ask(text: string) {
+  await walkthrough();
+  fireEvent.click(screen.getByRole("button", { name: "Ask · PR · A" }));
+  fireEvent.input(askBox(), { target: { value: text } });
+  fireEvent.click(within(panel()!).getByRole("button", { name: /^(Ask|Asking…)/ }));
+}
+
+describe("an Ask conversation on eevee-chat", () => {
+  it("starts with the question, shows the answer in AgentChat, and its follow-up goes to the chat", async () => {
+    const host = openReview(RUN, {}, { askChats: true, answer: (question) => `Answer to ${question}` });
+    await ask("Who calls ValidateName?");
+    await within(panel()!).findByText("Answer to Who calls ValidateName?", undefined, { timeout: 15_000 });
+    expect(host.calls("ask")[0]).toEqual([RUN, "Who calls ValidateName?", "--json"]);
+    // AgentChat's own composer sends the follow-up to the same chat.
+    const composer = within(panel()!).getByRole("textbox");
+    fireEvent.input(composer, { target: { value: "And from the API?" } });
+    fireEvent.keyDown(composer, { key: "Enter" });
+    await within(panel()!).findByText("Answer to And from the API?", undefined, { timeout: 15_000 });
+    const chat = host.calls("ask")[1];
+    expect(chat.slice(0, 2)).toEqual([RUN, "--chat"]);
+    expect(chat.slice(3)).toEqual(["And from the API?"]);
+  }, 30_000);
+
+  it("stops the running turn and holds the queue", async () => {
+    const asked = gate();
+    const host = openReview(RUN, {}, { askChats: true, wait: (action) => (action === "ask" ? asked.promise : undefined) });
+    await ask("A slow one");
+    const stop = await within(panel()!).findByRole("button", { name: /Stop/ }, { timeout: 15_000 });
+    fireEvent.click(stop);
+    await waitFor(() => expect(host.calls("ask").at(-1)?.at(-1)).toBe("--stop"));
+    await waitFor(() => expect(within(panel()!).queryByRole("button", { name: /Stop/ })).toBeNull());
+    asked.open();
+  }, 30_000);
+
+  it("answers what the agent asks only through Prompting Time's confirmation, which names the review", async () => {
+    const confirmApproval = vi.fn().mockResolvedValue(true);
+    const host = openReview(RUN, {}, { askChats: true, chatApproval: () => true, confirmApproval, answer: () => "Tests pass." });
+    await ask("Run the tests");
+    const allow = await within(panel()!).findByRole("button", { name: "Allow" }, { timeout: 15_000 });
+    fireEvent.click(allow);
+    await waitFor(() => expect(confirmApproval).toHaveBeenCalledTimes(1));
+    const shown = JSON.parse(confirmApproval.mock.calls[0][0] as string) as { chat: string };
+    expect(shown.chat).toMatch(/^Whooper review: /);
+    const answered = host.calls("answer-approval")[0];
+    expect([answered[0], answered[2], answered[3]]).toEqual([RUN, "allow", "--chat"]);
+    await within(panel()!).findByText("Tests pass.", undefined, { timeout: 15_000 });
+  }, 30_000);
+
+  it("lists the review's chats under Other conversations, and opens on one whose turn runs", async () => {
+    const chat = (id: string, text: string, status: AskChat["chat"]["status"]): AskChat => ({
+      id,
+      run_id: RUN,
+      agent: "claude",
+      quote: null,
+      from: null,
+      finding: null,
+      started_at: "2031-07-27T01:00:00Z",
+      context: "Whooper review: example-org/widgets#133",
+      chat: { format: 1, id, status, items: [{ kind: "user", id: "u", text, at: 0 }], queue: [], queue_held: false },
+    });
+    openReview(RUN, { chats: [chat("a".repeat(32), "An old question", "idle"), chat("b".repeat(32), "Still running", "running")] }, { askChats: true });
+    await walkthrough();
+    await waitFor(() => expect(panel()).toBeTruthy(), { timeout: 15_000 });
+    expect(panel()).toHaveTextContent("Still running");
+    expect(panel()).toHaveTextContent("Other conversations · 1");
+    fireEvent.click(within(panel()!).getByRole("button", { name: /An old question/ }));
+    expect(panel()).toHaveTextContent("Other conversations · 1");
+    expect(within(panel()!).getByRole("button", { name: /Still running/ })).toBeInTheDocument();
+  }, 30_000);
+});

@@ -563,7 +563,7 @@ describe("Whooper's page with the fake host", () => {
     fireEvent.input(screen.getByRole("textbox", { name: "Question" }), { target: { value: "Did it run out of time?" } });
     fireEvent.click(screen.getByRole("button", { name: "Ask" }));
     expect(await screen.findByText(/about: Did it run out of time\?/)).toBeInTheDocument();
-    expect(host.calls("ask")).toEqual([[failed, "Did it run out of time?"]]);
+    expect(host.calls("ask")).toEqual([[failed, "Did it run out of time?", "--wait"]]);
 
     fireEvent.click(await enabled(() => screen.getByRole("button", { name: "Rerun review" })));
     // The line says at once that the rerun is starting, then that it waits for a slot, with no Check

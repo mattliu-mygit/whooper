@@ -69,15 +69,25 @@
 //                              bin/whooper show --file: lines of a changed file at the review's head
 //                              commit, read from the repo's clone, for Show more lines; a FileLines
 //   draft <run-id> [<op> [<finding>] [<text>]], draft <run-id> add <path> <side> <line> <text>
-//   [--from-ask <ask-id>], draft <run-id> remove <id>
+//   [--from-ask <ask-id> | --from-chat <chat-id>], draft <run-id> remove <id>
 //                              bin/whooper-draft: changes the drafts and prints them; add puts a
-//                              comment on a line of the diff, the user's own or, with --from-ask, an
-//                              Ask answer's; remove deletes an added comment
-//   ask <run-id> <question>    bin/whooper-ask: Ask why on a failed or waiting review; prints the
-//                              answer
+//                              comment on a line of the diff, the user's own or, with --from-ask or
+//                              --from-chat, an Ask answer's; remove deletes an added comment
+//   ask <run-id> <question> --wait
+//                              bin/whooper-ask: Ask why on a failed or waiting review; prints the
+//                              answer once its turn ends
 //   ask <run-id> <question> (--quote <text> --from <where> | --thread <n>)? --json
 //                              bin/whooper-ask: the Ask panel's question, about selected text or a
-//                              follow-up in conversation n; prints the saved Ask
+//                              follow-up in conversation n; prints the saved Ask, or, for a review
+//                              that ran on this Mac, {chat, state}: the Ask conversation on
+//                              eevee-chat it started (AskChat)
+//   ask <run-id> --chat <id> (<message> | --stop | --steer <text> | --steer-queued <qid> |
+//   --queue-edit <qid> <text> | --queue-remove <qid> | --queue-resume)
+//                              bin/whooper-ask: what AgentChat does to an Ask conversation on
+//                              eevee-chat: a message runs now or queues behind the running turn
+//   answer-approval <run-id> <request> <option> --chat <id> [--guide <text>] [--answer <text>]...
+//                              bin/whooper approval, after Prompting Time's confirmation: answers
+//                              what an Ask conversation's agent asks
 //   ask <run-id> --retry <n> --json
 //                              bin/whooper-ask: asks ask n again in place, after it was interrupted,
 //                              stopped, or failed; prints the saved Ask
@@ -130,6 +140,8 @@
 //   pause, resume              bin/whooper-pause, bin/whooper-resume
 //   get-settings               bin/whooper-settings get: the settings, for the Settings tab
 //   save-settings <json>       bin/whooper-settings set: saves the changed settings, or refuses why
+
+import type { ChatState } from "solid-ditto/chat";
 
 export const PROTOCOL_VERSION = 2;
 
@@ -729,6 +741,9 @@ export interface Shown {
   /** The follow-ups the Ask panel queued in each conversation, oldest first, by the number of the ask
    * that started it, from asks/queue.json; an older Whooper leaves it out. */
   ask_queue?: Record<string, string[]>;
+  /** The review's Ask conversations on eevee-chat (src/ask_chat.rs), oldest first: each one the user
+   * started about a review that ran on this Mac; an older Whooper leaves it out. */
+  chats?: AskChat[];
   /** The agents' captures of what the change does (whooper capture), oldest first; an older Whooper
    * leaves it out. */
   captures?: Capture[];
@@ -957,6 +972,24 @@ export interface FileLines {
 /** The line whooper-submit opens an AI-written comment with, a finding's or an Ask answer's, and the
  * page writes before an Ask answer it adds to the review's message. */
 export const VETTED = "AI comment (vetted)";
+
+/** An Ask conversation on eevee-chat, as whooper show --asks lists it: its settings, the line the
+ * confirmation of each answer names it by, and the chat in eevee-chat's format 1, which AgentChat draws. */
+export interface AskChat {
+  /** The chat's id, 32 hex digits, which whooper ask --chat names. */
+  id: string;
+  run_id: string;
+  /** The AI the conversation runs on, such as claude. */
+  agent: string;
+  /** Text the user selected in the review, and where it sits, which the conversation is about. */
+  quote: string | null;
+  from: string | null;
+  finding: string | null;
+  started_at: string;
+  /** "Whooper review: owner/repo#123". */
+  context: string | null;
+  chat: ChatState;
+}
 
 /** One of whooper-ask's saved asks, asks/<id>.json, which whooper ask writes as it starts and again
  * when its answer comes or it fails. */
@@ -1249,6 +1282,8 @@ export interface AddedComment {
    * was a finding or left-out candidate of the previous review, which posts as that finding would. */
   origin?: "user" | "ask" | "place" | "finding";
   ask?: number;
+  /** For origin ask: the Ask conversation on eevee-chat whose answer it is (whooper draft --from-chat). */
+  chat?: string;
   place?: string;
   /** For origin finding: the finding's kind, which labels a text without a label, and its title. */
   kind?: Finding["kind"];
@@ -1643,7 +1678,7 @@ export interface PlacesRewrite {
 export type DraftChange =
   | { op: "include" | "leave-out" | "include-fix" | "leave-out-fix"; finding: string }
   | { op: "text"; finding: string; text: string }
-  | { op: "add"; path: string; side: "LEFT" | "RIGHT"; line: number; text: string; fromAsk?: number; fromPlace?: string }
+  | { op: "add"; path: string; side: "LEFT" | "RIGHT"; line: number; text: string; fromAsk?: number; fromChat?: string; fromPlace?: string }
   | { op: "remove"; finding: string }
   | { op: "dismiss"; place: string }
   | { op: "approve" | "comment" }

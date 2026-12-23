@@ -1,7 +1,7 @@
 import { createRoot, flush } from "solid-js";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { CallError, type PageMessage } from "./protocol";
-import { createPageStore, HOLD_MS, keepStreamed, ACTIVITY, ASK_SO_FAR, UNREAD } from "./store";
+import { createPageStore, HOLD_MS, keepStreamed, ACTIVITY, ASK_SO_FAR, CHAT_CHANGED, UNREAD } from "./store";
 import type { Ask } from "./protocol";
 
 /** A store wired to a host the test answers by hand. */
@@ -268,6 +268,18 @@ describe("the page store", () => {
     ];
     expect(left.filter((file) => !UNREAD.test(file))).toEqual([]);
     expect(read.filter((file) => UNREAD.test(file))).toEqual([]);
+  });
+
+  it("reads the open review's asks alone for a chat its host writes, and nothing for the chats' other files", () => {
+    const chat = `chats/${"0a".repeat(16)}`;
+    for (const file of [`${chat}/items.jsonl`, `${chat}/chat.json`, `${chat}/.chat.json.Ab12Cd`]) {
+      expect(CHAT_CHANGED.test(file)).toBe(true);
+      expect(UNREAD.test(file)).toBe(true);
+    }
+    for (const file of [`${chat}/transcript/stream.jsonl`, `${chat}/github-reads.jsonl`, "chats/.changes", "chats/.lock"]) {
+      expect(CHAT_CHANGED.test(file)).toBe(false);
+      expect(UNREAD.test(file)).toBe(true);
+    }
   });
 
   it("names an ask's answer so far and its steps, and the temporary file whooper ask writes each to, by run", () => {

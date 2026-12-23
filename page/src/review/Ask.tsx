@@ -1,10 +1,10 @@
 import { createEffect, createMemo, createSignal, For, Match, onCleanup, onSettled, Show, Switch, untrack } from "solid-js";
 import { Button, ChevronsLeftIcon, ChevronsRightIcon, IconButton, Markdown } from "solid-ditto";
-import { Composer, EmptyState, ErrorNotice, Message, Queue, Quote, StatusLine, Step, Steps, StreamingText, Thread } from "solid-ditto/chat";
+import { AgentChat, Composer, EmptyState, ErrorNotice, Message, Queue, Quote, StatusLine, Step, Steps, StreamingText, Thread } from "solid-ditto/chat";
 import { createFeedback, FeedbackLine, SLOW_MS } from "../feedback";
 import { overlayOpen, typing } from "../keys";
 import { readPatch, showsLine } from "../patch";
-import { askStatus, type Ask, type Review, type SwarmAngle } from "../protocol";
+import { askStatus, type Ask, type AskChat, type Review, type SwarmAngle } from "../protocol";
 import { createSameMemo } from "../same";
 import { askThreads, type AskQueue, type PageStore } from "../store";
 import { aiLabel, answerMarkdown, PROGRESS_TICK_MS, progressWords, TITLE } from "../text";
@@ -17,8 +17,9 @@ import { DraftButton, draftHost, DraftList, focusItem, isDraftAsk, itemRequest, 
 import { anchorText, readSelection, withQuote, type Anchor, type Rect, type Selected } from "./selection";
 
 /** What the Ask panel shows: a new question, about text the user selected or about the whole review,
- * or the conversation ask `id` started, where the next question follows up. */
-type Current = { kind: "new"; quote: { text: string; from: string } | null } | { kind: "thread"; id: number };
+ * the conversation ask `id` started, where the next question follows up, or Ask conversation `id` on
+ * eevee-chat, which AgentChat draws (AskChatView). */
+type Current = { kind: "new"; quote: { text: string; from: string } | null } | { kind: "thread"; id: number } | { kind: "chat"; id: string };
 
 /** The Ask panel's tabs: Ask, the conversation with Whooper's ask agent, and PR, what GitHub says of
  * the pull request (PrTab). */
@@ -44,21 +45,23 @@ export function createAsk(store: PageStore, quiet: () => boolean = () => false) 
   // Bumped each time the panel should put the focus in its question box.
   const [focusAsk, setFocusAsk] = createSignal(0);
   // A review whose newest ask has no answer, as one still being answered or one interrupted or failed
-  // while the user was away, opens with the panel on that conversation, as the user left it.
+  // while the user was away, or with an Ask conversation whose turn runs or waits on the user, opens
+  // with the panel on that conversation, as the user left it.
   let looked = false;
   createEffect(
     () => {
       const asks = store.state.shown?.asks;
       if (!asks) return null;
       const newest = asks.reduce<Ask | null>((last, ask) => (last && last.id > ask.id ? last : ask), null);
-      return { unanswered: newest && askStatus(newest) !== "answered" ? newest.thread : null };
+      const chat = [...(store.state.shown?.chats ?? [])].reverse().find((c) => c.chat.status !== "idle");
+      return { unanswered: newest && askStatus(newest) !== "answered" ? newest.thread : null, chat: chat?.id ?? null };
     },
     (read) => {
       if (!read || looked) return;
       looked = true;
       // Not over another panel at the right, such as a stack's, which the user opened.
-      if (read.unanswered === null || untrack(quiet)) return;
-      setCurrent({ kind: "thread", id: read.unanswered });
+      if ((read.unanswered === null && read.chat === null) || untrack(quiet)) return;
+      setCurrent(read.chat !== null ? { kind: "chat", id: read.chat } : { kind: "thread", id: read.unanswered! });
       setOpen(true);
     },
   );
@@ -138,11 +141,11 @@ async function saveDraft(
   anchor: Anchor | null,
   quote: string | null,
   text: string,
-  fromAsk?: number,
+  from?: { fromAsk: number } | { fromChat: string },
 ): Promise<{ said: string; id: string | null }> {
   if (anchor?.kind === "code") {
     const before = new Set((store.state.review!.drafts.comments ?? []).map((c) => c.id));
-    const drafts = await store.changeDraft({ op: "add", path: anchor.path, side: anchor.side, line: anchor.line, text: text.trim(), fromAsk });
+    const drafts = await store.changeDraft({ op: "add", path: anchor.path, side: anchor.side, line: anchor.line, text: text.trim(), ...from });
     const added = (drafts.comments ?? []).find((c) => !before.has(c.id));
     return { said: `Added a draft comment on ${anchorText(anchor)}. It goes out only when you submit the review.`, id: added?.id ?? null };
   }
@@ -537,7 +540,7 @@ function AskItem(props: { store: PageStore; ask: Ask; quote: string | null; from
       disabled={feedback.pending() || added()}
       onClick={() =>
         void feedback.run("Adding the answer as a draft…", async () => ({
-          text: (await saveDraft(props.store, anchor(), props.quote, props.ask.answer ?? "", props.ask.id)).said,
+          text: (await saveDraft(props.store, anchor(), props.quote, props.ask.answer ?? "", { fromAsk: props.ask.id })).said,
         }))
       }
     >
@@ -715,6 +718,85 @@ function otherLabel(thread: Ask[]): string {
   return word ? `${count} · ${word}` : count;
 }
 
+/**
+ * An Ask conversation on eevee-chat (src/ask_chat.rs): AgentChat draws the chat whooper show read,
+ * with its composer, queue, Stop, and the approvals and questions its agent's mode asks about, whose
+ * answers go through Prompting Time's confirmation (answer-approval). Once its turn ended with an
+ * answer, the answer adds as a draft comment on the line the conversation's quote sits on, or to the
+ * review's message, as an ask's does. Why Whooper refused an action shows under it.
+ */
+function AskChatView(props: { store: PageStore; chat: AskChat }) {
+  const feedback = createFeedback();
+  const [refused, setRefused] = createSignal<string | null>(null);
+  const go = (work: () => Promise<void>) => {
+    setRefused(null);
+    work().catch((e: unknown) => setRefused(e instanceof Error ? e.message : String(e)));
+  };
+  const on = () => props.store.chat(props.chat.id);
+  const actions = {
+    send: (text: string) => go(() => on().send(text)),
+    steer: (message: { text: string } | { queued: string }) => go(() => on().steer(message)),
+    stop: () => go(() => on().stop()),
+    answer: (request: string, reply: { option: string; guidance?: string } | { answers: string[] }) => go(() => on().answer(request, reply)),
+    queueEdit: (id: string, text: string) => go(() => on().queueEdit(id, text)),
+    queueRemove: (id: string) => go(() => on().queueRemove(id)),
+    queueResume: () => go(() => on().queueResume()),
+  };
+  const anchor = () => codeAnchor(props.store.state.review!, props.chat.from);
+  // The agent's last message, once its turn ended as completed, with nothing after it but that end.
+  const answer = () => {
+    const items = props.chat.chat.items;
+    const ended = items.at(-1);
+    const said = items.at(-2);
+    if (props.chat.chat.status !== "idle" || ended?.kind !== "ended" || ended.reason !== "completed" || said?.kind !== "assistant") return null;
+    return said.text;
+  };
+  const added = () => (props.store.state.review!.drafts.comments ?? []).some((c) => c.chat === props.chat.id && c.text === answer()?.trim());
+  return (
+    <>
+      <AgentChat
+        class="ask-chat"
+        state={props.chat.chat}
+        actions={actions}
+        label="Ask a follow-up"
+        renderText={(text) => <Markdown content={answerMarkdown(text())} />}
+      />
+      <Show when={answer() && !props.store.locked() ? answer() : null}>
+        {(text) => (
+          <div class="ask-chat-draft">
+            <Button
+              disabled={feedback.pending() || added()}
+              onClick={() =>
+                void feedback.run("Adding the answer as a draft…", async () => ({
+                  text: (await saveDraft(props.store, anchor(), props.chat.quote, text(), { fromChat: props.chat.id })).said,
+                }))
+              }
+            >
+              {added() ? "Added" : anchor() ? `Add the answer as a draft comment on ${anchor()!.path.split("/").at(-1)}:${anchor()!.line}` : "Add the answer to the review's message"}
+            </Button>
+          </div>
+        )}
+      </Show>
+      <FeedbackLine feedback={feedback} held={false} />
+      <Show when={refused()}>{(why) => <ErrorNotice title="Whooper refused that">{why()}</ErrorNotice>}</Show>
+    </>
+  );
+}
+
+/** A chat's name in Other conversations: its first message, cut to a line. */
+function chatName(chat: AskChat): string {
+  const first = chat.chat.items.find((i) => i.kind === "user");
+  return first && "text" in first ? first.text.split("\n")[0] : "A conversation";
+}
+
+/** What Other conversations says of a chat: how many messages, and what its turn does. */
+function chatLabel(chat: AskChat): string {
+  const count = chat.chat.items.filter((i) => i.kind === "user").length;
+  const word = { idle: "", waiting: "waiting…", running: "asking…", needs_you: "needs you", stopping: "stopping…" }[chat.chat.status];
+  const messages = count === 1 ? "1 question" : `${count} questions`;
+  return word ? `${messages} · ${word}` : messages;
+}
+
 /** What a new question the panel sends is about: text the user selected, or the whole review. */
 type About = { quote: string; from: string } | null;
 
@@ -734,6 +816,11 @@ export function AskPanel(props: { ask: AskState; width?: AskWidth }) {
   // A new read of the review brings new objects for the same asks; the ones that are equal stay as
   // they were, so an answer isn't drawn again, which would scroll the panel and lose a selection in it.
   const threads = createSameMemo(() => askThreads(store.state.shown?.asks ?? [], store.state.asked));
+  const chats = createSameMemo(() => store.state.shown?.chats ?? []);
+  const shownChat = () => {
+    const now = props.ask.current();
+    return now.kind === "chat" ? chats().find((c) => c.id === now.id) ?? null : null;
+  };
   const [question, setQuestion] = createSignal("");
   // The question that runs, shown in the conversation while it does, or after it failed.
   const [asked, setAsked] = createSignal<string | null>(null);
@@ -771,10 +858,13 @@ export function AskPanel(props: { ask: AskState; width?: AskWidth }) {
   const quote = () => {
     const now = props.ask.current();
     if (now.kind === "new") return now.quote;
+    const chat = shownChat();
+    if (chat) return chat.quote ? { text: chat.quote, from: chat.from ?? "the review" } : null;
     const first = thread()?.[0];
     return first?.quote ? { text: first.quote, from: first.from ?? "the review" } : null;
   };
   const others = () => threads().filter((t) => t !== thread());
+  const otherChats = () => chats().filter((c) => c.id !== shownChat()?.id);
   // The shown conversation's queue, whether an answer runs in it, and why its queue waits, if it does:
   // whooper ask's refusal, or "" after its last ask failed or was interrupted.
   const queue = () => {
@@ -816,6 +906,11 @@ export function AskPanel(props: { ask: AskState; width?: AskWidth }) {
       setQuestion("");
       return;
     }
+    if (now.kind === "chat") {
+      setQuestion("");
+      void store.chat(now.id).send(text).catch(() => setQuestion(text));
+      return;
+    }
     if (feedback.busy()) return;
     const about: About = now.quote ? { quote: now.quote.text, from: now.quote.from } : null;
     setSending({ text, about, before: new Set(untrack(threads).flat().map((a) => a.id)) });
@@ -825,7 +920,7 @@ export function AskPanel(props: { ask: AskState; width?: AskWidth }) {
     await feedback.run("Asking…", async () => {
       const saved = await store.askInPanel(text, about);
       failed = false;
-      props.ask.setCurrent({ kind: "thread", id: saved.thread });
+      props.ask.setCurrent("chat" in saved ? { kind: "chat", id: saved.chat } : { kind: "thread", id: saved.thread });
       return {};
     });
     const recorded = untrack(arrived) !== null;
@@ -876,6 +971,37 @@ export function AskPanel(props: { ask: AskState; width?: AskWidth }) {
     },
   );
 
+  // The conversations not shown, the chats first, as the newer ones.
+  const otherConversations = () => (
+    <Show when={others().length + otherChats().length > 0}>
+      <details class="ask-others">
+        <summary>Other conversations · {others().length + otherChats().length}</summary>
+        <ul>
+          <For each={otherChats()}>
+            {(c) => (
+              <li>
+                <button type="button" class="ask-other" onClick={() => props.ask.setCurrent({ kind: "chat", id: c.id })}>
+                  <span class="ask-other-text">{chatName(c)}</span>
+                  <span class="walk-count">{chatLabel(c)}</span>
+                </button>
+              </li>
+            )}
+          </For>
+          <For each={others()}>
+            {(t) => (
+              <li>
+                <button type="button" class="ask-other" onClick={() => props.ask.setCurrent({ kind: "thread", id: t[0].id })}>
+                  <span class="ask-other-text">{threadName(t[0])}</span>
+                  <span class="walk-count">{otherLabel(t)}</span>
+                </button>
+              </li>
+            )}
+          </For>
+        </ul>
+      </details>
+    </Show>
+  );
+
   return (
     <Show
       when={props.ask.open()}
@@ -905,7 +1031,7 @@ export function AskPanel(props: { ask: AskState; width?: AskWidth }) {
         <header class="ask-panel-head">
           <PanelTabs />
           <span class="w-spacer" />
-          <Show when={panelTab() === "ask" && (props.ask.current().kind === "thread" || quote())}>
+          <Show when={panelTab() === "ask" && (props.ask.current().kind !== "new" || quote())}>
             <Button onClick={() => props.ask.ask(null)}>New question</Button>
           </Show>
           <Show when={panelTab() === "ask" && !store.isLocal()}>
@@ -930,25 +1056,14 @@ export function AskPanel(props: { ask: AskState; width?: AskWidth }) {
           }
         >
         <div class="ask-tab" role="tabpanel" id="ask-panel-ask" aria-labelledby="ask-tab-ask">
+        {/* By id, so a new read of the chat passes AgentChat its new state rather than drawing it again. */}
+        <Show
+          when={shownChat()?.id}
+          fallback={
+        <>
         {/* It keeps the newest text in view while the reader is at the end, as an answer streams in. */}
         <Thread label="Conversation" class="ask-thread">
-          <Show when={others().length > 0}>
-            <details class="ask-others">
-              <summary>Other conversations · {others().length}</summary>
-              <ul>
-                <For each={others()}>
-                  {(t) => (
-                    <li>
-                      <button type="button" class="ask-other" onClick={() => props.ask.setCurrent({ kind: "thread", id: t[0].id })}>
-                        <span class="ask-other-text">{threadName(t[0])}</span>
-                        <span class="walk-count">{otherLabel(t)}</span>
-                      </button>
-                    </li>
-                  )}
-                </For>
-              </ul>
-            </details>
-          </Show>
+          {otherConversations()}
           <Show when={quote()}>
             {(q) => (
               <Quote source={`Selected in ${q().from}`}>{q().text}</Quote>
@@ -1033,6 +1148,17 @@ export function AskPanel(props: { ask: AskState; width?: AskWidth }) {
             }
           }}
         />
+        </Show>
+        </>
+          }
+        >
+          {(id) => (
+            <div class="ask-chat-view">
+              {otherConversations()}
+              <Show when={quote()}>{(q) => <Quote source={`Selected in ${q().from}`}>{q().text}</Quote>}</Show>
+              <Show when={chats().find((c) => c.id === id())}>{(chat) => <AskChatView store={store} chat={chat()} />}</Show>
+            </div>
+          )}
         </Show>
         </div>
         </Show>

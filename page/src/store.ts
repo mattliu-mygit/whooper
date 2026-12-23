@@ -10,6 +10,7 @@ import {
   readHostMessage,
   type AddedComment,
   type Ask,
+  type AskChat,
   type BatchResults,
   type SwarmStarted,
   type CaptureSide,
@@ -144,6 +145,25 @@ export interface PageState {
 
 export type PageStore = ReturnType<typeof createPageStore>;
 
+/** What whooper ask --json prints when it starts an Ask conversation on eevee-chat, as for a review
+ * that ran on this Mac: the chat's id (the state it prints too goes unread; the review's asks are read
+ * again). */
+export interface StartedChat {
+  chat: string;
+}
+
+/** What AgentChat calls for one Ask conversation (store.chat), each a promise that rejects with why
+ * Whooper refused. */
+export interface AskChatActions {
+  send(text: string): Promise<void>;
+  steer(message: { text: string } | { queued: string }): Promise<void>;
+  stop(): Promise<void>;
+  queueEdit(id: string, text: string): Promise<void>;
+  queueRemove(id: string): Promise<void>;
+  queueResume(): Promise<void>;
+  answer(request: string, reply: { option: string; guidance?: string } | { answers: string[] }): Promise<void>;
+}
+
 /** A follow-up the user queued in the Ask panel: its question, and a number the page gives it for
  * Edit and Remove. */
 export interface QueuedAsk {
@@ -276,6 +296,7 @@ function draftArgs(id: string, change: DraftChange): string[] {
   if (change.op === "add") args.push(change.path, change.side, String(change.line));
   if ("text" in change) args.push(change.text);
   if (change.op === "add" && change.fromAsk !== undefined) args.push("--from-ask", String(change.fromAsk));
+  if (change.op === "add" && change.fromChat !== undefined) args.push("--from-chat", change.fromChat);
   if (change.op === "add" && change.fromPlace !== undefined) args.push("--from-place", change.fromPlace);
   if (change.op === "dismiss") args.push(change.place);
   return args;
@@ -452,7 +473,13 @@ export const READ_RETRY_MS = 1000;
  * the page reads nothing again for them. The Ask queues, asks/queue.json, are read, but only the page
  * changes them, so it reads nothing again for them either. */
 export const UNREAD =
-  /^runs\/[^/]+\/((head|base|tmp)(\/|$)|(log\.md|setup\.log|teardown\.log|fetch\.log|activity\.jsonl)$|(.*\/)?([^/]*\.)?(transcript\.jsonl?|stdout\.log|stderr\.log|prompt\.md)$|asks\/\.?queue\.json(\.[^/]*)?$|captures\/\d+\/boxes\.json$)|^locks\/[^/]+\/work(\/|$)|^[^/]+\.log$/;
+  /^chats\/|^runs\/[^/]+\/((head|base|tmp)(\/|$)|(log\.md|setup\.log|teardown\.log|fetch\.log|activity\.jsonl)$|(.*\/)?([^/]*\.)?(transcript\.jsonl?|stdout\.log|stderr\.log|prompt\.md)$|asks\/\.?queue\.json(\.[^/]*)?$|captures\/\d+\/boxes\.json$)|^locks\/[^/]+\/work(\/|$)|^[^/]+\.log$/;
+
+/** A chat of an Ask conversation on eevee-chat as its host writes it, chats/<id>/chat.json or
+ * items.jsonl in Whooper's state folder, a few times a second while its agent works. Its path names no
+ * review, so the page reads the open review's asks alone, at once, when that review has chats. The
+ * chats' other files, such as the session's transcript, are UNREAD. */
+export const CHAT_CHANGED = /^chats\/[0-9a-f]{32}\/\.?(chat\.json|items\.jsonl)(\.[^/]*)?$/;
 
 /** An ask's answer so far, asks/<n>.partial.md in a run's folder, or its steps so far,
  * asks/<n>.steps.txt, or the temporary file whooper ask writes either to first, which it rewrites a
@@ -818,12 +845,15 @@ export function createPageStore(link: HostLink) {
     return coalesce(`asks ${id}`, async () => {
       if (openRun() !== id) return;
       try {
-        const read = (await readCall("show-review", [id, "--asks"])) as { asks: Ask[] } | null;
+        const read = (await readCall("show-review", [id, "--asks"])) as { asks: Ask[]; chats?: AskChat[] } | null;
         if (!read || openRun() !== id || state.shown?.run_id !== id) return;
         const asks = keepStreamed(state.shown.asks, read.asks);
-        if (same(state.shown.asks, asks)) return;
+        const chats = read.chats ?? [];
+        if (same(state.shown.asks, asks) && same(state.shown.chats ?? [], chats)) return;
         setState((s) => {
-          if (s.shown) s.shown.asks = asks;
+          if (!s.shown) return;
+          s.shown.asks = asks;
+          s.shown.chats = chats;
         });
         advanceShown(id, asks);
       } catch {
@@ -863,12 +893,25 @@ export function createPageStore(link: HostLink) {
    * review again before it rejects, so the panel knows whether whooper ask saved the ask as failed,
    * which then says why with Retry, or refused before it started. */
   async function askInRun(id: string, args: string[]): Promise<Ask> {
-    let saved: Ask;
+    const saved = await askOrChat(id, args);
+    if ("chat" in saved) throw new Error("whooper ask started an Ask conversation where the page asked for a saved ask");
+    return saved;
+  }
+
+  /** askInRun, for a question whooper ask may start as an Ask conversation on eevee-chat instead, as
+   * it does about a review that ran on this Mac: then it reads the review's asks again, so the chat
+   * shows, and resolves with its id. */
+  async function askOrChat(id: string, args: string[]): Promise<Ask | StartedChat> {
+    let saved: Ask | StartedChat;
     try {
-      saved = (await holdingAsk(() => call("ask", args))) as Ask;
+      saved = (await holdingAsk(() => call("ask", args))) as Ask | StartedChat;
     } catch (e) {
       if (openRun() === id) await readReview(id);
       throw e;
+    }
+    if ("chat" in saved) {
+      if (openRun() === id) await readAsks(id);
+      return { chat: saved.chat };
     }
     setState((s) => {
       if (openRun() !== id) return;
@@ -1290,6 +1333,7 @@ export function createPageStore(link: HostLink) {
     // The open review's answer so far reads its asks alone, at once; another review's reads nothing.
     const open = openRun();
     if (open && files?.some((file) => ASK_SO_FAR.exec(file)?.[1] === open)) void readAsks(open);
+    if (open && state.shown?.run_id === open && state.shown.chats?.length && files?.some((file) => CHAT_CHANGED.test(file))) void readAsks(open);
     if (open && followsSteps(open) && files?.some((file) => ACTIVITY.exec(file)?.[1] === open)) void readActivity(open);
     const read = files === null ? null : files.filter((file) => !UNREAD.test(file) && !ASK_SO_FAR.test(file));
     if (read?.length === 0) return;
@@ -1613,7 +1657,9 @@ export function createPageStore(link: HostLink) {
     },
     ask: async (question: string) => {
       const id = runId();
-      const answer = String(await holdingAsk(() => call("ask", [id, question]))).trim();
+      // --wait: about a review that ran on this Mac, the question is an Ask conversation, whose answer
+      // whooper ask prints once its turn ends.
+      const answer = String(await holdingAsk(() => call("ask", [id, question, "--wait"]))).trim();
       setState((s) => {
         if (openRun() === id) s.answers.push({ question, answer });
       });
@@ -1621,13 +1667,37 @@ export function createPageStore(link: HostLink) {
     },
     /** The Ask panel's new question: about text the user selected, with where it sits, or else about
      * the whole review. Resolves with the saved ask. */
-    askInPanel: async (question: string, quote: { quote: string; from: string } | null) => {
+    askInPanel: async (question: string, quote: { quote: string; from: string } | null): Promise<Ask | StartedChat> => {
       const id = runId();
       const args = [id, question];
       if (quote) args.push("--quote", quote.quote, "--from", quote.from);
-      const saved = await askInRun(id, [...args, "--json"]);
-      void advanceAfter(id, saved.thread);
+      const saved = await askOrChat(id, [...args, "--json"]);
+      if (!("chat" in saved)) void advanceAfter(id, saved.thread);
       return saved;
+    },
+    /** What AgentChat does to Ask conversation `chat` of the open review (AskChatActions), each a call
+     * of whooper ask --chat, after which the review's asks are read again. Rejects with why it refused. */
+    chat: (chat: string): AskChatActions => {
+      const id = runId();
+      const on = async (args: string[]) => {
+        await call("ask", [id, "--chat", chat, ...args]);
+        if (openRun() === id) await readAsks(id);
+      };
+      return {
+        send: (text) => on([text]),
+        steer: (message) => on("text" in message ? ["--steer", message.text] : ["--steer-queued", message.queued]),
+        stop: () => on(["--stop"]),
+        queueEdit: (item, text) => on(["--queue-edit", item, text]),
+        queueRemove: (item) => on(["--queue-remove", item]),
+        queueResume: () => on(["--queue-resume"]),
+        /** Goes through Prompting Time's confirmation, as an answer to a review's approval does. */
+        answer: async (request, reply) => {
+          const args = "answers" in reply ? ["answers", ...reply.answers.flatMap((a) => ["--answer", a])] : [reply.option, ...(reply.guidance === undefined ? [] : ["--guide", reply.guidance])];
+          const [option, ...rest] = args;
+          await act("answer-approval", [id, request, option, "--chat", chat, ...rest]);
+          if (openRun() === id) await readAsks(id);
+        },
+      };
     },
     /** Asks ask `ask` of the open review again, in place, after it was interrupted, stopped, or failed.
      * Resolves with the saved ask. */
