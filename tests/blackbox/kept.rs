@@ -192,6 +192,10 @@ fn nit() -> Value {
 }
 
 #[test]
+#[cfg_attr(
+    target_os = "linux",
+    ignore = "eevee's check of the check's user reads /proc, where the fake provider's commands all run as this test's user"
+)]
 fn an_automatic_fix_agents_checks_run_in_the_reviews_kept_sandbox_without_opening_one() {
     let p = OnProvider::new(Some(environment("true", "true")));
     keep(&p, 1.0);

@@ -80,6 +80,10 @@ timeout_minutes = 10               # whooper-poll stops a poll run that runs lon
 timeout_minutes = 45               # whooper-review stops a review that runs longer, on any agent
 local_parallel = 3                 # how many reviews a round runs at once on this Mac, 1 to 8
 provider_parallel = 5              # how many at once on the provider eevee's [whooper] review names, 1 to 32
+# How long a review's sandbox on a provider stays after the review with no follow-up using it (the fix
+# agent's `whooper check`s, asks), 0 to 120 minutes; 0 keeps none. `whooper check` sandboxes from a
+# repo's store stay as long after their last check, at [check] resources (8 CPUs, 16Gi by default).
+sandbox_keep_minutes = 10
 # How many sessions of the review agent each review runs at once, 1 to 4, each in its own checkouts
 # with its own setup script run. Whooper merges their findings by place without another model.
 sessions = 2
