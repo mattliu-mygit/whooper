@@ -3286,9 +3286,10 @@ fn on_a_provider_test_gaps_that_end_after_the_agent_still_land_in_the_run() {
     target_os = "linux",
     ignore = "eevee's check of the steps' user reads /proc, where the fake provider's commands all run as this test's user"
 )]
-fn mutation_on_a_provider_measures_where_git_finds_no_merge_base_and_go_downloads_nothing() {
+fn mutation_on_a_provider_measures_without_gits_merge_base_or_a_download_with_the_folders_go() {
     let base = [
         ("go.mod", GO_MOD),
+        (".go-version", "1.99.1\n"),
         ("prices/prices.go", PRICES),
         (
             "prices/prices_test.go",
@@ -3301,14 +3302,25 @@ fn mutation_on_a_provider_measures_where_git_finds_no_merge_base_and_go_download
         Some(environment("true", "true")),
     );
     agent(&p.w, "");
-    // go answers as Go 1.99.1 would in the environment and writes the coverage go test is asked for:
-    // the PR's line 5 runs, line 6 doesn't. As there, where the setup kept the modules' sources but
-    // not their zips, go mod download fails without the network.
+    // go is as the review image's: Go 1.99.1 below the repository's .go-version, else its default,
+    // Go 1.99.2, unless given a GOROOT. It writes the coverage go test is asked for: the PR's line 5
+    // runs, line 6 doesn't. As there, where the setup kept the modules' sources but not their zips,
+    // go mod download fails without the network.
     p.w.fake(
         "go",
-        r#"case "$1" in
+        r#"v=${GOROOT##*/go-}
+if [ -z "$GOROOT" ]; then
+  v=1.99.2 d=$(pwd -P)
+  while :; do
+    [ -r "$d/.go-version" ] && { v=$(cat "$d/.go-version"); break; }
+    [ "$d" = / ] && break
+    d=$(dirname "$d")
+  done
+fi
+case "$1" in
+  version) echo "go version go$v" ;;
   mod) echo "go: module lookup disabled by GOPROXY=off" >&2; exit 1 ;;
-  env) [ "$2" = GOWORK ] && echo; echo go1.99.1 ;;
+  env) case "$2" in GOWORK) echo; echo "go$v" ;; GOROOT) echo "/usr/local/go-$v" ;; esac ;;
   list) here=$(pwd -P); root=$(cd "$FAKE_PROVIDER_ROOT" && pwd -P); echo "{\"ImportPath\": \"example.com/shop/prices\", \"Dir\": \"${here#$root}/prices\", \"GoFiles\": [\"prices.go\"]}" ;;
   test)
     for arg; do case "$arg" in -coverprofile=*) profile="${arg#-coverprofile=}" ;; esac; done
@@ -3318,8 +3330,9 @@ esac"#,
     );
     // gremlins as 0.6.0 is: it reads the changed lines from `git diff --merge-base <--diff's ref>`
     // in the folder it starts in, then runs go mod download before its coverage run, and fails as it
-    // does when either fails. It notes whether git alone finds the merge base there, and reports the
-    // line it saw added as a surviving change.
+    // does when either fails. It notes whether git alone finds the merge base there, and the Go its
+    // go runs in a temporary folder, where it tests each change in a copy of the module, and reports
+    // the line it saw added as a surviving change.
     let seen = p.w.root().join("gremlins-seen");
     p.w.fake(
         "gremlins",
@@ -3331,14 +3344,19 @@ diff=$(git diff --merge-base "$ref" 2>&1) || {{ echo "ERROR: an error occured wh
 [ "$(git -C . diff --relative --merge-base "$ref")" = "$diff" ] || {{ echo "ERROR: 0.7's git diff differs" >&2; exit 1; }}
 case "$diff" in *'+	if n > 100 {{'*) ;; *) echo "ERROR: no change" >&2; exit 1 ;; esac
 go mod download || {{ echo "ERROR: failed to gather coverage: impossible to download modules: exit status 1" >&2; exit 1; }}
+copy=$(mktemp -d) && (cd "$copy" && go version) >> '{seen}' && rm -rf "$copy" || exit 1
 echo '{{"files": [{{"file_name": "prices.go", "mutations": [{{"type": "CONDITIONALS_BOUNDARY", "status": "LIVED", "line": 5, "column": 7}}]}}]}}' > "$FAKE_PROVIDER_ROOT$out""#,
             seen = seen.display()
         ),
     );
     p.w.set_config("sessions = 1\n", "sessions = 1\nskip = []\n");
     let run = reviewed(&p.review());
-    // The environment's repository is shallow, so git alone finds no merge base there.
-    assert_eq!(fs::read_to_string(&seen).unwrap(), "true\nnone\n");
+    // The environment's repository is shallow, so git alone finds no merge base there; and a change
+    // tested in a temporary folder runs the .go-version's Go, as the step's go test does.
+    assert_eq!(
+        fs::read_to_string(&seen).unwrap(),
+        "true\nnone\ngo version go1.99.1\n"
+    );
     let gaps = read_json(&run.join("test_gaps.json"));
     assert!(
         gaps["lines"]

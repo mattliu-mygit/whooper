@@ -3981,7 +3981,10 @@ head and the merge base without their history, where git finds no merge base, so
 --merge-base <merge base>` runs as `git diff <merge base>`, the same diff, since Whooper already knows
 the merge base; and `go mod download`, which needs the modules' zips that a setup may delete to keep
 the snapshot small, and the network the environment lacks, does nothing, since the setup already
-fetched the modules. gopls runs there for the whole step, spoken to
+fetched the modules. gremlins also gets `GOROOT`, the Go that `go` runs in the folder it starts in:
+it tests each change in a copy of the module in a temporary folder, where a `go` that picks its Go
+by the nearest `.go-version`, as the review images' does, would find none and run its default Go.
+gopls runs there for the whole step, spoken to
 over its stdin, which the provider must keep open. The connections step makes its environment only
 for a diff with Go, JavaScript, or TypeScript files, and doesn't wait, as a local review does, until
 fewer than 2 reviews run gopls or TypeScript on this Mac; its name search, `git grep`, reads this Mac's

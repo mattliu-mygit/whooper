@@ -1842,12 +1842,16 @@ const MUTATION_GIT: [(&str, &str); 20] = [
 /// `git -C <folder> diff --relative --merge-base <merge base>` too). And the setup fetched
 /// the modules there, with no network since, whose zips it may have deleted, which only `go mod
 /// download` reads; so gremlins' `go mod download`, which it runs only so the download's time stays out
-/// of its coverage run's, does nothing, and a module the build lacks fails its tests instead.
+/// of its coverage run's, does nothing, and a module the build lacks fails its tests instead. gremlins
+/// gets GOROOT, the Go that go runs in the folder it starts in: it tests each change in a copy of the
+/// module in a temporary folder, where an image's go that picks its Go by the nearest .go-version, as
+/// Whooper's review images' does, finds none and runs its default Go, unless given a GOROOT.
 const ON_PROVIDER: &str = r#"base=$1
 shift
 git=$(command -v git) || { echo "ERROR: git is not on PATH" >&2; exit 127; }
 go=$(command -v go) || { echo "ERROR: go is not on PATH" >&2; exit 127; }
 fail() { echo "ERROR: Whooper could not make the git and go it runs gremlins with" >&2; exit 125; }
+goroot=$("$go" env GOROOT) && [ -n "$goroot" ] || fail
 shim=$(mktemp -d) || fail
 trap 'rm -rf "$shim"' EXIT
 cat > "$shim/git" <<'SHIM' || fail
@@ -1872,7 +1876,7 @@ fi
 exec "$WHOOPER_GO" "$@"
 SHIM
 chmod +x "$shim/git" "$shim/go" || fail
-WHOOPER_MERGE_BASE=$base WHOOPER_GIT=$git WHOOPER_GO=$go PATH=$shim:$PATH "$@""#;
+GOROOT=$goroot WHOOPER_MERGE_BASE=$base WHOOPER_GIT=$git WHOOPER_GO=$go PATH=$shim:$PATH "$@""#;
 
 /// What gremlins changed at line and column, a byte offset counted from 1, of text, in a change of kind,
 /// in words, such as `>` to `>=`, or the kind's name when Whooper does not know what it changes there.
