@@ -5,7 +5,8 @@
 #
 # - Node 24.22.1 on Debian bookworm, with perl, python3, a C toolchain (cgo and `go test -race`),
 #   git, zsh, the CLIs of Devin, Claude Code, and Codex, at the versions Prompting Time's cloud
-#   image pins, and GitHub's gh.
+#   image pins, and GitHub's gh; and zstd, which eevee-env compresses a store's folders with
+#   (without it, single-core gzip: a store's unpack took twice as long, its re-archive four times).
 # - Go 1.26.2, 1.26.10, and 1.27.0, and Bun 1.3.13 and 1.4.4: example-org/example-monorepo's `.go-version` on main,
 #   the one its commits from May to October 2026 pin, and example-org/example-app's. `go`, `gofmt`,
 #   `golangci-lint`, `bun`, and `bunx` are one wrapper that runs the version the nearest
@@ -69,7 +70,7 @@ ARG MYSQL_SHA256=d466dd5cf4aea59965b9514b8eecda24cc550a765d43f8c9410868d53bf4aa9
 
 RUN apt-get update \
  && apt-get install -y --no-install-recommends \
-      ca-certificates curl git perl python3 zsh jq ripgrep procps file xz-utils unzip less \
+      ca-certificates curl git perl python3 zsh jq ripgrep procps file xz-utils zstd unzip less \
       build-essential pkg-config libaio1 libnuma1 libncurses5 libtinfo5 tzdata \
  && rm -rf /var/lib/apt/lists/*
 
@@ -249,7 +250,7 @@ RUN --mount=type=secret,id=extra_ca --mount=type=tmpfs,target=/run/build-ca . /u
  && printf 'cache=/workspace/.npm\nupdate-notifier=false\n' > /usr/local/etc/npmrc \
  && git config --system --add safe.directory '*' \
  && mkdir -p /workspace \
- && for tool in devin claude codex gh node npm npx git go gofmt gopls gremlins golangci-lint bun bunx uv uvx python3 perl sh zsh make gcc mysqld mysql mysqladmin clickhouse flox; do \
+ && for tool in devin claude codex gh node npm npx git go gofmt gopls gremlins golangci-lint bun bunx uv uvx python3 perl sh zsh zstd make gcc mysqld mysql mysqladmin clickhouse flox; do \
       found="$(env -i /bin/sh -c "command -v $tool")"; \
       case "$found" in /usr/local/bin/*|/usr/bin/*|/bin/*) ;; *) echo "no $tool on the default PATH" >&2; exit 1 ;; esac; \
     done \
@@ -270,7 +271,7 @@ RUN --mount=type=secret,id=extra_ca --mount=type=tmpfs,target=/run/build-ca . /u
  && rm -rf /tmp/pick /workspace/.whooper-setup-env /workspace/.go /workspace/.cache \
  && env -i /bin/sh -c 'gopls version && gremlins --version && golangci-lint --version && uv --version' \
  && env -i /bin/sh -c 'export PATH; python3 --version | grep -qx "Python 3.11.11" && uv python find --no-python-downloads 3.11.11' \
- && env -i /bin/sh -c 'mysqld --version && mysql --version && clickhouse --version' \
+ && env -i /bin/sh -c 'mysqld --version && mysql --version && clickhouse --version && zstd --version' \
  && env -i /bin/sh -c 'export PATH; devin --version && node --version && npm config get cache' \
  && mkdir /tmp/cli-home \
  && env -i HOME=/tmp/cli-home /bin/sh -c 'export PATH; claude --version && codex --version && gh --version' \

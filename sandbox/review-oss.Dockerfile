@@ -1,8 +1,10 @@
 # The image Whooper's reviews of Matt's public Rust repos (mattliu-mygit/whooper, Golem,
 # prompting-time, and rust-eevee) run in on an execution provider: the environment files' `image`
 # (README.md, "Reviews on a provider"). Debian bookworm with Node 22, which brings a full perl,
-# python3, and a C toolchain; a newer git, Go, and zsh, which Whooper's tests need; the CLIs of
-# Devin, Claude Code, and Codex, at the versions Prompting Time's cloud image pins, and GitHub's gh;
+# python3, and a C toolchain; a newer git, Go, and zsh, which Whooper's tests need; zstd, which
+# eevee-env compresses a store's folders with (without it, single-core gzip: a store's unpack took
+# twice as long, its re-archive four times); the CLIs of Devin, Claude Code, and Codex, at the
+# versions Prompting Time's cloud image pins, and GitHub's gh;
 # Rust stable, and 1.98.1 for Prompting Time's rust-toolchain.toml, each with clippy and rustfmt;
 # pnpm for Prompting Time; and the GTK and WebKitGTK libraries Prompting Time's Tauri crate builds
 # against on Linux.
@@ -60,7 +62,7 @@ ARG GO_SHA256=174b28eaedab04ef98bf14ee72d24122d14f66fcde618c76028b61d9f88fff91
 
 RUN apt-get update \
  && apt-get install -y --no-install-recommends \
-      ca-certificates curl git perl python3 zsh jq ripgrep procps sqlite3 file xz-utils \
+      ca-certificates curl git perl python3 zsh jq ripgrep procps sqlite3 file xz-utils zstd \
       build-essential pkg-config libssl-dev \
       libwebkit2gtk-4.1-dev libgtk-3-dev libsoup-3.0-dev libjavascriptcoregtk-4.1-dev \
       libayatana-appindicator3-dev librsvg2-dev libxdo-dev \
@@ -124,7 +126,7 @@ RUN --mount=type=secret,id=extra_ca --mount=type=tmpfs,target=/run/build-ca . /u
  && printf 'cache=/workspace/.npm\nupdate-notifier=false\n' > /usr/local/etc/npmrc \
  && git config --system --add safe.directory '*' \
  && mkdir -p /workspace \
- && for tool in devin claude codex gh node npm npx pnpm git go perl sh python3 zsh cargo rustc rustfmt cargo-clippy; do \
+ && for tool in devin claude codex gh node npm npx pnpm git go perl sh python3 zsh zstd cargo rustc rustfmt cargo-clippy; do \
       found="$(env -i /bin/sh -c "command -v $tool")"; \
       case "$found" in /usr/local/bin/*|/usr/bin/*|/bin/*) ;; *) echo "no $tool on the default PATH" >&2; exit 1 ;; esac; \
     done \
@@ -136,7 +138,7 @@ RUN --mount=type=secret,id=extra_ca --mount=type=tmpfs,target=/run/build-ca . /u
       > /tmp/hyphen-check/tests/bin.rs \
  && env -i /bin/sh -c 'cd /tmp/hyphen-check && cargo test -q --offline && cargo clippy -q --offline --all-targets' \
  && rm -rf /tmp/hyphen-check \
- && env -i /bin/sh -c 'git --version && go version' \
+ && env -i /bin/sh -c 'git --version && go version && zstd --version' \
  && env -i /bin/sh -c 'export PATH; devin --version && pnpm --version && node --version && npm config get cache' \
  && mkdir /tmp/cli-home \
  && env -i HOME=/tmp/cli-home /bin/sh -c 'export PATH; claude --version && codex --version && gh --version' \
