@@ -262,6 +262,14 @@ while (my $line = <STDIN>) {
 }
 "#;
 
+/// item without the asked_at a queued item carries, for tests that check the rest of it.
+pub fn without_asked(mut item: Value) -> Value {
+    if let Some(object) = item.as_object_mut() {
+        object.remove("asked_at");
+    }
+    item
+}
+
 pub fn read_json(path: &Path) -> Value {
     serde_json::from_str(
         &fs::read_to_string(path).unwrap_or_else(|e| panic!("{}: {e}", path.display())),

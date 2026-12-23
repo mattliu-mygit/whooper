@@ -57,7 +57,7 @@ impl Asked {
         assert!(out.status.success());
         let items = String::from_utf8_lossy(&out.stdout)
             .lines()
-            .map(|l| serde_json::from_str(l).unwrap())
+            .map(|l| without_asked(serde_json::from_str(l).unwrap()))
             .collect();
         (items, String::from_utf8_lossy(&out.stderr).into_owned())
     }
@@ -108,7 +108,7 @@ fn a_failed_review_a_slack_ask_brought_in_is_retried_until_it_failed_3_times_at_
     a.review_fails(&work[0]);
     // The failure put the ask's item on the recheck list, so the next round, whose poll no longer
     // lists the post, reviews it again.
-    assert_eq!(read_json(&a.w.state.join(LISTED)), a.ask);
+    assert_eq!(without_asked(read_json(&a.w.state.join(LISTED))), a.ask);
     let (review, detail) = a.status();
     assert_eq!(review["retry"]["next_round"], true);
     assert_eq!(review["retry"]["failures"], 1);

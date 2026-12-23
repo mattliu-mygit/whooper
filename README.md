@@ -829,7 +829,12 @@ findings that fit `schemas/findings.json` and no `failure.txt`; and `failed` oth
 directory Whooper cannot read. Only
 `run.json` names the repo. whooper-review writes it with the work item as it makes the run folder,
 then the whole of it once it prepared the review, so a review that stops early still names its PR and
-head. A run folder an older Whooper left without the file, or one in its first moment, takes the repo of
+head. The work item's `asked_at` says when the review was asked for, in Unix seconds: for `whooper
+request --queue` and a rerun, the command's time; for a Slack ask, its post's `ts`; for a GitHub review
+request, the poll that first found it at its head; for a re-review or follow-up a sync queued, the sync
+that noticed the new head. Asking again for a review that still waits on the recheck list keeps the
+first time, and once its review starts, the list's item drops it, so a later ask is a new one.
+`run.json` copies it and adds `wait_seconds`, from the ask to the review's start. A run folder an older Whooper left without the file, or one in its first moment, takes the repo of
 the run of the same PR number nearest in time that names one, as one more run of that PR, and has a
 null repo when none does; the PR number and start come from the run ID. Such a review has a null
 `head_sha`, and still offers Rerun review, which reruns its PR from that other run. The title and author come from `github.json`,

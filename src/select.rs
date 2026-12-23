@@ -72,6 +72,10 @@ pub fn select_work(
                     }
                 }
             }
+            // The poll's item is asked for no later than a list's item for its PR that still waits.
+            if let Some(listed) = rechecks.iter().find(|r| key(r) == key(&item)) {
+                crate::work::keep_earliest(&mut item, listed);
+            }
             item
         })
         .collect();
@@ -360,25 +364,36 @@ pub fn preview_listed(state: &Path, repos: &crate::config::Reviewed) -> Option<S
 /// the recheck list, which loses the entries that no longer wait.
 pub fn select(state: &Path, repos: &crate::config::Reviewed) -> Result<Vec<Object>> {
     let poll = state.join("poll");
-    // Poll outputs are named by their UTC start time, so the last name is the newest.
-    let newest = fsx::entries(&poll).into_iter().rfind(|p| {
-        let name = fsx::name_of(p);
-        name.ends_with("Z.json") && name.starts_with(|c: char| c.is_ascii_digit())
-    });
-    let Some(newest) = newest else {
+    let Some(newest) = newest_poll(&poll) else {
         fail!("whooper-select: no poll output in {}", poll.display())
     };
-    let items: Vec<Object> = match fsx::read_object(&newest) {
-        Some(output) => output
+    let Some(items) = poll_output(&newest) else {
+        fail!("whooper-select: {} holds no poll output", newest.display())
+    };
+    Ok(select_from(state, &items, |_| true, repos)?.work)
+}
+
+/// The newest poll output in poll: outputs are named by their UTC start time, so the last name is the
+/// newest.
+pub fn newest_poll(poll: &Path) -> Option<std::path::PathBuf> {
+    fsx::entries(poll).into_iter().rfind(|p| {
+        let name = fsx::name_of(p);
+        name.ends_with("Z.json") && name.starts_with(|c: char| c.is_ascii_digit())
+    })
+}
+
+/// The items of the poll output at path, or None when it holds none.
+pub fn poll_output(path: &Path) -> Option<Vec<Object>> {
+    let output = fsx::read_object(path)?;
+    Some(
+        output
             .get("items")
             .and_then(Value::as_array)
             .into_iter()
             .flatten()
             .filter_map(|i| i.as_object().cloned())
             .collect(),
-        None => fail!("whooper-select: {} holds no poll output", newest.display()),
-    };
-    Ok(select_from(state, &items, |_| true, repos)?.work)
+    )
 }
 
 /// Whether the user asked for the recheck list's item to start now and no review of it started since:

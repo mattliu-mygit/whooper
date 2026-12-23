@@ -427,7 +427,7 @@ fn human_reviewed_since(pr: &Value, since: Timestamp) -> std::result::Result<boo
     }))
 }
 
-fn work_item(pr: &Value, source: &str, reason: &Value, slack: Value) -> Value {
+fn work_item(pr: &Value, source: &str, reason: &Value, slack: Value, asked_at: i64) -> Value {
     json!({
         "kind": "first_review",
         "repo": pr["repository"]["nameWithOwner"],
@@ -437,7 +437,33 @@ fn work_item(pr: &Value, source: &str, reason: &Value, slack: Value) -> Value {
         "source": source,
         "slack": slack,
         "reason": reason,
+        crate::work::ASKED_AT: asked_at,
     })
+}
+
+/// A Slack message's ts, such as 1795638986.723779, in whole Unix seconds.
+fn ts_seconds(ts: &Value) -> Option<i64> {
+    ts.as_str()?.split('.').next()?.parse().ok()
+}
+
+/// Gives each GitHub review request in items the asked_at of the previous poll's item for its PR at
+/// the same head, so a request's ask is the poll that first found it there. A Slack ask's is its post's.
+pub fn carry_asked(items: &mut [Value], previous: &[Object]) {
+    for item in items.iter_mut() {
+        if item["source"] != "github_request" {
+            continue;
+        }
+        let Some(item) = item.as_object_mut() else {
+            continue;
+        };
+        if let Some(earlier) = previous.iter().find(|p| {
+            ["repo", "pr", "head_sha", "source"]
+                .iter()
+                .all(|k| p.get(*k) == item.get(*k))
+        }) {
+            crate::work::keep_earliest(item, earlier);
+        }
+    }
 }
 
 /// The review work in GitHub's review requests and the Slack asks, one item per PR. Whooper reviews a
@@ -461,7 +487,13 @@ pub fn poll_items(
         if requested && user_reviews(pr, login)?.is_empty() {
             let reason =
                 format!("A GitHub review request names {login}, who has not reviewed this PR.");
-            found.push(work_item(pr, "github_request", &json!(reason), Value::Null));
+            found.push(work_item(
+                pr,
+                "github_request",
+                &json!(reason),
+                Value::Null,
+                now.as_second(),
+            ));
         }
     }
     let by_url: HashMap<&str, &Value> = slack_prs
@@ -485,7 +517,8 @@ pub fn poll_items(
                 continue;
             }
             let slack = json!({"ts": ask["ts"], "tagged_user": ask["tagged_user"], "permalink": ask["permalink"]});
-            found.push(work_item(pr, "slack_ask", &ask["reason"], slack));
+            let asked = ts_seconds(&ask["ts"]).unwrap_or(now.as_second());
+            found.push(work_item(pr, "slack_ask", &ask["reason"], slack, asked));
         }
     }
     let rank = |item: &Value| match &item["slack"] {
@@ -1008,6 +1041,11 @@ pub fn poll(whooper: &Whooper) -> Result<()> {
         now,
     )
     .map_err(|e| Exit::new(1, format!("whooper: {e}")))?;
+    let mut items = items;
+    let previous = crate::select::newest_poll(&poll)
+        .and_then(|p| crate::select::poll_output(&p))
+        .unwrap_or_default();
+    carry_asked(&mut items, &previous);
     let out = poll.join(format!("{stamp}.json"));
     fsx::write_file(&out, &fsx::pretty(&json!({"items": items})), false)?;
     fs::write(poll.join("cursor"), format!("{started}\n"))?;
@@ -1291,6 +1329,32 @@ mod tests {
             &Links::new(&["o".into()], ""),
         );
         assert!(missed.is_err());
+    }
+
+    #[test]
+    fn a_request_is_asked_at_the_poll_that_first_found_it_at_its_head_and_an_ask_at_its_post() {
+        let none = json!({"totalCount": 0, "nodes": []});
+        let now: Timestamp = "2031-01-02T00:00:00Z".parse().unwrap();
+        let mut requested = poll_items("me", &[pr(&["me"], none.clone())], &[], &[], now).unwrap();
+        assert_eq!(requested[0][crate::work::ASKED_AT], now.as_second());
+        let ask = json!({"ts": "1795638986.723779", "permalink": "p", "tagged_user": true,
+                         "pr_urls": ["https://github.com/o/r/pull/1"], "reason": "asked"});
+        let asked = poll_items("me", &[], &[ask], &[pr(&[], none)], now).unwrap();
+        assert_eq!(asked[0][crate::work::ASKED_AT], 1795638986);
+
+        // A later poll keeps the first poll's time while the request stands at the same head.
+        let found = requested[0].as_object().unwrap().clone();
+        let earlier = |head: &str| {
+            let mut first = found.clone();
+            first.insert(crate::work::ASKED_AT.into(), json!(100));
+            first.insert("head_sha".into(), json!(head));
+            first
+        };
+        let head = requested[0]["head_sha"].as_str().unwrap().to_string();
+        carry_asked(&mut requested, &[earlier("another")]);
+        assert_eq!(requested[0][crate::work::ASKED_AT], now.as_second());
+        carry_asked(&mut requested, &[earlier(&head)]);
+        assert_eq!(requested[0][crate::work::ASKED_AT], 100);
     }
 
     #[test]

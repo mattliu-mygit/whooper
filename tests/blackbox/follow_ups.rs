@@ -35,6 +35,18 @@ pub(crate) fn sync(r: &Rebases) -> Value {
     serde_json::from_str(&r.w.ok(&["sync"])).unwrap()
 }
 
+/// item without its asked_at, which says the sync that queued it noticed its head just now.
+pub(crate) fn asked_now(mut item: Value) -> Value {
+    let now = SystemTime::now()
+        .duration_since(SystemTime::UNIX_EPOCH)
+        .unwrap()
+        .as_secs() as i64;
+    let asked = item["asked_at"].as_i64().expect("asked_at");
+    assert!((now - 600..=now).contains(&asked), "{item}");
+    item.as_object_mut().unwrap().remove("asked_at");
+    item
+}
+
 pub(crate) fn listed(r: &Rebases) -> Option<Value> {
     let path = r.w.state.join(LIST);
     path.exists().then(|| read_json(&path))
@@ -69,7 +81,7 @@ fn a_sync_queues_one_follow_up_for_each_new_head_once_the_code_changed_after_a_p
     );
     assert_eq!(synced["message"], "1 with new commits, 1 follow-up queued");
     assert_eq!(
-        listed(&r).unwrap(),
+        asked_now(listed(&r).unwrap()),
         json!({"kind": "follow_up", "repo": REPO, "pr": 12, "head_sha": second, "base_ref": "main",
                "source": "follow_up", "slack": null,
                "reason": "The author pushed code changes after you posted your review's comments, so this run follows up on them.",
