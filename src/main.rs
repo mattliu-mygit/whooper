@@ -991,6 +991,7 @@ fn run(cli: Cli) -> Result<()> {
                 } => review_decision::approve(
                     &state,
                     &run_id,
+                    &config::github_login(&config.values),
                     &review_message::Message {
                         text: message,
                         file,

@@ -222,6 +222,7 @@ impl Reviews {
         // Past json!'s limit of keys in one object.
         r["nothing_to_review"] = Value::Null;
         r["provider"] = Value::Null;
+        r["unposted"] = json!(false);
         for (k, v) in fields.as_object().unwrap() {
             r[k] = v.clone();
         }
@@ -619,6 +620,62 @@ fn a_run_directory_whooper_cannot_read_lists_as_a_failed_review() {
         json!({"outcome": "failed", "verdict": null, "cause": cause("unknown")}),
     ));
     assert_eq!(r.reviews(), Value::Array(want));
+}
+
+/// A submit that pushed its fixes and then failed to post the review leaves submit.json saying
+/// posting, with the fixes, so no second submit pushes them again. The review still waits on the
+/// user, who posts it on GitHub by hand and marks it done, but it can't be approved from Whooper, so
+/// it is in Needs a look whatever its verdict, and its row says why.
+#[test]
+fn a_review_whose_fixes_pushed_but_whose_post_failed_waits_in_needs_a_look_and_says_so() {
+    let r = Reviews::new();
+    let stuck = r.run(HOUR, 12);
+    r.finish(&stuck, "approve_once_ci_passes", vec![nit()], "");
+    r.write(
+        &stuck,
+        "submit.json",
+        &format!(
+            r#"{{"status": "posting", "request": {REQUEST}, "fixes": {{"head": "h2", "commits": []}}, "error": "gh: Unprocessable Entity (HTTP 422)"}}"#
+        ),
+        30,
+    );
+    let status = r.status();
+    let record = status["reviews"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|v| v["run_id"] == json!(Reviews::name(&stuck)))
+        .cloned()
+        .unwrap();
+    assert_eq!(
+        record,
+        r.review(&stuck, json!({"verdict": "approve_once_ci_passes", "findings": 1, "safe_to_approve": true, "unposted": true}))
+    );
+    let item = item_of(&status, &stuck).unwrap();
+    assert_eq!(
+        (&item["group"], &item["dot"], &item["detail"]),
+        (
+            &json!("look"),
+            &json!("attention"),
+            &json!("example-repo#12 · @alice · fixes pushed, review not posted")
+        )
+    );
+    assert_eq!(item["actions"], json!(["retry", "park", "done", "remove"]));
+    let listed = r.listed(&[]);
+    assert_eq!(
+        listed_groups(&listed),
+        [json!([Reviews::name(&stuck), "look"])]
+    );
+    // Marking it done, once the user posted it by hand, finishes it as a posted review is.
+    let out = r.command(&["done", &Reviews::name(&stuck)]);
+    assert!(
+        out.status.success(),
+        "{}",
+        String::from_utf8_lossy(&out.stderr)
+    );
+    let item = item_of(&r.status(), &stuck).unwrap();
+    assert_eq!(item["group"], "done");
+    assert_eq!(item["detail"], "example-repo#12 · @alice · not submitted");
 }
 
 #[test]

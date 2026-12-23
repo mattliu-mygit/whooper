@@ -631,6 +631,28 @@ fn approving_the_users_own_pr_pushes_nothing_and_leaves_the_run_unclaimed() {
     assert!(!w.fakes.join("posted-0.json").exists());
 }
 
+/// A review whose read of the PR from GitHub failed has a github.json with no author, as review()'s
+/// empty one. --with-fixes reads where to push from GitHub anyway, and that read's author refuses an
+/// approval of the user's own PR before the push.
+#[test]
+fn approving_the_users_own_pr_without_an_author_in_github_json_takes_the_pushs_read_of_it() {
+    let (w, run, bare, head) = generated();
+    let mut pr = read_json(&w.fakes.join("pr.json"));
+    pr["author"] = json!("sam-example");
+    fs::write(w.fakes.join("pr.json"), pr.to_string()).unwrap();
+    w.ok(&["draft", RUN_ID, "approve"]);
+    let out = submit(&w, &["--with-fixes", "--approve-anyway"]);
+    assert_eq!(out.status.code(), Some(1));
+    let stderr = String::from_utf8_lossy(&out.stderr);
+    assert!(
+        stderr.contains("nothing pushed or posted: GitHub doesn't let you approve your own pull request, and sam-example wrote this one"),
+        "{stderr}"
+    );
+    assert_eq!(w.git(&bare, &["rev-parse", "pr-12"]), head);
+    assert!(!run.join("submit.json").exists());
+    assert!(!w.fakes.join("posted-0.json").exists());
+}
+
 /// GitHub refusing the review after the push leaves submit.json saying posting, so no second submit
 /// pushes the fixes again, now with GitHub's answer, which whooper show gives the page as unposted.
 #[test]
@@ -673,6 +695,22 @@ fn a_review_github_refuses_after_the_push_keeps_githubs_answer_for_the_page() {
         json!({"fixes": saved["fixes"], "error": error})
     );
     assert_eq!(shown["submitted"], Value::Null);
+    // The lists keep it waiting on the user, in Needs a look, and say why.
+    let status: Value = serde_json::from_str(&w.ok(&["status"])).unwrap();
+    let item = status["items"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|i| i["id"] == RUN_ID)
+        .unwrap();
+    assert_eq!(item["group"], "look");
+    assert!(
+        item["detail"]
+            .as_str()
+            .unwrap()
+            .ends_with(" · fixes pushed, review not posted"),
+        "{item}"
+    );
     // A second submit pushes nothing.
     assert_eq!(submit(&w, &["--with-fixes"]).status.code(), Some(1));
     assert_eq!(w.git(&bare, &["rev-parse", "pr-12"]), new);

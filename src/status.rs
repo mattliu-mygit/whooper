@@ -419,6 +419,7 @@ fn summarize(run: &Path, schema: &Value) -> Value {
         // Whether the overview's places are from before does, risk, and check, which whooper
         // rewrite-places rewrites in plain words.
         "old_places": fsx::read_json(&run.join("overview.json")).is_some_and(|o| crate::rewrite::old_places(&o)),
+        "unposted": !unposted(run).is_null(),
     })
 }
 
@@ -1782,6 +1783,9 @@ impl<'a> Reader<'a> {
             .and_then(|i| i.get("place"))
             .and_then(|p| p["provider"].as_str())
             .map_or(Value::Null, Value::from);
+        // Whether a submit pushed the review's fixes and then failed to post it (unposted), which
+        // waits on the user to post it by hand and mark it done.
+        record["unposted"] = json!(ended_review("unposted") == true);
         record.as_object().cloned().unwrap()
     }
 }
@@ -2404,6 +2408,9 @@ fn review_item(review: &Object, group: &str, now: &Zoned) -> Value {
             .unwrap_or_else(|| "skipped by the review agent".into())
     } else if review["needs_you"] == false {
         "not submitted".into()
+    } else if review.get("unposted") == Some(&json!(true)) {
+        // The page locks its Submit, so the row says why the review still waits.
+        "fixes pushed, review not posted".into()
     } else {
         findings_words(
             review["findings"].as_u64().unwrap_or(0) as usize,

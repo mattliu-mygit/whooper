@@ -1231,8 +1231,11 @@ pub fn submit(state: &Path, run_id: &str, login: &str, flags: &SubmitFlags) -> R
         .partition(|(f, _)| addressed.iter().any(|id| f["id"] == id.as_str()));
     let event = drafts["event"].as_str().unwrap_or("COMMENT");
     // GitHub refuses it (422 "Can not approve your own pull request"), which with --with-fixes would
-    // come only after the push.
-    if event == "APPROVE" && own_pr(&run, login) {
+    // come only after the push. github.json has no author when the review couldn't read the PR, so
+    // --with-fixes also takes the author from the push target, which it read from GitHub anyway.
+    let author_now = target.as_ref().and_then(|t| t["author"].as_str());
+    if event == "APPROVE" && (own_pr(&run, login) || !login.is_empty() && author_now == Some(login))
+    {
         fail!(
             "whooper-submit: nothing pushed or posted: GitHub doesn't let you approve your own pull request, and {login} wrote this one. Post the review as a comment instead: choose Comment on the review's page, or run bin/whooper draft {run_id} comment."
         );

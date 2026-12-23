@@ -81,7 +81,8 @@ fn closed(review: &Object) -> bool {
 /// the user queued waits for its round, since the next review is on its way as for one that waits, and
 /// the run it reruns no longer needs the user; done when GitHub merged or closed the PR, before the
 /// review started, which left nothing to review, or after; not-reviewed when the review agent declined
-/// to review the PR, until the user submits it; ready or look while it waits on the user's decision;
+/// to review the PR, until the user submits it; ready or look while it waits on the user's decision,
+/// look when its submit pushed the fixes but didn't post it (unposted), which the user posts by hand;
 /// done once the user is finished with it, by posting it or marking it done at its head; reviewing
 /// while it runs or waits without a cause that stops every review; waiting while it waits or failed at
 /// such a cause; and failed when it failed at a cause of its own PR's.
@@ -114,11 +115,15 @@ pub fn section(review: &Object) -> Option<&'static str> {
         || done
         || reviewed && review["needs_you"] == false;
     if reviewed && review["needs_you"] == true && !finished {
-        return Some(if review["safe_to_approve"] == true {
-            "ready"
-        } else {
-            "look"
-        });
+        // A submit that pushed the fixes but failed to post the review locks the page's Submit, so
+        // nothing approves it from Whooper: the user posts it on GitHub by hand.
+        return Some(
+            if review["safe_to_approve"] == true && review.get("unposted") != Some(&true.into()) {
+                "ready"
+            } else {
+                "look"
+            },
+        );
     }
     if finished {
         return Some("done");
@@ -171,6 +176,11 @@ mod tests {
         for (fields, group) in [
             (json!({}), Some("look")),
             (json!({"safe_to_approve": true}), Some("ready")),
+            // A submit that pushed the fixes but didn't post waits on the user, who posts by hand.
+            (
+                json!({"safe_to_approve": true, "unposted": true}),
+                Some("look"),
+            ),
             // Parked holds every section, a running review's and a queued rerun's too.
             (
                 json!({"hold": "parked", "needs_you": false}),

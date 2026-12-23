@@ -635,7 +635,9 @@ the last sync, whose line ends `merged` or `closed`. A Not reviewed review's row
 For example, a review that ended with an `approve_once_ci_passes` verdict and one nit is in group
 `ready` with a green dot, the line `example-repo#12 · @alice · 1 finding`, the route
 `/reviews/<run-id>`, where Whooper's page shows it, and the row actions retry (Rerun review), park,
-and remove.
+and remove. A review whose submit pushed its fixes and then failed to post it (`unposted` true) still
+waits on you, to post it on GitHub by hand and mark it done, so it is in `look`, whatever its verdict,
+with the line `example-repo#12 · @alice · fixes pushed, review not posted`.
 Prompting Time draws Whooper's row and its menu bar from `agent`, lists the blockers and the items of
 the groups that wait on you in its Needs you inbox, and reaches every item through Whooper's page and
 Command-K. The format 1 fields, which the schema allows beside format 2's, stay until Prompting Time
@@ -1075,7 +1077,9 @@ stop it. It refuses a review that is still running, since a Devin review may sti
 includes no comment, has no message, and does not approve, and a run it already submitted, so a
 review never posts twice. It refuses an approval of a PR whose author, in the run's `github.json`, is
 `[user] github_login`, before it pushes or posts anything, since GitHub refuses an approval of your own
-pull request; the review posts as a comment instead (`bin/whooper draft <run-id> comment`).
+pull request; the review posts as a comment instead (`bin/whooper draft <run-id> comment`). With
+`--with-fixes` it also checks the author GitHub gives in its read of where to push, so a review whose
+`github.json` has no author, because its read of the PR failed, still pushes nothing.
 whooper-show's `own_pr` says whether you wrote the PR, and the page offers only Comment there.
 
 ### Edit the posted message
@@ -1113,7 +1117,8 @@ of the review it posted or dismissed, its `commit_id`, the `message`, and for `r
   for a review whose decision is not an approval, posts a new review that approves the PR at its
   head on GitHub now. `--print` writes `approve-request.json`, with a `note` when that head is not the
   commit the posted review was on; `--head`, the head the user saw, refuses with exit 13 when the
-  PR's head is another now.
+  PR's head is another now. It refuses a PR you wrote (whooper-show's `own_pr`) before it reads
+  GitHub, since GitHub refuses an approval of your own pull request, and the page offers no Approve there.
 - `bin/whooper review-decision withdraw <run-id> --message <text>` (or `--file`), for a review that
   approves, first dismisses the approval (`method` `dismiss`, `to` `DISMISSED`). GitHub lets only
   admins and the people a protected branch's rules name dismiss a review, and refuses anyone else with
@@ -1780,7 +1785,8 @@ and Approve, while at least one fix is included.
      When GitHub then refuses the review, `submit.json` keeps saying `posting`, with `fixes` and
      GitHub's answer in `error`, so no second submit pushes the fixes again; whooper-show gives the
      two as `unposted`, and the review's page says "Fixes pushed, review not posted" with the error.
-     Post the review on GitHub by hand, then mark the review done.
+     Post the review on GitHub by hand, then mark the review done. Until then the review is in
+     Needs a look, whatever its verdict, and its row says `fixes pushed, review not posted`.
    - Rejected as no fast-forward, since the author pushed meanwhile: nothing posts, and the review
      is refused with exit 10 as for any new commits, so the next round reviews them.
    - Refused, as GitHub refuses a user without write access, or not tried, for a fork whose author
