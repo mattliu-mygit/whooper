@@ -252,6 +252,10 @@ while (my $line = <STDIN>) {
       total => {inputTokens => 7, cachedInputTokens => 0, outputTokens => 3}}}});
     out({method => 'item/completed', params => {%at, item => {type => 'agentMessage', id => "message-$n", text => 'Done.'}}});
     out({method => 'turn/completed', params => {threadId => 'thread-1', turn => {%$turn, status => 'completed'}}});
+  } elsif ($method eq 'model/list') {
+    # The thread's model, m, with the efforts a session checks a turn's against.
+    out({id => $m->{id}, result => {nextCursor => undef, data => [{model => 'm', defaultReasoningEffort => 'medium',
+      supportedReasoningEfforts => [map { {reasoningEffort => $_} } qw(low medium high xhigh)]}]}});
   } elsif (defined $m->{id} && $method ne '') {
     out({id => $m->{id}, result => {}});
   }
