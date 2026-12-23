@@ -51,7 +51,7 @@ fn on_devin(ask: bool) -> (Whooper, std::path::PathBuf) {
         &format!(
             r#"fakes="${{0%/*}}"
 case "$1" in rm) exit 0 ;; list) echo '[]'; exit 0 ;; esac
-while [ $# -gt 1 ]; do case "$1" in --config) cp "$2" "$fakes/config.json" ;; esac; shift; done
+while [ $# -gt 1 ]; do case "$1" in --config) cp "$2" "$fakes/config.json"; cp "${{2%/*}}/devin-reject.pl" "$fakes/" 2>/dev/null ;; esac; shift; done
 reply() {{ printf '{{"jsonrpc":"2.0","id":%s,"result":%s}}\n' "$1" "$2"; }}
 while IFS= read -r line; do
   id=$(printf '%s' "$line" | sed -n 's/.*"id":\([0-9][0-9]*\).*/\1/p')
@@ -221,21 +221,6 @@ fn a_fix_agent_at_fixes_level_auto_runs_in_smart_mode_where_what_it_asks_is_reje
         "{}",
         reject_hook(&w)
     );
-}
-
-/// The command of the reject hook in the Devin config the stand-in saved last.
-fn reject_hook(w: &Whooper) -> String {
-    let config = read_json(&w.fakes.join("config.json"));
-    let hooks = config["hooks"]["PreToolUse"]
-        .as_array()
-        .cloned()
-        .unwrap_or_default();
-    hooks
-        .iter()
-        .filter_map(|hook| hook["hooks"][0]["command"].as_str())
-        .find(|command| command.starts_with("exec perl -e "))
-        .unwrap_or_else(|| panic!("no reject hook in {config}"))
-        .to_string()
 }
 
 /// The deny rules of the Devin config the stand-in saved last.

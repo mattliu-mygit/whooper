@@ -536,7 +536,7 @@ fn wait_for_stores(p: &OnProvider, n: usize) {
 
 fn build_log(p: &OnProvider) -> PathBuf {
     p.w.root()
-        .join("eevee/stores/repos/sample-org-plain-repo/build.log")
+        .join("eevee/stores/repos/sample-org/plain-repo/build.log")
 }
 
 fn building(p: &OnProvider) -> bool {
@@ -672,7 +672,7 @@ fn a_changed_recipe_whose_build_fails_keeps_the_repos_last_store_until_one_of_it
     assert!(said.contains("started a build of its store"), "{said}");
     let record =
         p.w.root()
-            .join("eevee/stores/repos/sample-org-plain-repo/build.json");
+            .join("eevee/stores/repos/sample-org/plain-repo/build.json");
     let deadline = Instant::now() + Duration::from_secs(60);
     while read_json(&record)["ok"] != false || building(&p) {
         assert!(Instant::now() < deadline, "{}", read_json(&record));
@@ -846,7 +846,7 @@ fn migrate_moves_whoopers_stores_and_environment_file_to_eevee_keeping_each_stor
     assert_eq!(
         read_json(
             &p.w.root()
-                .join("eevee/stores/repos/sample-org-plain-repo/build.json")
+                .join("eevee/stores/repos/sample-org/plain-repo/build.json")
         )["error"],
         "it failed"
     );

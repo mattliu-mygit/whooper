@@ -63,7 +63,7 @@ pub fn migrate() -> Result<()> {
         )
     }
     println!("{}", index(&old, &stores, &stamp)?);
-    for line in build_records(&old, &stores) {
+    for line in build_records(&whooper, &old, &stores) {
         println!("{line}");
     }
     for line in eevee_config(&whooper, &stores, &stamp)? {
@@ -179,19 +179,16 @@ fn index(old: &Path, stores: &Stores, stamp: &str) -> Result<String> {
     ))
 }
 
-/// Copies each repo's last build record to eevee's folder of its builds, unless one is there.
-fn build_records(old: &Path, stores: &Stores) -> Vec<String> {
+/// Copies each configured repo's last build record, in Whooper's folder <owner>-<name>, to eevee's
+/// folder of its builds, <owner>/<name>, unless one is there.
+fn build_records(whooper: &Whooper, old: &Path, stores: &Stores) -> Vec<String> {
     let mut lines = vec![];
-    for dir in fsx::entries(old) {
-        let record = dir.join("build.json");
+    for (repo, _) in config::table(&whooper.values, "repos") {
+        let record = old.join(repo.replace('/', "-")).join("build.json");
         if !record.is_file() {
             continue;
         }
-        let to: PathBuf = stores
-            .folder()
-            .join("repos")
-            .join(fsx::name_of(&dir))
-            .join("build.json");
+        let to: PathBuf = stores.folder().join("repos").join(repo).join("build.json");
         if to.exists() {
             continue;
         }

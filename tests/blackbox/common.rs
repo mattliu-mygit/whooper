@@ -490,7 +490,7 @@ echo '{"type":"turn.completed","usage":{"input_tokens":1,"output_tokens":1}}'"#,
                 r#"fakes="${{0%/*}}"
 case "$1" in rm) echo "$@" >> "$fakes/removed"; exit 0 ;; esac
 printf '%s\n' "$@" > "$fakes/args"
-while [ $# -gt 1 ]; do case "$1" in --config) cp "$2" "$fakes/config.json" ;; esac; shift; done
+while [ $# -gt 1 ]; do case "$1" in --config) cp "$2" "$fakes/config.json"; cp "${{2%/*}}/devin-reject.pl" "$fakes/" 2>/dev/null ;; esac; shift; done
 reply() {{ printf '{{"jsonrpc":"2.0","id":%s,"result":%s}}\n' "$1" "$2"; }}
 while IFS= read -r line; do
   printf '%s\n' "$line" >> "$fakes/received"
@@ -1298,4 +1298,35 @@ pub fn open<'a>(number: i64, head: &'a str, base: &'a str) -> Pr<'a> {
         state: "OPEN",
         body: "",
     }
+}
+
+/// The rules of the reject hook in the Devin config the stand-in saved last, as the words of an inline
+/// hook's command (`exec perl -e <script> -- 'rule' ...`): eevee's own configs give the hook a file,
+/// devin-reject.pl beside the config, which the stand-in copies, whose rules are read back in the
+/// same words; add_devin_reject, which Whooper's own ACP client uses, still inlines them.
+pub fn reject_hook(w: &Whooper) -> String {
+    let config = read_json(&w.fakes.join("config.json"));
+    let hooks = config["hooks"]["PreToolUse"]
+        .as_array()
+        .cloned()
+        .unwrap_or_default();
+    let command = hooks
+        .iter()
+        .filter_map(|hook| hook["hooks"][0]["command"].as_str())
+        .find(|command| command.starts_with("exec perl "))
+        .unwrap_or_else(|| panic!("no reject hook in {config}"))
+        .to_string();
+    if command.starts_with("exec perl -e ") {
+        return command;
+    }
+    let file = fs::read_to_string(w.fakes.join("devin-reject.pl"))
+        .unwrap_or_else(|e| panic!("{command}: the stand-in kept no devin-reject.pl: {e}"));
+    let rules = file
+        .lines()
+        .find_map(|line| line.strip_prefix("@ARGV = (")?.strip_suffix(");"))
+        .unwrap_or_else(|| panic!("no rules in {file}"));
+    format!(
+        "{command} -- {}",
+        rules.replace("', '", "' '").replacen("'", " '", 1)
+    )
 }

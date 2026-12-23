@@ -311,21 +311,6 @@ fn a_stop_while_a_smart_mode_review_waits_on_you_denies_the_call() {
     );
 }
 
-/// The command of the reject hook in the Devin config the stand-in saved last.
-fn reject_hook(w: &Whooper) -> String {
-    let config = read_json(&w.fakes.join("config.json"));
-    let hooks = config["hooks"]["PreToolUse"]
-        .as_array()
-        .cloned()
-        .unwrap_or_default();
-    hooks
-        .iter()
-        .filter_map(|hook| hook["hooks"][0]["command"].as_str())
-        .find(|command| command.starts_with("exec perl -e "))
-        .unwrap_or_else(|| panic!("no reject hook in {config}"))
-        .to_string()
-}
-
 /// The deny rules of the Devin config the stand-in saved.
 fn denied(w: &Whooper) -> Vec<String> {
     let config = read_json(&w.fakes.join("config.json"));
@@ -1111,8 +1096,13 @@ fn a_smart_mode_devin_review_allows_reads_git_reads_and_writes_in_its_folders_bu
         "{config}"
     );
     // Writing a .git anywhere is rejected, so git's reads run no config the agent wrote.
-    let rejected = config["hooks"]["PreToolUse"].to_string();
-    assert!(rejected.contains("'Write(/**/.git)'"), "{config}");
+    // eevee gives the hook a file beside the config, which holds the rules.
+    let hook = Path::new(&after(&w, "--config")).with_file_name("devin-reject.pl");
+    let rejected = fs::read_to_string(&hook).unwrap_or_default();
+    assert!(
+        rejected.contains("'Write(/**/.git)'"),
+        "{config} {rejected}"
+    );
     for rule in [
         "Exec(cat)",
         "Exec(grep)",
