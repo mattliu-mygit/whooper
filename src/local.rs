@@ -207,6 +207,14 @@ fn find_repo(whooper: &Whooper, top: &Path, named: Option<&str>) -> Result<Strin
         .unwrap_or(repo))
 }
 
+/// The arguments of the `git add` that takes a checkout's files into a commit of its own: all of them,
+/// untracked ones too, but a node_modules link. A worktree often links its node_modules to another
+/// checkout's, which `node_modules/` in .gitignore doesn't match, as it isn't a folder; on a provider
+/// the repo's dependency store puts its own node_modules in place, and the link would clash with it.
+/// The pattern names the entry alone, so changes to files a repo commits under a node_modules folder
+/// still go in.
+pub const ADD_FILES: [&str; 5] = ["add", "--all", "--", ".", ":(exclude,glob)**/node_modules"];
+
 /// The commit that holds the checkout's work: HEAD, or with uncommitted changes and uncommitted on, a
 /// commit of them on top of HEAD made from a temporary index, which leaves the checkout, its index,
 /// and its refs as they were. Returns the commit and whether it is such a snapshot.
@@ -221,8 +229,12 @@ fn snapshot(top: &Path, uncommitted: bool) -> Result<(String, bool)> {
         output(git(top).env("GIT_INDEX_FILE", &index).args(args))
     };
     with_index(&["read-tree", "HEAD"])?;
-    with_index(&["add", "--all"])?;
+    with_index(&ADD_FILES)?;
     let tree = with_index(&["write-tree"])?;
+    // Only what ADD_FILES leaves out changed, such as a linked node_modules.
+    if tree == output(git(top).args(["rev-parse", "HEAD^{tree}"]))? {
+        return Ok((head, false));
+    }
     let commit = output(
         git(top)
             .args(["commit-tree", &tree, "-p", &head, "-m"])

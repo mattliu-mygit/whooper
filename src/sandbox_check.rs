@@ -281,7 +281,7 @@ fn files_commit(top: &Path) -> Result<String> {
             format!("whooper sandbox: couldn't record the checkout's files: {e}"),
         )
     };
-    git(top, &["add", "-A"], &env, None).map_err(failed)?;
+    git(top, &crate::local::ADD_FILES, &env, None).map_err(failed)?;
     let tree = text(git(top, &["write-tree"], &env, None).map_err(failed)?);
     Ok(text(
         git(

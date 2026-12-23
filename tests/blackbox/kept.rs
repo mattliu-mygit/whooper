@@ -375,11 +375,18 @@ fn sandbox_run_runs_a_checkouts_changes_in_a_sandbox_from_the_store_and_keeps_it
     // Changes not committed, and a new file, go with the check.
     fs::write(work.join("a.txt"), "local\n").unwrap();
     fs::write(work.join("new.txt"), "new\n").unwrap();
+    // A node_modules linked to another checkout's doesn't, as the store puts its own in place.
+    std::os::unix::fs::symlink(p.w.root(), work.join("node_modules")).unwrap();
     let out = sandbox(
         &p,
         "work",
         "run",
-        &["--", "sh", "-c", &format!("{PROBE}; cat new.txt")],
+        &[
+            "--",
+            "sh",
+            "-c",
+            &format!("[ -e node_modules ] && echo linked >&2; {PROBE}; cat new.txt"),
+        ],
     )
     .output_locked()
     .unwrap();
@@ -391,6 +398,7 @@ fn sandbox_run_runs_a_checkouts_changes_in_a_sandbox_from_the_store_and_keeps_it
         err(&out)
     );
     assert!(err(&out).contains("to-stderr"), "{}", err(&out));
+    assert!(!err(&out).contains("linked"), "{}", err(&out));
     assert!(
         err(&out).contains("opening a check sandbox from sample-org/plain-repo's store"),
         "{}",

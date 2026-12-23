@@ -69,6 +69,15 @@ fn a_local_review_reviews_the_branch_and_uncommitted_work_without_changing_the_c
     let w = Whooper::new();
     let top = checkout(&w);
     reviewing_claude(&w);
+    // A node_modules linked to another checkout's, as a worktree's often is, stays out of the review;
+    // an edit to a file the repo commits under a node_modules folder goes in.
+    let fixture = top.join("fixtures/node_modules/pkg");
+    fs::create_dir_all(&fixture).unwrap();
+    fs::write(fixture.join("index.js"), "committed\n").unwrap();
+    w.git(&top, &["add", "fixtures"]);
+    w.git(&top, &["commit", "--quiet", "-m", "A fixture"]);
+    fs::write(fixture.join("index.js"), "edited\n").unwrap();
+    std::os::unix::fs::symlink(w.root(), top.join("node_modules")).unwrap();
     let before = state_of(&w, &top);
 
     let out = w.run(&[
@@ -100,9 +109,10 @@ fn a_local_review_reviews_the_branch_and_uncommitted_work_without_changing_the_c
     // The review saw the commit, the uncommitted change, and the untracked file.
     let run = w.state.join("runs").join(run_id);
     let diff = fs::read_to_string(run.join("diff.patch")).unwrap();
-    for line in ["+two", "+sting", "+new file"] {
+    for line in ["+two", "+sting", "+new file", "+edited"] {
         assert!(diff.contains(line), "{line} in {diff}");
     }
+    assert!(!diff.contains("b/node_modules"), "{diff}");
     let prompt = fs::read_to_string(w.fakes.join("prompt.md")).unwrap();
     assert!(
         prompt.contains(
@@ -216,6 +226,32 @@ fn options_leave_out_uncommitted_work_and_set_the_reviews_model_and_skills() {
     let ran = read_json(&run.join("run.json"));
     assert_eq!(ran["review_skills"], json!(["frontend-review"]));
     assert_eq!(ran["local"]["skip"], json!(["gaps", "mutation"]));
+}
+
+#[test]
+fn a_checkout_whose_only_change_is_a_linked_node_modules_reviews_its_head() {
+    let w = Whooper::new();
+    let top = checkout(&w);
+    reviewing_claude(&w);
+    w.git(&top, &["checkout", "--quiet", "--", "."]);
+    w.git(&top, &["clean", "--quiet", "-fd"]);
+    std::os::unix::fs::symlink(w.root(), top.join("node_modules")).unwrap();
+    let out = w.run(&[
+        "review-local-work",
+        top.to_str().unwrap(),
+        "--skip",
+        "gaps,mutation",
+        "--wait",
+        "--json",
+    ]);
+    assert!(
+        out.status.success(),
+        "{}",
+        String::from_utf8_lossy(&out.stderr)
+    );
+    let result: Value = serde_json::from_slice(&out.stdout).unwrap();
+    assert_eq!(result["snapshot"], false);
+    assert_eq!(result["head_sha"], w.git(&top, &["rev-parse", "HEAD"]));
 }
 
 #[test]
