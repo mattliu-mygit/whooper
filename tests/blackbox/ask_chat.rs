@@ -552,6 +552,20 @@ fn a_devin_conversation_runs_in_smart_mode_on_its_ask_model() {
         .map(|e| e.to_string())
         .unwrap_or_default();
     assert!(prompted.contains("The review's record"), "{log:?}");
+    // Once the turn ends with nothing waiting, the chat gives up its session, whose process ends,
+    // and its folder, whose IDLE time starts; a follow-up loads the session in a new process.
+    let pid = log[0]["pid"].as_i64().unwrap() as i32;
+    assert!(ends_within(pid, 30), "Devin's process {pid} still runs");
+    wait_for("whooper run to let the folder go", || {
+        let folder = fs::File::open(c.folder()).unwrap();
+        let fd = std::os::fd::AsRawFd::as_raw_fd(&folder);
+        unsafe { libc::flock(fd, libc::LOCK_EX | libc::LOCK_NB) == 0 }
+    });
+    c.ok(&["--chat", &id, "and then?", "--wait"]);
+    let log = c.agent_log();
+    let started = log.iter().filter(|e| e["event"] == "started").count();
+    assert_eq!(started, 2, "{log:?}");
+    assert!(log.iter().any(|e| e["event"] == "load"), "{log:?}");
 }
 
 #[test]

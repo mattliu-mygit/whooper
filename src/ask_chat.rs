@@ -16,7 +16,8 @@
 //!     the ask's run on its AI (src/agent/chat.rs): Claude's auto mode, Devin's smart mode, or
 //!       Codex's workspace-write sandbox, with a GitHub reader of its own
 //!   config.tools: `whooper mcp`, the GitHub reads of src/ask_tools.rs, through that reader
-//!   beside it, every LOOK: an equipped chat that is idle lets its folder and reader go (release)
+//!   config.release_idle: a turn that ends with nothing waiting stops its session and drops its claim
+//!   beside it, every LOOK: an equipped chat so let go lets its folder and reader go (release)
 //! ```
 //!
 //! An Ask conversation runs at the level a plain ask always ran at on this Mac (AGENTS.md, "Why `ask`
@@ -29,10 +30,11 @@
 //! frames or fixes, freeing a review's slot), and any conversation about a review whose agent ran on a
 //! provider (src/ask_place.rs, src/ask_host.rs).
 //!
-//! A chat holds its checkout folder only while a turn runs, as an ask held it while it ran: once the
-//! chat is idle, the folder's IDLE time starts and its reader stops, and the chat gives up its session
-//! (release), so its next message opens it again, from the folder its conversation still owns, or one
-//! made ready for it. A turn the user stopped runs the folder's teardown script too, as a stopped
+//! A chat holds its checkout folder only while a turn runs, as an ask held it while it ran: once a
+//! turn ends with no message waiting, the chat's thread gives up its session and claim
+//! (release_idle), then the folder's IDLE time starts and its reader stops (release), so its next
+//! message opens the session again, from the folder its conversation still owns, or one made ready
+//! for it. A turn the user stopped runs the folder's teardown script too, as a stopped
 //! ask's did.
 
 use std::collections::HashMap;
@@ -44,7 +46,7 @@ use std::time::Duration;
 
 use eevee::events::EndReason;
 use eevee_chat::format::{Item, Status};
-use eevee_chat::store::{Change, FileStore, Reply, Steer, Store};
+use eevee_chat::store::{FileStore, Reply, Steer, Store};
 use eevee_chat::tools::ToolServer;
 use eevee_chat::{ChatConfig, ChatId, actions, host};
 use serde_json::{Value, json};
@@ -492,23 +494,21 @@ fn serve(state: &Path, stop: &AtomicBool) {
     release(&store, &equipped, true);
 }
 
-/// Lets go each equipped chat that is idle, or every one with all: its folder starts its IDLE time
-/// (after its teardown script, when the user stopped the last turn), its reader stops, and the chat
-/// gives up its session, which its next message opens again (equip).
+/// Lets go each equipped chat whose thread gave up its session (release_idle), or every one with
+/// all: its folder starts its IDLE time (after its teardown script, when the user stopped the last
+/// turn) and its reader stops; its next message opens a session again (equip).
 ///
-/// It gives the session up by eevee-chat's Recover, which a host that starts applies to a chat
-/// another left: on an idle chat it only drops the claim, and the chat's thread, seeing the claim
-/// gone at its next message, ends with its session. A message sent between the read here and the
-/// Recover, whose turn started too, would end as a host's stop ends it, with a note; the two
-/// happen within a millisecond of each other, so that is left as it is.
+/// A chat counts as given up once it is idle and unclaimed. A message sent since has the host claim
+/// the chat before it opens the session, and equip waits on the lock held here, so the folder and
+/// reader of a turn that runs are never let go.
 fn release(store: &FileStore, equipped: &Equipped, all: bool) {
     let mut held = equipped.lock().unwrap_or_else(|p| p.into_inner());
     let idle: Vec<ChatId> = held
         .keys()
         .filter(|chat| {
-            all || store
-                .read(chat)
-                .is_ok_and(|stored| stored.head.status == Status::Idle)
+            all || store.read(chat).is_ok_and(|stored| {
+                stored.head.status == Status::Idle && stored.head.claim.is_none()
+            })
         })
         .cloned()
         .collect();
@@ -520,9 +520,6 @@ fn release(store: &FileStore, equipped: &Equipped, all: bool) {
         let Some(equipment) = held.remove(&chat) else {
             continue;
         };
-        if !all {
-            let _ = store.update(&chat, Change::Recover);
-        }
         if let Some(workspace) = equipment.workspace {
             let stopped = store.read(&chat).is_ok_and(|stored| {
                 stored.items.iter().rev().find_map(|item| match item {
@@ -547,6 +544,8 @@ fn config(state: &Path, store: &FileStore, equipped: &Equipped) -> ChatConfig {
             .map_err(|e| e.message.trim_start_matches("whooper-ask: ").to_string())
     });
     config.concurrency = CONCURRENCY;
+    // The chat's folder and reader go once it is idle (release), so its session mustn't run on.
+    config.release_idle = true;
     config.tools = Some(ToolServer {
         name: SERVER.into(),
         command: vec![
