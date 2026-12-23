@@ -1954,7 +1954,7 @@ failed while Docker was not running, asks whooper-run to start it now, and print
 gh login, puts the run's work item at that head on the recheck list, and marks that head's record
 `retry`. Whooper reviews it whatever earlier reviews at that head did: you asked for it, so
 the limit of 3 failures at a head does not hold it back. When the head only rebased since the PR's
-newest review, the review that starts keeps that review instead and runs no agent
+newest review, the round keeps that review instead and starts no review
 ([No-op rebases](#no-op-rebases)): the row then says `rebased, no code change`. When a round's
 poll lists the PR at that head, as while its review request stands, the round reviews the poll's
 item instead, once. Once the new review starts,
@@ -2167,7 +2167,7 @@ again`, or a review of its head runs now; its
 `notes` say which, and also `reviewed at this head` (its record at the head is done), `already
 queued`, and `draft`. `selected` is what `--queue` queues without `--pick`: each queueable PR not
 reviewed at its head and not already queued. A queued PR whose head only rebased since its newest
-review keeps that review once its review starts, without running the agent
+review keeps that review when the round selects it, without starting a review
 ([No-op rebases](#no-op-rebases)); a later request then notes it `reviewed at this head`.
 
 `--queue` queues a review of each selected PR, or with `--pick <owner/repo#123>`, given once a PR,
@@ -3217,15 +3217,17 @@ its new head, select starts nothing, the row says `rebased, no code change`, and
 finding on line 15 at the new head as a comment on line 20.
 
 A rebase does not get a review because you asked for one either. A head you asked to review with
-Rerun or `request --queue` gets past select and sync, which leave such a head to the review, and
-whooper-review makes the same comparison as it starts, before it makes a run folder or sets anything
-up. When the head only rebased, it carries the review forward the same way, with `by` `review` in
+Rerun or `request --queue` goes through the same comparison in select and sync. A review that reaches
+whooper-review some other way makes it as it starts, before it makes a run folder or sets anything
+up: when the head only rebased, it carries the review forward the same way, with `by` `review` in
 `rebased.json`, makes no run folder, prints the run whose review still applies, and the round says
 `review of <pr> ended: rebased with no change to the PR's own lines; review <run-id> still applies`
 and notes the review's outcome `rebased` in `last-round.json`. So a requested stack whose lower PRs only
 rebased onto their restacked parents runs the agent only on the PRs whose own lines changed. Only
 Review anyway (`whooper rerun --full`) reviews such a head again, and so does a follow-up of new
-replies in your comments' threads, which only a review can judge.
+replies in your comments' threads that the PR's newest review hasn't read, which only a review can
+judge: the follow-up counts them against the PR's newest review when it is queued, and a review that
+started after that read them, so a Rerun of a follow-up that already judged its replies carries too.
 
 A PENDING review or a thread reply does not count as reviewing. Slack text is untrusted: an ask
 must name a post, thread reply, or DM slackdump read, and only plain

@@ -458,15 +458,14 @@ fn a_re_review_the_user_asked_for_of_a_head_that_only_rebased_runs_no_agent_and_
     let text =
         String::from_utf8_lossy(&out.stdout).into_owned() + &String::from_utf8_lossy(&out.stderr);
     assert!(out.status.success(), "{text}");
+    // Select keeps the review, as for a head nobody asked for, so no review starts.
     assert!(
         text.contains(&format!(
-            "review of {REPO}#12 ended: rebased with no change to the PR's own lines; review {RUN_ID} still applies"
+            "whooper-select: dropped {REPO}#12 first_review: rebased with no change to the PR's own lines; review {RUN_ID} still applies"
         )),
         "{text}"
     );
     assert!(!r.w.fakes.join("agent-ran").exists(), "{text}");
-    // No run folder beside the review that still applies, which carries to the head as select's
-    // carry does.
     let runs: Vec<String> = fs::read_dir(r.w.state.join("runs"))
         .unwrap()
         .map(|e| e.unwrap().file_name().to_string_lossy().into_owned())
@@ -480,15 +479,38 @@ fn a_re_review_the_user_asked_for_of_a_head_that_only_rebased_runs_no_agent_and_
     let rebased = read_json(&run.join("rebased.json"));
     assert_eq!(
         (&rebased["head_sha"], &rebased["by"]),
-        (&json!(head), &json!("review"))
+        (&json!(head), &json!("select"))
     );
     let detail = r.item_of(RUN_ID)["detail"].as_str().unwrap().to_string();
     assert!(detail.ends_with(" · rebased, no code change"), "{detail}");
-    // The next select finds the head done and takes it off the list.
-    r.poll(&[]);
-    let (work, said) = r.select();
-    assert!(work.is_empty(), "{said}");
-    assert_eq!(listed(&r), None, "{said}");
+    assert_eq!(listed(&r), None, "{text}");
+}
+
+#[test]
+fn a_review_that_starts_at_a_head_that_only_rebased_keeps_the_review_without_its_agent() {
+    let (r, run, head) = crate::rebases::rebased_pr();
+    r.w.fake_claude(r#"touch "${0%/*}/agent-ran""#);
+    let item = asked(&r, &head, false);
+    let item_path = r.w.root().join("asked.json");
+    fs::write(&item_path, item.to_string()).unwrap();
+    // A review that reaches whooper-review without select's check makes the same one as it starts.
+    let out = r.w.run(&["review", item_path.to_str().unwrap()]);
+    assert!(
+        out.status.success(),
+        "{}",
+        String::from_utf8_lossy(&out.stderr)
+    );
+    assert_eq!(
+        String::from_utf8_lossy(&out.stdout).trim(),
+        run.to_str().unwrap()
+    );
+    assert!(!r.w.fakes.join("agent-ran").exists());
+    let rebased = read_json(&run.join("rebased.json"));
+    assert_eq!(
+        (&rebased["head_sha"], &rebased["by"]),
+        (&json!(head), &json!("review"))
+    );
+    assert_eq!(r.record(12, &head).unwrap()["carried_from"], json!(RUN_ID));
 }
 
 #[test]

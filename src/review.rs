@@ -976,8 +976,8 @@ pub fn review(item_path: &Path, as_of: Option<&str>) -> Result<()> {
     // A head that only rebased keeps the PR's newest review, as when select finds it, also when the user
     // asked for this review (crate::rebase::carry_asked): no run folder is made, and the review prints
     // the run whose review still applies, which the round tells from a review's own run by its
-    // rebased.json. Review anyway (force_full) and a replay, local work, or a follow-up of new replies
-    // still review.
+    // rebased.json. Review anyway (force_full), a replay, local work, and a follow-up of new replies the
+    // PR's newest review hasn't read (crate::rebase::candidate) still review.
     if as_of.is_none() && local.is_none() {
         match crate::rebase::carry_asked(&state, &item) {
             Ok(Some(run)) => {

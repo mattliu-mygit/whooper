@@ -6,8 +6,9 @@
 //! and whooper-submit posts them on the new head, each on the same line of the same hunk there
 //! (diff::remap_line). The record at the new head says done, with carried_from naming the run, so
 //! whooper-select starts no review of that head. A head the user asked to review, with Rerun or a
-//! request, gets past select and sync, and whooper-review makes the same check as it starts
-//! (carry_asked); only Review anyway's full review, or a follow-up of new replies, reviews such a head.
+//! request, goes through the same check in select and sync, and whooper-review makes it again as it
+//! starts (carry_asked) for a review that reaches it another way; only Review anyway's full review, or
+//! a follow-up of new replies the PR's newest review hasn't read (candidate), reviews such a head.
 //!
 //! The PR's change at a head is git diff from the merge base of that head and the base the review would
 //! diff against, the base branch, or the parent PR's head a request of a stacked PR names, to the head;
@@ -63,30 +64,15 @@ pub fn merge_base_at(run: &Path, head: &str) -> Option<String> {
         .and_then(|at| str_of(&at, "merge_base").map(String::from))
 }
 
-/// The move select and sync check: candidate's, but None when the user asked for this review, with a
-/// rerun or a request, which marks the record at item's head retry: whooper-review checks that one
-/// itself as it starts (carry_asked), so its run says it carried the review.
-pub fn unasked_candidate(state: &Path, item: &Object) -> Option<Move> {
-    if read_object(&record_path(state, item)).is_some_and(|r| str_of(&r, "status") == Some("retry"))
-    {
-        return None;
-    }
-    candidate(state, item)
-}
-
 /// The move from item's PR's newest review to item's head, when a carry could keep that review: the
 /// review finished with findings that fit, of item's kind, at another head than item's, which it
 /// was not carried to already, has its diff.patch, and the user did not park its PR. None too when
-/// the user asked for a full review (Review anyway), or for a follow-up that names new replies,
-/// which only a review can judge.
+/// the user asked for a full review (Review anyway), or for a follow-up of new replies that review
+/// hasn't read, which only a review can judge: the follow-up counted them against its since_run, the
+/// PR's newest review when it was queued, and a review that started after that read them.
 pub fn candidate(state: &Path, item: &Object) -> Option<Move> {
     let head = str_of(item, "head_sha").filter(|h| is_sha(h))?;
-    if item.get("force_full") == Some(&json!(true))
-        || item
-            .get("follow_up")
-            .and_then(|f| f["new_replies"].as_u64())
-            .is_some_and(|n| n > 0)
-    {
+    if item.get("force_full") == Some(&json!(true)) {
         return None;
     }
     let (repo, pr) = (
@@ -94,7 +80,14 @@ pub fn candidate(state: &Path, item: &Object) -> Option<Move> {
         item.get("pr").and_then(Value::as_i64)?,
     );
     let (run, ran) = newest_run(state, repo, pr)?;
-    if ran.get("kind") != item.get("kind")
+    let follow = item.get("follow_up").cloned().unwrap_or_default();
+    // Run IDs start with when the run started, so they sort by it.
+    let unread = follow["new_replies"].as_u64().is_some_and(|n| n > 0)
+        && !follow["since_run"]
+            .as_str()
+            .is_some_and(|since| fsx::name_of(&run).as_str() > since);
+    if unread
+        || ran.get("kind") != item.get("kind")
         || applies_to(&run, &ran).as_deref() == Some(head)
         || crate::intent::parked(state, repo, pr)
         || !run.join("diff.patch").is_file()

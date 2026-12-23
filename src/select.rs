@@ -262,7 +262,7 @@ fn carry_rebased(state: &Path, rechecks: &[Object], selection: &mut Selection) -
         .work
         .iter()
         .enumerate()
-        .filter_map(|(i, item)| crate::rebase::unasked_candidate(state, item).map(|m| (i, m)))
+        .filter_map(|(i, item)| crate::rebase::candidate(state, item).map(|m| (i, m)))
         .unzip();
     if moves.is_empty() {
         return Ok(());
