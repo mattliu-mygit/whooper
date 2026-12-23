@@ -471,3 +471,132 @@ fn a_carried_comment_the_user_changes_carries_again_and_one_whooper_left_out_doe
     assert_eq!(comments[0]["carried"]["id"], "carried-2");
     assert_eq!(comments[0]["origin"], "user");
 }
+
+/// The first 12 characters of sha, as the prompt shows a head.
+fn short(sha: &str) -> &str {
+    &sha[..12]
+}
+
+/// Each comment of run's carried.json, by the earlier draft it came from, with the head it says the
+/// draft was first written at.
+fn written_at(run: &Path) -> Vec<(Value, Value)> {
+    read_json(&run.join("carried.json"))["comments"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|c| {
+            (
+                c["carried"]["id"].clone(),
+                c["carried"]["written_at"].clone(),
+            )
+        })
+        .collect()
+}
+
+#[test]
+fn a_draft_carried_through_two_reviews_keeps_the_head_it_was_written_at() {
+    let (r, earlier, second) = pr_with_drafts(two_on_top);
+    let first = read_json(&earlier.join("run.json"))["head_sha"]
+        .as_str()
+        .unwrap()
+        .to_string();
+    let entries = json!({"carried": [
+        {"from": "1", "status": "still_applies", "path": "a.txt", "side": "RIGHT", "line": 18},
+        {"from": "you-1", "status": "still_applies", "path": "a.txt", "side": "RIGHT", "line": 17}]});
+    let middle = review(&r, &second, entries, "");
+    // A finding and a comment of the earlier review were written at its head.
+    assert_eq!(
+        written_at(&middle),
+        [(json!("1"), json!(first)), (json!("you-1"), json!(first))]
+    );
+
+    // The author pushes a change to another file; the next review carries the middle review's drafts,
+    // which name the first head, not the middle review's. The earlier review goes, as its run ID sorts
+    // after the middle one's.
+    fs::remove_dir_all(&earlier).unwrap();
+    let third = r.commit("pr-12", &[("b.txt", "more\n")], "another file");
+    let run = review(&r, &third, json!({}), "");
+    let prompt = fs::read_to_string(run.join("prompt.md")).unwrap();
+    for line in [
+        format!(
+            "#### carried-1: `a.txt` line 18 at `{}`, included\n\nAn earlier review drafted it at `{}`, and the previous review carried it.\n\n> {EDITED}",
+            short(&second),
+            short(&first)
+        ),
+        format!(
+            "Sam wrote it at `{}`, and the previous review carried it.\n\n> {ADDED}",
+            short(&first)
+        ),
+        format!(
+            "Each draft was written at `{}`, unless it names an older head",
+            short(&second)
+        ),
+    ] {
+        assert!(prompt.contains(&line), "{line}\n---\n{prompt}");
+    }
+    assert_eq!(
+        written_at(&run),
+        [
+            (json!("carried-1"), json!(first)),
+            (json!("carried-2"), json!(first))
+        ]
+    );
+
+    // A draft carried before carried.json saved the head it was written at falls back to the previous
+    // review's head, as every carried draft did then, and keeps that head from then on.
+    fs::remove_dir_all(&run).unwrap();
+    for file in ["carried.json", "drafts.json"] {
+        let path = middle.join(file);
+        if let Ok(text) = fs::read_to_string(&path) {
+            let mut saved: Value = serde_json::from_str(&text).unwrap();
+            for c in saved["comments"].as_array_mut().into_iter().flatten() {
+                c["carried"].as_object_mut().unwrap().remove("written_at");
+            }
+            fs::write(&path, saved.to_string()).unwrap();
+        }
+    }
+    let run = review(&r, &third, json!({}), "");
+    let prompt = fs::read_to_string(run.join("prompt.md")).unwrap();
+    let line = format!(
+        "#### carried-1: `a.txt` line 18 at `{}`, included\n\nThe previous review drafted it.\n\n> {EDITED}",
+        short(&second)
+    );
+    assert!(prompt.contains(&line), "{line}\n---\n{prompt}");
+    assert!(
+        !prompt.contains("the previous review carried it"),
+        "{prompt}"
+    );
+    assert_eq!(
+        written_at(&run),
+        [
+            (json!("carried-1"), json!(second)),
+            (json!("carried-2"), json!(second))
+        ]
+    );
+}
+
+#[test]
+fn a_carried_draft_the_user_rewrites_was_written_at_the_head_it_was_rewritten_at() {
+    let (r, earlier, second) = pr_with_drafts(two_on_top);
+    let first = read_json(&earlier.join("run.json"))["head_sha"]
+        .as_str()
+        .unwrap()
+        .to_string();
+    let entries = json!({"carried": [
+        {"from": "1", "status": "still_applies", "path": "a.txt", "side": "RIGHT", "line": 18},
+        {"from": "you-1", "status": "still_applies", "path": "a.txt", "side": "RIGHT", "line": 17}]});
+    let middle = review(&r, &second, entries, "");
+    let middle_id = middle.file_name().unwrap().to_string_lossy().to_string();
+    r.w.ok(&["draft", &middle_id, "text", "carried-2", "Rename it now."]);
+    fs::remove_dir_all(&earlier).unwrap();
+    let third = r.commit("pr-12", &[("b.txt", "more\n")], "another file");
+    let run = review(&r, &third, json!({}), "");
+    // Sam's rewrite is from the middle review's head; the draft left as it was keeps the first head.
+    assert_eq!(
+        written_at(&run),
+        [
+            (json!("carried-1"), json!(first)),
+            (json!("carried-2"), json!(second))
+        ]
+    );
+}

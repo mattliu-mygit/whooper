@@ -1267,7 +1267,9 @@ export interface AddedComment {
  * whether it still applies, may need a look (check_nearby), is fixed, or doesn't hold, as the review
  * said, or when it said nothing, unchecked or line_gone as Whooper moved it by line (a review from
  * before unchecked says still_applies by line); the quiet note the card shows, such as "Check this
- * still applies: lines 40–48 changed"; and, for one Whooper starts left out, why. */
+ * still applies: lines 40–48 changed"; for one Whooper starts left out, why; and the head the draft
+ * was first written at, which the next review's agent compares against (none for a draft carried
+ * before Whooper saved it). */
 export interface Carried {
   run_id: string;
   id: string;
@@ -1275,6 +1277,7 @@ export interface Carried {
   how: "review" | "line";
   note?: string;
   reason?: string;
+  written_at?: string;
 }
 
 /** Lines inside one hunk of a file of diff.patch, counted in the head, or for a deleted file at the

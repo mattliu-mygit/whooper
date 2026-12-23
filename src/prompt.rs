@@ -786,8 +786,9 @@ fn message_item(m: &Value, posted_github: Option<&Path>) -> String {
 
 /// The section of a review's prompt that lists the findings and drafts of the PR's previous review that
 /// the review carries in, prompts/review-carried.md filled in from carry (crate::carried): each draft
-/// with its ID, where it was, whether the user included it, who wrote it, and its text, and the
-/// previous review's head and merge base, with merge_base, this review's.
+/// with its ID, where it was, whether the user included it, who wrote it, the head it was first written
+/// at when that is older than the previous review's, and its text, and the previous review's head and
+/// merge base, with merge_base, this review's.
 /// On a provider (remote, the repo's name and the head), the agent's repository holds only the head
 /// and the merge base, so the section reads what changed since through ask-read git.
 pub fn review_carried(
@@ -817,11 +818,22 @@ pub fn review_carried(
             } else {
                 "left out"
             };
-            let who = match d["origin"].as_str() {
-                Some("finding") => "The previous review drafted it".to_string(),
-                Some("ask") => format!("{user} added it from an answer to a question"),
-                Some("place") => format!("{user} added it from a place's suggested comment"),
+            // A draft first written before the previous review's head says that head, so the agent
+            // can tell a later commit that fixed it from a point that was wrong when written.
+            let written = d["written_at"]
+                .as_str()
+                .filter(|w| *w != carry.old_head)
+                .map(short);
+            let who = match (d["origin"].as_str(), &written) {
+                (Some("finding"), None) => "The previous review drafted it".to_string(),
+                (Some("finding"), Some(_)) => "An earlier review drafted it".to_string(),
+                (Some("ask"), _) => format!("{user} added it from an answer to a question"),
+                (Some("place"), _) => format!("{user} added it from a place's suggested comment"),
                 _ => format!("{user} wrote it"),
+            };
+            let who = match written {
+                Some(at) => format!("{who} at `{at}`, and the previous review carried it"),
+                None => who,
             };
             format!(
                 "#### {}: {at}, {chosen}\n\n{who}.\n\n{}",

@@ -2934,7 +2934,8 @@ brought. When that replay conflicts, the patch is the plain diff, which holds th
 and the prompt says so. `prompts/review-follow-up.md` shows the agent each comment and reply as data
 and asks it to judge, by the code at the new head and what it runs, not by a reply's or a commit's
 word, whether each is `fixed`, with the file and line at the new head, `fixed_incorrectly`, a fix
-that doesn't hold, `answered` in its thread, quoting the reply, `answer_wrong`, an answer that
+that doesn't hold, `answered` in its thread or by an edit to the PR's body, quoting the reply or the
+body, `answer_wrong`, an answer that
 doesn't hold, or still `open`, in the overview's `follow_up`, with `problem`, what is still wrong,
 for the two that don't hold. For each of those with a link on GitHub, it drafts a reply in its thread
 in findings.json's `thread_replies` (`comment`, such as `r1-c2`, and `body`), whatever its round. It also reviews what
@@ -2961,11 +2962,13 @@ replies, with `response` null; such a submit counts as no posted review, so the 
 checks the review you posted. When a reply fails, the replies after it are not posted, and
 whooper-submit says which.
 
-The agent may also find that a comment of yours was wrong itself, `doesnt_hold`, with the evidence,
-such as ``"`parse` already trims the input (`src/parse.rs:40`)"``; only a comment may be, not a
-review message. Whooper then drafts a retraction in its thread, `retract-r1-c2`, its text
-`Retracting this: ` and the evidence, which starts included; Your comments shows the comment as
-Comment was wrong, in the text's color, with `Draft retraction in this thread, which resolves it`
+The agent may also find that a comment of yours was wrong itself, when you posted it, `doesnt_hold`,
+with the evidence, such as ``"`parse` already trims the input (`src/parse.rs:40`)"``; only a comment
+may be, not a review message. A comment that a later commit or an edit to the PR's body made stop
+applying is `fixed` or `answered`, never `doesnt_hold`. For a `doesnt_hold` comment, Whooper drafts
+a retraction in its thread, `retract-r1-c2`, its text `Retracting this: ` and the evidence, which
+starts included; Your comments shows the comment as Comment was wrong, in the text's color, with
+`Draft retraction in this thread, which resolves it`
 under it, and it counts neither against approving nor among the items to address. The follow-up saves
 each thread's GraphQL node ID with its comment (`thread_id` in `follow-up.json`, from the review
 threads' `id` the run's GitHub read asks for). whooper-submit names it in the request's reply as
@@ -3088,11 +3091,16 @@ submitted too: those comments are on GitHub, where a follow-up checks them, and 
 before it. A replay with `--as-of` carries none.
 
 `prompts/review-carried.md` lists each draft for the agent with its ID, where it was, whether you
-included it, who wrote it, and its text, and asks it to judge each again in findings.json's
+included it, who wrote it, the head it was first written at when that is older than the earlier
+review's (a draft carried through more than one review), and its text, and asks it to judge each
+again in findings.json's
 `carried`, one entry per draft: `still_applies`, with the draft's `path`, `side`, and `line` in the
 new diff; `check_nearby`, the same with a `note` such as `lines 40–48 changed`; `fixed`, with a
-`reason` such as `Fixed in a1b2c3d: the nil check was added`; or `doesnt_hold`, the point was wrong,
-with the evidence as its `reason`, such as ``"`parse` already trims the input (`src/parse.rs:40`)"``.
+`reason` such as `Fixed in a1b2c3d: the nil check was added`, or `Answered in the PR's body: ...`
+for a question the body now answers; or `doesnt_hold`, the point was wrong when it was written, at
+the head it was written at, with the evidence as its `reason`, such as ``"`parse` already trims the
+input (`src/parse.rs:40`)"``. A draft that a commit or an edit to the PR's body made stop applying
+since it was written is `fixed`, never `doesnt_hold`.
 It must not report a point a draft already makes; one of its own that turns out the same goes in `dropped` with the reason `the user already
 says this`. The agent never writes a draft's text: when the run ends, Whooper reads your drafts in
 the earlier review again, with any change you made while the run worked, and copies each one's text
@@ -3109,7 +3117,9 @@ was on a.go:12 at <head>`. Renamed files count as gone.
 
 The run folder keeps the result as `carried.json`, and the new review's drafts start with each draft
 as a comment of yours, `carried-1`, `carried-2`, ..., with `carried` naming the earlier run and draft,
-its status, how it was placed (`review` or `line`), and its note or reason. A draft that still
+its status, how it was placed (`review` or `line`), its note or reason, and `written_at`, the head it
+was first written at, which later reviews carry along. A draft carried before `written_at` existed
+takes the earlier review's head, the oldest head Whooper knows it at. A draft that still
 applies, or that the review didn't check, starts included or left out as you had it, a finding you
 never touched included as it started; one the review calls fixed or says doesn't hold, with the
 reason `Doesn't hold: <evidence>`, or whose line is gone, starts left out by Whooper. A draft that was one of Whooper's findings or candidates keeps the
