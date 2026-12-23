@@ -643,15 +643,7 @@ impl Served<'_> {
                 crate::ask::read_ask(&self.asks.join(format!("{n}.json"))).unwrap_or_default();
             let first = crate::ask::read_ask(&self.asks.join(format!("{}.json", self.thread)))
                 .unwrap_or_else(|| record.clone());
-            let place = crate::ask_place::place(
-                whooper,
-                self.run,
-                &agent,
-                &record,
-                &first,
-                n,
-                self.thread,
-            )?;
+            let place = crate::ask_place::place(whooper, self.run, &agent, &record, &first)?;
             let Some(chosen) = place.provider else {
                 crate::fail!(
                     "whooper-ask: {}",

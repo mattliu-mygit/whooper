@@ -3,8 +3,6 @@
 //! An Ask conversation the user starts about a review whose agent ran on a provider (run.json's
 //! place.ran.agent) is a chat that runs there too (src/ask_chat.rs): its settings name the provider
 //! as it starts (review_provider), and each time its session opens `on` says whether it still can.
-//! One whose provider can't run it as it starts runs on this Mac on Whooper's own path (src/ask.rs),
-//! saying why (ask_chat::runs_as_chat).
 //! A swarm agent's own run goes where `[whooper] swarm` says (src/swarm_place.rs), and its
 //! follow-ups follow it, as its first ask's record names as `place`. The fix conversation and a
 //! capture's run on this Mac: the fix agent pushes with the user's git login, which never goes into
@@ -49,21 +47,16 @@ impl Where {
     }
 }
 
-/// Where ask n, whose record is record, of the conversation thread, whose first ask's record is
-/// first, about the review whose run directory is run, runs on agent: a swarm agent's own run
-/// where `[whooper] swarm` says, a follow-up of it where it ran, and any other on this Mac. One
-/// whose conversation would run on a provider says why it runs here: its review's provider can no
-/// longer run it, which is why it isn't a chat (ask_chat::runs_as_chat), or it ran there before
-/// conversations on a provider were chats, and whooper run hasn't converted it to one yet
-/// (src/ask_convert.rs).
+/// Where an ask whose record is record, of the conversation whose first ask's record is first,
+/// about the review whose run directory is run, runs on agent: a swarm agent's own run where
+/// `[whooper] swarm` says, a follow-up of it where it ran, and a capture's and a fix agent's on
+/// this Mac. Every other conversation is a chat (src/ask_chat.rs).
 pub fn place(
     whooper: &Whooper,
     run: &Path,
     agent: &str,
     record: &Value,
     first: &Value,
-    n: u64,
-    thread: u64,
 ) -> Result<Where> {
     if record["fixes"].is_u64() || first["fixes"].is_u64() || first["capture"].is_u64() {
         return Ok(Where::here());
@@ -74,23 +67,10 @@ pub fn place(
             why_here: None,
         });
     }
-    let name = match thread == n {
-        true => review_provider(run),
-        false => first["place"].as_str().map(str::to_string),
-    };
-    let Some(name) = name else {
-        return Ok(Where::here());
-    };
-    let placed = on(whooper, run, &name, thread != n)?;
-    if crate::swarm_place::is_agent(first) {
-        return Ok(placed);
+    match first["place"].as_str() {
+        Some(name) if crate::swarm_place::is_agent(first) => on(whooper, run, name, true),
+        _ => Ok(Where::here()),
     }
-    Ok(Where {
-        provider: None,
-        why_here: Some(placed.why_here.unwrap_or_else(|| format!(
-            "This answer ran on this Mac, not on provider {name}, where the conversation ran: a conversation on a provider runs as a chat now, which whooper run makes this one as it next starts."
-        ))),
-    })
 }
 
 /// The provider the agent of the review in run ran on, where a conversation about it runs; None

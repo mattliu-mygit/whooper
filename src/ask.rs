@@ -54,35 +54,40 @@ fn die(message: impl Into<String>) -> Exit {
 const ASKING_AT_MOST: i64 = 24 * 60 * 60;
 
 /// whooper ask <run-id> <question> [--finding <finding-id>] [--quote <text> [--from <where>]]
-/// [--thread <n>] [--json], or whooper ask <run-id> --retry <n> [--json]: answers a question about
-/// a review run with a new run of the ask's AI (Whooper::agent_on_review), prints the answer, and saves the conversation's turn as asks/<n>.json in
-/// the run's directory. It writes that record before the agent starts, with status asking and its
-/// own process ID, and rewrites it with status answered and the answer, or failed and why, when the
-/// run ends, so an ask the user leaves still saves its answer. An ask stopped by a signal, or
-/// killed, leaves the record asking, which whooper show reports as interrupted once the process is
-/// gone; one whooper ask --stop stopped says stopped. --retry <n> asks such an interrupted,
-/// stopped, or failed ask again, in place: the same number, question, quote, and conversation.
-/// --quote is text the user selected in the review, and --from where it sits, such as a section's
-/// name or path:line; the prompt quotes both. --thread <n> asks a follow-up in the conversation ask
-/// n started: it resumes the agent session the conversation's asks ran in, with only its question
-/// and the record's files that changed since, while the conversation keeps its checkout folder;
-/// else a new session's prompt carries that conversation's quote and every question and answer so
-/// far (run_ask). --json prints the saved record instead of the answer. whooper ask <run-id> --stop
-/// <n> [--json] stops ask n while its agent answers (stop_ask), and --resume <n> starts its agent again
-/// in the same session, as its watchdog does on its own for an answer that stalled (resume_ask). whooper ask <run-id> --queue <n>
-/// [--queued <question>]... [--json] saves the follow-ups the page queued in conversation n
-/// (save_queue). A review a live whooper review still runs gets no ask. A review stopped before it
-/// wrote run.json left failure.txt and recorded no agent, so in a config from before `ai` without
-/// [jobs] ask, the reviews' AI answers about it. The new run works as a review's does, in a writable checkout of the review's
-/// head and merge base that its conversation keeps for its follow-ups (src/ask_workspace.rs), where it
-/// may build, run tests and scripts, and edit; it reads any PR's code with whooper ask-read. It runs
-/// like the user's own session, but in Claude's auto mode, Devin's smart mode, or Codex's
-/// workspace-write sandbox, with no GitHub login (src/agent/); the prompt tells it not to write to
-/// Slack unless the user asks. The prompt ends with
-/// the checkout's folders and the PR's stack as GitHub has it when the ask starts. A stopped ask runs the repo's teardown script when the agent
-/// ran the setup script with ask-setup.
-/// A run that passes [ask] timeout_minutes is stopped with everything it started, and its record
-/// says failed; its number is not used again.
+/// [--wait] [--json] starts an Ask conversation, a chat that whooper run's host keeps
+/// (src/ask_chat.rs), and whooper ask <run-id> --chat <id> ... goes on with it. --quote is text the
+/// user selected in the review, and --from where it sits, such as a section's name or path:line.
+///
+/// The rest is the asks Whooper starts with a brief, whose end it acts on: a swarm agent's
+/// (--swarm <angle>, src/swarm.rs), a change capture's (--capture <n>), and the fix agent's
+/// (--fixes <n>), each a conversation of asks saved as asks/<n>.json in the run's directory, which
+/// --thread <n> follows up. Each answers with a new run of its AI, prints the answer, and writes its
+/// record before the agent starts, with status asking and its own process ID, and rewrites it with
+/// status answered and the answer, or failed and why, when the run ends, so an ask the user leaves
+/// still saves its answer. An ask stopped by a signal, or killed, leaves the record asking, which
+/// whooper show reports as interrupted once the process is gone; one whooper ask --stop stopped says
+/// stopped. --retry <n> asks such an interrupted, stopped, or failed ask again, in place: the same
+/// number, question, and conversation. A follow-up resumes the agent session the conversation's asks
+/// ran in, with only its question and the record's files that changed since, while the conversation
+/// keeps its checkout folder; else a new session's prompt carries every question and answer so far
+/// (run_ask). --json prints the saved record instead of the answer. whooper ask <run-id> --stop <n>
+/// [--json] stops ask n while its agent answers (stop_ask), and --resume <n> starts its agent again
+/// in the same session, as its watchdog does on its own for an answer that stalled (resume_ask).
+/// whooper ask <run-id> --queue <n> [--queued <question>]... [--json] saves the follow-ups the page
+/// queued in conversation n (save_queue). A follow-up or retry in a conversation from before Ask
+/// conversations were chats, which whooper run converts as it next starts (src/ask_convert.rs), is
+/// refused. A review a live whooper review still runs gets no ask. A review stopped before it wrote
+/// run.json left failure.txt and recorded no agent, so in a config from before `ai` without [jobs]
+/// ask, the reviews' AI answers about it. The run works as a review's does, in a writable checkout of
+/// the review's head and merge base that its conversation keeps for its follow-ups
+/// (src/ask_workspace.rs), where it may build, run tests and scripts, and edit; it reads any PR's code
+/// with whooper ask-read. It runs like the user's own session, but in Claude's auto mode, Devin's
+/// smart mode, or Codex's workspace-write sandbox, with no GitHub login (src/agent/), the fix agent at
+/// fixes_level; the prompt tells it not to write to Slack unless the user asks. The prompt ends with
+/// the checkout's folders and the PR's stack as GitHub has it when the ask starts. A stopped ask runs
+/// the repo's teardown script when the agent ran the setup script with ask-setup. A run that passes
+/// [ask] timeout_minutes is stopped with everything it started, and its record says failed; its
+/// number is not used again.
 pub fn ask(args: &[String]) -> Result<()> {
     // whooper ask <run-id> --host <thread>: a conversation's host on a provider (src/ask_host.rs),
     // which its asks start.
@@ -255,9 +260,9 @@ pub fn ask(args: &[String]) -> Result<()> {
             "--from says where the --quote text sits, so it needs --quote",
         ));
     }
-    if quote.is_some() && thread.is_some() {
+    if (finding.is_some() || quote.is_some()) && thread.is_some() {
         return Err(die(
-            "a follow-up keeps the quote its conversation started with, so --thread takes no --quote",
+            "--finding and --quote start an Ask conversation, which goes on with --chat, so --thread takes neither",
         ));
     }
     if quote.as_deref().is_some_and(|q| q.trim().is_empty()) {
@@ -324,6 +329,18 @@ pub fn ask(args: &[String]) -> Result<()> {
     // the conversation so far. A swarm's agent runs on the swarm's AI, model, and time limit, and its
     // conversation's follow-ups and retries on those its first ask recorded.
     let root = swarm_root(&run, thread.as_deref(), retry.as_deref());
+    // Only a swarm agent's, a capture's, or a fix agent's conversation goes on here; any other is a
+    // chat, but for one from before chats that whooper run hasn't converted yet (src/ask_convert.rs).
+    let named = (thread.as_deref().or(retry.as_deref())).and_then(|n| n.parse::<u64>().ok());
+    if let Some(n) = named
+        && root.is_none()
+        && let Some(asked) = read_ask(&run.join("asks").join(format!("{n}.json")))
+        && (retry.is_some() || asked["thread"].as_u64().is_none_or(|t| t == n))
+    {
+        return Err(die(format!(
+            "ask {n} is in an Ask conversation from before they were chats, which whooper run makes a chat as it next starts; go on with it there"
+        )));
+    }
     let agent = match (swarm, &root) {
         (Some(_), _) => whooper.agent_on_review("swarm", &reviewed_by),
         (None, Some(root)) => root["swarm"]["ai"].as_str().map_or_else(
@@ -357,14 +374,10 @@ pub fn ask(args: &[String]) -> Result<()> {
         )));
     }
     // A conversation the user starts runs as a chat, which the host in whooper run keeps
-    // (src/ask_chat.rs), on this Mac or on the provider its review ran on, unless that provider can
-    // no longer run it (src/ask_place.rs); its prompt is made here first, so a finding or a run it
-    // can't ask about is refused now rather than as its turn starts.
-    if swarm.is_none()
-        && thread.is_none()
-        && retry.is_none()
-        && crate::ask_chat::runs_as_chat(&whooper, &run)?
-    {
+    // (src/ask_chat.rs), on this Mac or on the provider its review ran on (src/ask_place.rs); its
+    // prompt is made here first, so a finding or a run it can't ask about is refused now rather
+    // than as its turn starts.
+    if swarm.is_none() && thread.is_none() && retry.is_none() {
         let question = question.as_deref().unwrap_or_default();
         let context = crate::prompt::AskContext {
             finding: finding.as_deref(),
@@ -410,14 +423,11 @@ pub fn ask(args: &[String]) -> Result<()> {
     let work = tempfile::tempdir()?;
     let asks = run.join("asks");
     let started = fsx::utc_stamp();
-    let asking = |n: u64, thread: u64, question: &str, quote, from, finding| {
+    let asking = |n: u64, thread: u64, question: &str| {
         json!({
             "id": n,
             "thread": thread,
             "question": question,
-            "quote": quote,
-            "from": from,
-            "finding": finding,
             "agent": agent,
             "status": "asking",
             "pid": std::process::id(),
@@ -457,11 +467,10 @@ pub fn ask(args: &[String]) -> Result<()> {
             let thread = old["thread"].as_u64().unwrap_or(n);
             let mut conversation = thread_asks(&run, &thread.to_string())?;
             conversation.retain(|a| a["id"].as_u64().is_some_and(|id| id < n));
-            let root = conversation.first().unwrap_or(&old).clone();
             let context = crate::prompt::AskContext {
-                finding: old["finding"].as_str(),
-                quote: root["quote"].as_str(),
-                from: root["from"].as_str(),
+                finding: None,
+                quote: None,
+                from: None,
                 conversation: &answered(&conversation),
             };
             let text = crate::prompt::ask(
@@ -490,14 +499,7 @@ pub fn ask(args: &[String]) -> Result<()> {
             }
             // The scratch folder a killed run left.
             let _ = fs::remove_dir_all(scratch(&asks, n));
-            let mut record = asking(
-                n,
-                thread,
-                old["question"].as_str().unwrap_or_default(),
-                old["quote"].clone(),
-                old["from"].clone(),
-                old["finding"].clone(),
-            );
+            let mut record = asking(n, thread, old["question"].as_str().unwrap_or_default());
             // A swarm agent's angle and a capture's or fix generation's number stay with the ask
             // through a retry.
             for key in ["swarm", "capture", "fixes"] {
@@ -520,26 +522,15 @@ pub fn ask(args: &[String]) -> Result<()> {
             };
             let root = conversation.first();
             let context = crate::prompt::AskContext {
-                finding: finding.as_deref(),
-                quote: quote
-                    .as_deref()
-                    .or_else(|| root.and_then(|a| a["quote"].as_str())),
-                from: from
-                    .as_deref()
-                    .or_else(|| root.and_then(|a| a["from"].as_str())),
+                finding: None,
+                quote: None,
+                from: None,
                 conversation: &answered(&conversation),
             };
             let text = crate::prompt::ask(&whooper, &agent, &run, question, &context)?;
             let n = take_number(&asks, &text)?;
             let thread = root.and_then(|a| a["id"].as_u64()).unwrap_or(n);
-            let mut record = asking(
-                n,
-                thread,
-                question,
-                json!(quote),
-                json!(from),
-                json!(finding),
-            );
+            let mut record = asking(n, thread, question);
             if let Some(angle) = swarm {
                 record["swarm"] =
                     crate::swarm::record_of(angle, &agent, swarm_model.as_deref(), swarm_minutes);
@@ -564,11 +555,6 @@ pub fn ask(args: &[String]) -> Result<()> {
     let question = record["question"].as_str().unwrap_or_default().to_string();
     let thread = record["thread"].as_u64().unwrap_or(n);
     let first = read_ask(&asks.join(format!("{thread}.json")));
-    // A swarm's conversations work in the swarm's folders, its follow-ups and retries too.
-    let pool = match &first {
-        Some(root) if !root["swarm"].is_null() => crate::ask_workspace::Pool::Swarm,
-        _ => crate::ask_workspace::Pool::Ask,
-    };
     // A fix agent's conversation runs at fixes_level, its follow-ups too, which ask it to change a fix.
     let fix = record["fixes"].is_u64() || first.as_ref().is_some_and(|r| r["fixes"].is_u64());
     let mut workspace = None;
@@ -584,9 +570,7 @@ pub fn ask(args: &[String]) -> Result<()> {
             n,
             thread,
             question: &question,
-            finding: record["finding"].as_str(),
             answer: &answer,
-            pool,
             fix,
             fixes: record["fixes"].as_u64(),
         },
@@ -937,10 +921,7 @@ struct AskRun<'a> {
     n: u64,
     thread: u64,
     question: &'a str,
-    finding: Option<&'a str>,
     answer: &'a Path,
-    /// The folders its conversation takes its checkout from.
-    pool: crate::ask_workspace::Pool,
     /// Whether it is a fix generation's ask (src/fixes.rs), which runs at [agents.<agent>]
     /// fixes_level.
     fix: bool,
@@ -995,7 +976,6 @@ fn run_ask(
         n,
         thread,
         question,
-        finding,
         answer,
         ..
     } = *ask;
@@ -1010,7 +990,7 @@ fn run_ask(
     let steps = asks.join(format!("{n}.steps.txt"));
     let record = read_ask(&asks.join(format!("{n}.json"))).unwrap_or_default();
     let first = read_ask(&asks.join(format!("{thread}.json"))).unwrap_or_else(|| record.clone());
-    let place = crate::ask_place::place(whooper, run, agent, &record, &first, n, thread)?;
+    let place = crate::ask_place::place(whooper, run, agent, &record, &first)?;
     let mut note = None;
     if let Some(why) = place.why_here {
         eprintln!("whooper-ask: {why}");
@@ -1110,16 +1090,7 @@ fn run_ask(
     };
     match &session {
         Some(s) => {
-            // The conversation's quote, which its first ask took, says which draft it is about.
-            let first = read_ask(&asks.join(format!("{thread}.json"))).unwrap_or_default();
-            let context = crate::prompt::AskContext {
-                finding,
-                quote: None,
-                from: first["from"].as_str(),
-                conversation: &[],
-            };
-            let resumed =
-                crate::prompt::ask_resumed(run, question, &context, s.asked_at, s.drafts.as_ref())?;
+            let resumed = crate::prompt::ask_resumed(run, question, s.asked_at, s.drafts.as_ref())?;
             let resumed = match &remote {
                 Some(_) => crate::swarm_place::shown(&resumed, run),
                 None => resumed,
@@ -1444,7 +1415,8 @@ fn take_workspace(
         &ask.thread.to_string(),
         head,
         base,
-        ask.pool,
+        // A swarm's, a capture's, and a fix agent's conversations work in the swarm's folders.
+        crate::ask_workspace::Pool::Swarm,
         ask.fixes,
     )
     .map(|mut workspace| {

@@ -46,8 +46,8 @@ pub const SLOTS: usize = 2;
 /// taking a folder from one. As many as a swarm has angles (swarm::ANGLES).
 pub const SWARM_SLOTS: usize = 6;
 
-/// Which folders an ask's conversation takes: ask-<n> for the user's own questions, swarm-<n> for the
-/// asks a swarm or a change capture starts.
+/// Which folders an ask's conversation takes: ask-<n> for the user's own Ask conversations (chats),
+/// swarm-<n> for the asks a swarm, a change capture, or the fix agent starts.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Pool {
     Ask,

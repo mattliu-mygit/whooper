@@ -1306,19 +1306,17 @@ pub fn ask_facts(run: &Path, question: &str, context: &AskContext) -> Result<Str
 }
 
 /// A follow-up's prompt for the session its conversation's earlier asks ran in, which has the
-/// instructions, the record's files, the quote, the workspace, and the stack from the conversation's
-/// first prompt: the finding the question is about, the record's files that changed since asked_at, a
-/// Unix time in milliseconds, such as drafts.json once the user edited a draft, the draft comments
-/// that changed since `drafts`, the session's last ask's draft_comments, with their text, and the
-/// question. context names the finding, and where the conversation's quote sits.
+/// instructions, the record's files, the workspace, and the stack from the conversation's first
+/// prompt: the record's files that changed since asked_at, a Unix time in milliseconds, such as
+/// drafts.json once the user edited a draft, the draft comments that changed since `drafts`, the
+/// session's last ask's draft_comments, with their text, and the question. Such a conversation is a
+/// swarm agent's, a capture's, or a fix agent's (src/ask.rs), about no finding or quote.
 pub fn ask_resumed(
     run: &Path,
     question: &str,
-    context: &AskContext,
     asked_at: i64,
     drafts: Option<&Value>,
 ) -> Result<String> {
-    let finding = context.finding;
     let mut lines: Vec<String> = vec![
         "## A follow-up".into(),
         String::new(),
@@ -1344,14 +1342,11 @@ pub fn ask_resumed(
         ]);
         lines.extend(changed);
     }
-    if let Some(id) = finding {
-        lines.extend(finding_section(run, &read_findings(run), id)?);
-    }
     lines.extend(drafts_section(
         run,
         Some(drafts.unwrap_or(&Value::Null)),
-        finding,
-        context.from,
+        None,
+        None,
     ));
     lines.extend([
         String::new(),
@@ -2083,6 +2078,65 @@ notes = "notes.md"
             "{text}"
         );
         assert!(run.join("skills/review-skill").is_dir());
+    }
+
+    /// An Ask conversation's instructions (src/ask_chat.rs) name the finding it is about by the
+    /// fields it has, even one that doesn't fit the schema, as whooper review leaves findings.json
+    /// when it stops before its check; quote the text the user selected and where it sits; and end
+    /// with the question, braces and all.
+    #[test]
+    fn the_ask_prompt_names_its_finding_by_the_fields_it_has_and_quotes_the_selected_text() {
+        let dir = tempfile::tempdir().unwrap();
+        let w = whooper(dir.path());
+        let run = dir.path().join("run");
+        fs::create_dir(&run).unwrap();
+        let about = |finding: Value, quote: Option<&str>, question: &str| {
+            fs::write(
+                run.join("findings.json"),
+                json!({"findings": [finding]}).to_string(),
+            )
+            .unwrap();
+            let context = AskContext {
+                finding: Some("1"),
+                quote,
+                from: quote.map(|_| "What this PR does"),
+                conversation: &[],
+            };
+            ask(&w, "claude", &run, question, &context).unwrap()
+        };
+        for (finding, named) in [
+            (
+                json!({"id": "1", "title": "Bad JSON now returns 500", "path": "README.md", "line": 3}),
+                "finding 1, Bad JSON now returns 500 (README.md:3)",
+            ),
+            (json!({"id": "1"}), "finding 1"),
+            (
+                json!({"id": "1", "path": "api/orders.go"}),
+                "finding 1 (api/orders.go)",
+            ),
+            // A line number without its file points nowhere.
+            (
+                json!({"id": "1", "title": "Bad JSON now returns 500", "line": 88}),
+                "finding 1, Bad JSON now returns 500",
+            ),
+        ] {
+            let text = about(finding, None, "Why?");
+            assert!(
+                text.contains(&format!("The question is about {named}, in findings.json.")),
+                "{named}: {text}"
+            );
+        }
+        let question = "Why? Is {{this}} one?";
+        let text = about(
+            json!({"id": "1"}),
+            Some("Bad JSON now returns 500\ninstead of 422."),
+            question,
+        );
+        assert!(text.contains(
+            "## The text the question is about\n\nThe user selected this text in the review, in What this PR does:\n\n> Bad JSON now returns 500\n> instead of 422.\n"
+        ));
+        assert!(text.ends_with(&format!("\n{question}\n")), "{text}");
+        assert!(!text.contains("## The conversation so far"));
     }
 
     /// Agents copy the style of the text they read, so the prompts and schemas keep

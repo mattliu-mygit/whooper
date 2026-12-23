@@ -1377,8 +1377,9 @@ unqueue never hid, as after a rerun at the same head; it deletes every such file
 ## Ask about a review
 
 `bin/whooper ask <run-id> '<question>' [--finding <finding-id>] [--quote <text> [--from <where>]]
-[--thread <n>] [--json]` answers a question about a review run, such as "Why is it bad to have invisible characters?", or "Why did this review fail?" about one
-that did not finish, and prints the answer. The page's Ask panel runs it with the text you
+[--wait] [--json]` starts an Ask conversation about a review run ([Ask conversations](#ask-conversations)),
+such as "Why is it bad to have invisible characters?", or "Why did this review fail?" about one
+that did not finish; `--wait` prints the answer. The page's Ask panel runs it with the text you
 selected and where it sits, such as a draft comment's file and line. A new run of the ask's AI
 answers ([Choosing the AI](#choosing-the-ai)), with the review's skills, since Whooper ends each
 review's session. The skills are the ones `run.json` records as `review_skills`, or `[review] skills`
@@ -1455,16 +1456,17 @@ as `whooper request` reads one, and asks the run to say which PR and commit each
 [Approvals](#approvals) says what the run may do.
 
 `--quote` is text you selected in the review and `--from` where it sits, such as `What this PR
-does` or `src/api.go:42`; the prompt quotes both. `--thread <n>` asks a follow-up in the
-conversation ask `n` started. `--json` prints the saved record instead of the answer. The page's Ask
-panel runs it this way.
+does` or `src/api.go:42`; the prompt quotes both. The asks Whooper starts itself, a swarm agent's, a
+change capture's, and the fix agent's, are saved as `asks/<n>.json` rather than as chats, and run
+as the rest of this section says: `--thread <n>` asks a follow-up in the conversation ask `n`
+started, and `--json` prints the saved record instead of the answer. The page's Ask panel runs it
+this way.
 
 A conversation's asks run in one agent session. The first ask starts it with the whole prompt, and
 the workspace's `ask.json` saves its ID, read from Claude's `init` line, the session Devin's ACP
 server got the prompt in, or Codex's `thread.started` event. A follow-up, or a retry, resumes it,
 `claude -p --resume <id>`, ACP's `session/load` of `devin acp`, or `codex exec resume <id>`, in the
-same workspace, with a short prompt: the question, the finding when `--finding` names
-one, and the review's record files that changed since the session's last ask started, such as
+same workspace, with a short prompt: the question and the review's record files that changed since the session's last ask started, such as
 `drafts.json` after you edited a draft. The agent keeps the files it read and the skills it loaded,
 so it answers without reading them again. A file named as changed is not enough for drafts: a
 resumed session told only that drafts.json changed judged the review's comment instead of your edit.
@@ -1597,8 +1599,9 @@ next message resumes the session.
 
 An answer adds as a draft comment on the line its conversation's quote sits on, or to the review's
 message, with `whooper draft <run-id> add <path> <side> <line> <text> --from-chat <id>`. Swarm
-agents, captures, and fix agents keep their asks, as does a conversation about a review whose
-provider can no longer run it, which runs on this Mac as below.
+agents, captures, and fix agents keep their asks, below, which a follow-up (`--thread`) goes on
+with; a follow-up or retry in a conversation from before chats that hasn't been converted yet is
+refused, until `whooper run` next starts and converts it.
 
 As `whooper run` starts it converts each review's earlier conversations into chats, once: it copies
 `asks/` whole to `asks.bak-<date>-<time>/`, then each plain conversation that has no ask still being
@@ -4390,8 +4393,8 @@ uses its snapshot: `whooper run`, for a chat whose session is open.
 
 A message whose conversation can't go on there, as one whose provider eevee's config no longer
 names, or whose repo has no environment file, runs on this Mac, in a checkout folder of its
-conversation's, and the chat says why. A conversation about such a review that starts then isn't a
-chat: it runs on this Mac as asks did before chats, its record's `place_note` saying why.
+conversation's, and the chat says why; a conversation about such a review runs so from its first
+message.
 
 Conversations on a provider from before they were chats become chats as `whooper run` starts, as
 those on this Mac do: the host that may still hold one's session is stopped first, which saves it,

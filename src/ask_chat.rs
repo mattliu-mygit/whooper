@@ -55,8 +55,8 @@
 //! start command runs again. A stale patch is found as an environment starts, so it is told as
 //! the session next opens, once that environment has closed: eevee-chat tells a product nothing
 //! between a session's turns. When the provider can no longer run the chat (ask_place::on), its
-//! message runs on this Mac, saying why; a conversation whose provider can't run it as it starts
-//! isn't a chat (runs_as_chat). A live session keeps the [ask] timeout_minutes it opened with.
+//! message runs on this Mac, saying why, from its first message on when the provider can't run it
+//! as it starts. A live session keeps the [ask] timeout_minutes it opened with.
 //!
 //! A chat has no stall watchdog, as an ask has (src/watch.rs), and none of its Retry: a turn whose
 //! agent goes silent, such as Devin's on a dead connection, ends at [ask] timeout_minutes with
@@ -921,17 +921,4 @@ fn instructions(
         "{asked}{section}{}\n## This conversation\n\nThe user's questions about this review come as their messages, one at a time, each a follow-up of the ones before; answer each as the steps above say, in Markdown. Your workspace keeps your changes between them. The user may edit draft comments between messages: read drafts.json again before you rely on a draft's text.{tools}\n",
         crate::prompt::ask_stack(run),
     ))
-}
-
-/// Whether a new conversation about the review in run runs as a chat: unless its review's agent
-/// ran on a provider that can no longer run it (ask_place::on), when it runs on this Mac on
-/// Whooper's own path (src/ask.rs), saying why, as it did before conversations on a provider were
-/// chats. A chat whose provider can no longer run it later runs its messages on this Mac instead.
-pub fn runs_as_chat(whooper: &Whooper, run: &Path) -> Result<bool> {
-    match crate::ask_place::review_provider(run) {
-        None => Ok(true),
-        Some(name) => Ok(crate::ask_place::on(whooper, run, &name, false)?
-            .provider
-            .is_some()),
-    }
 }

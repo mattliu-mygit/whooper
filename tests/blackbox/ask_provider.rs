@@ -577,6 +577,25 @@ fn a_review_on_the_mac_asks_on_the_mac() {
     assert_eq!(shown["chats"][0]["provider"], Value::Null, "{shown}");
 }
 
+#[test]
+fn a_conversation_whose_provider_is_gone_is_a_chat_on_this_mac_saying_why() {
+    let (p, run) = provider_review();
+    // eevee's config no longer names the provider the review ran on.
+    fs::write(p.w.root().join("eevee.toml"), "").unwrap();
+    let a = Asking::on(p, run);
+    let creates = a.p.sent("create").len();
+    let (id, answer) = a.ask("What does a.txt hold?");
+    assert!(answer.ends_with("a.txt 2, new.txt no"), "{answer}");
+    assert_eq!(
+        a.notes(&id),
+        [
+            "This answer ran on this Mac, not on provider fake, where the review ran: eevee's config no longer names that provider."
+        ]
+    );
+    assert_eq!(a.p.sent("create").len(), creates);
+    assert_eq!(a.chat(&id)["provider"], "fake");
+}
+
 // The review's snapshot stays for its asks until the review is removed or cleaned.
 
 #[test]

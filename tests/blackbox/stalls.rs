@@ -13,7 +13,6 @@ use eevee_sandbox::spawn::Spawn;
 use serde_json::{Value, json};
 
 const RUN_ID: &str = "20310727T010246Z-12";
-const QUESTION: &str = "Why is it bad to have invisible characters?";
 
 /// A stall time of 0.04 minutes, 2.4 seconds.
 const STALL: &str = "stall_minutes = 0.04";
@@ -62,20 +61,16 @@ fn notifications(w: &Whooper) -> Vec<String> {
         .collect()
 }
 
-/// The step an ask of ask_run's review starts with.
-const NOTE: &str = "This answer ran on this Mac, not on provider gone, where the review ran: eevee's config no longer names that provider.";
-
-/// A review run folder an ask can ask about, as ask.rs makes it: one that ran on a provider eevee's
-/// config no longer names, so its asks run on this Mac on Whooper's own path (src/ask.rs), whose
-/// watchdog these tests are of, rather than as Ask conversations on eevee-chat (src/ask_chat.rs).
+/// A review run folder an ask can ask about, as ask.rs makes it. These tests' asks are a swarm
+/// agent's (--swarm), which run on Whooper's own path (src/ask.rs), whose watchdog these tests are
+/// of; a question the user asks is an Ask conversation on eevee-chat (src/ask_chat.rs) instead.
 fn ask_run(w: &Whooper) -> PathBuf {
     let run = w.state.join("runs").join(RUN_ID);
     fs::create_dir_all(&run).unwrap();
     fs::write(
         run.join("run.json"),
         json!({"repo": "example-org/example-repo", "pr": 12, "head_sha": "h1",
-               "run_id": RUN_ID, "agent": "claude",
-               "place": {"provider": "gone", "ran": {"agent": "provider"}}})
+               "run_id": RUN_ID, "agent": "claude"})
         .to_string(),
     )
     .unwrap();
@@ -159,7 +154,7 @@ fn an_ask_that_stalls_offline_says_so_once_and_resumes_its_session_when_the_conn
     hanging_claude(&w, 2);
     online(&w, false);
     let log = w.root().join("log");
-    let mut ask = start(&w, &["ask", RUN_ID, QUESTION, "--json"], &log);
+    let mut ask = start(&w, &["ask", RUN_ID, "--swarm", "inputs", "--json"], &log);
     // Stalled while offline: the ask says Offline, notifies once, and burns no recovery.
     wait_for("the ask to say it is offline", || {
         shown_ask(&w)["progress"]["offline"] == true
@@ -218,7 +213,7 @@ fn an_ask_whose_agent_waits_on_the_model_restarts_at_most_twice_and_a_stop_is_no
     hanging_claude(&w, 99);
     online(&w, true);
     let log = w.root().join("log");
-    let mut ask = start(&w, &["ask", RUN_ID, QUESTION, "--json"], &log);
+    let mut ask = start(&w, &["ask", RUN_ID, "--swarm", "inputs", "--json"], &log);
     wait_for("the third run to stall", || {
         let progress = shown_ask(&w)["progress"].clone();
         calls(&w) == 3 && progress["stalled_since"].is_string()
@@ -232,11 +227,11 @@ fn an_ask_whose_agent_waits_on_the_model_restarts_at_most_twice_and_a_stop_is_no
         .map(|r| r["why"].as_str().unwrap())
         .collect();
     assert_eq!(whys, ["No progress", "No progress"]);
-    // Each resume adds its line to the steps, after the note that the ask ran on this Mac.
+    // Each resume adds its line to the steps.
     let steps = shown_ask(&w)["steps"].clone();
-    assert_eq!(steps.as_array().unwrap().len(), 3, "{steps}");
+    assert_eq!(steps.as_array().unwrap().len(), 2, "{steps}");
     assert!(
-        steps[2]
+        steps[1]
             .as_str()
             .unwrap()
             .starts_with("No progress · resumed at "),
@@ -263,7 +258,7 @@ fn retry_on_an_answer_that_runs_resumes_its_session_at_once_without_using_a_reco
     hanging_claude(&w, 2);
     online(&w, true);
     let log = w.root().join("log");
-    let mut ask = start(&w, &["ask", RUN_ID, QUESTION, "--json"], &log);
+    let mut ask = start(&w, &["ask", RUN_ID, "--swarm", "inputs", "--json"], &log);
     wait_for("the answer so far", || {
         folder.join("asks/1.partial.md").exists()
     });
@@ -358,7 +353,7 @@ fn a_devin_turn_that_gives_up_on_the_connection_resumes_once_online_and_a_retrie
     dropping_devin(&w);
     online(&w, false);
     let log = w.root().join("log");
-    let mut ask = start(&w, &["ask", RUN_ID, QUESTION, "--json"], &log);
+    let mut ask = start(&w, &["ask", RUN_ID, "--swarm", "inputs", "--json"], &log);
     // Offline after the turn gave up: the ask waits, and its text so far is the retried message's
     // alone, not the cut one's with it.
     wait_for("the ask to wait for the connection", || {
@@ -368,7 +363,7 @@ fn a_devin_turn_that_gives_up_on_the_connection_resumes_once_online_and_a_retrie
     assert_eq!(shown["partial"], "Whole text", "{shown}");
     assert_eq!(
         shown["steps"],
-        json!([NOTE, "Connection dropped · the agent is trying again"]),
+        json!(["Connection dropped · the agent is trying again"]),
         "{shown}"
     );
     online(&w, true);
