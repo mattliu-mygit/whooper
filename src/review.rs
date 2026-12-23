@@ -95,6 +95,9 @@ const LANGUAGE_SERVERS: usize = 2;
 /// How many of a failed setup script's last lines of output failure.txt and failure.json keep.
 const TAIL_LINES: usize = 20;
 
+/// run.json's seconds from the review's ask (crate::work::ASKED_AT) to its start.
+pub const WAIT_SECONDS: &str = "wait_seconds";
+
 /// run.json's record of the environment file the review wrote for its repo (src/env_init.rs): the
 /// note its page shows, and the file.
 pub const GENERATED: &str = "environment_generated";
@@ -1621,6 +1624,15 @@ impl Review {
             self.run = runs.join(&self.run_id);
         }
         let (run, work) = (self.run.clone(), self.work.clone());
+        // How long the review waited from its ask (crate::work::ASKED_AT) to its start, which run.json
+        // records with the ask; a replay of a past review is no new start.
+        if as_of.is_some() {
+            self.item.remove(crate::work::ASKED_AT);
+            self.item.remove(WAIT_SECONDS);
+        } else if let Some(asked) = crate::work::asked_at(&self.item) {
+            let waited = jiff::Timestamp::now().as_second() - asked;
+            self.item.insert(WAIT_SECONDS.into(), json!(waited.max(0)));
+        }
         // The work item first, so a review that stops before it prepares still names its PR and head,
         // which Rerun review, Skip, and select read; the full run.json replaces it once prepared.
         let mut ran = self.item.clone();
@@ -1644,6 +1656,8 @@ impl Review {
         // Local work has no PR record: no round selects it, retries it, or reviews it again.
         if self.local.is_none() {
             write_record(&state, &self.item, "running")?;
+            // The list's item no longer waits on its ask: asking again is a new ask.
+            crate::work::unset_listed(&state, &self.item, crate::work::ASKED_AT)?;
         }
         proc::check()?;
         // Where the review's agent runs: on this Mac, or on the provider eevee's config names, which

@@ -76,7 +76,7 @@ fn seeing(p: &OnProvider) {
     agent(
         &p.w,
         &format!(
-            "cat \"$FAKE_PROVIDER_ROOT/workspace/head/app/deps/one.txt\" > '{fakes}/seen-packed' 2>/dev/null; git -C \"$FAKE_PROVIDER_ROOT$WHOOPER_HEAD\" status --porcelain --untracked-files=all > '{fakes}/seen-status'; cat \"$FAKE_PROVIDER_ROOT/workspace/head/installed.txt\" \"$FAKE_PROVIDER_ROOT/workspace/deps.txt\" \"$FAKE_PROVIDER_ROOT$WHOOPER_HEAD/a.txt\" \"$FAKE_PROVIDER_ROOT$WHOOPER_BASE/a.txt\" > '{fakes}/seen' 2>/dev/null; git -C \"$FAKE_PROVIDER_ROOT$WHOOPER_HEAD\" diff --stat HEAD \"$(git -C \"$FAKE_PROVIDER_ROOT$WHOOPER_BASE\" rev-parse HEAD)\" > '{fakes}/seen-diff'; w=\"$FAKE_PROVIDER_ROOT/workspace\"; {{ [ -f \"$w/.whooper-store/1.tar\" ] && echo tar; [ -e \"$w/head/app/deps\" ] && echo deps-folder; [ -f \"$w/deps.txt\" ] && echo deps.txt; cat \"$w/store-commit.txt\" 2>/dev/null; }} > '{fakes}/seen-workspace';"
+            "cat \"$FAKE_PROVIDER_ROOT/workspace/head/app/deps/one.txt\" > '{fakes}/seen-packed' 2>/dev/null; git -C \"$FAKE_PROVIDER_ROOT$WHOOPER_HEAD\" status --porcelain --untracked-files=all > '{fakes}/seen-status'; cat \"$FAKE_PROVIDER_ROOT/workspace/head/installed.txt\" \"$FAKE_PROVIDER_ROOT/workspace/deps.txt\" \"$FAKE_PROVIDER_ROOT$WHOOPER_HEAD/a.txt\" \"$FAKE_PROVIDER_ROOT$WHOOPER_BASE/a.txt\" > '{fakes}/seen' 2>/dev/null; git -C \"$FAKE_PROVIDER_ROOT$WHOOPER_HEAD\" diff --stat HEAD \"$(git -C \"$FAKE_PROVIDER_ROOT$WHOOPER_BASE\" rev-parse HEAD)\" > '{fakes}/seen-diff'; w=\"$FAKE_PROVIDER_ROOT/workspace\"; {{ ls \"$w\"/.whooper-store/deps.tar.* >/dev/null 2>&1 && echo tar; [ -e \"$w/head/app/deps\" ] && echo deps-folder; [ -f \"$w/deps.txt\" ] && echo deps.txt; cat \"$w/store-commit.txt\" 2>/dev/null; }} > '{fakes}/seen-workspace';"
         ),
     );
 }
@@ -95,6 +95,33 @@ fn without_early(created: Vec<Value>, snapshot: &str) -> Vec<Value> {
     assert_eq!(asked[0]["from_snapshot"], snapshot);
     assert_eq!(asked[0]["labels"]["phase"], "sandbox");
     created.into_iter().filter(|c| !early(c)).collect()
+}
+
+/// The archive of a store's folders in the snapshot kept: eevee-env compresses it with zstd when
+/// the environment has it, else with gzip.
+fn archive(kept: &Path) -> PathBuf {
+    ["deps.tar.zst", "deps.tar.gz"]
+        .iter()
+        .map(|name| kept.join(".eevee-store").join(name))
+        .find(|path| path.is_file())
+        .unwrap_or_else(|| panic!("no archive in {}", kept.display()))
+}
+
+/// The paths a compressed archive holds, one a line.
+fn listed(archive: &Path) -> String {
+    let out = std::process::Command::new("sh")
+        .arg("-c")
+        .arg("case $1 in *.zst) zstd -q -d -c \"$1\" ;; *) gzip -d -c \"$1\" ;; esac | tar -tf -")
+        .arg("sh")
+        .arg(archive)
+        .output_locked()
+        .unwrap();
+    assert!(
+        out.status.success(),
+        "{}",
+        String::from_utf8_lossy(&out.stderr)
+    );
+    String::from_utf8_lossy(&out.stdout).into_owned()
 }
 
 fn seen(p: &OnProvider) -> String {
@@ -137,15 +164,14 @@ fn a_review_whose_lockfiles_match_a_store_starts_from_it_without_a_setup() {
     let kept = p.w.root().join("provider/snapshots").join(&snapshot);
     assert!(kept.join("head/installed.txt").is_file());
     assert!(!kept.join("base").exists());
-    // The archived folder is one tar, which each environment unpacks; a folder the setup didn't
-    // make is left out.
+    // The archived folders are one compressed tar, which each environment unpacks; a folder the
+    // setup didn't make is left out.
     assert!(!kept.join("head/app/deps").exists());
-    assert!(kept.join(".eevee-store/1.tar").is_file());
+    assert!(listed(&archive(&kept)).contains("head/app/deps/"));
     assert_eq!(
-        fs::read_to_string(kept.join(".eevee-store/1.path")).unwrap(),
+        fs::read_to_string(kept.join(".eevee-store/deps.path")).unwrap(),
         "head/app/deps\n"
     );
-    assert!(!kept.join(".eevee-store/2.tar").exists());
     assert_eq!(p.left().0, Vec::<String>::new());
 
     // The review: one environment, its sandbox, which the agent uses, from the store, with the
@@ -402,12 +428,7 @@ fn a_store_that_prunes_drops_what_no_review_runs_before_archiving() {
         p.w.root()
             .join("provider/snapshots")
             .join(store["snapshot"].as_str().unwrap());
-    let listed = std::process::Command::new("tar")
-        .arg("-tf")
-        .arg(kept.join(".eevee-store/1.tar"))
-        .output_locked()
-        .unwrap();
-    let listed = String::from_utf8_lossy(&listed.stdout);
+    let listed = listed(&archive(&kept));
     assert!(listed.contains("deps/pkg/index.js\n"), "{listed}");
     assert!(!listed.contains("index.js.map"), "{listed}");
     assert!(!listed.contains("__tests__"), "{listed}");

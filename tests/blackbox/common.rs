@@ -255,11 +255,23 @@ while (my $line = <STDIN>) {
       total => {inputTokens => 7, cachedInputTokens => 0, outputTokens => 3}}}});
     out({method => 'item/completed', params => {%at, item => {type => 'agentMessage', id => "message-$n", text => 'Done.'}}});
     out({method => 'turn/completed', params => {threadId => 'thread-1', turn => {%$turn, status => 'completed'}}});
+  } elsif ($method eq 'model/list') {
+    # The thread's model, m, with the efforts a session checks a turn's against.
+    out({id => $m->{id}, result => {nextCursor => undef, data => [{model => 'm', defaultReasoningEffort => 'medium',
+      supportedReasoningEfforts => [map { {reasoningEffort => $_} } qw(low medium high xhigh)]}]}});
   } elsif (defined $m->{id} && $method ne '') {
     out({id => $m->{id}, result => {}});
   }
 }
 "#;
+
+/// item without the asked_at a queued item carries, for tests that check the rest of it.
+pub fn without_asked(mut item: Value) -> Value {
+    if let Some(object) = item.as_object_mut() {
+        object.remove("asked_at");
+    }
+    item
+}
 
 pub fn read_json(path: &Path) -> Value {
     serde_json::from_str(
@@ -1030,11 +1042,11 @@ pub fn as_root() -> bool {
     unsafe { libc::geteuid() == 0 }
 }
 
-/// The process ID a test's program wrote to path. It waits up to 10 seconds for one: a shell's
+/// The process ID a test's program wrote to path. It waits up to 60 seconds for one: a shell's
 /// `echo $$ > path` makes the file empty before it writes, so a test that waited for the file alone
 /// can read it between the two.
 pub fn pid_in(path: &Path) -> i32 {
-    let deadline = Instant::now() + Duration::from_secs(10);
+    let deadline = Instant::now() + Duration::from_secs(60);
     loop {
         let read = fs::read_to_string(path);
         if let Some(pid) = read.as_ref().ok().and_then(|t| t.trim().parse().ok()) {
@@ -1079,9 +1091,11 @@ pub fn ends_within(pid: i32, seconds: u64) -> bool {
     true
 }
 
-/// Waits up to 60 seconds for condition, failing the test with what otherwise.
+/// Waits up to 5 minutes for condition, failing the test with what otherwise. The bound only ends a
+/// test whose condition never comes: a Mac at a load average of 100 or more, as when many agents run
+/// at once, can take minutes to start a round's reviews.
 pub fn wait_for(what: &str, mut condition: impl FnMut() -> bool) {
-    let deadline = Instant::now() + Duration::from_secs(60);
+    let deadline = Instant::now() + Duration::from_secs(300);
     while !condition() {
         assert!(Instant::now() < deadline, "timed out waiting for {what}");
         std::thread::sleep(Duration::from_millis(50));

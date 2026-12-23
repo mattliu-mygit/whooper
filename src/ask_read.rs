@@ -601,7 +601,8 @@ mod tests {
         let mut slow = Command::new("sleep");
         slow.arg("30");
         let e = limited(&mut slow, "log", Duration::from_millis(200)).unwrap_err();
-        assert!(started.elapsed() < Duration::from_secs(10));
+        // Well under the sleep's 30 s, so the limit stopped it, with room for a loaded machine.
+        assert!(started.elapsed() < Duration::from_secs(25));
         assert_eq!(e.code, 1);
         assert!(
             e.message.starts_with("whooper-ask-read: git log ran over")
@@ -611,32 +612,56 @@ mod tests {
             e.message
         );
         // git stays in ask-read's process group, so a harness's SIGKILL of the group ends it too,
-        // and a stop at the limit still ends what it started.
+        // and a stop at the limit still ends what it started. On a loaded machine the shell may not
+        // reach its sleep before a short limit, so the limit grows until it does.
         let dir = tempfile::tempdir().unwrap();
         let (group, inner) = (dir.path().join("group"), dir.path().join("inner"));
-        let mut nested = Command::new("sh");
-        nested.arg("-c").arg(format!(
-            "ps -o pgid= -p $$ > '{}'; sleep 30 & echo $! > '{}'; wait",
-            group.display(),
-            inner.display()
-        ));
-        assert!(limited(&mut nested, "log", Duration::from_millis(500)).is_err());
-        let pgid = std::fs::read_to_string(&group)
-            .unwrap()
-            .trim()
-            .parse::<i32>()
-            .unwrap();
-        assert_eq!(pgid, unsafe { libc::getpgrp() });
-        let sleeping: i32 = std::fs::read_to_string(&inner)
-            .unwrap()
-            .trim()
-            .parse()
-            .unwrap();
-        std::thread::sleep(Duration::from_millis(300));
+        let mut limit = Duration::from_millis(500);
+        let sleeping = loop {
+            let _ = std::fs::remove_file(&group);
+            let _ = std::fs::remove_file(&inner);
+            let mut nested = Command::new("sh");
+            nested.arg("-c").arg(format!(
+                "ps -o pgid= -p $$ > '{g}.tmp' && mv '{g}.tmp' '{g}'; sleep 300 & echo $! > '{i}.tmp' && mv '{i}.tmp' '{i}'; wait",
+                g = group.display(),
+                i = inner.display()
+            ));
+            assert!(limited(&mut nested, "log", limit).is_err());
+            if let (Ok(group), Ok(inner)) = (
+                std::fs::read_to_string(&group),
+                std::fs::read_to_string(&inner),
+            ) {
+                let pgid = group.trim().parse::<i32>().unwrap();
+                assert_eq!(pgid, unsafe { libc::getpgrp() });
+                break inner.trim().parse::<i32>().unwrap();
+            }
+            assert!(
+                limit < Duration::from_secs(20),
+                "the shell never reached its sleep"
+            );
+            limit *= 2;
+        };
+        // The stop ends the sleep; a loaded machine may take a while to reap it.
+        let deadline = std::time::Instant::now() + Duration::from_secs(20);
+        while unsafe { libc::kill(sleeping, 0) } == 0 && std::time::Instant::now() < deadline {
+            std::thread::sleep(Duration::from_millis(50));
+        }
         assert_ne!(
             unsafe { libc::kill(sleeping, 0) },
             0,
-            "the sleep git started still runs"
+            "the sleep git started still runs: {}",
+            String::from_utf8_lossy(
+                &Command::new("ps")
+                    .args([
+                        "-o",
+                        "pid,ppid,pgid,stat,command",
+                        "-p",
+                        &sleeping.to_string()
+                    ])
+                    .output_locked()
+                    .unwrap()
+                    .stdout
+            )
         );
         let mut quick = Command::new("sh");
         quick.args(["-c", "exit 3"]);

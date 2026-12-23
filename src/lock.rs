@@ -74,6 +74,17 @@ impl Processes {
         self.0.get(&pid).is_some_and(|line| names(line, command))
     }
 
+    /// Processes as if ps listed these lines.
+    #[cfg(test)]
+    pub fn listing(lines: &[(i64, &str)]) -> Processes {
+        Processes(lines.iter().map(|(p, c)| (*p, c.to_string())).collect())
+    }
+
+    /// Whether ps listed pid, which it does for every live process when it runs at all.
+    pub fn listed(&self, pid: i64) -> bool {
+        self.0.contains_key(&pid)
+    }
+
     /// Whether process pid runs program, by the file name of its command line's first word, such as
     /// devin for /opt/homebrew/bin/devin acp.
     pub fn runs_program(&self, pid: i64, program: &str) -> bool {

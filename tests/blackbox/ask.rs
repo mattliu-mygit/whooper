@@ -1050,14 +1050,14 @@ fn ask_refuses_a_follow_up_or_quote_it_cannot_place() {
 }
 
 /// A claude that answers only once the test creates fakes/go, as a slow ask, and writes its process ID
-/// to fakes/claude.pid; it gives up after 15 seconds.
+/// to fakes/claude.pid; it gives up after 150 seconds or more.
 fn slow_claude(a: &Ask) {
     a.w.fake(
         "claude",
         r#"fakes="${0%/*}"
 echo $$ > "$fakes/claude.pid"
 i=0
-while [ ! -e "$fakes/go" ] && [ $i -lt 300 ]; do sleep 0.05; i=$((i+1)); done
+while [ ! -e "$fakes/go" ] && [ $i -lt 3000 ]; do sleep 0.05; i=$((i+1)); done
 answer=$(cat "$fakes/answer")
 printf '{"type": "result", "subtype": "success", "result": "%s"}\n' "$answer""#,
     );
@@ -1507,7 +1507,7 @@ while IFS= read -r line; do
     *'"method":"session/prompt"'*)
 {turn}
       i=0
-      while [ ! -e "$fakes/go" ] && [ $i -lt 300 ]; do sleep 0.05; i=$((i+1)); done
+      while [ ! -e "$fakes/go" ] && [ $i -lt 3000 ]; do sleep 0.05; i=$((i+1)); done
       reply "$id" '{{"stopReason":"end_turn"}}' ;;
   esac
 done
@@ -1555,7 +1555,7 @@ echo $$ > "$fakes/claude.pid"
 printf '%s\n' "$@" > "$fakes/args"
 {}
 i=0
-while [ ! -e "$fakes/go" ] && [ $i -lt 300 ]; do sleep 0.05; i=$((i+1)); done
+while [ ! -e "$fakes/go" ] && [ $i -lt 3000 ]; do sleep 0.05; i=$((i+1)); done
 printf '%s\n' '{}'"#,
             script.join("\n"),
             result.replace('\'', r"'\''")
@@ -1887,7 +1887,7 @@ fn stop_ends_only_the_asks_process_tree_and_keeps_its_answer_so_far_and_steps_un
         "{}",
         text(&out).2
     );
-    assert!(ends_within(claude, 5) && ends_within(grandchild, 5));
+    assert!(ends_within(claude, 30) && ends_within(grandchild, 30));
     assert!(alive(bystander.id() as i32));
     bystander.kill().unwrap();
     bystander.wait().unwrap();
@@ -2059,7 +2059,7 @@ while :; do sleep 0.05; done"#,
         (Some(0), "stopped ask 1\n".into(), String::new())
     );
     ask.wait().unwrap();
-    assert!(ends_within(agent, 5));
+    assert!(ends_within(agent, 30));
     let shown = a.shown();
     assert_eq!(
         (&shown[0]["status"], &shown[0]["partial"], &shown[0]["pid"]),
@@ -2345,7 +2345,7 @@ wait"#,
     let out = a.ask(&[RUN_ID, "--stop", "3"]);
     assert_eq!(out.status.code(), Some(0), "{}", text(&out).2);
     child.wait_with_output().unwrap();
-    assert!(ends_within(test, 5));
+    assert!(ends_within(test, 30));
     assert_eq!(
         logged().lines().last().unwrap(),
         format!("teardown ask-{RUN_ID}-2")
@@ -2668,7 +2668,7 @@ fn stop_ends_a_devin_asks_acp_server_with_its_tree_and_keeps_its_answer_so_far_a
     assert_eq!(out.status.code(), Some(0), "{}", text(&out).2);
     let out = child.wait_with_output().unwrap();
     assert_eq!(out.status.code(), Some(1));
-    assert!(ends_within(devin, 5) && ends_within(grandchild, 5));
+    assert!(ends_within(devin, 30) && ends_within(grandchild, 30));
     let shown = a.shown_asks();
     assert_eq!(shown[0]["status"], "stopped");
     assert!(

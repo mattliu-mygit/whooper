@@ -406,7 +406,9 @@ pub fn stop_tree(group: i32) {
 
 /// Stops process pid and every process below it, by parent process ID, as stop_tree stops groups: a
 /// TERM to each, up to 4 seconds for them to end, then a SIGKILL to what is left. A process that ended
-/// and waits for its parent to read its status (a zombie) counts as ended.
+/// and waits for its parent to read its status (a zombie) counts as ended. Each signal goes to the tree
+/// as it stands once SIGSTOP froze it: ps takes a while on a loaded Mac, and a child a process started
+/// meanwhile would miss the signal, then outlive its parent's end, out of reach of a look by parent.
 pub fn stop_process(pid: i32) {
     if pid <= 1 {
         return;
@@ -437,18 +439,36 @@ pub fn stop_process(pid: i32) {
         found.retain(|p| rows.iter().any(|r| r.0 == *p && !r.2));
         found
     };
-    let running = tree();
+    // The tree, each process in it stopped, so none starts another until it continues.
+    let frozen = || {
+        let mut found = tree();
+        loop {
+            for &p in &found {
+                unsafe { libc::kill(p, libc::SIGSTOP) };
+            }
+            let again = tree();
+            if again.iter().all(|p| found.contains(p)) {
+                return found;
+            }
+            let new: Vec<i32> = again.into_iter().filter(|p| !found.contains(p)).collect();
+            found.extend(new);
+        }
+    };
+    let running = frozen();
     if running.is_empty() {
         return;
     }
-    for p in running {
+    for &p in &running {
         unsafe { libc::kill(p, libc::SIGTERM) };
+    }
+    for &p in &running {
+        unsafe { libc::kill(p, libc::SIGCONT) };
     }
     let deadline = Instant::now() + TERM_GRACE;
     while !tree().is_empty() && Instant::now() < deadline {
         std::thread::sleep(Duration::from_millis(50));
     }
-    for p in tree() {
+    for p in frozen() {
         unsafe { libc::kill(p, libc::SIGKILL) };
     }
 }

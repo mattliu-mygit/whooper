@@ -905,3 +905,63 @@ fn a_github_without_stacks_is_read_without_them() {
         "refused\n"
     );
 }
+
+fn now() -> i64 {
+    std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .unwrap()
+        .as_secs() as i64
+}
+
+#[test]
+fn a_queued_review_is_asked_at_its_first_request_and_its_run_says_how_long_it_waited() {
+    let w = Whooper::new();
+    four(&w);
+    let before = now();
+    request(&w, &["#101", "--queue", "--pick", "#101"]);
+    let listed = w.state.join("rechecks/example-org-example-repo-101.json");
+    let asked = read_json(&listed)["asked_at"].as_i64().unwrap();
+    assert!((before..=now()).contains(&asked), "{asked}");
+
+    // Asking again for a review that still waits keeps the first ask's time.
+    let mut item = read_json(&listed);
+    item["asked_at"] = json!(before - 300);
+    fs::write(&listed, item.to_string()).unwrap();
+    let out = request(&w, &["#101", "--queue", "--pick", "#101"]);
+    assert_eq!(out["queued"], 1);
+    assert_eq!(read_json(&listed)["asked_at"], before - 300);
+}
+
+#[test]
+fn a_review_records_its_ask_and_its_wait_in_run_json_and_its_listed_item_waits_no_more() {
+    let w = Whooper::new();
+    let (item, _) = stacked_origin(&w);
+    let asked = now() - 100;
+    let mut work = read_json(&item);
+    work["asked_at"] = json!(asked);
+    fs::write(&item, work.to_string()).unwrap();
+    let listed = w.state.join("rechecks/sample-org-plain-repo-22.json");
+    fs::write(&listed, work.to_string()).unwrap();
+    // The agent copies the listed item as the review runs.
+    let during = w.root().join("listed-during.json");
+    w.fake_claude(&format!(
+        "cp '{}' '{}'; echo '# log' > \"$WHOOPER_RUN/log.md\";",
+        listed.display(),
+        during.display()
+    ));
+    let out = w.run(&["review", item.to_str().unwrap()]);
+    assert!(
+        out.status.success(),
+        "{}",
+        String::from_utf8_lossy(&out.stderr)
+    );
+    let run = PathBuf::from(String::from_utf8_lossy(&out.stdout).trim());
+    let ran = read_json(&run.join("run.json"));
+    assert_eq!(ran["asked_at"], asked);
+    let waited = ran["wait_seconds"].as_i64().unwrap();
+    assert!((100..200).contains(&waited), "{waited}");
+    // A review of it started, so asking again is a new ask.
+    let during = read_json(&during);
+    assert_eq!(during["head_sha"], work["head_sha"]);
+    assert_eq!(during.get("asked_at"), None, "{during}");
+}

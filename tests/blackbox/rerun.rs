@@ -108,11 +108,12 @@ esac"#,
         self.w.run(&all)
     }
 
+    /// The items select prints, without their asked_at, which request and poll tests check.
     fn select(&self) -> Vec<Value> {
         self.w
             .ok(&["select"])
             .lines()
-            .map(|l| serde_json::from_str(l).unwrap())
+            .map(|l| without_asked(serde_json::from_str(l).unwrap()))
             .collect()
     }
 
@@ -419,7 +420,7 @@ fn undoing_the_removal_of_a_review_that_waits_puts_it_back_on_the_recheck_list()
         text(&r.remove(&[id, "--undo"])).1,
         "put example-org/example-repo#13 back on the list\n"
     );
-    assert_eq!(read_json(&listed), r.ask);
+    assert_eq!(without_asked(read_json(&listed)), r.ask);
     assert_eq!(r.remove(&[id]).status.code(), Some(0));
     assert_eq!(r.select(), Vec::<Value>::new());
     assert!(!listed.exists());

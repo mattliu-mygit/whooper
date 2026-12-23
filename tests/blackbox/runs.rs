@@ -528,7 +528,7 @@ fn a_go_review_starts_its_run_at_once_and_the_run_reads_test_gaps_json_once_it_a
     // The run notes whether test_gaps.json was there as it started, waits for it as the prompt says
     // to look again, keeps what it read, and changes it.
     w.fake_claude(&format!(
-        "[ -e \"$WHOOPER_RUN/test_gaps.json\" ] && touch \"$WHOOPER_RUN/early\"; touch '{}'; i=0; while [ ! -e \"$WHOOPER_RUN/test_gaps.json\" ] && [ $i -lt 600 ]; do sleep 0.1; i=$((i+1)); done; cp \"$WHOOPER_RUN/test_gaps.json\" \"$WHOOPER_RUN/seen.json\"; echo changed > \"$WHOOPER_RUN/test_gaps.json\";",
+        "[ -e \"$WHOOPER_RUN/test_gaps.json\" ] && touch \"$WHOOPER_RUN/early\"; touch '{}'; i=0; while [ ! -e \"$WHOOPER_RUN/test_gaps.json\" ] && [ $i -lt 6000 ]; do sleep 0.1; i=$((i+1)); done; cp \"$WHOOPER_RUN/test_gaps.json\" \"$WHOOPER_RUN/seen.json\"; echo changed > \"$WHOOPER_RUN/test_gaps.json\";",
         started.display()
     ));
     let (out, run) = review(&w, &item);

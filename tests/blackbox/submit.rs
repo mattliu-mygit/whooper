@@ -345,7 +345,9 @@ fn new_commits_post_nothing_and_leave_the_pr_to_the_next_round() {
     let mut moved = s.work.clone();
     moved["head_sha"] = json!("h2");
     assert_eq!(
-        read_json(&s.w.state.join("rechecks/example-org-example-repo-12.json")),
+        without_asked(read_json(
+            &s.w.state.join("rechecks/example-org-example-repo-12.json")
+        )),
         moved
     );
 }
@@ -373,7 +375,7 @@ fn new_commits_bring_back_a_pr_only_a_slack_ask_brought_in() {
     let select = || -> Vec<Value> {
         s.w.ok(&["select"])
             .lines()
-            .map(|l| serde_json::from_str(l).unwrap())
+            .map(|l| without_asked(serde_json::from_str(l).unwrap()))
             .collect()
     };
     let mut moved = work.clone();

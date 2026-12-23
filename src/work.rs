@@ -168,8 +168,30 @@ pub fn list_new_head(state: &Path, item: &Object) -> Result<bool> {
     })
 }
 
+/// A queued item's field: when its review was asked for, in Unix seconds, so a run can say how long it
+/// waited (crate::review). A request's is the command's time, a Slack ask's its message's, a GitHub
+/// review request's the poll that first found it at its head, and a sync's item the sync that noticed
+/// its head. The recheck list's item holds it only until a review of it starts (unset_listed), so an
+/// item that still has it waits on that ask.
+pub const ASKED_AT: &str = "asked_at";
+
+/// The item's asked_at, when it has one.
+pub fn asked_at(item: &Object) -> Option<i64> {
+    item.get(ASKED_AT).and_then(Value::as_i64)
+}
+
+/// Keeps the earlier of item's asked_at and other's, so asking again for work that still waits keeps
+/// the first ask's time.
+pub fn keep_earliest(item: &mut Object, other: &Object) {
+    if let Some(earlier) = asked_at(other).filter(|o| asked_at(item).is_none_or(|a| *o < a)) {
+        item.insert(ASKED_AT.into(), json!(earlier));
+    }
+}
+
 /// Writes item at head as the list's item for its PR, when the list holds none or replace says to
-/// replace the one it holds, given it, or None when it cannot be read. Returns whether it wrote.
+/// replace the one it holds, given it, or None when it cannot be read. Returns whether it wrote. The
+/// item keeps its asked_at at its own head, else is asked for now; an item the list holds that still
+/// waits on an earlier ask keeps that ask's time.
 fn put_on_list(
     state: &Path,
     item: &Object,
@@ -221,9 +243,17 @@ fn put_on_list(
         }
     }
     work.insert("head_sha".into(), json!(head));
+    let asked = asked_at(item)
+        .filter(|_| str_of(item, "head_sha") == Some(head))
+        .unwrap_or_else(|| jiff::Timestamp::now().as_second());
+    work.insert(ASKED_AT.into(), json!(asked));
     let _lock = fsx::folder_lock(folder)?;
-    if path.exists() && !replace(read_object(&path).as_ref()) {
+    let listed = read_object(&path);
+    if path.exists() && !replace(listed.as_ref()) {
         return Ok(false);
+    }
+    if let Some(listed) = &listed {
+        keep_earliest(&mut work, listed);
     }
     fsx::write_file(&path, &serde_json::to_string(&work)?, false)?;
     Ok(true)
@@ -279,7 +309,23 @@ pub fn move_listed(state: &Path, item: &Object, head: &str) -> Result<Object> {
 /// Sets field to value in the recheck list's item of item's PR while it is item's, at its head and
 /// kind, under the list folder's lock.
 pub fn set_listed(state: &Path, item: &Object, field: &str, value: Value) -> Result<()> {
+    change_listed(state, item, |listed| {
+        listed.insert(field.into(), value);
+    })
+}
+
+/// Takes field off the recheck list's item of item's PR while it is item's, as set_listed changes it.
+pub fn unset_listed(state: &Path, item: &Object, field: &str) -> Result<()> {
+    change_listed(state, item, |listed| {
+        listed.remove(field);
+    })
+}
+
+fn change_listed(state: &Path, item: &Object, change: impl FnOnce(&mut Object)) -> Result<()> {
     let path = recheck_path(state, item);
+    if !path.exists() {
+        return Ok(());
+    }
     let _lock = fsx::folder_lock(path.parent().unwrap())?;
     let Some(mut listed) = read_object(&path) else {
         return Ok(());
@@ -287,7 +333,7 @@ pub fn set_listed(state: &Path, item: &Object, field: &str, value: Value) -> Res
     if listed.get("head_sha") != item.get("head_sha") || listed.get("kind") != item.get("kind") {
         return Ok(());
     }
-    listed.insert(field.into(), value);
+    change(&mut listed);
     fsx::write_file(&path, &Value::Object(listed).to_string(), false)?;
     Ok(())
 }
@@ -579,6 +625,8 @@ pub fn rerun(state: &Path, r: &str, full: bool) -> Result<Rerun> {
     }
     at_head.insert("head_sha".into(), json!(head_now));
     at_head.remove("force_full");
+    // A rerun is a new ask.
+    at_head.remove(ASKED_AT);
     if full {
         at_head.insert("force_full".into(), json!(true));
     }

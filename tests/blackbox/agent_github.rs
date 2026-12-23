@@ -421,7 +421,7 @@ fn a_read_whose_agent_is_gone_is_stopped_by_the_broker() {
         &w,
         &format!(
             r#""$W" ask-read git {REPO} log --all --oneline -S needle > /dev/null 2>&1 &
-            n=0; while [ ! -e '{started}' ] && [ $n -lt 600 ]; do sleep 0.05; n=$((n + 1)); done; kill $!; wait $! 2>/dev/null
+            n=0; while [ ! -e '{started}' ] && [ $n -lt 6000 ]; do sleep 0.05; n=$((n + 1)); done; kill $!; wait $! 2>/dev/null
             "$W" ask-read git {REPO} log --format=%s -1 main"#,
             started = started.display()
         ),
@@ -431,7 +431,7 @@ fn a_read_whose_agent_is_gone_is_stopped_by_the_broker() {
         .trim()
         .parse()
         .unwrap();
-    assert!(ends_within(git, 10), "the git log -S still runs");
+    assert!(ends_within(git, 30), "the git log -S still runs");
     assert_eq!(String::from_utf8_lossy(&out.stdout), "base\n");
     let log = audit(&w.state.join("agent-github/agent-env.github-reads.jsonl"));
     assert!(log.iter().any(|l| l["result"] == "caller gone"), "{log:?}");

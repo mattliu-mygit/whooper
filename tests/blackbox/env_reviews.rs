@@ -827,7 +827,7 @@ fn stopping_during_setup_deletes_everything_within_30_seconds() {
     unsafe { libc::kill(-(review.id() as i32), libc::SIGTERM) };
     assert_eq!(ends(&mut review, 30), Some(130));
     let setup: i32 = fs::read_to_string(&pid).unwrap().trim().parse().unwrap();
-    assert!(ends_within(setup, 5));
+    assert!(ends_within(setup, 30));
     assert_eq!(p.left(), (vec![], vec![]));
     // The review deletes it, and so may the cleanup the stop started beside it.
     assert!(!p.sent("delete").is_empty());
@@ -1066,7 +1066,7 @@ fn whooper_clean_deletes_what_a_killed_review_left_on_its_provider() {
     );
     assert_eq!(p.left(), (vec![], vec![]));
     let setup: i32 = fs::read_to_string(&pid).unwrap().trim().parse().unwrap();
-    assert!(ends_within(setup, 5));
+    assert!(ends_within(setup, 30));
     let place = read_json(&runs[0].join("run.json"))["place"].clone();
     assert_eq!(place["environments"], json!([]), "{place}");
     assert_eq!(place.get("snapshot"), None, "{place}");
@@ -2305,7 +2305,7 @@ fn a_round_on_a_provider_runs_provider_parallel_reviews_at_once_whatever_the_mac
         &[12, 13, 14],
         3,
         &format!(
-            "mkdir -p '{d}/running'\ntouch \"{d}/running/$$\"\nls '{d}/running' | wc -l | tr -d ' ' >> '{d}/counts'\nn=0; while [ ! -e '{g}' ] && [ $n -lt 600 ]; do sleep 0.1; n=$((n+1)); done\nrm \"{d}/running/$$\""
+            "mkdir -p '{d}/running'\ntouch \"{d}/running/$$\"\nls '{d}/running' | wc -l | tr -d ' ' >> '{d}/counts'\nn=0; while [ ! -e '{g}' ] && [ $n -lt 6000 ]; do sleep 0.1; n=$((n+1)); done\nrm \"{d}/running/$$\""
         ),
     );
     // A fix agent a review started on its own runs on this Mac, which takes none of the provider's
@@ -2788,7 +2788,7 @@ fn stopping_a_swarm_agent_deletes_its_environment_within_30_seconds() {
     assert_eq!(p.ended_ask(&run, asks[0])["status"], "stopped");
     kept_only_the_snapshot(&p, &run);
     let agent: i32 = fs::read_to_string(&pid).unwrap().trim().parse().unwrap();
-    assert!(ends_within(agent, 10));
+    assert!(ends_within(agent, 30));
 }
 
 #[test]
@@ -2843,7 +2843,7 @@ fn whooper_clean_leaves_a_running_swarm_alone_and_deletes_what_a_killed_one_left
     let host_pid = host["pid"].as_i64().unwrap() as i32;
     for pid in [ask_pid, host_pid] {
         unsafe { libc::kill(pid, libc::SIGKILL) };
-        assert!(ends_within(pid, 5));
+        assert!(ends_within(pid, 30));
     }
     let listed = clean(false);
     assert!(
@@ -2857,7 +2857,7 @@ fn whooper_clean_leaves_a_running_swarm_alone_and_deletes_what_a_killed_one_left
     );
     assert_eq!(p.left(), (vec![], vec![]));
     let setup: i32 = fs::read_to_string(&pid).unwrap().trim().parse().unwrap();
-    assert!(ends_within(setup, 5));
+    assert!(ends_within(setup, 30));
 }
 
 #[test]
@@ -3077,7 +3077,7 @@ fn gaps_on_a_provider(marker: &str) -> OnProvider {
   env) [ "$2" = GOWORK ] && echo; echo go1.99.1 ;;
   list) here=$(pwd -P); root=$(cd "$FAKE_PROVIDER_ROOT" && pwd -P); echo "{{\"ImportPath\": \"example.com/shop/prices\", \"Dir\": \"${{here#$root}}/prices\", \"GoFiles\": [\"prices.go\"]}}" ;;
   test)
-    i=0; while [ ! -e '{marker}' ] && [ $i -lt 600 ]; do sleep 0.1; i=$((i+1)); done
+    i=0; while [ ! -e '{marker}' ] && [ $i -lt 6000 ]; do sleep 0.1; i=$((i+1)); done
     for arg; do case "$arg" in -coverprofile=*) profile="${{arg#-coverprofile=}}" ;; esac; done
     printf 'mode: set\nexample.com/shop/prices/prices.go:4.23,5.13 1 1\nexample.com/shop/prices/prices.go:5.13,7.3 1 0\nexample.com/shop/prices/prices.go:8.2,8.10 1 1\n' > "$FAKE_PROVIDER_ROOT$profile" || exit 1
     echo '{{"Action": "pass", "Package": "example.com/shop/prices"}}' ;;
@@ -3103,7 +3103,7 @@ fn on_a_provider_the_agent_starts_before_test_gaps_ends_and_gets_test_gaps_json_
     agent(
         &p.w,
         &format!(
-            "[ -e \"$run/test_gaps.json\" ] && touch '{fakes}/early'; touch '{fakes}/agent-started'; i=0; while [ ! -e \"$run/test_gaps.json\" ] && [ $i -lt 600 ]; do sleep 0.1; i=$((i+1)); done; cp \"$run/test_gaps.json\" '{fakes}/gaps-seen';"
+            "[ -e \"$run/test_gaps.json\" ] && touch '{fakes}/early'; touch '{fakes}/agent-started'; i=0; while [ ! -e \"$run/test_gaps.json\" ] && [ $i -lt 6000 ]; do sleep 0.1; i=$((i+1)); done; cp \"$run/test_gaps.json\" '{fakes}/gaps-seen';"
         ),
     );
     let run = reviewed(&p.review());
@@ -3498,7 +3498,7 @@ fn a_devin_review_in_the_providers_sandbox_runs_as_a_session_whose_tool_calls_sh
     let out = fs::File::create(p.w.root().join("out")).unwrap();
     let log = fs::File::create(p.w.root().join("log")).unwrap();
     let mut review = Started::spawn(p.command().stdout(out).stderr(log));
-    let until = Instant::now() + Duration::from_secs(40);
+    let until = Instant::now() + Duration::from_secs(300);
     while !activity_lines(&p.w).contains(&"Reading diff.patch".to_string()) {
         assert!(
             Instant::now() < until,
@@ -3579,7 +3579,7 @@ fn live_review(
     let out = fs::File::create(p.w.root().join("out")).unwrap();
     let log = fs::File::create(p.w.root().join("log")).unwrap();
     let mut review = Started::spawn(command.stdout(out).stderr(log));
-    let until = Instant::now() + Duration::from_secs(40);
+    let until = Instant::now() + Duration::from_secs(300);
     while !activity_lines(&p.w).contains(&line.to_string()) {
         assert!(
             Instant::now() < until,
@@ -3670,7 +3670,7 @@ fn a_devin_session_on_a_provider_writes_its_run_directory_with_test_gaps_beside_
     devin_review_doing(
         &p.w,
         r#""smart", "bypass""#,
-        r#"touch "$fakes/agent-started"; i=0; while [ ! -e "$run/test_gaps.json" ] && [ $i -lt 600 ]; do sleep 0.1; i=$((i+1)); done; cp "$run/test_gaps.json" "$fakes/gaps-seen""#,
+        r#"touch "$fakes/agent-started"; i=0; while [ ! -e "$run/test_gaps.json" ] && [ $i -lt 6000 ]; do sleep 0.1; i=$((i+1)); done; cp "$run/test_gaps.json" "$fakes/gaps-seen""#,
     );
     let out = p.review();
     let run = reviewed(&out);

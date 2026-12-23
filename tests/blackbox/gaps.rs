@@ -151,18 +151,49 @@ fn pick(value: &Value, keys: &[&str]) -> Value {
 /// Go code that writes the test's process ID to pid and then waits a minute.
 fn go_waits(pid: &Path) -> String {
     format!(
-        "\tos.WriteFile(\"{}\", []byte(strconv.Itoa(os.Getpid())), 0o644)\n\ttime.Sleep(time.Minute)",
+        "\tos.WriteFile(\"{}\", []byte(strconv.Itoa(os.Getpid())), 0o644)\n\ttime.Sleep(10 * time.Minute)",
         pid.display()
     )
 }
 
 fn assert_stopped(pid: &Path) {
     let pid = pid_in(pid);
-    let ended = ends_within(pid, 5);
+    let ended = ends_within(pid, 30);
     if !ended {
         unsafe { libc::kill(pid, libc::SIGKILL) };
     }
     assert!(ended, "the test still runs");
+}
+
+/// Runs step at a time limit of first seconds until the test it stops wrote its process ID to pid, and
+/// returns that limit and what step wrote. A Mac too loaded to build and start the test within the
+/// limit stops the step before the test begins, so the limit grows 3 times, up to 4 tries; times 3 keeps
+/// 15 and 3 from ever reaching whole minutes, so the step words each limit in seconds. Each try ends
+/// well before the test would on its own (10 minutes), which shows the limit stopped it.
+fn at_a_limit_the_test_reached(
+    pid: &Path,
+    first: u64,
+    mut step: impl FnMut(f64) -> Value,
+) -> (u64, Value) {
+    let mut limit = first;
+    loop {
+        let _ = fs::remove_file(pid);
+        let started = Instant::now();
+        let wrote = step(limit as f64);
+        assert!(
+            started.elapsed() < Duration::from_secs(limit + 120),
+            "the step ran {:?} at a {limit}-second limit",
+            started.elapsed()
+        );
+        if fs::read_to_string(pid).is_ok_and(|t| t.trim().parse::<i32>().is_ok()) {
+            return (limit, wrote);
+        }
+        assert!(
+            limit < first * 27,
+            "the test never started within {limit} seconds: {wrote}"
+        );
+        limit *= 3;
+    }
 }
 
 #[test]
@@ -296,14 +327,14 @@ fn the_go_tests_stop_at_the_steps_time_limit_and_leave_no_test_running() {
     // run's tmp/ and deletes when it ends. Here the folder goes with the test's.
     let tmp = run.join("tmp");
     fs::create_dir(&tmp).unwrap();
-    let started = Instant::now();
     // 15 seconds leaves time to build and start the test on a busy Mac: it takes about 4 with the
     // whole suite running, and 8 with every core busy besides.
-    let gaps = gaps(&w, &run, Some(15.0), &[("TMPDIR", tmp.to_str().unwrap())]).unwrap();
-    assert!(started.elapsed() < Duration::from_secs(30));
+    let (limit, gaps) = at_a_limit_the_test_reached(&pid, 15, |limit| {
+        gaps(&w, &run, Some(limit), &[("TMPDIR", tmp.to_str().unwrap())]).unwrap()
+    });
     assert_eq!(
         pick(&gaps, &["measured", "reason", "lines"]),
-        json!({"measured": false, "reason": "The tests ran past Whooper's 15-second limit.", "lines": []})
+        json!({"measured": false, "reason": format!("The tests ran past Whooper's {limit}-second limit."), "lines": []})
     );
     assert_stopped(&pid);
 }
@@ -725,7 +756,7 @@ fn the_tests_of_a_package_stop_at_the_steps_time_limit_and_the_go_lines_stay_mea
     let w = Whooper::new();
     let pid = w.root().join("test.pid");
     let waits = format!(
-        "import {{ writeFileSync }} from \"node:fs\";\nimport {{ test }} from \"vitest\";\nimport {{ clamp }} from \"./calc\";\n\ntest(\"waits\", async () => {{\n  clamp(1);\n  writeFileSync({}, String(process.pid));\n  await new Promise((resolve) => setTimeout(resolve, 60000));\n}}, 120000);\n",
+        "import {{ writeFileSync }} from \"node:fs\";\nimport {{ test }} from \"vitest\";\nimport {{ clamp }} from \"./calc\";\n\ntest(\"waits\", async () => {{\n  clamp(1);\n  writeFileSync({}, String(process.pid));\n  await new Promise((resolve) => setTimeout(resolve, 600000));\n}}, 1200000);\n",
         json!(pid.display().to_string())
     );
     let base = [
@@ -749,14 +780,18 @@ fn the_tests_of_a_package_stop_at_the_steps_time_limit_and_the_go_lines_stay_mea
     fs::create_dir(&tmp).unwrap();
     // 15 seconds leaves time for the Go tests and Vitest's start on a busy Mac: they take about 4 with
     // the whole suite running, and 8 with every core busy besides.
-    let gaps = gaps(&w, &run, Some(15.0), &[("TMPDIR", tmp.to_str().unwrap())]).unwrap();
+    let (limit, gaps) = at_a_limit_the_test_reached(&pid, 15, |limit| {
+        gaps(&w, &run, Some(limit), &[("TMPDIR", tmp.to_str().unwrap())]).unwrap()
+    });
     assert_eq!(
         pick(&gaps, &["measured", "lines"]),
         json!({"measured": true, "lines": [{"path": "calc/calc.go", "line": 7, "status": "not_run"}]})
     );
     assert_eq!(
         gaps["limits"].as_array().unwrap().last().unwrap(),
-        "Whooper did not measure 1 changed file in web, since its tests ran past Whooper's 15-second limit: web/src/calc.ts."
+        &format!(
+            "Whooper did not measure 1 changed file in web, since its tests ran past Whooper's {limit}-second limit: web/src/calc.ts."
+        )
     );
     assert_stopped(&pid);
 }
@@ -1067,31 +1102,31 @@ fn a_coverage_run_that_fails_names_the_failing_test_or_else_the_failing_package(
 fn gremlins_stops_at_the_steps_time_limit_and_leaves_nothing_running() {
     let w = Whooper::new();
     let run = w.run_dir(MUT, &mut_pr());
-    // The test-gaps step would wait for the test too, so the file stands for what it measured.
-    fs::write(
-        run.join("test_gaps.json"),
-        json!({"measured": true, "reason": null, "tool": "go test", "lines": [],
-               "summary": {"changed_lines": 4, "run": 4, "not_run": 0}, "limits": []})
-        .to_string(),
-    )
-    .unwrap();
     let pid = w.root().join("gremlins.pid");
     let env = gremlins_env(
         &w,
-        Some(&format!("echo $$ > '{}'\nexec sleep 60", pid.display())),
+        Some(&format!("echo $$ > '{}'\nexec sleep 600", pid.display())),
     );
-    let started = Instant::now();
-    let gaps = mutation(&w, &run, Some(3.0), &env);
-    assert!(started.elapsed() < Duration::from_secs(15));
+    let (limit, gaps) = at_a_limit_the_test_reached(&pid, 3, |limit| {
+        // The test-gaps step would wait for the test too, so the file stands for what it measured.
+        fs::write(
+            run.join("test_gaps.json"),
+            json!({"measured": true, "reason": null, "tool": "go test", "lines": [],
+                   "summary": {"changed_lines": 4, "run": 4, "not_run": 0}, "limits": []})
+            .to_string(),
+        )
+        .unwrap();
+        mutation(&w, &run, Some(limit), &env)
+    });
     assert_eq!(
         pick(&gaps, &["lines", "summary"]),
         json!({"lines": [], "summary": {"changed_lines": 4, "run": 4, "not_run": 0, "survived": 0, "caught": 0}})
     );
     assert_eq!(
         gaps["limits"],
-        json!([
-            "gremlins ran past Whooper's 3-second limit, so Whooper has no survived or caught lines in calc."
-        ])
+        json!([format!(
+            "gremlins ran past Whooper's {limit}-second limit, so Whooper has no survived or caught lines in calc."
+        )])
     );
     assert_stopped(&pid);
 }

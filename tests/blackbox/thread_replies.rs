@@ -10,7 +10,7 @@ use std::path::PathBuf;
 
 use crate::common::*;
 use crate::follow_ups::{
-    FOLLOW_UP_ID, LIST, changed_pr, conversation, listed, on_github, posted, sync,
+    FOLLOW_UP_ID, LIST, asked_now, changed_pr, conversation, listed, on_github, posted, sync,
 };
 use crate::rebases::{REPO, RUN_ID, Rebases, lines};
 use serde_json::{Value, json};
@@ -93,7 +93,7 @@ fn a_new_reply_in_a_posted_comments_thread_queues_a_follow_up_with_no_code_chang
         "nothing changed; 1 PR open, 1 follow-up queued"
     );
     assert_eq!(
-        listed(&r).unwrap(),
+        asked_now(listed(&r).unwrap()),
         json!({"kind": "follow_up", "repo": REPO, "pr": 12, "head_sha": head, "base_ref": "main",
                "source": "follow_up", "slack": null, "reason": REPLIES_REASON,
                "follow_up": {"run_id": RUN_ID, "head_sha": head, "since_head": head,
@@ -200,7 +200,7 @@ fn a_code_change_and_new_replies_at_once_queue_one_follow_up() {
         "{synced}"
     );
     assert_eq!(
-        listed(&r).unwrap(),
+        asked_now(listed(&r).unwrap()),
         json!({"kind": "follow_up", "repo": REPO, "pr": 12, "head_sha": second, "base_ref": "main",
                "source": "follow_up", "slack": null,
                "reason": "The author pushed code changes after you posted your review's comments, and there are new replies to your review, so this run follows up on them.",

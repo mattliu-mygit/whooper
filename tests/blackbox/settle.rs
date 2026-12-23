@@ -26,7 +26,10 @@ fn ago(seconds: i64) -> String {
 /// Has gh answer the look right before a review starts, a read of the PR's state, head, and base, with
 /// PR 12 open at the head in the file head, its head commit made 10 minutes ago, and the conversation
 /// comments in the file comments, a JSON array; any other call goes to the gh the test made before.
-/// Each look adds a line to looks: activity when it asked for the PR's activity, else plain.
+/// Each look adds a line to looks: activity when it asked for the PR's activity, else plain. The nth
+/// activity look waits while the file hold-<n> exists without go-<n>, and a comment the test wrote
+/// (comment) gets its time at the first look that reads it, so how long a loaded Mac takes between the
+/// test's steps moves no comment.
 fn fake_look(w: &Whooper) -> PathBuf {
     fs::rename(w.fakes.join("gh"), w.fakes.join("gh-before")).unwrap();
     fs::write(w.fakes.join("comments"), "[]").unwrap();
@@ -36,7 +39,22 @@ fn fake_look(w: &Whooper) -> PathBuf {
         r#"dir="${0%/*}"
 case "$*" in
   "api graphql -f query="*"defaultBranchRef { name } pullRequest"*)
-    case "$*" in *headCommit*) echo activity >> "$dir/looks" ;; *) echo plain >> "$dir/looks" ;; esac
+    case "$*" in
+      *headCommit*)
+        echo activity >> "$dir/looks"
+        n=$(grep -c activity "$dir/looks")
+        if [ -e "$dir/hold-$n" ]; then
+          i=0; while [ ! -e "$dir/go-$n" ] && [ $i -lt 6000 ]; do sleep 0.05; i=$((i+1)); done
+        fi ;;
+      *) echo plain >> "$dir/looks" ;;
+    esac
+    if [ -e "$dir/comment" ]; then
+      read -r login seconds < "$dir/comment"
+      t=$(( $(date +%s) - seconds ))
+      at=$(date -u -r "$t" +%Y-%m-%dT%H:%M:%SZ 2>/dev/null || date -u -d "@$t" +%Y-%m-%dT%H:%M:%SZ)
+      printf '[{"createdAt": "%s", "author": {"__typename": "User", "login": "%s"}}]' "$at" "$login" > "$dir/comments"
+      rm "$dir/comment"
+    fi
     printf '{"data":{"p0":{"defaultBranchRef":{"name":"main"},"pullRequest":{"state":"OPEN","headRefOid":"%s","baseRefName":"main","headRefName":"pr-12","isCrossRepository":false,"commits":{"nodes":[]},"headCommit":{"nodes":[{"commit":{"committedDate":"%s"}}]},"reviewThreads":{"nodes":[]},"comments":{"nodes":%s}}}}}\n' \
       "$(tr -d '\n' < "$dir/head")" "$(cat "$dir/committed-at")" "$(cat "$dir/comments")" ;;
   *) exec "$dir/gh-before" "$@" ;;
@@ -45,11 +63,9 @@ esac"#,
     w.fakes.join("looks")
 }
 
-/// Has the PR's conversation hold one comment by login, written seconds ago.
+/// Has the PR's conversation hold one comment by login, written seconds before the next look reads it.
 fn comment(w: &Whooper, login: &str, seconds: i64) {
-    let node =
-        json!([{"createdAt": ago(seconds), "author": {"__typename": "User", "login": login}}]);
-    fs::write(w.fakes.join("comments"), node.to_string()).unwrap();
+    fs::write(w.fakes.join("comment"), format!("{login} {seconds}\n")).unwrap();
 }
 
 /// queued_rereview's re-review, as a sync queues it: with queued_by sync, so it waits for its PR to
@@ -80,21 +96,39 @@ fn a_sync_queued_review_starts_once_the_pr_stayed_quiet_and_activity_during_the_
     let (id, head) = sync_queued(&w);
     let looks = fake_look(&w);
     let (_run, log) = waiting_run(&w);
-    // The author pushed 10 minutes ago and commented 4 minutes 50 seconds ago, so the PR settles in 10
-    // seconds.
-    comment(&w, "alice", 290);
+    // The author pushed 10 minutes ago and commented 4 minutes before the round's first look, so the PR
+    // settles a minute after it: time enough for a loaded Mac to decide before that passes. The round's
+    // look as that comes due waits for the test.
+    comment(&w, "alice", 240);
+    fs::write(w.fakes.join("hold-2"), "").unwrap();
+    let before = jiff::Timestamp::now().as_second();
     let synced = sync(&w);
+    // The round's look holds the review; a loaded Mac may look only after the 3 seconds start_now
+    // waits, so the sync says it starts soon.
+    let reviews = json!([{"repo": "sample-org/plain-repo", "pr": 12, "kind": "first_review",
+                          "head_sha": head, "start": synced["start"]["reviews"][0]["start"]}]);
+    let words = match synced["start"]["reviews"][0]["start"].as_str() {
+        Some("settles") => "1 re-review queued until activity on the PR settles",
+        Some("pending") => "1 re-review start soon",
+        _ => "",
+    };
     assert_eq!(
         synced["start"],
-        json!({"reviews": [{"repo": "sample-org/plain-repo", "pr": 12, "kind": "first_review",
-                            "head_sha": head, "start": "settles"}],
-               "words": "1 re-review queued until activity on the PR settles"}),
+        json!({"reviews": reviews, "words": words}),
         "{}",
         fs::read_to_string(&log).unwrap()
     );
+    wait_for("the round to hold the review", || {
+        fs::read_to_string(&log)
+            .unwrap()
+            .contains("waits for activity on the PR to settle")
+    });
+    let after = jiff::Timestamp::now().as_second();
     let first = settles_at(&w);
-    let now = jiff::Timestamp::now().as_second();
-    assert!((now + 1..=now + 10).contains(&first), "{first} {now}");
+    assert!(
+        (before + 59..=after + 61).contains(&first),
+        "{before} {first} {after}"
+    );
     assert_eq!(lines(&looks), ["activity"]);
     let row = w.status()["items"]
         .as_array()
@@ -127,9 +161,11 @@ fn a_sync_queued_review_starts_once_the_pr_stayed_quiet_and_activity_during_the_
         "{queued}"
     );
 
-    // The author comments again during the wait: the look as it comes due finds it, and waits on.
-    comment(&w, "alice", 288);
-    let again = jiff::Timestamp::now().as_second() + 12;
+    // The author comments again during the wait, 4 minutes before the round's look as the wait comes
+    // due: the look finds it, and waits on, a minute past that look.
+    comment(&w, "alice", 240);
+    let released = jiff::Timestamp::now().as_second();
+    fs::write(w.fakes.join("go-2"), "").unwrap();
     wait_for("the second wait", || {
         fs::read_to_string(&log)
             .unwrap()
@@ -137,11 +173,12 @@ fn a_sync_queued_review_starts_once_the_pr_stayed_quiet_and_activity_during_the_
             .count()
             == 2
     });
+    let waited = jiff::Timestamp::now().as_second();
     assert!(!agents.join("order").exists());
     let second = settles_at(&w);
     assert!(
-        second > first && second <= again,
-        "{first} {second} {again}"
+        second > first && (released + 59..=waited + 61).contains(&second),
+        "{first} {released} {second} {waited}"
     );
 
     // Once the PR stayed quiet, whooper run starts the one review.

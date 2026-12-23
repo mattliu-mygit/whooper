@@ -513,7 +513,7 @@ fn the_examples_step_stops_at_its_time_limit_and_leaves_no_test_running() {
         )])
     );
     let pid: i32 = fs::read_to_string(&pid).unwrap().trim().parse().unwrap();
-    let ended = ends_within(pid, 5);
+    let ended = ends_within(pid, 30);
     if !ended {
         unsafe { libc::kill(pid, libc::SIGKILL) };
     }
