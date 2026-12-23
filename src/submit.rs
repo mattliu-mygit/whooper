@@ -1625,6 +1625,16 @@ fn check_on_github(repo: &str, pr: &str, review: &Value) -> Result<()> {
     Ok(())
 }
 
+/// Whether gh's error output says GitHub answered with a refusal (HTTP 4xx), so it took nothing; any
+/// other failure, as an HTTP 5xx, a timeout, or a dropped connection, may come after GitHub took the
+/// request.
+fn refused(printed: &str) -> bool {
+    printed.match_indices("(HTTP 4").any(|(at, _)| {
+        let rest = &printed.as_bytes()[at + "(HTTP 4".len()..];
+        rest.len() >= 3 && rest[..2].iter().all(u8::is_ascii_digit) && rest[2] == b')'
+    })
+}
+
 /// Reverts the fixes a submit pushed, as pushed (submit.json's fixes) from request's head to request's
 /// branch (push::revert), and carries run's review forward to the revert commit, whose PR change is the
 /// one it reviewed unless the author changed the branch meanwhile (rebase::carry_forward), so the
@@ -1693,9 +1703,12 @@ fn post_review_and_replies(p: Posting) -> Result<()> {
                 Err(printed) if !p.fixes["head"].is_null() => {
                     // A submit's push goes with its review: one commit undoes the fixes, and the
                     // submit is as if it never ran, its fixes still included.
-                    let reverted = match p.post_only {
-                        true => Err("--post-only posts fixes an earlier submit pushed".to_string()),
-                        false => revert_fixes(p.state, run, repo, request, &p.fixes),
+                    let reverted = match (p.post_only, refused(&printed)) {
+                        (true, _) => Err("--post-only posts fixes an earlier submit pushed".to_string()),
+                        (false, false) => Err(
+                            "GitHub's answer didn't arrive, so the review may have posted with them".to_string(),
+                        ),
+                        (false, true) => revert_fixes(p.state, run, repo, request, &p.fixes),
                     };
                     if let Ok(sha) = reverted {
                         let _ = fs::remove_file(run.join("submit.json"));
@@ -2013,6 +2026,17 @@ pub fn posted_by_hand(state: &Path, run_id: &str) -> Result<()> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn only_an_http_4xx_counts_as_githubs_refusal() {
+        assert!(refused("gh: Unprocessable Entity (HTTP 422)\n{}"));
+        assert!(refused("gh: Forbidden (HTTP 403)"));
+        assert!(!refused("gh: Bad Gateway (HTTP 502)"));
+        assert!(!refused(
+            "Post \"https://api.github.com/...\": dial tcp: i/o timeout"
+        ));
+        assert!(!refused("(HTTP 4)"));
+    }
 
     #[test]
     fn of_two_post_onlys_at_once_the_second_refuses_until_the_first_ends() {

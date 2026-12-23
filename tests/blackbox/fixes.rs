@@ -316,6 +316,13 @@ case "$*" in
       exit 0
     fi
     [ -f "$fakes/on-post" ] && sh "$fakes/on-post"
+    if [ -f "$fakes/post-in-transit" ]; then
+      # GitHub took the review, but its answer never arrived.
+      n=$(ls "$fakes" | grep -c '^posted-')
+      cp "$input" "$fakes/posted-$n.json"
+      echo 'gh: Bad Gateway (HTTP 502)' >&2
+      exit 1
+    fi
     if [ -f "$fakes/refuse-post" ]; then
       printf '{"message":"Unprocessable Entity","errors":["%s"],"status":"422"}\n' "$(cat "$fakes/refuse-post")"
       echo 'gh: Unprocessable Entity (HTTP 422)' >&2
@@ -767,6 +774,23 @@ fn a_review_github_refuses_after_the_push_reverts_the_fixes_and_can_be_submitted
     );
     assert!(w.fakes.join("posted-0.json").exists());
     assert_ne!(w.git(&bare, &["diff", &head, "pr-12"]), "");
+}
+
+#[test]
+fn a_post_that_fails_in_transit_keeps_the_fixes_and_the_review_stuck_since_it_may_have_posted() {
+    let (w, run, bare, _head) = generated();
+    fs::write(w.fakes.join("post-in-transit"), "").unwrap();
+    let out = submit(&w, &["--with-fixes"]);
+    assert_eq!(out.status.code(), Some(1));
+    let pushed = read_json(&run.join("submit.json"));
+    assert_eq!(pushed["status"], "posting");
+    // No revert: the review may be on GitHub with the fixes it lists.
+    assert_eq!(
+        w.git(&bare, &["rev-parse", "pr-12"]),
+        pushed["fixes"]["head"].as_str().unwrap()
+    );
+    let stderr = String::from_utf8_lossy(&out.stderr);
+    assert!(stderr.contains("check the PR"), "{stderr}");
 }
 
 #[test]
