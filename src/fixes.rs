@@ -110,7 +110,7 @@ pub fn brief(comments: &[Value], again: bool, carried: bool) -> String {
 
 For each comment, in order:
 1. Confirm it holds at the head: read the code it names, and run or write a check when that settles it. If it does not hold, change nothing and record status doesnt_hold with the evidence in reason.
-2. Fix only nits, bug fixes, and removing redundant code. Never delete a feature or make a design decision, such as a schema, a table, an API's shape, or reworking a large part of the PR. Fix only when the fix changes just the code the comment is about and its tests, and adds no new file, public API, dependency, or migration. Otherwise change nothing and record status declined with why in reason, such as \"needs a schema change\".
+2. Fix only nits, bug fixes, and removing redundant code. Never delete a feature or make a design decision, such as a schema, a table, an API's shape, or reworking a large part of the PR. Fix only when the fix changes just the code the comment is about and its tests, and adds no new file, public API, dependency, or migration. Never choose one of several reasonable behaviors, such as which of two conflicting values wins, what a fallback returns, or whether to add a flag, a gate, or a setting, even when the comment calls the current behavior a bug. When a fix would break one of these rules, change nothing and record status declined with why in reason, such as \"needs a schema change\"; for a choice of behavior, say which choice the author needs to make, such as \"the author must choose whether the file's value or the flag's wins\".
 3. Make the smallest change that fixes it, with a test when it fixes a bug; run the nearest tests; commit only that change with `git commit -m \"Fix: <the comment's title>\"`. Record status fixed, commit (the full SHA, from git rev-parse HEAD), what you changed in reason, and tests_run, each command you ran and whether it passed.
 
 Commit each fix on top of the last; change another comment's commit only when asked to change its fix. Write {OUT}/{FILE} in your working directory last, and never commit it, as schemas/fixes.json in Whooper's folder says: [{{\"comment\": \"<id>\", \"status\": \"fixed\" or \"declined\" or \"doesnt_hold\", \"reason\": \"…\", \"commit\": \"<sha>\" or null, \"tests_run\": [\"…\"]}}], one entry for every comment you were asked about in this conversation, and write it again after any change. Whooper saves each commit as a patch under its comment.
@@ -915,6 +915,19 @@ mod tests {
         assert!(first.contains(".whooper-fixes/fixes.json"), "{first}");
         assert!(brief(&comments, true, false).starts_with("Fixes again:"));
         assert!(brief(&comments, false, true).contains("carried from the PR's earlier review"));
+    }
+
+    #[test]
+    fn the_brief_declines_a_fix_that_chooses_between_behaviors() {
+        let first = brief(&[], false, false);
+        for rule in [
+            "Never choose one of several reasonable behaviors",
+            "which of two conflicting values wins, what a fallback returns, or whether to add a flag, a gate, or a setting",
+            "even when the comment calls the current behavior a bug",
+            "say which choice the author needs to make",
+        ] {
+            assert!(first.contains(rule), "{rule}\n---\n{first}");
+        }
     }
 
     #[test]

@@ -293,6 +293,34 @@ fn a_rebase_that_changes_no_code_starts_no_review_and_carries_the_review_to_the_
     assert!(said.contains("done at this head"), "{said}");
 }
 
+/// select's work for a follow-up at the rebased head of rebased_pr's PR, whose newest review is a
+/// follow-up, of one new reply counted against since_run.
+fn follow_up_with_a_reply(since_run: &str) -> (Vec<Value>, String) {
+    let (r, run, head) = rebased_pr();
+    let mut ran = read_json(&run.join("run.json"));
+    ran["kind"] = json!("follow_up");
+    fs::write(run.join("run.json"), ran.to_string()).unwrap();
+    let mut item = r.item(12, &head, "main");
+    item["kind"] = json!("follow_up");
+    item["follow_up"] = json!({"run_id": RUN_ID, "since_run": since_run, "new_replies": 1});
+    r.poll(&[item]);
+    r.select()
+}
+
+#[test]
+fn a_follow_up_of_replies_the_newest_review_has_not_read_gets_a_review_after_a_rebase() {
+    let (work, said) = follow_up_with_a_reply(RUN_ID);
+    assert_eq!(work.len(), 1, "{said}");
+}
+
+#[test]
+fn a_follow_up_of_replies_a_later_review_read_carries_that_review_after_a_rebase() {
+    // The reply was counted against an earlier review; the newest review started after it and read it.
+    let (work, said) = follow_up_with_a_reply("20310726T010246Z-12");
+    assert_eq!(work, Vec::<Value>::new(), "{said}");
+    assert!(said.contains("still applies"), "{said}");
+}
+
 #[test]
 fn a_rebase_with_any_code_change_gets_a_review() {
     let (r, run, head) = rebased_pr();
@@ -424,7 +452,29 @@ fn a_stacked_pr_rebased_onto_its_restacked_parent_carries_its_review() {
 
 #[test]
 fn a_sync_that_finds_the_rebase_carries_the_review_and_a_later_sync_needs_no_git() {
+    synced_rebase(false);
+}
+
+#[test]
+fn a_sync_carries_the_review_of_a_rebased_head_the_user_asked_to_review() {
+    synced_rebase(true);
+}
+
+/// A sync that finds rebased_pr's rebase, with the record at the new head saying retry when asked, as
+/// a Rerun or request marks it.
+fn synced_rebase(asked: bool) {
     let (r, run, head) = rebased_pr();
+    if asked {
+        let record = r.w.state.join(format!(
+            "prs/sample-org-plain-repo-12/{head}.first_review.json"
+        ));
+        fs::create_dir_all(record.parent().unwrap()).unwrap();
+        fs::write(
+            &record,
+            json!({"status": "retry", "failures": 0, "asked": true}).to_string(),
+        )
+        .unwrap();
+    }
     let reply = json!({"data": {"rateLimit": {"limit": 5000, "remaining": 4900, "resetAt": "2031-07-27T02:00:00Z", "cost": 1},
         "p0": {"pullRequest": {"state": "OPEN", "headRefOid": head, "baseRefName": "main", "headRefName": "pr-12",
                "isCrossRepository": false, "commits": {"nodes": [{"commit": {"oid": head}}]}}}}});

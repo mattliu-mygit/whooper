@@ -23,7 +23,7 @@ to look for. Rewrite each place so that reader can.
 ## How to rewrite
 
 Read and search files with your file-reading and search tools, and run no shell command: a command
-such as `cat`, `ls`, `grep`, `git`, or `jq` can end the run without an answer.
+such as `cat`, `ls`, `grep`, `git`, or `jq` may be refused.
 
 1. For each place, read its lines in `places.patch`, or in `diff.patch` when the record has no
    `places.patch`, and enough of the code around them to say what it is for. Read the finding on

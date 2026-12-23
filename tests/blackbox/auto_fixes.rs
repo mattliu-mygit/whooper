@@ -405,11 +405,12 @@ fn reviewed_again(
     let head = w.git(&origin, &["rev-parse", "HEAD"]);
     w.git(&origin, &["checkout", "--quiet", "main"]);
     let item = w.root().join("item2.json");
-    fs::write(
-        &item,
-        work_item("sample-org/plain-repo", 12, &head).to_string(),
-    )
-    .unwrap();
+    // A head that only rebased keeps its review unless the user asks for a full one, Review anyway.
+    let mut ask = work_item("sample-org/plain-repo", 12, &head);
+    if rebase {
+        ask["force_full"] = json!(true);
+    }
+    fs::write(&item, ask.to_string()).unwrap();
     let mut result = read_json(&w.fakes.join("result.json"));
     result["structured_output"]["findings"] = findings;
     fs::write(w.fakes.join("result.json"), result.to_string()).unwrap();

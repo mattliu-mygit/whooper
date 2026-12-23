@@ -1,5 +1,6 @@
 import { For, Show } from "solid-js";
 import { StatusDot } from "solid-ditto";
+import { Details, providerName } from "./Details";
 import { RoundsChart } from "./RoundsChart";
 import type { PageStore } from "./store";
 import { TabHeader } from "./TabHeader";
@@ -78,8 +79,10 @@ function Cause(props: { store: PageStore; cause: string }) {
               <li>
                 <button type="button" class="w-cause-review" onClick={() => store.open(`/reviews/${review.run_id}`)}>
                   <span>{review.title ?? reviewedRef(review)}</span>
-                  <Show when={review.title}>
-                    <span class="w-row-detail">{reviewedRef(review)}</span>
+                  {/* Its details line, as its row's starts: where it ran, for one on a provider, then
+                      what it reviewed, unless that is its title. */}
+                  <Show when={review.title || review.provider}>
+                    <Details class="w-row-detail" mark={review.provider ? providerName(review.provider) : null} parts={review.title ? reviewedRef(review).split(" · ") : []} />
                   </Show>
                 </button>
               </li>

@@ -173,13 +173,17 @@ export interface WhooperStatus {
     ended_at: string;
     result: "done" | "poll_failed" | "interrupted";
     selected: number | null;
-    reviews: { pr: string; outcome: "reviewed" | "failed" | "interrupted" | "waiting" | "not_reviewed" }[];
+    /** rebased: the review found its head only rebased, so the PR's newest review carried to it. */
+    reviews: { pr: string; outcome: "reviewed" | "failed" | "interrupted" | "waiting" | "not_reviewed" | "rebased" }[];
   } | null;
   /** The last sync, without its PRs, or null before the first, and how many PRs a sync would ask
    * GitHub about now. An older Whooper leaves it out. */
   sync?: { last: Omit<SyncResult, "prs"> | null; to_ask: number };
   /** What stops every review now, or null. */
   blocked: (Cause & { scope: "all"; since: string; waiting: number }) | null;
+  /** The home folder, which local work's checkout path shows as ~, such as ~/code/widgets; null when
+   * HOME is unset or empty. An older Whooper leaves it out. */
+  home?: string | null;
   /** The review runs that started in the last 30 days, newest first. */
   reviews: {
     run_id: string;
@@ -187,9 +191,12 @@ export interface WhooperStatus {
     repo: string | null;
     /** The PR's number; null for a review of local work, which local says. */
     pr: number | null;
-    /** For a review of work in one of the user's checkouts (whooper review-local), the checkout, its
-     * branch, and whether the review took in uncommitted changes; absent for a PR's review. */
+    /** For a review of work in one of the user's checkouts (whooper review-local-work), the checkout,
+     * its branch, and whether the review took in uncommitted changes; absent for a PR's review. */
     local?: LocalWork | null;
+    /** The provider the review ran on, as run.json's place names it once the review starts there,
+     * such as "coreweave"; null for a review that ran on this Mac. An older Whooper leaves it out. */
+    provider?: string | null;
     title: string | null;
     author: string | null;
     /** The lines the run's diff.patch adds and removes and the files it changes, null before the run
@@ -592,7 +599,9 @@ export interface Rebased {
   reviewed_head: string | null;
   merge_base: string;
   at: string;
-  by: "select" | "sync";
+  /** The command that found the rebase; review when whooper-review found it as a review the user asked
+   * for started. */
+  by: "select" | "sync" | "review";
   /** Each hunk whose unchanged lines the base changed, at its first line at the new head; no finding
    * or added comment sits in one. Empty or left out when the rebase changed nothing. */
   beside?: { path: string; line: number }[];
@@ -755,6 +764,13 @@ export interface Shown {
   setup_tail?: string | null;
   /** submit.json once whooper-submit posted. */
   submitted: Submitted | null;
+  /** Whether the user, the login Whooper posts as, wrote the PR. GitHub refuses an approval of one's
+   * own PR, so the page offers only Comment on it. An older Whooper leaves it out. */
+  own_pr?: boolean;
+  /** A submit that pushed its fixes and then failed to post the review, so submit.json still says
+   * posting and no submit pushes them again: what it pushed, and GitHub's answer, error, null from a
+   * Whooper before it saved one. null for any other review; an older Whooper leaves it out. */
+  unposted?: { fixes: unknown; error: string | null } | null;
   cause: Cause | null;
   head_sha: string | null;
   /** rebased.json, with where each finding and added comment sits at the new head by ID, or null for
@@ -1031,7 +1047,7 @@ export interface Ask {
   swarm?: SwarmAngle | null;
 }
 
-/** What stands in for the PR in a review of local work (whooper review-local). */
+/** What stands in for the PR in a review of local work (whooper review-local-work). */
 export interface LocalWork {
   path: string;
   branch: string;
@@ -1294,7 +1310,9 @@ export interface AddedComment {
  * whether it still applies, may need a look (check_nearby), is fixed, or doesn't hold, as the review
  * said, or when it said nothing, unchecked or line_gone as Whooper moved it by line (a review from
  * before unchecked says still_applies by line); the quiet note the card shows, such as "Check this
- * still applies: lines 40–48 changed"; and, for one Whooper starts left out, why. */
+ * still applies: lines 40–48 changed"; for one Whooper starts left out, why; and the head the draft
+ * was first written at, which the next review's agent compares against (none for a draft carried
+ * before Whooper saved it). */
 export interface Carried {
   run_id: string;
   id: string;
@@ -1302,6 +1320,7 @@ export interface Carried {
   how: "review" | "line";
   note?: string;
   reason?: string;
+  written_at?: string;
 }
 
 /** Lines inside one hunk of a file of diff.patch, counted in the head, or for a deleted file at the
@@ -1425,12 +1444,16 @@ export interface SinceParts {
  * candidates not discarded, and added comments) sit where the author's commits since the review
  * change code. Only the author's own change counts: base says the reviewed change was replayed onto a
  * moved base (replayed) or the base did not move (same_base), or that the replay conflicted, so the
- * counts may include the base branch's changes (base_changes). files is how many files the commits
- * change; at is when Whooper worked it out. */
+ * counts may include the base branch's changes (base_changes), or that it kept the reviewed side where
+ * the base edited the same lines (resolved), so in resolved's files they may include the base's edits.
+ * files is how many files the commits change; at is when Whooper worked it out. */
 export interface SinceImpact {
   reviewed_head: string;
   head: string;
-  base: "same_base" | "replayed" | "base_changes";
+  base: "same_base" | "replayed" | "resolved" | "base_changes";
+  /** For base resolved: the files where the base and the reviewed change edited the same lines, and
+   * the merge bases the base moved between. Null otherwise; an older Whooper leaves it out. */
+  resolved?: { files: string[]; old_base: string; new_base: string } | null;
   at: string;
   files: number;
   places: SinceParts;

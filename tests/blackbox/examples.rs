@@ -318,13 +318,17 @@ fn a_package_in_a_module_the_root_go_work_leaves_out_or_uses_runs_its_examples()
 fn a_test_that_does_not_compile_at_the_head_gives_errors() {
     let w = Whooper::new();
     let run = prices_run(&w);
+    // A review gives the step the run's tmp/ as TMPDIR, beside head/, so go prints the step's copy of
+    // the test by a path relative to the package's folder, ../../tmp/..., not its absolute path.
+    let tmp = run.join("tmp");
+    fs::create_dir(&tmp).unwrap();
     let result = examples(
         &w,
         &run,
         Some(request(&[("Clamp", 9)], &[("Clamp", "Clamp(50)")]).to_string()),
         Some(&examples_test(&[("Clamp", "Clamp(50)", "Clamp(\"50\")")])),
         None,
-        &[],
+        &[("TMPDIR", tmp.to_str().unwrap())],
     )
     .unwrap();
     let row = &result["rows"][0];

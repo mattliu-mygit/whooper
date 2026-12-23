@@ -1,5 +1,6 @@
-//! whooper review-local: reviews work in one of the user's checkouts before it is a pull request, with
-//! the same review a PR gets (src/review.rs), for an agent's development loop and for the user's page.
+//! whooper review-local-work: reviews work in one of the user's checkouts before it is a pull
+//! request, with the same review a PR gets (src/review.rs), for an agent's development loop and for
+//! the user's page.
 //!
 //! The checkout is never changed: its HEAD is the head, and with uncommitted changes, tracked and
 //! untracked files that are not ignored, a commit made from a temporary index on top of HEAD, which no
@@ -19,12 +20,12 @@ use crate::proc::{self, Ended};
 use eevee_sandbox::spawn::Spawn;
 
 fn die(message: impl Into<String>) -> Exit {
-    Exit::new(1, format!("whooper-review-local: {}", message.into()))
+    Exit::new(1, format!("whooper-review-local-work: {}", message.into()))
 }
 
-const USAGE: &str = "usage: whooper review-local [path] [--repo owner/repo] [--base REF] [--committed] [--ai AI] [--model M] [--sessions N] [--skills a,b] [--timeout MIN] [--skip steps] [--swarm N] [--swarm-ai AI] [--swarm-model M] [--swarm-angles a,b] [--swarm-timeout MIN] [--capture] [--wait] [--json]";
+const USAGE: &str = "usage: whooper review-local-work [path] [--repo owner/repo] [--base REF] [--committed] [--ai AI] [--model M] [--sessions N] [--skills a,b] [--timeout MIN] [--skip steps] [--swarm N] [--swarm-ai AI] [--swarm-model M] [--swarm-angles a,b] [--swarm-timeout MIN] [--capture] [--wait] [--json]";
 
-/// What whooper review-local was asked to do.
+/// What whooper review-local-work was asked to do.
 #[derive(Default)]
 struct Options {
     path: Option<PathBuf>,
@@ -206,6 +207,14 @@ fn find_repo(whooper: &Whooper, top: &Path, named: Option<&str>) -> Result<Strin
         .unwrap_or(repo))
 }
 
+/// The arguments of the `git add` that takes a checkout's files into a commit of its own: all of them,
+/// untracked ones too, but a node_modules link. A worktree often links its node_modules to another
+/// checkout's, which `node_modules/` in .gitignore doesn't match, as it isn't a folder; on a provider
+/// the repo's dependency store puts its own node_modules in place, and the link would clash with it.
+/// The pattern names the entry alone, so changes to files a repo commits under a node_modules folder
+/// still go in.
+pub const ADD_FILES: [&str; 5] = ["add", "--all", "--", ".", ":(exclude,glob)**/node_modules"];
+
 /// The commit that holds the checkout's work: HEAD, or with uncommitted changes and uncommitted on, a
 /// commit of them on top of HEAD made from a temporary index, which leaves the checkout, its index,
 /// and its refs as they were. Returns the commit and whether it is such a snapshot.
@@ -220,8 +229,12 @@ fn snapshot(top: &Path, uncommitted: bool) -> Result<(String, bool)> {
         output(git(top).env("GIT_INDEX_FILE", &index).args(args))
     };
     with_index(&["read-tree", "HEAD"])?;
-    with_index(&["add", "--all"])?;
+    with_index(&ADD_FILES)?;
     let tree = with_index(&["write-tree"])?;
+    // Only what ADD_FILES leaves out changed, such as a linked node_modules.
+    if tree == output(git(top).args(["rev-parse", "HEAD^{tree}"]))? {
+        return Ok((head, false));
+    }
     let commit = output(
         git(top)
             .args(["commit-tree", &tree, "-p", &head, "-m"])
@@ -283,7 +296,7 @@ fn overlay(whooper: &Whooper, o: &Options) -> fsx::Object {
     overlay
 }
 
-/// whooper review-local: snapshots the checkout's work, writes a work item for it in
+/// whooper review-local-work: snapshots the checkout's work, writes a work item for it in
 /// <state>/local/, and runs `whooper review` on it with the options laid over the config. Without
 /// --wait it prints the run ID once the review made its run folder and leaves it running in a session
 /// of its own; with --wait it waits for the review, and with --swarm N for the swarm it then starts,
@@ -395,7 +408,7 @@ pub fn review_local(args: &[String]) -> Result<()> {
             );
         } else {
             println!(
-                "Reviewing {repo} {branch} as run {run_id}; whooper review-local --wait waits for the result, and Whooper's page shows it."
+                "Reviewing {repo} {branch} as run {run_id}; whooper review-local-work --wait waits for the result, and Whooper's page shows it."
             );
         }
         return Ok(());
@@ -479,9 +492,10 @@ pub fn review_local(args: &[String]) -> Result<()> {
 }
 
 /// Writes the work item text as a new file in folder, named by the UTC time to the millisecond, with
-/// -2, -3, and so on when a review-local started in the same millisecond took that name, and returns
-/// the name and the file. Its .out and .log beside it are this review's alone: two reviews that wrote
-/// one item would review the same work and print one run folder, so each would report the same run.
+/// -2, -3, and so on when a review-local-work started in the same millisecond took that name, and
+/// returns the name and the file. Its .out and .log beside it are this review's alone: two reviews
+/// that wrote one item would review the same work and print one run folder, so each would report the
+/// same run.
 fn new_item(folder: &Path, text: &str) -> Result<(String, PathBuf)> {
     use std::io::Write;
     let stamp = crate::status::run_clock()

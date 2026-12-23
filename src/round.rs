@@ -1097,7 +1097,7 @@ pub fn round(user: bool) -> Result<()> {
                     // (fixers). A review holds its fixer's slot right before it begins to finish, so
                     // until the round sees it finishing, it counts twice for a moment.
                     let fixers = fixers(&whooper, on_provider);
-                    // `whooper check`'s sandboxes share provider_parallel with the reviews.
+                    // `whooper sandbox run`'s sandboxes share provider_parallel with the reviews.
                     let checks = match on_provider {
                         true => crate::kept::checks(&state),
                         false => 0,
@@ -1348,6 +1348,17 @@ pub fn round(user: bool) -> Result<()> {
                         status::nothing_to_review(run).unwrap_or_default()
                     );
                     "not_reviewed"
+                }
+                // The head only rebased, so the PR's newest review carried forward to it, as select
+                // carries one, and no review ran (crate::rebase::carry_asked).
+                Ended::Exited(0)
+                    if !run.as_os_str().is_empty() && crate::rebase::carried_by_review(run) =>
+                {
+                    println!(
+                        "review of {pr} ended: {}",
+                        crate::rebase::still_applies(run)
+                    );
+                    "rebased"
                 }
                 Ended::Exited(0) => {
                     let findings =

@@ -513,9 +513,9 @@ describe("Whooper's page with the fake host", () => {
     expect(screen.queryByRole("button", { name: "Remove" })).not.toBeInTheDocument();
   });
 
-  it("opens the pull request on GitHub through the host when its owner/repo#number in the header is clicked", async () => {
+  it("opens the pull request on GitHub through the host when its repo#number in the header is clicked", async () => {
     const host = renderWithFakeHost(OPEN);
-    const link = await screen.findByRole("link", { name: "example-org/widgets#101" });
+    const link = await screen.findByRole("link", { name: "widgets#101" });
     expect(link).toHaveAttribute("href", "https://github.com/example-org/widgets/pull/101");
     // A link with an href takes keyboard focus, and Enter on it clicks it.
     link.focus();
@@ -535,11 +535,11 @@ describe("Whooper's page with the fake host", () => {
       review.run_id === RUN ? { ...review, url: null } : review.run_id === "20310727T005510Z-109" ? { ...review, url: "https://gist.github.com/x" } : review,
     );
     const host = renderWithFakeHost({ ...OPEN, status: { reviews } });
-    const link = await screen.findByRole("link", { name: "example-org/widgets#101" });
+    const link = await screen.findByRole("link", { name: "widgets#101" });
     expect(link).toHaveAttribute("href", "https://github.com/example-org/widgets/pull/101");
 
     host.open("/reviews/20310727T005510Z-109");
-    fireEvent.click(await screen.findByRole("link", { name: "sample-org/gadgets#109" }));
+    fireEvent.click(await screen.findByRole("link", { name: "gadgets#109" }));
     expect(await screen.findByRole("alert")).toHaveTextContent(
       "Failed: Whooper's manifest does not list https://gist.github.com in page.open_urls, so Prompting Time did not open it.",
     );
@@ -638,7 +638,7 @@ describe("Whooper's page with the fake host", () => {
     fireEvent.click(await screen.findByRole("button", { name: "See all 1 review waiting" }));
     expect(await screen.findByRole("heading", { name: "Docker isn't running" })).toBeInTheDocument();
     const held = screen.getByRole("list", { name: "Reviews it holds back" });
-    fireEvent.click(within(held).getByRole("button", { name: /example-org\/widgets#115/ }));
+    fireEvent.click(within(held).getByRole("button", { name: /widgets#115/ }));
     expect(await screen.findByRole("heading", { name: "Waiting · Docker isn't running" })).toBeInTheDocument();
   });
 

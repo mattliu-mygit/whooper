@@ -1,5 +1,6 @@
 import { createMemo, createSignal, For, onCleanup, Show } from "solid-js";
 import { ArrowLeftIcon, Button, Menu, type MenuItem } from "solid-ditto";
+import { Details, providerName } from "./Details";
 import { createFeedback, FeedbackLine, type Said } from "./feedback";
 import { readPatch } from "./patch";
 import { CallError, type Approval, type Review, type StatusReview } from "./protocol";
@@ -7,7 +8,7 @@ import type { ReviewMode } from "./review/OverviewReview";
 import { REVIEW_VIEWS, viewHasData, viewListed, type ReviewViews } from "./review/views";
 import type { PageStore } from "./store";
 import { SinceImpactLine } from "./SinceImpact";
-import { aiLabel, PROGRESS_TICK_MS, progressWords, recoveryWords, scopeWords, shortDate, shortSha, sizeWords, startedText, startOf } from "./text";
+import { aiLabel, homePath, PROGRESS_TICK_MS, progressWords, recoveryWords, scopeWords, shortDate, shortSha, sizeWords, startedText, startOf } from "./text";
 
 /** "Review 2 · dc0c0bf · 3:12 PM": the version, the commit it reviewed, and when it ended or started. */
 export function versionLabel(review: StatusReview, number: number): string {
@@ -131,8 +132,10 @@ function ApprovalBanner(props: {
 
 /**
  * The PR's own title as the review's heading, the line that always heads it, in its walkthrough and
- * its Diff alike, since the header sits above the part that scrolls; beside it the PR as
- * owner/repo#123, which a click opens on GitHub in the browser, its author, and its size. It reads the
+ * its Diff alike, since the header sits above the part that scrolls; under it, as a row's details
+ * line, where the review ran, for one on a provider, the PR as repo#123, which a click opens on
+ * GitHub in the browser, its author, and its size; for local work, its repo, whether it took in
+ * uncommitted changes, its size, and its checkout's path, the home folder as ~. It reads the
  * review as whooper-status lists it, else as whooper-show printed it, before the status arrives; a
  * review whose GitHub fetch failed has no title, and its PR heads it instead.
  */
@@ -159,38 +162,35 @@ function TitleRow(props: { store: PageStore; entry: StatusReview | null; onOpen(
       changed_files: files.length,
     });
   });
-  const localWords = () =>
-    [`Local work in ${local()!.path}`, repo(), local()!.snapshot ? "with uncommitted changes" : null, size()].filter(Boolean).join(" · ");
+  const mark = () => (props.entry?.provider ? `Ran on ${providerName(props.entry.provider)}` : null);
+  const name = () => repo()?.split("/").pop() ?? null;
+  const sizeParts = () => size()?.split(" · ") ?? [];
+  const localParts = () => [name(), local()!.snapshot ? "uncommitted changes" : null, ...sizeParts(), homePath(local()!.path, props.store.state.status?.home)];
+  const prPart = () => {
+    const url = pullRequestUrl({ repo: repo(), pr: pr()!, url: props.entry?.url ?? null });
+    if (!url) return `${name()}#${pr()}`;
+    return (
+      <a class="w-link w-pr-link" href={url} title="Open the pull request on GitHub" onClick={(event) => props.onOpen(event, url)}>
+        {name()}#{pr()}
+      </a>
+    );
+  };
   return (
     <Show
       when={!local()}
       fallback={
         <div class="w-review-title">
-          <h1 class="w-local-title">{title() ?? `${local()!.branch} · local work`}</h1>
-          {/* A checkout's path can be longer than a narrow pane: the line ends in an ellipsis, and its
-              title holds it whole. */}
-          <p class="w-meta w-local-meta" title={localWords()}>
-            {localWords()}
-          </p>
+          <h1>{title() ?? `${local()!.branch} · local work`}</h1>
+          {/* A checkout's path can be longer than a narrow pane: it is the last part, which drops out
+              first, and the line's title holds it whole. */}
+          <Details class="w-meta" mark={mark()} parts={localParts()} title={localParts().filter(Boolean).join(" · ")} />
         </div>
       }
     >
     <Show when={repo() !== null && pr() !== null}>
       <div class="w-review-title">
         <h1>{title() ?? `${repo()}#${pr()}`}</h1>
-        <p class="w-meta">
-          <Show when={pullRequestUrl({ repo: repo(), pr: pr()!, url: props.entry?.url ?? null })}>
-            {(url) => (
-              <a class="w-link w-pr-link" href={url()} title="Open the pull request on GitHub" onClick={(event) => props.onOpen(event, url())}>
-                {repo()}#{pr()}
-              </a>
-            )}
-          </Show>
-          {[author() ? `@${author()}` : null, size()]
-            .filter(Boolean)
-            .map((part) => ` · ${part}`)
-            .join("")}
-        </p>
+        <Details class="w-meta" mark={mark()} parts={[prPart(), author() ? `@${author()}` : null, ...sizeParts()]} />
       </div>
     </Show>
     </Show>
@@ -273,7 +273,7 @@ export function ReviewHeader(props: {
         const canRerun = () => rerunnable(store);
         // whooper park stops a review that runs, and Whooper starts no new review of the PR until Undo.
         // A PR GitHub merged or closed before its review started left nothing to park.
-        // Local work has no PR for Park, Stop, or Rerun review to act on: review-local reviews it again.
+        // Local work has no PR for Park, Stop, or Rerun review to act on: review-local-work reviews it again.
         // Remove only hides it from the lists, as for a PR's review.
         const local = () => !!review().local;
         const canPark = () => !local() && !earlier() && !removed() && review().submitted === null && review().outcome !== "not_reviewed";
@@ -457,6 +457,21 @@ export function ReviewHeader(props: {
                 />
               )}
             </For>
+            {/* whooper-submit pushed the fixes, then GitHub refused the review, so submit.json still
+                says posting and no submit pushes them again. */}
+            <Show when={store.state.shown?.run_id === review().run_id ? store.state.shown.unposted : null}>
+              {(unposted) => (
+                <div class="w-banner" role="alert">
+                  <div class="w-banner-text">
+                    <strong>Fixes pushed, review not posted</strong> · Whooper pushed the fixes to the PR's branch, then GitHub refused the review
+                    {unposted().error ? ":" : "."}
+                    <Show when={unposted().error}>{(error) => <pre class="w-log">{error()}</pre>}</Show>
+                    Post your review on GitHub by hand, then mark this review done from the list. Whooper won't submit it again, since that would push
+                    the fixes twice.
+                  </div>
+                </div>
+              )}
+            </Show>
             <Show when={removed()}>
               <div class="w-banner" role="note">
                 <span>

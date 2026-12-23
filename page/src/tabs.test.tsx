@@ -131,7 +131,7 @@ describe("the page's tabs", () => {
     host.open("/causes/docker_unavailable");
     expect(await screen.findByRole("heading", { name: "Causes" })).toBeInTheDocument();
     expect(tab("Causes")).toHaveAttribute("aria-current", "page");
-    fireEvent.click(within(screen.getByRole("list", { name: "Reviews it holds back" })).getByRole("button", { name: /example-org\/widgets#115/ }));
+    fireEvent.click(within(screen.getByRole("list", { name: "Reviews it holds back" })).getByRole("button", { name: /widgets#115/ }));
     expect(await screen.findByRole("heading", { name: "Waiting · Docker isn't running" })).toBeInTheDocument();
   }, 30_000);
 

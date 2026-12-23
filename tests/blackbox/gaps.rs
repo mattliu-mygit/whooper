@@ -1042,6 +1042,66 @@ fn gremlins_runs_with_the_go_the_module_names_or_says_why_it_did_not_run() {
     }
 }
 
+/// Fakes a version manager's go, as asdf's, mise's, and goenv's are: a shim on PATH that runs the Go
+/// the nearest .go-version above the folder names, Go 1.21.5 in GOROOT <root>/pinned, or else its
+/// default Go, Go 1.99.1 in GOROOT <root>/default. Each Go answers which it is and its GOROOT, and runs
+/// everything else with the real go and GOTOOLCHAIN=local.
+fn fake_go_shim(w: &Whooper) {
+    let real = std::env::var("PATH")
+        .unwrap()
+        .split(':')
+        .map(|f| Path::new(f).join("go"))
+        .find(|g| g.is_file() && !g.starts_with(&w.fakes))
+        .expect("go is on PATH");
+    for (name, version) in [("pinned", "1.21.5"), ("default", "1.99.1")] {
+        let root = w.root().join(name);
+        script(
+            &root.join("bin/go"),
+            &format!(
+                "case \"$*\" in\n  'env GOWORK GOVERSION') GOTOOLCHAIN=local '{real}' env GOWORK; echo go{version}; exit ;;\n  'env GOVERSION') echo go{version}; exit ;;\n  'env GOROOT') echo '{root}'; exit ;;\nesac\nGOTOOLCHAIN=local exec '{real}' \"$@\"",
+                real = real.display(),
+                root = root.display(),
+            ),
+        );
+    }
+    w.fake(
+        "go",
+        &format!(
+            "d=$PWD\nwhile [ \"$d\" != / ]; do\n  [ -f \"$d/.go-version\" ] && exec '{}/pinned/bin/go' \"$@\"\n  d=$(dirname \"$d\")\ndone\nexec '{}/default/bin/go' \"$@\"",
+            w.root().display(),
+            w.root().display(),
+        ),
+    );
+}
+
+#[test]
+fn gremlins_copies_of_the_module_run_the_go_a_version_managers_go_picks_in_its_folder() {
+    let w = Whooper::new();
+    fake_go_shim(&w);
+    let pin = (".go-version", "1.21.5\n");
+    let run = w.run_dir(&over(MUT, &[pin]), &over(&mut_pr(), &[pin]));
+    fs::write(
+        run.join("test_gaps.json"),
+        json!({"measured": true, "reason": null, "tool": "go test", "lines": [],
+               "summary": {"changed_lines": 4, "run": 4, "not_run": 0}, "limits": []})
+        .to_string(),
+    )
+    .unwrap();
+    // gremlins tests each change in a copy of the module in a temporary folder, with no .go-version
+    // above it.
+    let seen = w.root().join("gremlins-go");
+    let env = gremlins_env(
+        &w,
+        Some(&format!(
+            "cd \"$(mktemp -d)\" && echo \"$GOTOOLCHAIN $(go env GOVERSION)\" > '{}'",
+            seen.display()
+        )),
+    );
+    mutation(&w, &run, None, &env);
+    // The folder's Go, as the step's go found it there, which GOTOOLCHAIN=local keeps.
+    assert_eq!(fs::read_to_string(&seen).unwrap(), "local go1.21.5\n");
+}
+
 #[test]
 fn without_gremlins_the_limits_say_so_and_nothing_else_changes() {
     let w = Whooper::new();

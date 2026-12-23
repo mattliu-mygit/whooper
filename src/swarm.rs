@@ -104,7 +104,7 @@ fn die(message: impl Into<String>) -> Exit {
     Exit::new(1, format!("whooper-swarm: {}", message.into()))
 }
 
-/// The options of whooper swarm, which whooper review-local passes on for its --swarm.
+/// The options of whooper swarm, which whooper review-local-work passes on for its --swarm.
 #[derive(Default)]
 pub struct Options {
     pub agents: Option<usize>,
@@ -313,7 +313,7 @@ pub fn start_ask(
     name: &str,
     mine: impl Fn(&Value) -> bool,
 ) -> Result<u64> {
-    // Over any settings this command itself runs with, as under whooper review-local.
+    // Over any settings this command itself runs with, as under whooper review-local-work.
     let mut overlay = std::env::var(crate::config::OVERLAY)
         .ok()
         .and_then(|text| serde_json::from_str::<Value>(&text).ok())

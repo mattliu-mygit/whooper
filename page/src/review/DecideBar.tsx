@@ -1,6 +1,6 @@
 import { createEffect, createUniqueId, onSettled, Show, untrack } from "solid-js";
 import { Button, Textarea } from "solid-ditto";
-import { createDecision, SubmitRefusal } from "../decision";
+import { createDecision, OWN_PR, SubmitRefusal } from "../decision";
 import { overlayOpen, typing } from "../keys";
 import { draftFindings, threadReplies, type PageStore } from "../store";
 import { plural } from "../text";
@@ -72,9 +72,11 @@ export function DecideBar(props: { store: PageStore; active: boolean; open: bool
         <label class="decide-choice">
           <input type="radio" name={name()} checked={event() === "COMMENT"} disabled={busy()} onChange={() => decision.choose("COMMENT")} /> Comment
         </label>
-        <label class="decide-choice">
-          <input type="radio" name={name()} checked={event() === "APPROVE"} disabled={busy()} onChange={() => decision.choose("APPROVE")} /> Approve
-        </label>
+        <Show when={!decision.ownPr()} fallback={<span class="w-hint">{OWN_PR}</span>}>
+          <label class="decide-choice">
+            <input type="radio" name={name()} checked={event() === "APPROVE"} disabled={busy()} onChange={() => decision.choose("APPROVE")} /> Approve
+          </label>
+        </Show>
         <Show when={decision.fixable()}>
           <label class="decide-choice">
             <input type="checkbox" checked={withFixes()} disabled={busy()} onChange={(e) => decision.commitFixes(e.currentTarget.checked)} /> {decision.fixesLabel()}

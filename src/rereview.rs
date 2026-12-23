@@ -17,10 +17,12 @@ use crate::fsx::{self, Object, read_object, str_of};
 /// The interdiff a re-review reads, in its run folder; a follow-up reads follow_up::PATCH instead.
 pub const PATCH: &str = "since.patch";
 
-/// The review a later review of the PR builds on: the head it applies to, and whether it finished
-/// having read the whole diff, which an agent that declined the PR (status skipped) did not.
+/// The review a later review of the PR builds on: the head it applies to, the merge base it read that
+/// head's change from (rebase::merge_base_at), when it saved one, and whether it finished having read
+/// the whole diff, which an agent that declined the PR (status skipped) did not.
 pub struct Earlier {
     pub head: String,
+    pub merge_base: Option<String>,
     pub whole: bool,
 }
 
@@ -38,10 +40,14 @@ pub fn earlier_review(state: &Path, item: &Object, own: &str) -> Option<Earlier>
     };
     if str_of(item, "kind") == Some(crate::follow_up::KIND) {
         let follow = item.get("follow_up")?;
-        let from = follow["since_run"].as_str().or(follow["run_id"].as_str())?;
+        let from = state
+            .join("runs")
+            .join(follow["since_run"].as_str().or(follow["run_id"].as_str())?);
+        let head = crate::follow_up::since_head(follow)?;
         return Some(Earlier {
-            head: crate::follow_up::since_head(follow)?.to_string(),
-            whole: finished(&state.join("runs").join(from)) == Some(true),
+            head: head.to_string(),
+            merge_base: crate::rebase::merge_base_at(&from, head),
+            whole: finished(&from) == Some(true),
         });
     }
     let (repo, pr) = (str_of(item, "repo")?, item.get("pr")?.as_i64()?);
@@ -59,8 +65,10 @@ pub fn earlier_review(state: &Path, item: &Object, own: &str) -> Option<Earlier>
             continue;
         }
         if let Some(whole) = finished(&run) {
+            let head = crate::rebase::applies_to(&run, &ran)?;
             return Some(Earlier {
-                head: crate::rebase::applies_to(&run, &ran)?,
+                merge_base: crate::rebase::merge_base_at(&run, &head),
+                head,
                 whole,
             });
         }
@@ -91,15 +99,21 @@ pub fn full_review_reason(
         match since {
             Since::Missing => Some("the reviewed head is gone"),
             Since::BaseChanges => Some("replaying onto the moved base conflicted"),
-            Since::SameBase | Since::Replayed => None,
+            Since::SameBase | Since::Replayed | Since::Resolved(_) => None,
         }
     }
 }
 
 /// run.json's scope: whether the review read only what changed since since_head, the head of the review
-/// it builds on, if any, and else why it read the whole PR.
-pub fn scope(since_head: Option<&str>, reason: Option<&str>) -> Value {
-    json!({"incremental": reason.is_none(), "since_head": since_head, "reason": reason})
+/// it builds on, if any, and else why it read the whole PR; for one that read a change since whose
+/// replay kept the earlier head's side of conflicts with the base (Since::Resolved), resolved too.
+pub fn scope(since_head: Option<&str>, since: Option<&Since>, reason: Option<&str>) -> Value {
+    let mut scope =
+        json!({"incremental": reason.is_none(), "since_head": since_head, "reason": reason});
+    if let Some(found @ Since::Resolved(_)) = since.filter(|_| reason.is_none()) {
+        scope["resolved"] = found.resolved_json();
+    }
+    scope
 }
 
 #[cfg(test)]
@@ -117,6 +131,7 @@ mod tests {
     fn earlier(head: &str, whole: bool) -> Earlier {
         Earlier {
             head: head.into(),
+            merge_base: None,
             whole,
         }
     }

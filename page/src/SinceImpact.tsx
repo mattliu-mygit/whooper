@@ -133,6 +133,15 @@ export function SinceImpactLine(props: {
       <Show when={props.impact.base === "base_changes"}>
         <span class="w-hint"> The counts may include the base branch's changes, as the reviewed change does not replay cleanly onto the new base.</span>
       </Show>
+      <Show when={props.impact.base === "resolved" && props.impact.resolved}>
+        {(resolved) => (
+          <span class="w-hint">
+            {" "}
+            In {resolved().files.join(", ")}, the counts may include the base branch's changes, as the base edited the same lines as the
+            reviewed change.
+          </span>
+        )}
+      </Show>
       <Show when={checked()}>{(words) => <span class="w-hint"> · {words()}</span>}</Show>
       <Show when={props.rerun}>
         {(rerun) => (

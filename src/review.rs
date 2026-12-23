@@ -584,7 +584,7 @@ struct Review {
     looked: Option<Option<String>>,
     /// The checkout folders of the review's sessions beyond the first (src/sessions.rs).
     extras: Vec<Extra>,
-    /// For a review of local work (whooper review-local), what stands in for the PR.
+    /// For a review of local work (whooper review-local-work), what stands in for the PR.
     local: Option<Local>,
     /// For a reply check, the earlier run whose review of this same head stands (reply_check_of).
     reply_check: Option<ReplyCheck>,
@@ -973,6 +973,30 @@ pub fn review(item_path: &Path, as_of: Option<&str>) -> Result<()> {
             return Err(die(format!("process {pid} is already reviewing {named}")));
         }
     }
+    // A head that only rebased keeps the PR's newest review, as when select finds it, also when the user
+    // asked for this review (crate::rebase::carry_asked): no run folder is made, and the review prints
+    // the run whose review still applies, which the round tells from a review's own run by its
+    // rebased.json. Review anyway (force_full), a replay, local work, and a follow-up of new replies the
+    // PR's newest review hasn't read (crate::rebase::candidate) still review.
+    if as_of.is_none() && local.is_none() {
+        match crate::rebase::carry_asked(&state, &item) {
+            Ok(Some(run)) => {
+                eprintln!(
+                    "whooper-review: {named} {}",
+                    crate::rebase::still_applies(&run)
+                );
+                println!("{}", run.display());
+                lock::release(&lock_dir);
+                return Ok(());
+            }
+            Ok(None) => {}
+            // A check that fails reviews the head, as before the check.
+            Err(e) => eprintln!(
+                "whooper-review: couldn't tell whether {named} only rebased, so it reviews it: {}",
+                e.message
+            ),
+        }
+    }
     let mut review = Review {
         whooper,
         item,
@@ -1097,17 +1121,35 @@ impl Review {
     /// folder keeps what it printed as setup.log. When it fails, its last line on stderr ends the
     /// reason, and failure.txt and failure.json keep its last lines. Returns what it printed on stdout,
     /// for the prompt, and the variables it added for the run.
+    ///
+    /// Before the script starts, session n's teardown script is left pending in checkout, the
+    /// session's checkout folder, so it runs even when a stop kills the review before its cleanup
+    /// (src/cleanups.rs); one an earlier review of the folder left pending runs first.
+    #[allow(clippy::too_many_arguments)]
     fn setup(
         &mut self,
         script: &Path,
+        n: usize,
         folder: &Path,
         work: &Path,
+        checkout: Option<&Path>,
         env: &[(String, String)],
     ) -> Result<(String, Vec<(String, String)>)> {
         self.step = "setup".into();
         self.phase("setup");
         self.act(|a| a.start("setup"));
         self.step_log = Some(folder.join("setup.log"));
+        if let Some(checkout) = checkout {
+            if crate::cleanups::run_pending(&self.whooper, checkout) {
+                self.note(
+                    "setup",
+                    "ran the teardown script an earlier review of this checkout folder left pending",
+                );
+            }
+            if self.pend_teardown(n, folder, checkout, env) {
+                crate::cleanups::watch(checkout);
+            }
+        }
         let (code, out, text) = self.run_repo_script(script, "setup", folder, work, env, None)?;
         eprint!("{text}");
         if code != 0 {
@@ -1128,8 +1170,52 @@ impl Review {
             )));
         }
         let extra = setup_env(&fsx::read_text(&work.join("setup.env")).unwrap_or_default());
+        // The teardown script gets the variables the setup script added too.
+        if let Some(checkout) = checkout {
+            self.pend_teardown(n, folder, checkout, &[env, &extra].concat());
+        }
         self.act(|a| a.end("setup", None));
         Ok((out.trim_end_matches('\n').to_string(), extra))
+    }
+
+    /// Session n's teardown script, script, as a failed cleanup names it: run with env for checkout,
+    /// the session's checkout folder, printing to log.
+    fn teardown_cleanup<'a>(
+        &'a self,
+        n: usize,
+        script: &'a Path,
+        env: &'a [(String, String)],
+        checkout: &'a Path,
+        log: &'a Path,
+    ) -> crate::cleanups::Failed<'a> {
+        crate::cleanups::Failed {
+            id: format!("{}-{n}", self.run_id),
+            kind: "review",
+            repo: str_of(&self.item, "repo").unwrap_or_default(),
+            pr: self.item.get("pr").and_then(Value::as_u64),
+            run_id: &self.run_id,
+            script,
+            env,
+            folder: checkout,
+            log,
+        }
+    }
+
+    /// Leaves session n's teardown script pending in checkout with env (cleanups::pend), its log in
+    /// folder; false when the repo has no teardown script.
+    fn pend_teardown(
+        &self,
+        n: usize,
+        folder: &Path,
+        checkout: &Path,
+        env: &[(String, String)],
+    ) -> bool {
+        let Some(script) = &self.repo.teardown else {
+            return false;
+        };
+        let log = folder.join("teardown.log");
+        crate::cleanups::pend(&self.teardown_cleanup(n, script, env, checkout, &log));
+        true
     }
 
     /// Runs the repo's setup or teardown script, named name, as run_script does with env and limit, with its
@@ -1868,6 +1954,9 @@ impl Review {
                 work,
             });
         }
+        // The review this one builds on: for a follow-up, the one its diff starts at.
+        let earlier = crate::rereview::earlier_review(&state, &self.item, &self.run_id);
+        let reviewed_base = earlier.as_ref().and_then(|e| e.merge_base.as_deref());
         // A follow-up's change since the PR's newest review, while the clone is this review's.
         let base_at = format!("refs/whooper/{}/base", self.run_id);
         let follow_up = self
@@ -1881,6 +1970,7 @@ impl Review {
                     &run,
                     crate::follow_up::PATCH,
                     since,
+                    reviewed_base,
                     &head_sha,
                     &base_at,
                     &merge_base,
@@ -1890,10 +1980,11 @@ impl Review {
                 let changed: crate::follow_up::Changed =
                     crate::follow_up::judged_heads(&state, &run, &self.item)
                         .into_iter()
-                        .map(|from| {
+                        .map(|(from, judged_base)| {
                             let files = crate::follow_up::changed_since(
                                 &core,
                                 &from,
+                                judged_base.as_deref(),
                                 &head_sha,
                                 &base_at,
                                 &merge_base,
@@ -1907,14 +1998,14 @@ impl Review {
         // the whole PR (src/rereview.rs). A replay, local work, and a reply check read as they always did.
         let scope =
             (as_of.is_none() && self.local.is_none() && self.reply_check.is_none()).then(|| {
-                let earlier = crate::rereview::earlier_review(&state, &self.item, &self.run_id);
                 let since = earlier.as_ref().map(|e| match &follow_up {
-                    Some((found, _)) => *found,
+                    Some((found, _)) => found.clone(),
                     None => crate::follow_up::incremental_diff(
                         &core,
                         &run,
                         crate::rereview::PATCH,
                         &e.head,
+                        reviewed_base,
                         &head_sha,
                         &base_at,
                         &merge_base,
@@ -1926,8 +2017,12 @@ impl Review {
                 );
                 if reason.is_some() {
                     let _ = fs::remove_file(run.join(crate::rereview::PATCH));
+                    // A follow-up keeps follow-up.patch, which its prompt reads beside base-edits.patch.
+                    if follow_up.is_none() {
+                        let _ = fs::remove_file(run.join(crate::follow_up::BASE_EDITS));
+                    }
                 }
-                (earlier.map(|e| e.head), since, reason)
+                (earlier.as_ref().map(|e| e.head.clone()), since, reason)
             });
         // The user's drafts from the PR's previous review, with how their files' lines moved since. A
         // replay of a past review carries none: they are from after it.
@@ -1954,10 +2049,10 @@ impl Review {
         ran.insert("as_of".into(), json!(as_of));
         ran.insert("agent".into(), json!(agent_name));
         ran.insert("worktrees".into(), worktrees.clone());
-        if let Some((since_head, _, reason)) = &scope {
+        if let Some((since_head, since, reason)) = &scope {
             ran.insert(
                 "scope".into(),
-                crate::rereview::scope(since_head.as_deref(), *reason),
+                crate::rereview::scope(since_head.as_deref(), since.as_ref(), *reason),
             );
         }
         // Every skill the review can load, linked into the run, with a content hash and the source
@@ -2235,7 +2330,8 @@ impl Review {
             // script removes it. The run directory keeps what it printed as setup.log. When it fails, its
             // last line on stderr ends the reason, and failure.txt and failure.json keep its last lines.
             let env = self.env.clone();
-            let (out, extra) = self.setup(&script, &run, &work, &env)?;
+            let checkout = self.slot.as_ref().map(|s| s.folder.clone());
+            let (out, extra) = self.setup(&script, 1, &run, &work, checkout.as_deref(), &env)?;
             setup = out;
             self.env.extend(extra);
             self.set_up = true;
@@ -2315,7 +2411,9 @@ impl Review {
                 if self.skips("setup") {
                     setup = self.setup_skipped();
                 } else if let Some(script) = self.repo.setup.clone() {
-                    let (out, extra) = self.setup(&script, &folder, &extra_work, &env)?;
+                    let (n, checkout) = (self.extras[i].n, self.extras[i].slot.folder.clone());
+                    let (out, extra) =
+                        self.setup(&script, n, &folder, &extra_work, Some(&checkout), &env)?;
                     setup = out;
                     env.extend(extra);
                     self.extras[i].env = env.clone();
@@ -2405,7 +2503,7 @@ impl Review {
                         },
                     ),
                     // The follow-up's section says how its patch was made.
-                    since.filter(|_| !follow_up_saved),
+                    since.as_ref().filter(|_| !follow_up_saved),
                 )?,
                 _ => String::new(),
             };
@@ -3077,6 +3175,12 @@ impl Review {
             let repo = str_of(&self.item, "repo").unwrap_or_default();
             let restored = checkouts::restore(&slot.head(), head_sha)
                 && merge_base.is_some_and(|base| checkouts::restore(&slot.base(), base));
+            // The fix conversation's folder runs the teardown script for the services it takes
+            // over, so none is left pending here; should the hand-over fail, the review's cleanup
+            // still runs it, and only a stop that kills the review first leaves them running.
+            if restored {
+                crate::cleanups::unpend(&slot.folder);
+            }
             let handed = match restored {
                 true => crate::ask_workspace::hand_over(
                     &self.whooper,
@@ -3678,20 +3782,13 @@ impl Review {
                     );
                     if let Some(checkout) = checkout {
                         crate::cleanups::record(
-                            &crate::cleanups::Failed {
-                                id: format!("{}-{n}", self.run_id),
-                                kind: "review",
-                                repo: str_of(&self.item, "repo").unwrap_or_default(),
-                                pr: self.item.get("pr").and_then(Value::as_u64),
-                                run_id: &self.run_id,
-                                script: teardown,
-                                env,
-                                folder: checkout,
-                                log: &log,
-                            },
+                            &self.teardown_cleanup(*n, teardown, env, checkout, &log),
                             &why,
                         );
                     }
+                }
+                if let Some(checkout) = checkout {
+                    crate::cleanups::unpend(checkout);
                 }
                 proc::clear();
             }

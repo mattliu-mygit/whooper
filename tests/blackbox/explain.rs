@@ -246,3 +246,35 @@ fn explain_shows_its_steps_while_it_runs_and_stop_ends_it_with_the_walkthrough_a
         "{stderr}"
     );
 }
+
+#[test]
+fn a_devin_explanation_refuses_a_command_its_rules_dont_allow_and_goes_on() {
+    let e = Explain::new();
+    e.w.set_config("[jobs]\n", "[jobs]\nrewrite_places = \"devin\"\n");
+    // A command its rules allow, one they leave to an approval no one gives, and git, which they deny.
+    e.w.fake_devin_print(
+        &["gh pr view 12", "ls /usr", "git log -1"],
+        &json!({ "explainer": explainer() }).to_string(),
+    );
+
+    let printed = e.w.ok(&["explain", RUN_ID]);
+    assert!(printed.starts_with("Wrote About this PR"), "{printed}");
+    assert_eq!(e.overview()["explainer"], explainer());
+    assert_eq!(e.record()["agent"], "devin");
+    let calls = fs::read_to_string(e.w.fakes.join("calls")).unwrap();
+    assert_eq!(
+        calls,
+        "gh pr view 12: ran\n\
+         ls /usr: refused: This run allows only the commands its prompt names, so this call is refused. Skip it and continue.\n\
+         git log -1: refused: The command `git log -1` is not allowed in this run: Exec(git). Skip it and continue.\n"
+    );
+    // It may run no more than before: none of the user's allow rules, and git and every Slack tool
+    // still denied.
+    let config = read_json(&e.w.fakes.join("config.json"));
+    let deny = config["permissions"]["deny"].to_string();
+    for rule in ["Exec(git)", "mcp__slack__*", "mcp__slack-remote__*"] {
+        assert!(deny.contains(rule), "no {rule} in {deny}");
+    }
+    let allow = config["permissions"]["allow"].as_array().unwrap();
+    assert_eq!(allow.len(), 6, "{allow:?}");
+}

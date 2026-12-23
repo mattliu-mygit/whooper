@@ -1,7 +1,8 @@
-//! Sandboxes kept for follow-ups (src/kept.rs) and `whooper check` (src/sandbox_check.rs): a
+//! Sandboxes kept for follow-ups (src/kept.rs) and `whooper sandbox` (src/sandbox_check.rs): a
 //! review's sandbox on the provider stays after the review for its follow-ups, the fix agent's
 //! checks and asks run there, it goes after [review] sandbox_keep_minutes without one, and
-//! `whooper check` runs a checkout's command in it, or in a check sandbox from the repo's store.
+//! `whooper sandbox run` runs a checkout's command in it, or in a check sandbox from the repo's
+//! store.
 //!
 //! The provider is whooper-fake-provider, as in env_reviews.rs: each environment is a folder on
 //! this Mac under the test's provider/envs/.
@@ -198,7 +199,7 @@ fn an_automatic_fix_agents_checks_run_in_the_reviews_kept_sandbox_without_openin
             + r#"fakes="${0%/*}"
 case "$*" in
   *--json-schema*) cat > /dev/null; echo '# Log' > "$FAKE_PROVIDER_ROOT$WHOOPER_RUN/log.md"; cat "$fakes/result.json" ;;
-  *) cmd=$(sed -n 's/.*`\(.* check --pr [0-9]* --repo [^ ]*\) -- <command>`.*/\1/p' | head -n 1)
+  *) cmd=$(sed -n 's/.*`\(.* sandbox run --pr [0-9]* --repo [^ ]*\) -- <command>`.*/\1/p' | head -n 1)
      echo "$cmd" > "$fakes/check-cmd"
      echo fixed > a.txt
      $cmd -- sh -c 'cat a.txt; echo to-stderr >&2; exit 3' > "$fakes/check-out" 2> "$fakes/check-err"
@@ -211,7 +212,7 @@ esac"#),
     crate::fixes::answered(&run, 1);
     let check = |name: &str| fs::read_to_string(p.w.fakes.join(name)).unwrap_or_default();
     assert!(
-        check("check-cmd").contains(" check --pr 12 --repo sample-org/plain-repo"),
+        check("check-cmd").contains(" sandbox run --pr 12 --repo sample-org/plain-repo"),
         "{}",
         check("check-cmd")
     );
@@ -355,9 +356,9 @@ fn with_store(checkouts: &[&str]) -> OnProvider {
     p
 }
 
-/// whooper check with args, from the checkout folder named.
-fn check(p: &OnProvider, from: &str, args: &[&str]) -> std::process::Command {
-    let mut all = vec!["check", "--repo", REPO];
+/// whooper sandbox's action with args, from the checkout folder named.
+fn sandbox(p: &OnProvider, from: &str, action: &str, args: &[&str]) -> std::process::Command {
+    let mut all = vec!["sandbox", action, "--repo", REPO];
     all.extend(args);
     let mut command = p.whooper(&all);
     command.current_dir(p.w.root().join(from));
@@ -370,16 +371,24 @@ fn check(p: &OnProvider, from: &str, args: &[&str]) -> std::process::Command {
 const PROBE: &str = "cat a.txt; cat app/deps/one.txt; [ -f target/cache ] && echo cached; mkdir -p target && echo x > target/cache; echo to-stderr >&2; exit 5";
 
 #[test]
-fn whooper_check_runs_a_checkouts_changes_in_a_sandbox_from_the_store_and_keeps_it_until_done() {
+fn sandbox_run_runs_a_checkouts_changes_in_a_sandbox_from_the_store_and_keeps_it_until_deleted() {
     let p = with_store(&["work"]);
     let work = p.w.root().join("work");
     // Changes not committed, and a new file, go with the check.
     fs::write(work.join("a.txt"), "local\n").unwrap();
     fs::write(work.join("new.txt"), "new\n").unwrap();
-    let out = check(
+    // A node_modules linked to another checkout's doesn't, as the store puts its own in place.
+    std::os::unix::fs::symlink(p.w.root(), work.join("node_modules")).unwrap();
+    let out = sandbox(
         &p,
         "work",
-        &["--", "sh", "-c", &format!("{PROBE}; cat new.txt")],
+        "run",
+        &[
+            "--",
+            "sh",
+            "-c",
+            &format!("[ -e node_modules ] && echo linked >&2; {PROBE}; cat new.txt"),
+        ],
     )
     .output_locked()
     .unwrap();
@@ -391,6 +400,7 @@ fn whooper_check_runs_a_checkouts_changes_in_a_sandbox_from_the_store_and_keeps_
         err(&out)
     );
     assert!(err(&out).contains("to-stderr"), "{}", err(&out));
+    assert!(!err(&out).contains("linked"), "{}", err(&out));
     assert!(
         err(&out).contains("opening a check sandbox from sample-org/plain-repo's store"),
         "{}",
@@ -412,7 +422,7 @@ fn whooper_check_runs_a_checkouts_changes_in_a_sandbox_from_the_store_and_keeps_
     );
     // The second runs in the same sandbox, where what git ignores, a build cache, stayed.
     fs::write(work.join("a.txt"), "again\n").unwrap();
-    let out = check(&p, "work", &["sh", "-c", PROBE])
+    let out = sandbox(&p, "work", "run", &["sh", "-c", PROBE])
         .output_locked()
         .unwrap();
     assert_eq!(out.status.code(), Some(5), "{}", err(&out));
@@ -428,7 +438,7 @@ fn whooper_check_runs_a_checkouts_changes_in_a_sandbox_from_the_store_and_keeps_
     assert_eq!(creates(&p, "check"), 1);
     let first = records(&p)[0]["id"].as_str().unwrap().to_string();
     // --fresh opens another in its place.
-    let out = check(&p, "work", &["--fresh", "--", "sh", "-c", PROBE])
+    let out = sandbox(&p, "work", "run", &["--fresh", "--", "sh", "-c", PROBE])
         .output_locked()
         .unwrap();
     assert_eq!(
@@ -440,8 +450,8 @@ fn whooper_check_runs_a_checkouts_changes_in_a_sandbox_from_the_store_and_keeps_
     assert_eq!(creates(&p, "check"), 2);
     assert!(!p.left().0.contains(&first));
     assert_eq!(records(&p).len(), 1);
-    // --done deletes it.
-    let out = check(&p, "work", &["--done"]).output_locked().unwrap();
+    // delete deletes it.
+    let out = sandbox(&p, "work", "delete", &[]).output_locked().unwrap();
     assert!(out.status.success(), "{}", err(&out));
     assert!(
         err(&out).contains("deleted this checkout's check sandbox"),
@@ -456,12 +466,14 @@ fn whooper_check_runs_a_checkouts_changes_in_a_sandbox_from_the_store_and_keeps_
 fn check_sandboxes_share_provider_parallel_with_reviews_and_one_waits_for_a_slot() {
     let p = with_store(&["one", "two"]);
     p.w.set_config("sessions = 1\n", "sessions = 1\nprovider_parallel = 1\n");
-    let out = check(&p, "one", &["true"]).output_locked().unwrap();
+    let out = sandbox(&p, "one", "run", &["true"])
+        .output_locked()
+        .unwrap();
     assert!(out.status.success(), "{}", err(&out));
     // The second checkout's check waits while the first's sandbox holds the one slot.
     let log = p.w.root().join("two.log");
     let file = fs::File::create(&log).unwrap();
-    let mut waiting = check(&p, "two", &["true"])
+    let mut waiting = sandbox(&p, "two", "run", &["true"])
         .stdout(Stdio::null())
         .stderr(file)
         .spawn_locked()
@@ -476,7 +488,7 @@ fn check_sandboxes_share_provider_parallel_with_reviews_and_one_waits_for_a_slot
     assert_eq!(creates(&p, "check"), 1);
     // Once the first is done, it opens its own.
     assert!(
-        check(&p, "one", &["--done"])
+        sandbox(&p, "one", "delete", &[])
             .output_locked()
             .unwrap()
             .status

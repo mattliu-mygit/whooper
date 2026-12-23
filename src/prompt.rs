@@ -471,7 +471,13 @@ pub fn review_follow_up(
         .get("since")
         .and_then(Value::as_str)
         .unwrap_or_default();
-    let since = match since_words(found, &since_head, &head, &patch) {
+    let since = match since_words(
+        found,
+        saved.get("resolved").unwrap_or(&Value::Null),
+        &since_head,
+        &head,
+        &patch,
+    ) {
         _ if found == "same_base" && since_head == head => format!(
             "The author pushed no commits since `{since_head}`, so `{patch}` is empty: this run is for the new replies."
         ),
@@ -549,8 +555,15 @@ pub fn review_follow_up(
 }
 
 /// How patch holds what the author changed since since_head, by how incremental_diff found it
-/// (Since::word); None when it found nothing.
-fn since_words(found: &str, since_head: &str, head: &str, patch: &str) -> Option<String> {
+/// (Since::word), with resolved, Since::resolved_json, for a replay that kept since_head's side of
+/// conflicts with the base; None when it found nothing.
+fn since_words(
+    found: &str,
+    resolved: &Value,
+    since_head: &str,
+    head: &str,
+    patch: &str,
+) -> Option<String> {
     Some(match found {
         "same_base" => format!(
             "`{patch}` holds `git diff {since_head} {head}`: everything the author changed since `{since_head}`, on the same base."
@@ -558,6 +571,21 @@ fn since_words(found: &str, since_head: &str, head: &str, patch: &str) -> Option
         "replayed" => format!(
             "The PR's base moved since `{since_head}`, by a rebase or a merge of the base branch. `{patch}` holds what the author changed in the PR itself: Whooper replayed the PR's change at `{since_head}` onto the new merge base and diffed that with the head, which leaves out what the base brought."
         ),
+        "resolved" => {
+            let files: Vec<String> = resolved["files"]
+                .as_array()
+                .into_iter()
+                .flatten()
+                .filter_map(Value::as_str)
+                .map(|f| format!("`{f}`"))
+                .collect();
+            let edits = Path::new(patch).with_file_name(crate::follow_up::BASE_EDITS);
+            format!(
+                "The PR's base moved since `{since_head}`, by a rebase or a merge of the base branch, and the base's own commits edited some of the lines the PR changes. `{patch}` holds what the author changed in the PR itself: Whooper replayed the PR's change at `{since_head}` onto the new merge base, keeping the PR's side where both edited the same lines, and diffed that with the head, which leaves out what the base brought elsewhere. Where both edited the same lines, in {}, `{patch}` may show the base's edits as if the author made them. `{}` holds the base's own changes to those files since `{since_head}`'s merge base: before you call a change in those files the author's, check that the base did not make it.",
+                files.join(", "),
+                edits.display()
+            )
+        }
         "base_changes" => format!(
             "The PR's base moved since `{since_head}`, and the PR's change there does not replay onto the new base without conflicts, so `{patch}` holds the plain `git diff {since_head} {head}`, with the base's changes too. A change it shows that `git diff <merge base> HEAD` does not is the base's, not the author's."
         ),
@@ -590,13 +618,14 @@ pub fn review_incremental(
     since_head: &str,
     head: &str,
     patch: &Path,
-    found: Option<crate::follow_up::Since>,
+    found: Option<&crate::follow_up::Since>,
 ) -> Result<String> {
     let since_head = &since_head[..since_head.len().min(12)];
     let shown = patch.display().to_string();
     let since = match found {
         Some(found) => since_words(
             found.word(),
+            &found.resolved_json(),
             since_head,
             &head[..head.len().min(12)],
             &shown,
@@ -786,8 +815,9 @@ fn message_item(m: &Value, posted_github: Option<&Path>) -> String {
 
 /// The section of a review's prompt that lists the findings and drafts of the PR's previous review that
 /// the review carries in, prompts/review-carried.md filled in from carry (crate::carried): each draft
-/// with its ID, where it was, whether the user included it, who wrote it, and its text, and the
-/// previous review's head and merge base, with merge_base, this review's.
+/// with its ID, where it was, whether the user included it, who wrote it, the head it was first written
+/// at when that is older than the previous review's, and its text, and the previous review's head and
+/// merge base, with merge_base, this review's.
 /// On a provider (remote, the repo's name and the head), the agent's repository holds only the head
 /// and the merge base, so the section reads what changed since through ask-read git.
 pub fn review_carried(
@@ -817,11 +847,22 @@ pub fn review_carried(
             } else {
                 "left out"
             };
-            let who = match d["origin"].as_str() {
-                Some("finding") => "The previous review drafted it".to_string(),
-                Some("ask") => format!("{user} added it from an answer to a question"),
-                Some("place") => format!("{user} added it from a place's suggested comment"),
+            // A draft first written before the previous review's head says that head, so the agent
+            // can tell a later commit that fixed it from a point that was wrong when written.
+            let written = d["written_at"]
+                .as_str()
+                .filter(|w| *w != carry.old_head)
+                .map(short);
+            let who = match (d["origin"].as_str(), &written) {
+                (Some("finding"), None) => "The previous review drafted it".to_string(),
+                (Some("finding"), Some(_)) => "An earlier review drafted it".to_string(),
+                (Some("ask"), _) => format!("{user} added it from an answer to a question"),
+                (Some("place"), _) => format!("{user} added it from a place's suggested comment"),
                 _ => format!("{user} wrote it"),
+            };
+            let who = match written {
+                Some(at) => format!("{who} at `{at}`, and the previous review carried it"),
+                None => who,
             };
             format!(
                 "#### {}: {at}, {chosen}\n\n{who}.\n\n{}",

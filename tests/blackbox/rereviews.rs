@@ -11,7 +11,7 @@ use crate::common::*;
 use crate::follow_ups::{
     LIST, asked_now, changed_pr, conversation, listed, on_github, posted, sync,
 };
-use crate::rebases::{REPO, Rebases, lines};
+use crate::rebases::{REPO, RUN_ID, Rebases, lines};
 use serde_json::{Value, json};
 
 const REASON: &str = "New commits changed the code since this PR's last review, which you have not posted, so this run reviews the PR again.";
@@ -314,14 +314,65 @@ fn a_re_review_reads_the_whole_pr_when_the_earlier_review_read_this_same_head() 
 }
 
 #[test]
-fn a_re_review_reads_the_whole_pr_when_its_change_since_conflicts_with_a_merged_base() {
-    // The author merges a base that changed the PR's line: its change since doesn't replay onto it.
+fn a_re_review_whose_change_since_conflicts_with_a_merged_base_replays_the_reviewed_side_and_names_the_files()
+ {
+    // The author merges a base that changed the PR's line 15 too, keeps their own line 15, and rewrites
+    // line 15b; main also changes line 2, which the PR leaves alone.
     let (r, _, first, _) = changed_pr();
-    r.commit(
+    let main = r.commit(
         "main",
-        &[("a.txt", &lines().replace("line 15\n", "line XV\n"))],
+        &[(
+            "a.txt",
+            &lines()
+                .replace("line 2\n", "line two\n")
+                .replace("line 15\n", "line XV\n"),
+        )],
         "main moves",
     );
+    let merged = lines()
+        .replace("line 2\n", "line two\n")
+        .replace("line 15\n", "line fifteen\nline 15b, merged\n");
+    let head = r.commit("pr-12-merged", &[("a.txt", &merged)], "merge main");
+    let run = rereview(&r, &r.item(12, &head, "main"));
+    let reviewed_base = r.git(&["rev-parse", &format!("{first}~1")]);
+    assert_eq!(
+        read_json(&run.join("run.json"))["scope"],
+        json!({"incremental": true, "since_head": first, "reason": null,
+               "resolved": {"files": ["a.txt"], "old_base": reviewed_base, "new_base": main}})
+    );
+    // The replay kept the PR's line 15 over main's, so the change since is the author's line 15b, and
+    // main's line 2 stays out.
+    let patch = fs::read_to_string(run.join("since.patch")).unwrap();
+    assert!(patch.contains("-line 15b\n+line 15b, merged\n"), "{patch}");
+    assert!(!patch.contains("line two"), "{patch}");
+    let prompt = fs::read_to_string(run.join("prompt.md")).unwrap();
+    for line in [
+        format!(
+            "Where both edited the same lines, in `a.txt`, `{}` may show the base's edits as if the author made them.",
+            run.join("since.patch").display()
+        ),
+        format!(
+            "`{}` holds the base's own changes to those files since `{}`'s merge base: before you call a change in those files the author's, check that the base did not make it.",
+            run.join("base-edits.patch").display(),
+            &first[..12]
+        ),
+    ] {
+        assert!(prompt.contains(&line), "{line}\n---\n{prompt}");
+    }
+    // The base's own change to a.txt: line 15 is the one both edited, and line 2 is the base's alone.
+    let edits = fs::read_to_string(run.join("base-edits.patch")).unwrap();
+    assert!(edits.contains("-line 15\n+line XV\n"), "{edits}");
+    assert!(edits.contains("-line 2\n+line two\n"), "{edits}");
+}
+
+#[test]
+fn a_re_review_reads_the_whole_pr_when_its_change_since_does_not_replay_even_with_its_side_winning()
+{
+    // main deletes a.txt, which the PR changes, and the author merges main keeping their a.txt: a
+    // conflict over the whole file, which no side of a hunk settles.
+    let (r, _, first, _) = changed_pr();
+    r.git(&["rm", "--quiet", "a.txt"]);
+    r.git(&["commit", "--quiet", "-m", "main deletes a.txt"]);
     let merged = lines().replace("line 15\n", "line fifteen\nline 15b, merged\n");
     let head = r.commit("pr-12-merged", &[("a.txt", &merged)], "merge main");
     let run = rereview(&r, &r.item(12, &head, "main"));
@@ -329,4 +380,148 @@ fn a_re_review_reads_the_whole_pr_when_its_change_since_conflicts_with_a_merged_
         read_json(&run.join("run.json"))["scope"],
         json!({"incremental": false, "since_head": first, "reason": "replaying onto the moved base conflicted"})
     );
+}
+
+#[test]
+fn a_re_review_of_a_stacked_pr_restacked_on_its_amended_parent_reads_only_the_childs_change() {
+    // PR 11 changes line 5; PR 12, stacked on it, changes line 15 and gets a review.
+    let r = Rebases::new();
+    let parent = r.commit(
+        "pr-11",
+        &[("a.txt", &lines().replace("line 5\n", "line five\n"))],
+        "the parent",
+    );
+    r.git(&["branch", "pr-12", "pr-11"]);
+    let child = lines().replace("line 5\n", "line five\n");
+    let first = r.commit(
+        "pr-12",
+        &[("a.txt", &child.replace("line 15\n", "line fifteen\n"))],
+        "the child",
+    );
+    r.review(RUN_ID, &r.item(12, &first, "pr-11"), "pr-11", "a.txt", 15);
+    // The parent's author amends its commit, rewriting line 5 again, and the child is restacked onto
+    // it and changes line 15 once more. The first head's merge base with the parent's new head is main,
+    // below the parent's old commit, whose line 5 conflicts with the amended one.
+    let amended = r.commit(
+        "pr-11-amended",
+        &[("a.txt", &lines().replace("line 5\n", "line 5, amended\n"))],
+        "the parent, amended",
+    );
+    r.rebase("pr-12", &amended, &parent);
+    let restacked = lines()
+        .replace("line 5\n", "line 5, amended\n")
+        .replace("line 15\n", "line fifteen, explained\n");
+    let second = r.commit("pr-12", &[("a.txt", &restacked)], "answer the review");
+    let run = rereview(&r, &r.item(12, &second, "pr-11-amended"));
+    assert_eq!(
+        read_json(&run.join("run.json"))["scope"],
+        json!({"incremental": true, "since_head": first, "reason": null})
+    );
+    let patch = fs::read_to_string(run.join("since.patch")).unwrap();
+    assert!(
+        patch.contains("-line fifteen\n+line fifteen, explained\n"),
+        "{patch}"
+    );
+    assert!(!patch.contains("line 5"), "{patch}");
+}
+
+/// Puts PR 12's review at head on the recheck list with its record retry, as whooper request --queue
+/// and whooper rerun leave a review the user asked for; full as Review anyway asks for one.
+fn asked(r: &Rebases, head: &str, full: bool) -> Value {
+    let mut item = r.item(12, head, "main");
+    item["source"] = json!("request");
+    if full {
+        item["force_full"] = json!(true);
+    }
+    fs::create_dir_all(r.w.state.join("rechecks")).unwrap();
+    fs::write(r.w.state.join(LIST), item.to_string()).unwrap();
+    let record = r.w.state.join(format!(
+        "prs/sample-org-plain-repo-12/{head}.first_review.json"
+    ));
+    fs::create_dir_all(record.parent().unwrap()).unwrap();
+    fs::write(
+        &record,
+        json!({"status": "retry", "failures": 0, "asked": true, "started_at": "2031-07-27T01:00:00Z"})
+            .to_string(),
+    )
+    .unwrap();
+    item
+}
+
+#[test]
+fn a_re_review_the_user_asked_for_of_a_head_that_only_rebased_runs_no_agent_and_keeps_the_review() {
+    let (r, run, head) = crate::rebases::rebased_pr();
+    // The agent leaves a mark when it runs.
+    r.w.fake_claude(r#"touch "${0%/*}/agent-ran""#);
+    asked(&r, &head, false);
+    let out = r.w.run(&["round", "--user"]);
+    let text =
+        String::from_utf8_lossy(&out.stdout).into_owned() + &String::from_utf8_lossy(&out.stderr);
+    assert!(out.status.success(), "{text}");
+    // Select keeps the review, as for a head nobody asked for, so no review starts.
+    assert!(
+        text.contains(&format!(
+            "whooper-select: dropped {REPO}#12 first_review: rebased with no change to the PR's own lines; review {RUN_ID} still applies"
+        )),
+        "{text}"
+    );
+    assert!(!r.w.fakes.join("agent-ran").exists(), "{text}");
+    let runs: Vec<String> = fs::read_dir(r.w.state.join("runs"))
+        .unwrap()
+        .map(|e| e.unwrap().file_name().to_string_lossy().into_owned())
+        .collect();
+    assert_eq!(runs, [RUN_ID], "{text}");
+    let record = r.record(12, &head).unwrap();
+    assert_eq!(
+        (&record["status"], &record["carried_from"]),
+        (&json!("done"), &json!(RUN_ID))
+    );
+    let rebased = read_json(&run.join("rebased.json"));
+    assert_eq!(
+        (&rebased["head_sha"], &rebased["by"]),
+        (&json!(head), &json!("select"))
+    );
+    let detail = r.item_of(RUN_ID)["detail"].as_str().unwrap().to_string();
+    assert!(detail.ends_with(" · rebased, no code change"), "{detail}");
+    assert_eq!(listed(&r), None, "{text}");
+}
+
+#[test]
+fn a_review_that_starts_at_a_head_that_only_rebased_keeps_the_review_without_its_agent() {
+    let (r, run, head) = crate::rebases::rebased_pr();
+    r.w.fake_claude(r#"touch "${0%/*}/agent-ran""#);
+    let item = asked(&r, &head, false);
+    let item_path = r.w.root().join("asked.json");
+    fs::write(&item_path, item.to_string()).unwrap();
+    // A review that reaches whooper-review without select's check makes the same one as it starts.
+    let out = r.w.run(&["review", item_path.to_str().unwrap()]);
+    assert!(
+        out.status.success(),
+        "{}",
+        String::from_utf8_lossy(&out.stderr)
+    );
+    assert_eq!(
+        String::from_utf8_lossy(&out.stdout).trim(),
+        run.to_str().unwrap()
+    );
+    assert!(!r.w.fakes.join("agent-ran").exists());
+    let rebased = read_json(&run.join("rebased.json"));
+    assert_eq!(
+        (&rebased["head_sha"], &rebased["by"]),
+        (&json!(head), &json!("review"))
+    );
+    assert_eq!(r.record(12, &head).unwrap()["carried_from"], json!(RUN_ID));
+}
+
+#[test]
+fn a_full_review_the_user_asked_for_of_a_head_that_only_rebased_still_reviews() {
+    let (r, run, head) = crate::rebases::rebased_pr();
+    let item = asked(&r, &head, true);
+    let new = rereview(&r, &item);
+    assert_ne!(new, run);
+    assert_eq!(
+        read_json(&new.join("run.json"))["scope"]["reason"],
+        "you asked for a full review"
+    );
+    assert!(!run.join("rebased.json").exists());
 }

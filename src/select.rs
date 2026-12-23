@@ -276,13 +276,9 @@ fn carry_rebased(state: &Path, rechecks: &[Object], selection: &mut Selection) -
         if rechecks.contains(&item) {
             selection.finished.push(item.clone());
         }
-        selection.drops.push((
-            item,
-            format!(
-                "rebased with no change to the PR's own lines; review {} still applies",
-                fsx::name_of(&m.run)
-            ),
-        ));
+        selection
+            .drops
+            .push((item, crate::rebase::still_applies(&m.run)));
     }
     Ok(())
 }

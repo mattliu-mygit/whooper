@@ -282,12 +282,17 @@ enum Command {
     },
     /// Asks whooper run for a whole round now, whatever the hours and a pause: sync, fetch, poll,
     /// select, and reviews. Says each step as it goes, then what the round started; while a round
-    /// already runs, follows that one instead. Posts nothing. With a command, `whooper check
-    /// [--fresh] [--pr <n>] [--repo <owner/name>] -- <command>` runs it from this checkout in a
-    /// sandbox on the reviews' provider instead: the PR's review's kept sandbox, else one from the
-    /// repo's dependency store; `whooper check --done` deletes the checkout's check sandbox.
+    /// already runs, follows that one instead. Posts nothing.
     Check {
-        #[arg(trailing_var_arg = true, allow_hyphen_values = true, num_args = 0..)]
+        #[arg(trailing_var_arg = true, allow_hyphen_values = true, num_args = 0.., hide = true)]
+        args: Vec<String>,
+    },
+    /// Runs a build or test command of this checkout in a sandbox on the reviews' provider, rather
+    /// than on this Mac: run [--fresh] [--pr <n>] [--repo <owner/name>] -- <command> runs it in the
+    /// sandbox the PR's review kept, else in one from the repo's dependency store, and exits with
+    /// its exit code; delete [--repo <owner/name>] deletes this checkout's check sandbox.
+    Sandbox {
+        #[arg(trailing_var_arg = true, allow_hyphen_values = true)]
         args: Vec<String>,
     },
     /// Keeps a sandbox for follow-ups until it is due (src/kept.rs): <id> | --sweep [--list] |
@@ -297,7 +302,9 @@ enum Command {
         #[arg(trailing_var_arg = true, allow_hyphen_values = true, num_args = 0..)]
         args: Vec<String>,
     },
-    /// Runs one round now: fetch, poll, select, and a review of each selected item. Posts nothing.
+    /// Runs one round now, in this process: fetch, poll, select, and a review of each selected item.
+    /// Posts nothing. whooper run starts one for each round; to start a round now, use whooper check.
+    #[command(hide = true)]
     Round {
         /// Reviews only what the user queued, with no poll, as whooper run does once the user queues a review.
         #[arg(long, hide = true)]
@@ -313,8 +320,8 @@ enum Command {
     /// [--skills a,b] [--timeout MIN] [--skip steps] [--swarm N] [--swarm-ai AI] [--swarm-model M]
     /// [--swarm-angles a,b] [--swarm-timeout MIN] [--wait] [--json]. Changes nothing in the checkout
     /// and posts nothing.
-    #[command(name = "review-local")]
-    ReviewLocal {
+    #[command(name = "review-local-work")]
+    ReviewLocalWork {
         #[arg(allow_hyphen_values = true, num_args = 0..)]
         args: Vec<String>,
     },
@@ -780,7 +787,8 @@ fn run(cli: Cli) -> Result<()> {
             return backfill::backfill(quiet);
         }
         Command::Store { args } => return stores::command(&args),
-        Command::Check { args } if !args.is_empty() => return sandbox_check::command(&args),
+        Command::Check { args } if !args.is_empty() => return Err(sandbox_check::not_check(&args)),
+        Command::Sandbox { args } => return sandbox_check::command(&args),
         Command::SandboxKeeper { args } => return kept::keeper_command(&args),
         Command::EeveeEnv { args } => return stores::eevee_env(&args),
         Command::Env { args } => return env_init::command(&args),
@@ -789,7 +797,7 @@ fn run(cli: Cli) -> Result<()> {
         Command::Swarm { args } => return swarm::swarm(&args),
         Command::Capture { args } => return capture::capture(&args),
         Command::Fixes { args } => return fixes::fixes(&args),
-        Command::ReviewLocal { args } => return local::review_local(&args),
+        Command::ReviewLocalWork { args } => return local::review_local(&args),
         Command::AskRead { args } => return ask_read::ask_read(&args),
         Command::Mcp { args } => return ask_tools::mcp(&args),
         Command::AskSetup { args } => return ask_workspace::ask_setup(&args),
@@ -978,9 +986,14 @@ fn run(cli: Cli) -> Result<()> {
                     activity: true,
                     ..
                 } => println!("{}", fsx::pretty(&status::show_activity(&state, &run_id)?)),
-                Command::Show { run_id, .. } => {
-                    println!("{}", fsx::pretty(&status::show_review(&state, &run_id)?))
-                }
+                Command::Show { run_id, .. } => println!(
+                    "{}",
+                    fsx::pretty(&status::show_review(
+                        &state,
+                        &run_id,
+                        &config::github_login(&config.values)
+                    )?)
+                ),
                 Command::Draft { args } => submit::draft(&state, &args)?,
                 Command::Submit {
                     run_id,
@@ -992,6 +1005,7 @@ fn run(cli: Cli) -> Result<()> {
                 } => submit::submit(
                     &state,
                     &run_id,
+                    &config::github_login(&config.values),
                     &submit::SubmitFlags {
                         print,
                         allow_mentions,
@@ -1059,6 +1073,7 @@ fn run(cli: Cli) -> Result<()> {
                 } => review_decision::approve(
                     &state,
                     &run_id,
+                    &config::github_login(&config.values),
                     &review_message::Message {
                         text: message,
                         file,
@@ -1088,11 +1103,7 @@ fn run(cli: Cli) -> Result<()> {
                 )?,
                 Command::Reviews { since } => {
                     let since = since.as_deref().map(status::since_time).transpose()?;
-                    let login = config::table(&config.values, "user")
-                        .get("github_login")
-                        .and_then(serde_json::Value::as_str)
-                        .unwrap_or_default()
-                        .to_string();
+                    let login = config::github_login(&config.values);
                     println!(
                         "{}",
                         fsx::pretty(&status::list_reviews(&state, repos, &login, since)?)
@@ -1231,7 +1242,7 @@ fn usage(command: &str) -> Option<&'static str> {
         }
         "settings" => "usage: whooper settings get | set <json>",
         "sync" => "usage: whooper sync [--run <run-id>]",
-        "check" => sandbox_check::USAGE,
+        "sandbox" => sandbox_check::USAGE,
         "start" => {
             "usage: whooper start (<ref> | --item <ref>...), a ref being a run ID or owner/repo#123"
         }

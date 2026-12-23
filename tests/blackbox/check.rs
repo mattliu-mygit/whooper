@@ -209,6 +209,30 @@ fn check_without_whooper_run_fails_and_asks_for_nothing() {
 }
 
 #[test]
+fn check_with_a_command_or_done_names_the_sandbox_command_and_asks_for_nothing() {
+    let w = Whooper::new();
+    let refused = |args: &[&str], says: &str| {
+        let out = w.run(args);
+        let stderr = String::from_utf8_lossy(&out.stderr);
+        assert_eq!(out.status.code(), Some(2), "{args:?}: {stderr}");
+        assert!(stderr.contains(says), "{args:?}: {stderr}");
+    };
+    refused(
+        &["check", "--", "cargo", "test"],
+        "whooper sandbox run -- <command>",
+    );
+    refused(
+        &["check", "--fresh", "--pr", "12", "--", "make"],
+        "whooper sandbox run -- <command>",
+    );
+    refused(&["check", "--done"], "whooper sandbox delete");
+    // whooper sandbox takes run or delete.
+    refused(&["sandbox"], "usage: whooper sandbox run");
+    refused(&["sandbox", "run"], "usage: whooper sandbox run");
+    assert!(!w.state.join("check-now").exists());
+}
+
+#[test]
 fn a_round_whose_reviews_run_past_the_interval_polls_beside_them_and_starts_the_new_review() {
     let w = Whooper::new();
     let agents = w.root().join("agents");

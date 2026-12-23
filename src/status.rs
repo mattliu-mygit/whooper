@@ -100,7 +100,7 @@ pub fn run_clock() -> Timestamp {
         .unwrap_or_else(Timestamp::now)
 }
 
-/// The suffix of a local review's run ID, <stamp>-local (whooper review-local).
+/// The suffix of a local review's run ID, <stamp>-local (whooper review-local-work).
 pub const LOCAL_RUN: &str = "-local";
 
 /// When the local review run_id started, for a run ID of the form <stamp>-local, which parse_run_id
@@ -419,6 +419,7 @@ fn summarize(run: &Path, schema: &Value) -> Value {
         // Whether the overview's places are from before does, risk, and check, which whooper
         // rewrite-places rewrites in plain words.
         "old_places": fsx::read_json(&run.join("overview.json")).is_some_and(|o| crate::rewrite::old_places(&o)),
+        "unposted": !unposted(run).is_null(),
     })
 }
 
@@ -462,7 +463,7 @@ fn summaries(state: &Path, schema: &Value) -> cache::Index {
 }
 
 /// The PR's title and its author's login in the run's github.json, each None when missing.
-fn title_and_author(run: &Path) -> (Value, Value) {
+pub fn title_and_author(run: &Path) -> (Value, Value) {
     let github = read_object(&run.join("github.json")).unwrap_or_default();
     let pr = github
         .get("pr")
@@ -831,8 +832,8 @@ fn nearest_repo(state: &Path, run_id: &str, pr: i64) -> Option<String> {
         .map(|(_, repo)| repo)
 }
 
-/// The local reviews' run folders under runs/ (whooper review-local), newest first, each with its
-/// summary and the repo its run.json names, as run_folders reads a PR's.
+/// The local reviews' run folders under runs/ (whooper review-local-work), newest first, each with
+/// its summary and the repo its run.json names, as run_folders reads a PR's.
 fn local_run_folders(state: &Path) -> Result<Vec<RunFolder>> {
     let schema = findings_schema()?;
     let mut summaries = summaries(state, &schema);
@@ -1778,6 +1779,13 @@ impl<'a> Reader<'a> {
         }
         // What a review of a PR GitHub merged or closed before the review started says.
         record["nothing_to_review"] = ended_review("nothing_to_review");
+        record["provider"] = item
+            .and_then(|i| i.get("place"))
+            .and_then(|p| p["provider"].as_str())
+            .map_or(Value::Null, Value::from);
+        // Whether a submit pushed the review's fixes and then failed to post it (unposted), which
+        // waits on the user to post it by hand and mark it done.
+        record["unposted"] = json!(ended_review("unposted") == true);
         record.as_object().cloned().unwrap()
     }
 }
@@ -2400,6 +2408,9 @@ fn review_item(review: &Object, group: &str, now: &Zoned) -> Value {
             .unwrap_or_else(|| "skipped by the review agent".into())
     } else if review["needs_you"] == false {
         "not submitted".into()
+    } else if review.get("unposted") == Some(&json!(true)) {
+        // The page locks its Submit, so the row says why the review still waits.
+        "fixes pushed, review not posted".into()
     } else {
         findings_words(
             review["findings"].as_u64().unwrap_or(0) as usize,
@@ -2591,11 +2602,17 @@ pub fn drafts_apply(carried: usize) -> String {
 
 /// A local review's row in the group of local work: its branch, its repo and checkout, and how it went,
 /// with Remove once it ends, as a PR review's row has, and no other action, since the rest, such as
-/// Rerun review, act on a PR; whooper review-local reviews local work again.
+/// Rerun review, act on a PR; whooper review-local-work reviews local work again.
 fn local_item(review: &Object, now: &Zoned) -> Value {
     let outcome = review["outcome"].as_str().unwrap_or_default();
     let findings = review["findings"].as_u64().unwrap_or(0);
-    let mut detail = vec![review["repo"].as_str().unwrap_or("local work").to_string()];
+    let repo = review["repo"]
+        .as_str()
+        .map(|r| r.rsplit('/').next().unwrap_or(r));
+    let mut detail = vec![repo.unwrap_or("local work").to_string()];
+    if review.get("local").is_some_and(|l| l["snapshot"] == true) {
+        detail.push("uncommitted changes".into());
+    }
     let progress = (outcome == "running")
         .then(|| crate::watch::words(review.get("progress").unwrap_or(&Value::Null), now))
         .flatten();
@@ -2740,8 +2757,9 @@ fn status_v2(status: &Object, now: &Zoned) -> Object {
 /// Whooper's status for whooper-status: whether whooper-run's round runs and what it reviews, whether
 /// Whooper is paused, when the next scheduled round starts, the reviews that start soon (queued, see
 /// Reader::queue), how the last round ended, what blocks
-/// every review, the reviews of the last 30 days, how many rounds started on each of the last 15 local
-/// days by result, and beside them the same status in Prompting Time's status format 2.
+/// every review, the reviews of the last 30 days, the home folder, how many rounds started on each of
+/// the last 15 local days by result, and beside them the same status in Prompting Time's status
+/// format 2.
 pub fn read_status(state: &Path, repos: &crate::config::Reviewed) -> Result<Value> {
     let read = |name: &str| fsx::read_text(&state.join(name));
     let (runs, reader) = read_runs(state, repos)?;
@@ -2814,6 +2832,9 @@ pub fn read_status(state: &Path, repos: &crate::config::Reviewed) -> Result<Valu
         // with Clean up (src/cleanups.rs).
         "cleanups": crate::cleanups::list(state),
         "reviews": reviews,
+        // The home folder, which the page shows as ~ at the start of local work's checkout path, as
+        // in ~/code/widgets; null when HOME is unset or empty.
+        "home": std::env::var("HOME").ok().filter(|home| !home.is_empty()),
         "rounds_by_day": days.iter().map(|day| {
             let mut entry = serde_json::Map::new();
             entry.insert("date".into(), json!(day.to_string()));
@@ -3173,7 +3194,24 @@ pub fn line_drafts(findings: Option<&Value>, drafts: Option<&Value>) -> Vec<Valu
         .collect()
 }
 
-pub fn show_review(state: &Path, run_id: &str) -> Result<Value> {
+/// A submit that pushed its fixes and then failed to post the review, from submit.json, which stays
+/// saying posting so no second submit pushes them again: the pushed fixes, as submit.json's fixes, and
+/// GitHub's answer, error, null from a Whooper before it saved one. null for any other run.
+fn unposted(run: &Path) -> Value {
+    match read_object(&run.join("submit.json")) {
+        Some(s)
+            if str_of(&s, "status") == Some("posting")
+                && s.get("fixes").is_some_and(|f| !f.is_null()) =>
+        {
+            json!({"fixes": s["fixes"], "error": s.get("error").cloned().unwrap_or(Value::Null)})
+        }
+        _ => Value::Null,
+    }
+}
+
+/// whooper-show: the review in run_id's folder, as the review page reads it. login, [user]
+/// github_login, is the login Whooper posts as, which own_pr compares with the PR's author.
+pub fn show_review(state: &Path, run_id: &str, login: &str) -> Result<Value> {
     let run = state.join("runs").join(run_id);
     let Some((started, pr)) = parse_run_id(run_id)
         .or_else(|| parse_local_run_id(run_id).map(|at| (at, 0)))
@@ -3365,6 +3403,9 @@ pub fn show_review(state: &Path, run_id: &str) -> Result<Value> {
     // Past serde_json's json! limit of keys in one object: the agents' captures of what the change
     // does, with Whooper's red boxes (src/capture.rs).
     shown["captures"] = crate::capture::read_all(&run);
+    // Whether the user wrote the PR, whose approval GitHub refuses, so the page offers only Comment.
+    shown["own_pr"] = json!(submit::own_pr(&run, login));
+    shown["unposted"] = unposted(&run);
     // The fixes made for the review's comments, with their patches (src/fixes.rs).
     shown["fixes"] = crate::fixes::read_all(&run);
     // The review's steps and their lines, and setup.log's last lines (src/activity.rs), while it runs

@@ -1842,12 +1842,16 @@ const MUTATION_GIT: [(&str, &str); 20] = [
 /// `git -C <folder> diff --relative --merge-base <merge base>` too). And the setup fetched
 /// the modules there, with no network since, whose zips it may have deleted, which only `go mod
 /// download` reads; so gremlins' `go mod download`, which it runs only so the download's time stays out
-/// of its coverage run's, does nothing, and a module the build lacks fails its tests instead.
+/// of its coverage run's, does nothing, and a module the build lacks fails its tests instead. gremlins
+/// gets GOROOT, the Go that go runs in the folder it starts in: it tests each change in a copy of the
+/// module in a temporary folder, where an image's go that picks its Go by the nearest .go-version, as
+/// Whooper's review images' does, finds none and runs its default Go, unless given a GOROOT.
 const ON_PROVIDER: &str = r#"base=$1
 shift
 git=$(command -v git) || { echo "ERROR: git is not on PATH" >&2; exit 127; }
 go=$(command -v go) || { echo "ERROR: go is not on PATH" >&2; exit 127; }
 fail() { echo "ERROR: Whooper could not make the git and go it runs gremlins with" >&2; exit 125; }
+goroot=$("$go" env GOROOT) && [ -n "$goroot" ] || fail
 shim=$(mktemp -d) || fail
 trap 'rm -rf "$shim"' EXIT
 cat > "$shim/git" <<'SHIM' || fail
@@ -1872,7 +1876,7 @@ fi
 exec "$WHOOPER_GO" "$@"
 SHIM
 chmod +x "$shim/git" "$shim/go" || fail
-WHOOPER_MERGE_BASE=$base WHOOPER_GIT=$git WHOOPER_GO=$go PATH=$shim:$PATH "$@""#;
+GOROOT=$goroot WHOOPER_MERGE_BASE=$base WHOOPER_GIT=$git WHOOPER_GO=$go PATH=$shim:$PATH "$@""#;
 
 /// What gremlins changed at line and column, a byte offset counted from 1, of text, in a change of kind,
 /// in words, such as `>` to `>=`, or the kind's name when Whooper does not know what it changes there.
@@ -2054,9 +2058,35 @@ pub fn mutation_within(run: &Path, seconds: f64) -> Result<()> {
                     continue;
                 }
             };
+            // On this Mac gremlins finds first on PATH the go of the GOROOT go runs in the folder: it
+            // tests each change in a copy of the module in a temporary folder, where a version
+            // manager's go (asdf's, mise's, goenv's), which picks its Go by the nearest .go-version
+            // or .tool-versions, finds none and runs its default Go, which GOTOOLCHAIN=local then
+            // keeps. A plain go is the same go either way. ON_PROVIDER gives gremlins GOROOT instead.
+            let mut path = None;
+            if !on_provider() {
+                let args = ["env".to_string(), "GOROOT".into()];
+                match limit.run(&go, &args, &head.join(folder), &pairs(&go_env)) {
+                    Ok((0, out, _)) if !out.trim().is_empty() => {
+                        let bin = Path::new(out.trim()).join("bin");
+                        let inherited = std::env::var_os("PATH").unwrap_or_default();
+                        let folders = std::iter::once(bin).chain(std::env::split_paths(&inherited));
+                        path = std::env::join_paths(folders)
+                            .ok()
+                            .map(|p| p.to_string_lossy().into_owned());
+                    }
+                    // gremlins then runs the go PATH finds, as it did before.
+                    Ok(_) => {}
+                    Err(TimeLimit) => {
+                        problems.push(late);
+                        continue;
+                    }
+                }
+            }
             let env: Vec<(&str, &str)> = pairs(&go_env)
                 .into_iter()
                 .chain(git_env.iter().map(|(k, v)| (k.as_str(), v.as_str())))
+                .chain(path.as_deref().map(|p| ("PATH", p)))
                 .collect();
             let report = scratch.path().join(format!("{i}.json"));
             let mut shown = vec![

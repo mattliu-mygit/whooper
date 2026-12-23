@@ -221,6 +221,8 @@ impl Reviews {
             "stack": null});
         // Past json!'s limit of keys in one object.
         r["nothing_to_review"] = Value::Null;
+        r["provider"] = Value::Null;
+        r["unposted"] = json!(false);
         for (k, v) in fields.as_object().unwrap() {
             r[k] = v.clone();
         }
@@ -620,6 +622,62 @@ fn a_run_directory_whooper_cannot_read_lists_as_a_failed_review() {
     assert_eq!(r.reviews(), Value::Array(want));
 }
 
+/// A submit that pushed its fixes and then failed to post the review leaves submit.json saying
+/// posting, with the fixes, so no second submit pushes them again. The review still waits on the
+/// user, who posts it on GitHub by hand and marks it done, but it can't be approved from Whooper, so
+/// it is in Needs a look whatever its verdict, and its row says why.
+#[test]
+fn a_review_whose_fixes_pushed_but_whose_post_failed_waits_in_needs_a_look_and_says_so() {
+    let r = Reviews::new();
+    let stuck = r.run(HOUR, 12);
+    r.finish(&stuck, "approve_once_ci_passes", vec![nit()], "");
+    r.write(
+        &stuck,
+        "submit.json",
+        &format!(
+            r#"{{"status": "posting", "request": {REQUEST}, "fixes": {{"head": "h2", "commits": []}}, "error": "gh: Unprocessable Entity (HTTP 422)"}}"#
+        ),
+        30,
+    );
+    let status = r.status();
+    let record = status["reviews"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|v| v["run_id"] == json!(Reviews::name(&stuck)))
+        .cloned()
+        .unwrap();
+    assert_eq!(
+        record,
+        r.review(&stuck, json!({"verdict": "approve_once_ci_passes", "findings": 1, "safe_to_approve": true, "unposted": true}))
+    );
+    let item = item_of(&status, &stuck).unwrap();
+    assert_eq!(
+        (&item["group"], &item["dot"], &item["detail"]),
+        (
+            &json!("look"),
+            &json!("attention"),
+            &json!("example-repo#12 · @alice · fixes pushed, review not posted")
+        )
+    );
+    assert_eq!(item["actions"], json!(["retry", "park", "done", "remove"]));
+    let listed = r.listed(&[]);
+    assert_eq!(
+        listed_groups(&listed),
+        [json!([Reviews::name(&stuck), "look"])]
+    );
+    // Marking it done, once the user posted it by hand, finishes it as a posted review is.
+    let out = r.command(&["done", &Reviews::name(&stuck)]);
+    assert!(
+        out.status.success(),
+        "{}",
+        String::from_utf8_lossy(&out.stderr)
+    );
+    let item = item_of(&r.status(), &stuck).unwrap();
+    assert_eq!(item["group"], "done");
+    assert_eq!(item["detail"], "example-repo#12 · @alice · not submitted");
+}
+
 #[test]
 fn status_and_show_take_the_title_and_author_from_github_json() {
     let r = Reviews::new();
@@ -992,6 +1050,10 @@ fn show_prints_a_finished_review() {
         rest.as_object_mut().unwrap().remove("fixes"),
         Some(json!({"jobs": [], "comments": {}}))
     );
+    // Past json!'s limit of keys in one object.
+    for (key, value) in [("own_pr", json!(false)), ("unposted", Value::Null)] {
+        assert_eq!(rest.as_object_mut().unwrap().remove(key), Some(value));
+    }
     assert_eq!(
         rest,
         json!({"run_id": Reviews::name(&run), "run": read_json(&run.join("run.json")), "title": TITLE, "author": "alice",
@@ -1010,9 +1072,12 @@ fn show_prints_a_finished_review() {
 #[test]
 fn show_prints_a_review_that_failed_stopped_early_or_still_runs() {
     let r = Reviews::new();
-    let nothing = json!({"nothing_to_review": null, "findings": null, "safe_to_approve": false, "drafts": null, "failure_log": null, "asks": [], "ask_queue": {}, "captures": [], "fixes": {"jobs": [], "comments": {}}, "submitted": null, "rebased": null,
+    let mut nothing = json!({"nothing_to_review": null, "findings": null, "safe_to_approve": false, "drafts": null, "failure_log": null, "asks": [], "ask_queue": {}, "captures": [], "fixes": {"jobs": [], "comments": {}}, "submitted": null, "rebased": null,
         "overview": null, "overview_problems": [], "overview_dropped": null, "dropped_problems": [], "commits_since_review": null, "since_impact": null, "co_change": [], "connections": null,
         "test_gaps": null, "examples": null, "places_patch": null, "places_rewrite": null, "explain": null, "code_explains": [], "description": "", "description_html": null, "description_images": [], "pr_details": null, "stack": null, "follow_up": null, "sessions": null, "activity": [], "setup_tail": null});
+    // Past json!'s limit of keys in one object.
+    nothing["own_pr"] = json!(false);
+    nothing["unposted"] = Value::Null;
     let with = |extra: Value| {
         let mut v = nothing.clone();
         for (k, x) in extra.as_object().unwrap() {

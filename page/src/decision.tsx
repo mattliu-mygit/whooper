@@ -107,6 +107,9 @@ function mentionsRefusal(stderr: string): Refusal {
 
 export type Decision = ReturnType<typeof createDecision>;
 
+/** Why the bars offer no Approve on the user's own PR. */
+export const OWN_PR = "GitHub doesn't let you approve your own PR.";
+
 /**
  * The open review's decision, which the diff's submit bar and the walkthrough's decision bar both
  * offer: how many comments go out, Comment or Approve, which whooper-draft saves at once, the review's
@@ -126,7 +129,10 @@ export function createDecision(store: PageStore) {
   // A submit of this review that failed after the user confirmed it, which the decision starts from.
   const failed = untrack(() => (store.state.submitFailure?.run_id === store.state.review!.run_id ? store.state.submitFailure : null));
   const [pendingEvent, setPendingEvent] = createSignal<"APPROVE" | "COMMENT" | null>(null);
-  const event = () => pendingEvent() ?? drafts().event;
+  // GitHub refuses an approval of the user's own PR, so there the decision is a comment, whatever the
+  // drafts say, such as a safe run's drafts, which start as an approval.
+  const ownPr = () => !!store.state.shown?.own_pr;
+  const event = () => (ownPr() ? "COMMENT" : (pendingEvent() ?? drafts().event));
   // Whether the user chose a choice with fixes committed, which the page keeps, not the drafts; it
   // counts only while a fix is included.
   const [fixesChosen, setFixesChosen] = createSignal(failed?.flags.includes(WITH_FIXES) ?? false);
@@ -197,6 +203,8 @@ export function createDecision(store: PageStore) {
     const next = flag ? [...flags(), flag] : [];
     setFlags(next);
     setRefusal(null);
+    // Drafts that approve the user's own PR post as the comment the bar shows.
+    if (ownPr() && drafts().event === "APPROVE" && !(await choose("COMMENT"))) return;
     const review = store.state.review!;
     const pushed = withFixes() ? fixed() : [];
     const safe = withFixes() ? safeWithFixes(review, pushed) : safeToApprove(store.state.shown, review);
@@ -239,6 +247,8 @@ export function createDecision(store: PageStore) {
       return `${comments()} included · ${leftOut} left out${byWhooper > 0 ? ` · ${byWhooper} left out by ${TITLE}` : ""}`;
     },
     event,
+    /** Whether the user wrote the PR, so the bars offer Comment and no Approve. */
+    ownPr,
     /** Whether the review goes with its included fixes committed (whooper-submit --with-fixes). */
     withFixes,
     /** Whether the bars offer Commit N fixes: at least one fix is included. */

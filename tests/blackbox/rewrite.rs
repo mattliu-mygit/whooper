@@ -187,7 +187,7 @@ fn a_rewrite_saves_each_places_new_words_on_its_old_lines_and_keeps_the_old_plac
     for want in [
         "\"reason\": \"p2 can drift.\"",
         "places.patch",
-        // A Devin run ends without an answer at a shell command its config doesn't allow.
+        // Devin and Claude Code refuse a shell command their rules don't allow.
         "run no shell command",
     ] {
         assert!(prompt.contains(want), "{want}");

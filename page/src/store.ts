@@ -1380,8 +1380,8 @@ export function createPageStore(link: HostLink) {
       open.local ? review.local?.path === open.local.path && review.local?.branch === open.local.branch : review.pr === open.pr;
     return state.status!.reviews.filter((review) => review.repo === open.repo && same(review)).reverse();
   };
-  /** Whether the open review is of local work (whooper review-local), which has no PR to submit to and
-   * only shows here, read-only, since the agent that ran it reads its results. */
+  /** Whether the open review is of local work (whooper review-local-work), which has no PR to submit
+   * to and only shows here, read-only, since the agent that ran it reads its results. */
   const isLocal = () => !!(entry()?.local ?? (state.shown?.run_id === shownRun() ? state.shown?.run?.local : null));
   /** Whether a newer run of the PR supersedes the open one, which then only shows. */
   const earlier = () => {
@@ -1511,9 +1511,10 @@ export function createPageStore(link: HostLink) {
         s.review = reviewOf(shown, n);
       });
     },
-    /** Whether the open review takes no more changes: submitted, or superseded by a newer run. */
-    // A review of local work only shows here: the agent that ran whooper review-local acts on it.
-    locked: () => isLocal() || state.shown?.submitted != null || earlier(),
+    /** Whether the open review takes no more changes: submitted, its fixes pushed but the review not
+     * posted, which whooper-submit won't submit again, or superseded by a newer run. */
+    // A review of local work only shows here: the agent that ran whooper review-local-work acts on it.
+    locked: () => isLocal() || state.shown?.submitted != null || state.shown?.unposted != null || earlier(),
     ready: () => link.post({ version: PROTOCOL_VERSION, type: "ready" }),
     /** Shows another route, as a link inside the page does. */
     open,

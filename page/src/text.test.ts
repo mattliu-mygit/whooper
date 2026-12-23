@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { answerMarkdown, firstSentence, textParts } from "./text";
+import { answerMarkdown, firstSentence, homePath, textParts } from "./text";
 
 describe("a place's first sentence", () => {
   it("ends at the first sentence's period, question mark, or exclamation mark", () => {
@@ -60,5 +60,18 @@ describe("textParts", () => {
     const text = "Saved views keep `Case` rows; a Case is one input.";
     expect(textParts(text, terms).map((part) => (part.code ? `\`${part.text}\`` : part.text)).join("")).toBe(text);
     expect(textParts(text, [])).toEqual([{ text: "Saved views keep " }, { text: "Case", code: true }, { text: " rows; a Case is one input." }]);
+  });
+});
+
+describe("a path with the home folder as ~", () => {
+  it("shows a path in the home folder from ~, and any other path as it is", () => {
+    expect(homePath("/Users/sam/code/widgets", "/Users/sam")).toBe("~/code/widgets");
+    expect(homePath("/Users/sam/code/widgets", "/Users/sam/")).toBe("~/code/widgets");
+    expect(homePath("/Users/sam", "/Users/sam")).toBe("~");
+    // A folder whose name only starts with the home folder's is outside it.
+    expect(homePath("/Users/samantha/widgets", "/Users/sam")).toBe("/Users/samantha/widgets");
+    expect(homePath("/Users/Shared/widgets", "/Users/sam")).toBe("/Users/Shared/widgets");
+    // Without a home, from an older Whooper or with HOME unset, or with / for one, every path stays whole.
+    for (const home of [undefined, null, "", "/"]) expect(homePath("/Users/sam/code/widgets", home)).toBe("/Users/sam/code/widgets");
   });
 });

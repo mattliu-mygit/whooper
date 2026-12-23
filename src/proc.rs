@@ -97,6 +97,31 @@ pub fn spawn(command: &mut Command) -> std::io::Result<Child> {
     command.spawn_locked()
 }
 
+/// Starts whooper with args through a shell that starts it in the background and ends at once, in a
+/// session of its own, so its parent is gone once it starts: stop_tree, which finds what to stop
+/// through parent process IDs, never reaches it, and it outlives a stop that kills the command that
+/// started it. What it prints is appended to log.
+pub fn spawn_apart<S: AsRef<std::ffi::OsStr>>(
+    args: &[S],
+    log: &std::path::Path,
+) -> std::io::Result<()> {
+    let mut command = Command::new("/bin/sh");
+    command
+        .args([
+            "-c",
+            "log=$1; shift; \"$@\" </dev/null >>\"$log\" 2>&1 &",
+            "sh",
+        ])
+        .arg(log)
+        .arg(crate::fsx::me()?)
+        .args(args)
+        .stdin(Stdio::null())
+        .stdout(Stdio::null())
+        .stderr(Stdio::null());
+    spawn(&mut command)?.wait()?;
+    Ok(())
+}
+
 /// Starts command in this command's process group, with the default signal handlers, so a signal to
 /// the group, such as a harness's SIGKILL of a command it timed out, ends it too; stop_process stops
 /// it and what it started.

@@ -263,6 +263,36 @@ fn approve_without_a_message_at_the_reviewed_head_posts_no_body_and_no_note() {
     assert!(request.get("note").is_none());
 }
 
+/// GitHub refuses an approval of one's own PR, so approve refuses one of a PR [user] github_login
+/// wrote, as the run's github.json says, before it reads GitHub or writes a request. Another author's
+/// PR, or one whose author github.json doesn't name, approves as before.
+#[test]
+fn approve_refuses_the_users_own_pr_before_it_reads_github() {
+    let d = Decided::new("COMMENT", "COMMENTED", "h1");
+    let author = |author: &str| {
+        fs::write(
+            d.run.join("github.json"),
+            json!({"pr": {"title": "Add retries", "author": author}}).to_string(),
+        )
+        .unwrap();
+    };
+    author("sam-example");
+    for args in [&["--print"][..], &["--head", "h1"]] {
+        let o = d.decide("approve", args);
+        assert_eq!(o.status.code(), Some(1), "{}", err(&o));
+        assert!(
+            err(&o).contains("whooper review-decision approve: nothing posted: GitHub doesn't let you approve your own pull request, and sam-example wrote this one. Your review stays as posted."),
+            "{}",
+            err(&o)
+        );
+    }
+    assert!(!d.w.fakes.join("calls.log").exists());
+    assert!(!d.run.join("approve-request.json").exists());
+    assert!(d.changes().is_empty());
+    author("alice");
+    d.printed("approve", &[], "approve-request.json");
+}
+
 #[test]
 fn withdraw_dismisses_the_approval_after_the_confirmation_and_records_it() {
     let d = Decided::new("APPROVE", "APPROVED", "h2");

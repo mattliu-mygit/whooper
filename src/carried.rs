@@ -39,10 +39,12 @@ const BY_LINE: &str = "Whooper carried this by line; the review didn't check it"
 /// them, with the user's choices (submit::read_drafts): every finding of the review, the left-out
 /// candidates the user included or edited, and the comments the user added and those carried in
 /// there, but one Whooper left out that the user never included or left out, as one the review called
-/// fixed. Each is {id, path, side, line, text, included, origin, kind, title}: line is null for a
-/// candidate on no line or a draft carried onto none; origin is the added comment's, user, ask, or
-/// place, or finding for a finding or candidate of the review, whose kind, if any, labels it when it
-/// posts. Empty for a run whose findings.json does not fit the schema.
+/// fixed. Each is {id, path, side, line, text, included, origin, kind, title, written_at}: line is null
+/// for a candidate on no line or a draft carried onto none; origin is the added comment's, user, ask,
+/// or place, or finding for a finding or candidate of the review, whose kind, if any, labels it when it
+/// posts; written_at is the head the draft was first written at, run's own head but for a comment run
+/// carried in, which keeps the head its carried says. Empty for a run whose findings.json does not fit
+/// the schema.
 pub fn earlier_drafts(run: &Path) -> Vec<Value> {
     let (Ok(result), Ok(drafts)) = (
         crate::submit::read_valid_findings(run, "review"),
@@ -50,9 +52,21 @@ pub fn earlier_drafts(run: &Path) -> Vec<Value> {
     ) else {
         return vec![];
     };
+    let head = read_object(&run.join("run.json"))
+        .and_then(|r| str_of(&r, "head_sha").map(String::from))
+        .map_or(Value::Null, Value::from);
     let draft = |f: &Value, text: &str, included: bool, origin: &str, kind: &Value| {
+        // A comment carried in before carried.json saved written_at gets run's head, the head the
+        // previous review judged it at, as every carried draft did then: the head it was first written
+        // at is lost. finish saves that head as its written_at, so later reviews keep it. A carried
+        // comment the user rewrote in run was written at run's head.
+        let rewritten = f.get("carried").is_some() && f["text"].as_str() != Some(text);
+        let written = match &f["carried"]["written_at"] {
+            written @ Value::String(_) if !rewritten => written.clone(),
+            _ => head.clone(),
+        };
         let mut d = json!({"id": f["id"], "path": f["path"], "side": f["side"].as_str().unwrap_or("RIGHT"),
-            "line": f["line"], "text": text, "included": included, "origin": origin});
+            "line": f["line"], "text": text, "included": included, "origin": origin, "written_at": written});
         if !kind.is_null() {
             d["kind"] = kind.clone();
         }
@@ -425,7 +439,9 @@ fn said_at(e: &Value) -> Option<(&str, &str, i64)> {
 /// Whooper starts left out: one the agent says is fixed or doesn't hold, or whose line is gone.
 /// `carried` says where it came from, the earlier run and draft ID, its status, still_applies,
 /// check_nearby, fixed, or doesnt_hold as the review said, or unchecked or line_gone when it said
-/// nothing, how it was placed, by the review or by line, and the note or reason the page shows.
+/// nothing, how it was placed, by the review or by line, the note or reason the page shows, and
+/// written_at, the head the draft was first written at (earlier_drafts), which the next review's prompt
+/// names so its agent can tell a draft a later commit fixed from one that was wrong when written.
 /// Returns how many it carried.
 pub fn finish(carry: &Carry, run: &Path, result: &Value) -> std::io::Result<usize> {
     let drafts = earlier_drafts(&carry.source);
@@ -507,6 +523,9 @@ pub fn finish(carry: &Carry, run: &Path, result: &Value) -> std::io::Result<usiz
             }
         };
         let mut how = json!({"run_id": from_run, "id": id, "status": status, "how": placed});
+        if let Some(written) = d["written_at"].as_str() {
+            how["written_at"] = json!(written);
+        }
         if let Some(note) = note {
             how["note"] = json!(note);
         }

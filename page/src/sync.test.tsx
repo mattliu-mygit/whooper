@@ -16,6 +16,8 @@ const NOT_RUNNING = "whooper-check: whooper run is not running, so no round star
 const CACHE = "refactor(cache): separate the cache configuration";
 /** The line that says when the last sync ran, or null when there is none. */
 const syncLine = () => document.querySelector(".w-sync-line");
+/** The details lines of the rows in list, as each reads. */
+const rowDetails = (list: HTMLElement) => [...list.querySelectorAll(".w-row-detail")].map((line) => line.textContent);
 const minutesAgo = (minutes: number) => new Date(Date.now() - minutes * 60_000).toISOString();
 
 /** The fixture's status with its last sync ended minutes ago. */
@@ -67,7 +69,7 @@ describe("Check now in the tab header", () => {
     expect(host.calls("sync")).toEqual([]);
     const done = await screen.findByRole("list", { name: "Done" });
     expect(within(done).getByText(CACHE)).toBeInTheDocument();
-    expect(within(done).getByText(/^widgets#101 · @alex · merged( · .*)?$/)).toBeInTheDocument();
+    expect(rowDetails(done)).toContainEqual(expect.stringMatching(/^widgets#101 · @alex · merged( · .*)?$/));
   });
 
   it("shows the step of a round that already runs, and says so when pressed", async () => {
@@ -114,7 +116,7 @@ describe("Check now in the tab header", () => {
       refuse: (action) => (action === "check" ? "whooper-check: the Slack poll failed; whooper run tries again next round" : null),
     });
     const look = await screen.findByRole("list", { name: "Needs a look" });
-    expect(within(look).getByText(/^widgets#107 · @jordan · 2 findings · 3 new commits since review( · .*)?$/)).toBeInTheDocument();
+    expect(rowDetails(look)).toContainEqual(expect.stringMatching(/^widgets#107 · @jordan · 2 findings · 3 new commits since review( · .*)?$/));
     fireEvent.click(screen.getByRole("button", { name: "Check now" }));
     const failed = await screen.findByRole("alert");
     expect(failed).toHaveTextContent("Failed: whooper-check: the Slack poll failed; whooper run tries again next round");
@@ -175,9 +177,7 @@ describe("Check now in the tab header", () => {
     );
     renderWithFakeHost({ openOnReady: "/", status: { reviews, items } });
     const look = await screen.findByRole("list", { name: "Needs a look" });
-    expect(
-      within(look).getByText(/^widgets#107 · @jordan · 2 findings · rebased, no code change( · .*)?$/)
-    ).toBeInTheDocument();
+    expect(rowDetails(look)).toContainEqual(expect.stringMatching(/^widgets#107 · @jordan · 2 findings · rebased, no code change( · .*)?$/));
     fireEvent.click(within(look).getByText("fix(store): make writers honor version constraints"));
     const note = (await screen.findByText("Rebased, no code change")).closest("[role=note]");
     expect(note).toHaveTextContent("this review of f1abd4c still applies at c83d20e, where Submit posts it.");

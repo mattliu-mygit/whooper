@@ -45,7 +45,7 @@ pub const PROVIDER_IDLE_MINUTES: f64 = 15.0;
 pub const SANDBOX_KEEP_MINUTES: f64 = 10.0;
 /// The most [review] sandbox_keep_minutes may be: a kept sandbox lives kept::KEEP_LIFETIME at most.
 pub const MAX_SANDBOX_KEEP_MINUTES: f64 = 120.0;
-/// The CPUs and memory of a sandbox `whooper check` opens (src/sandbox_check.rs) when the
+/// The CPUs and memory of a sandbox `whooper sandbox run` opens (src/sandbox_check.rs) when the
 /// config's [check] leaves out resources.
 pub const CHECK_CPU: &str = "8";
 pub const CHECK_MEMORY: &str = "16Gi";
@@ -252,9 +252,9 @@ pub fn load() -> Result<Config> {
 }
 
 /// The environment variable whose JSON object, when set, lies over the config's values for this
-/// command and every command it starts, such as {"review": {"sessions": 1}}: how whooper review-local
-/// and whooper swarm apply their options to the review and the asks they start. Each table merges
-/// key by key; any other value replaces the config's.
+/// command and every command it starts, such as {"review": {"sessions": 1}}: how whooper
+/// review-local-work and whooper swarm apply their options to the review and the asks they start.
+/// Each table merges key by key; any other value replaces the config's.
 pub const OVERLAY: &str = "WHOOPER_SETTINGS";
 
 /// Lays overlay over values, table by table.
@@ -299,6 +299,15 @@ pub fn table<'a>(values: &'a Object, key: &str) -> &'a Object {
         .unwrap_or_else(|| EMPTY.get_or_init(Map::new))
 }
 
+/// [user] github_login, the login Whooper reads and posts to GitHub as, or "" when the config has none.
+pub fn github_login(values: &Object) -> String {
+    table(values, "user")
+        .get("github_login")
+        .and_then(Value::as_str)
+        .unwrap_or_default()
+        .to_string()
+}
+
 /// A string the config must hold, such as [user] github_login.
 pub fn required<'a>(values: &'a Object, section: &str, key: &str) -> Result<&'a str> {
     match table(values, section).get(key).and_then(Value::as_str) {
@@ -336,7 +345,7 @@ pub struct Limits {
     /// [review] sandbox_keep_minutes: how long a review's sandbox on a provider stays for its
     /// follow-ups without one (src/kept.rs); 0 keeps none.
     pub sandbox_keep: f64,
-    /// [check] resources: the CPUs and memory of a sandbox `whooper check` opens.
+    /// [check] resources: the CPUs and memory of a sandbox `whooper sandbox run` opens.
     pub check_resources: eevee_sandbox::types::Resources,
     /// [swarm] agents, angles, and timeout_minutes: how many agents whooper swarm starts, the angles
     /// it gives them, in order, and each agent's time limit, else [ask] timeout_minutes.
@@ -345,7 +354,7 @@ pub struct Limits {
     pub swarm_timeout: Option<f64>,
     /// [fixes] timeout_minutes: a fix agent's time limit (src/fixes.rs).
     pub fixes_timeout: f64,
-    /// [local]: what whooper review-local does unless its options say otherwise.
+    /// [local]: what whooper review-local-work does unless its options say otherwise.
     pub local: LocalSettings,
     /// [review] skip: the steps of STEPS a review of a PR leaves out.
     pub review_skip: Vec<String>,
@@ -1020,7 +1029,7 @@ pub fn generates_environments(values: &Object) -> bool {
     default_image(values).is_some() && provider_for("review").is_ok_and(|p| p.is_some())
 }
 
-/// The config's [local]: what whooper review-local does unless its options say otherwise.
+/// The config's [local]: what whooper review-local-work does unless its options say otherwise.
 #[derive(Clone, Debug, Default)]
 pub struct LocalSettings {
     /// The branch or commit local work is compared to; None for the repo's default branch.
@@ -1109,11 +1118,7 @@ pub fn read_sync(values: &Object) -> Result<SyncSettings> {
             config_path().display()
         )
     };
-    let login = table(values, "user")
-        .get("github_login")
-        .and_then(Value::as_str)
-        .unwrap_or_default()
-        .to_string();
+    let login = github_login(values);
     Ok(SyncSettings {
         interval_minutes,
         settle_minutes,

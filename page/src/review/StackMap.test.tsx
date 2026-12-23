@@ -47,7 +47,7 @@ describe("the walkthrough's stack map", () => {
     fireEvent.click(box(135));
     await waitFor(() => expect(host.opened).toEqual(["https://github.com/example-org/widgets/pull/135"]));
     fireEvent.click(box(120));
-    await screen.findByText("example-org/widgets#120", {}, SLOW);
+    await screen.findByText("widgets#120", {}, SLOW);
     expect(host.opened).toHaveLength(1);
   }, 30_000);
 

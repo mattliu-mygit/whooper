@@ -1,6 +1,6 @@
-//! `whooper check [--fresh] [--pr <n>] [--repo <owner/name>] -- <command>`: runs a build or test
-//! command of a checkout in a sandbox on the provider eevee's config names for reviews, from the
-//! repo's dependency store, rather than on this Mac, and `whooper check --done` deletes the check
+//! `whooper sandbox run [--fresh] [--pr <n>] [--repo <owner/name>] -- <command>`: runs a build or
+//! test command of a checkout in a sandbox on the provider eevee's config names for reviews, from the
+//! repo's dependency store, rather than on this Mac, and `whooper sandbox delete` deletes the check
 //! sandbox the checkout used.
 //!
 //! From a checkout of a repo that has a store (src/stores.rs), it makes a commit of the checkout's
@@ -18,7 +18,7 @@
 //! alive for the PR (`--pr`, else the review whose head the checkout's HEAD contains), so an
 //! automatic fix agent's checks run where the review ran; else a check sandbox of the checkout's own,
 //! opened from the repo's newest store, with [check] resources (8 CPUs and 16 GiB by default), which
-//! stays [review] sandbox_keep_minutes after its last check and goes at once with `--done`.
+//! stays [review] sandbox_keep_minutes after its last check and goes at once with `delete`.
 //! `--fresh` opens a new check sandbox in place of the checkout's. Check sandboxes count against
 //! [review] provider_parallel with the reviews running: a check that would pass it waits.
 
@@ -41,7 +41,7 @@ use crate::review::env_place;
 use crate::review::env_step::{self, CHECK_COPY, CHECK_USER, STEPS_IN};
 use eevee_sandbox::spawn::Spawn;
 
-pub const USAGE: &str = "usage: whooper check [--fresh] [--pr <n>] [--repo <owner/name>] -- <command> [args...]\n       whooper check --done [--repo <owner/name>]";
+pub const USAGE: &str = "usage: whooper sandbox run [--fresh] [--pr <n>] [--repo <owner/name>] -- <command> [args...]\n       whooper sandbox delete [--repo <owner/name>]";
 
 /// How long a check's command may run.
 pub const CHECK_LIMIT: Duration = Duration::from_secs(60 * 60);
@@ -99,7 +99,7 @@ exec "$@""#;
 
 struct Args {
     fresh: bool,
-    done: bool,
+    delete: bool,
     pr: Option<i64>,
     repo: Option<String>,
     command: Vec<String>,
@@ -107,9 +107,14 @@ struct Args {
 
 fn parse(args: &[String]) -> Result<Args> {
     let usage = || Exit::new(2, USAGE);
+    let (delete, args) = match args.split_first() {
+        Some((action, rest)) if action == "run" => (false, rest),
+        Some((action, rest)) if action == "delete" => (true, rest),
+        _ => return Err(usage()),
+    };
     let mut parsed = Args {
         fresh: false,
-        done: false,
+        delete,
         pr: None,
         repo: None,
         command: Vec::new(),
@@ -117,9 +122,8 @@ fn parse(args: &[String]) -> Result<Args> {
     let mut at = 0;
     while at < args.len() {
         match args[at].as_str() {
-            "--fresh" => parsed.fresh = true,
-            "--done" => parsed.done = true,
-            "--pr" => {
+            "--fresh" if !delete => parsed.fresh = true,
+            "--pr" if !delete => {
                 at += 1;
                 parsed.pr = Some(
                     args.get(at)
@@ -146,14 +150,33 @@ fn parse(args: &[String]) -> Result<Args> {
         at += 1;
     }
     parsed.command = args[at..].to_vec();
-    if parsed.command.is_empty() != parsed.done {
+    if parsed.command.is_empty() != parsed.delete {
         return Err(usage());
     }
     Ok(parsed)
 }
 
+/// Why `whooper check` refuses arguments: it only runs a round now, and the command or --done it was
+/// given belongs to whooper sandbox.
+pub fn not_check(args: &[String]) -> Exit {
+    match args
+        .iter()
+        .take_while(|a| *a != "--")
+        .any(|a| a == "--done")
+    {
+        true => Exit::new(
+            2,
+            "whooper check runs a review round now and takes no --done; delete this checkout's check sandbox with whooper sandbox delete",
+        ),
+        false => Exit::new(
+            2,
+            "whooper check runs a review round now and takes no command; run the command in a sandbox with whooper sandbox run -- <command>",
+        ),
+    }
+}
+
 fn say(line: &str) {
-    eprintln!("whooper check: {line}");
+    eprintln!("whooper sandbox: {line}");
 }
 
 /// git in folder, with what it printed, or why it failed.
@@ -237,7 +260,7 @@ fn files_commit(top: &Path) -> Result<String> {
             &[],
             None,
         )
-        .map_err(|e| Exit::new(1, format!("whooper check: {e}")))?,
+        .map_err(|e| Exit::new(1, format!("whooper sandbox: {e}")))?,
     );
     let scratch = tempfile::tempdir()?;
     let ours = scratch.path().join("index");
@@ -255,10 +278,10 @@ fn files_commit(top: &Path) -> Result<String> {
     let failed = |e: String| {
         Exit::new(
             1,
-            format!("whooper check: couldn't record the checkout's files: {e}"),
+            format!("whooper sandbox: couldn't record the checkout's files: {e}"),
         )
     };
-    git(top, &["add", "-A"], &env, None).map_err(failed)?;
+    git(top, &crate::local::ADD_FILES, &env, None).map_err(failed)?;
     let tree = text(git(top, &["write-tree"], &env, None).map_err(failed)?);
     Ok(text(
         git(
@@ -317,7 +340,7 @@ fn pack(top: &Path, commit: &str, have: &[String], repo: &str) -> Result<Vec<u8>
     }
     if !found {
         crate::fail!(
-            "whooper check: neither this checkout nor Whooper's clone of {repo} has the sandbox's commit {}; fetch it (git fetch origin) and try again",
+            "whooper sandbox: neither this checkout nor Whooper's clone of {repo} has the sandbox's commit {}; fetch it (git fetch origin) and try again",
             have.first().map_or("", |c| &c[..c.len().min(12)])
         )
     }
@@ -339,12 +362,12 @@ fn pack(top: &Path, commit: &str, have: &[String], repo: &str) -> Result<Vec<u8>
     .map_err(|e| {
         Exit::new(
             1,
-            format!("whooper check: couldn't pack the checkout's files: {e}"),
+            format!("whooper sandbox: couldn't pack the checkout's files: {e}"),
         )
     })?;
     if pack.len() > PACK_MOST {
         crate::fail!(
-            "whooper check: the checkout's changes come to {}, over the {} a check sends; commit less, or add what is large to .gitignore",
+            "whooper sandbox: the checkout's changes come to {}, over the {} a check sends; commit less, or add what is large to .gitignore",
             eevee_env::stores::size(pack.len() as u64),
             eevee_env::stores::size(PACK_MOST as u64)
         )
@@ -352,7 +375,7 @@ fn pack(top: &Path, commit: &str, have: &[String], repo: &str) -> Result<Vec<u8>
     Ok(pack)
 }
 
-/// whooper check's arguments, run.
+/// whooper sandbox's arguments, run.
 pub fn command(args: &[String]) -> Result<()> {
     let args = parse(args)?;
     proc::catch_signals();
@@ -361,26 +384,26 @@ pub fn command(args: &[String]) -> Result<()> {
     let cwd = std::env::current_dir()?;
     let top = PathBuf::from(text(
         git(&cwd, &["rev-parse", "--show-toplevel"], &[], None)
-            .map_err(|_| Exit::new(1, "whooper check: run it from a git checkout"))?,
+            .map_err(|_| Exit::new(1, "whooper sandbox: run it from a git checkout"))?,
     ));
     let top = std::fs::canonicalize(&top).unwrap_or(top);
     let Some(repo) = args.repo.clone().or_else(|| repo_of(&top)) else {
         crate::fail!(
-            "whooper check: this checkout's origin names no GitHub repository; say which with --repo <owner/name>"
+            "whooper sandbox: this checkout's origin names no GitHub repository; say which with --repo <owner/name>"
         )
     };
-    if args.done {
-        return done(&state, &repo, &top);
+    if args.delete {
+        return delete(&state, &repo, &top);
     }
     let Some(spec) = crate::config::provider_for("review")? else {
         crate::fail!(
-            "whooper check: eevee's config names no provider for [whooper] review, where checks run"
+            "whooper sandbox: eevee's config names no provider for [whooper] review, where checks run"
         )
     };
     let path = crate::environment_file::path_of(&repo)?;
     if !path.is_file() {
         crate::fail!(
-            "whooper check: {repo} has no environment file at {}, so Whooper has no dependency store for it; run the command here",
+            "whooper sandbox: {repo} has no environment file at {}, so Whooper has no dependency store for it; run the command here",
             path.display()
         )
     }
@@ -479,7 +502,7 @@ pub fn command(args: &[String]) -> Result<()> {
         Arc::new(kept::KeptHooks {
             labels: BTreeMap::new(),
             created: None,
-            command: "whooper check",
+            command: "whooper sandbox",
         }),
     )
     .part_size(env_place::put_part())
@@ -540,7 +563,7 @@ fn open(
     let state = &whooper.state;
     let Some(store) = crate::stores::newest(state, name, repo, environment) else {
         crate::fail!(
-            "whooper check: {repo} has no dependency store on provider {name} yet; `whooper store rebuild {repo}` builds one"
+            "whooper sandbox: {repo} has no dependency store on provider {name} yet; `whooper store rebuild {repo}` builds one"
         )
     };
     let key = crate::review::hex(
@@ -605,7 +628,7 @@ fn open(
                         kept::now_ms() + lifetime.as_millis() as i64,
                     );
                 })),
-                command: "whooper check",
+                command: "whooper sandbox",
             }),
         )
         .part_size(env_place::put_part())
@@ -660,7 +683,7 @@ fn open(
                     );
                 }
             }
-            crate::fail!("whooper check: {why}")
+            crate::fail!("whooper sandbox: {why}")
         }
     };
     // The placeholder took the sandbox's id as it was created; this process uses it now.
@@ -684,12 +707,12 @@ fn open(
             lease.last_follow_up = want.follow_up.to_string();
             Ok(lease)
         }
-        _ => crate::fail!("whooper check: the check sandbox {id} went as it opened"),
+        _ => crate::fail!("whooper sandbox: the check sandbox {id} went as it opened"),
     }
 }
 
-/// whooper check --done: deletes the check sandbox the checkout at top used for repo.
-fn done(state: &Path, repo: &str, top: &Path) -> Result<()> {
+/// whooper sandbox delete: deletes the check sandbox the checkout at top used for repo.
+fn delete(state: &Path, repo: &str, top: &Path) -> Result<()> {
     let mine: Vec<Object> = kept::all(state)
         .into_iter()
         .filter(|r| {
@@ -706,7 +729,7 @@ fn done(state: &Path, repo: &str, top: &Path) -> Result<()> {
     }
     for record in mine {
         let id = kept::str(&record, "id");
-        match kept::delete_now(state, id, "its checkout said --done") {
+        match kept::delete_now(state, id, "its checkout ran whooper sandbox delete") {
             true => say(&format!("deleted this checkout's check sandbox {id}")),
             false => say(&format!(
                 "the check sandbox {id} is in use; it goes once its check ends and [review] sandbox_keep_minutes pass"
@@ -743,7 +766,7 @@ fn run(
         follow_up,
         &[CHECK_USER],
         false,
-        "whooper check",
+        "whooper sandbox",
     );
     // Where a login is, the check's user must not read it, nor the steps' or the agent's files.
     if !unset.is_empty() && record.get("apart") != Some(&Value::Bool(true)) {
@@ -761,14 +784,14 @@ fn run(
             Ok(code) => {
                 if let Some(why) = eevee::user::apart_refusal(CHECK_USER, code) {
                     crate::fail!(
-                        "whooper check: the review's sandbox holds the agent's login, and the check's user isn't kept from it: {why}"
+                        "whooper sandbox: the review's sandbox holds the agent's login, and the check's user isn't kept from it: {why}"
                     )
                 }
                 kept::change(lease.state(), &id.0, |r| {
                     r.insert("apart".into(), json!(true));
                 });
             }
-            Err(e) => crate::fail!("whooper check: {e}"),
+            Err(e) => crate::fail!("whooper sandbox: {e}"),
         }
     }
     let have: Vec<String> = record
@@ -779,7 +802,7 @@ fn run(
         .filter_map(|c| c.as_str().map(str::to_string))
         .collect();
     let pack = pack(top, commit, &have, repo)?;
-    let failed = |e: runner::Failure| Exit::new(1, format!("whooper check: {e}"));
+    let failed = |e: runner::Failure| Exit::new(1, format!("whooper sandbox: {e}"));
     env.put_parts(
         &format!("{}/{PACK_AT}", eevee::spec::SNAPSHOT_FOLDER),
         &pack,
@@ -809,7 +832,7 @@ fn run(
         .map_err(failed)?;
     if code != 0 {
         crate::fail!(
-            "whooper check: readying the check's copy exited {code}: {}",
+            "whooper sandbox: readying the check's copy exited {code}: {}",
             printed.trim()
         )
     }
@@ -857,8 +880,10 @@ fn run(
     );
     match checked_out {
         Ok(0) => {}
-        Ok(code) => crate::fail!("whooper check: checking the checkout's files out exited {code}"),
-        Err(e) => crate::fail!("whooper check: {e}"),
+        Ok(code) => {
+            crate::fail!("whooper sandbox: checking the checkout's files out exited {code}")
+        }
+        Err(e) => crate::fail!("whooper sandbox: {e}"),
     }
     let rel = cwd.strip_prefix(top).unwrap_or(Path::new(""));
     let folder = match rel.as_os_str().is_empty() {
@@ -932,7 +957,7 @@ fn run(
             124
         }
         Err(_) if proc::stopping() => return Err(proc::stopped()),
-        Err(e) => crate::fail!("whooper check: provider couldn't run the command: {e}"),
+        Err(e) => crate::fail!("whooper sandbox: provider couldn't run the command: {e}"),
     };
     say(&format!(
         "exited {code} after {}",
@@ -941,7 +966,7 @@ fn run(
     Ok(code)
 }
 
-/// What a fix agent's brief says of `whooper check`, for the review whose run directory is run:
+/// What a fix agent's brief says of `whooper sandbox run`, for the review whose run directory is run:
 /// when the review ran on a provider and its repo has an environment file, to run builds and tests
 /// there rather than on this Mac, but those that need this Mac.
 pub fn fix_note(run: &Path) -> Option<String> {
@@ -955,7 +980,7 @@ pub fn fix_note(run: &Path) -> Option<String> {
         .then_some(())?;
     let me = fsx::me().ok()?;
     Some(format!(
-        "Builds and tests: run them with `{} check --pr {pr} --repo {repo} -- <command>` from your working directory, such as `... -- cargo test --test blackbox gaps` or `... -- go test ./services/api/...`. It runs the command in the review's sandbox on provider {provider}, where the PR's dependencies are installed, with your checkout's files as they are, committed or not, prints what it prints, and exits with its exit code. Use it instead of running builds and tests on this Mac; run here only a check that needs this Mac, such as one in a browser.",
+        "Builds and tests: run them with `{} sandbox run --pr {pr} --repo {repo} -- <command>` from your working directory, such as `... -- cargo test --test blackbox gaps` or `... -- go test ./services/api/...`. It runs the command in the review's sandbox on provider {provider}, where the PR's dependencies are installed, with your checkout's files as they are, committed or not, prints what it prints, and exits with its exit code. Use it instead of running builds and tests on this Mac; run here only a check that needs this Mac, such as one in a browser.",
         me.display()
     ))
 }
@@ -984,14 +1009,46 @@ mod tests {
     #[test]
     fn options_come_before_the_command_with_or_without_a_double_dash() {
         let words = |s: &str| s.split(' ').map(String::from).collect::<Vec<_>>();
-        let a = parse(&words("--fresh --pr 12 -- cargo test --test blackbox")).unwrap();
-        assert!(a.fresh && a.pr == Some(12));
+        let a = parse(&words("run --fresh --pr 12 -- cargo test --test blackbox")).unwrap();
+        assert!(a.fresh && a.pr == Some(12) && !a.delete);
         assert_eq!(a.command, words("cargo test --test blackbox"));
-        let b = parse(&words("--repo o/n go test ./...")).unwrap();
+        let b = parse(&words("run --repo o/n go test ./...")).unwrap();
         assert_eq!(b.repo.as_deref(), Some("o/n"));
         assert_eq!(b.command, words("go test ./..."));
-        assert!(parse(&words("--done")).unwrap().done);
-        assert!(parse(&words("--done -- make")).is_err());
-        assert!(parse(&words("--pr")).is_err());
+        assert!(parse(&words("run")).is_err());
+        assert!(parse(&words("run --pr")).is_err());
+        assert!(parse(&words("--fresh -- make")).is_err());
+    }
+
+    #[test]
+    fn delete_takes_only_the_repo() {
+        let words = |s: &str| s.split(' ').map(String::from).collect::<Vec<_>>();
+        assert!(parse(&words("delete")).unwrap().delete);
+        let a = parse(&words("delete --repo o/n")).unwrap();
+        assert!(a.delete && a.command.is_empty());
+        assert_eq!(a.repo.as_deref(), Some("o/n"));
+        assert!(parse(&words("delete -- make")).is_err());
+        assert!(parse(&words("delete --fresh")).is_err());
+        assert!(parse(&words("delete --pr 12")).is_err());
+    }
+
+    #[test]
+    fn check_with_arguments_names_the_sandbox_command_they_belong_to() {
+        let words = |s: &str| s.split(' ').map(String::from).collect::<Vec<_>>();
+        for args in ["cargo test", "--fresh -- make", "-- grep --done"] {
+            let refused = not_check(&words(args));
+            assert_eq!(refused.code, 2);
+            assert!(
+                refused.message.contains("whooper sandbox run -- <command>"),
+                "{args}: {}",
+                refused.message
+            );
+        }
+        let refused = not_check(&words("--repo o/n --done"));
+        assert!(
+            refused.message.ends_with("with whooper sandbox delete"),
+            "{}",
+            refused.message
+        );
     }
 }

@@ -332,7 +332,7 @@ fn new_commits_post_nothing_and_leave_the_pr_to_the_next_round() {
         let result = s.submit(flags);
         assert_eq!(code(&result), Some(10));
         assert!(err(&result).contains("new commits"));
-        assert!(err(&result).contains("bin/whooper round"));
+        assert!(err(&result).contains("bin/whooper check"));
     }
     assert!(s.posted().is_empty());
     assert!(!s.run.join("submit.json").exists());
@@ -1941,4 +1941,43 @@ fn a_submit_posts_with_the_users_login() {
         !seen.is_empty() && seen.lines().all(|l| l == "user-full-token|"),
         "{seen}"
     );
+}
+
+/// GitHub refuses an approval of the user's own PR (422 "Can not approve your own pull request"), so
+/// submit refuses one before it claims the run or posts, and says to post a comment instead, which
+/// posts. whooper show says whether the user wrote the PR, so the page offers only Comment.
+#[test]
+fn an_approval_of_the_users_own_pr_is_refused_and_a_comment_posts() {
+    let s = Submit::new();
+    let own_pr = |author: Value| {
+        fs::write(
+            s.run.join("github.json"),
+            json!({"pr": {"title": "Add retries", "author": author}}).to_string(),
+        )
+        .unwrap();
+        let shown: Value = serde_json::from_str(&s.w.ok(&["show", RUN_ID])).unwrap();
+        shown["own_pr"].clone()
+    };
+    assert_eq!(own_pr(Value::Null), false);
+    assert_eq!(own_pr(json!("alice")), false);
+    assert_eq!(own_pr(json!("sam-example")), true);
+    s.draft(&["include", "1"]);
+    s.draft(&["approve"]);
+    for flags in [&["--print"][..], &["--approve-anyway"]] {
+        let refused = s.submit(flags);
+        assert_eq!(code(&refused), Some(1), "{}", err(&refused));
+        assert!(
+            err(&refused).contains(&format!("nothing pushed or posted: GitHub doesn't let you approve your own pull request, and sam-example wrote this one. Post the review as a comment instead: choose Comment on the review's page, or run bin/whooper draft {RUN_ID} comment.")),
+            "{}",
+            err(&refused)
+        );
+    }
+    assert!(!s.run.join("submit.json").exists());
+    assert!(!s.run.join("submit-request.json").exists());
+    assert!(!s.gh_calls().iter().any(|c| c.contains("--method POST")));
+    s.draft(&["comment"]);
+    let posted = s.submit(&[]);
+    assert_eq!(code(&posted), Some(0), "{}", err(&posted));
+    assert_eq!(s.posted().len(), 1);
+    assert_eq!(s.posted()[0]["event"], "COMMENT");
 }

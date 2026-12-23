@@ -136,8 +136,16 @@ pub fn show(state: &Path, run_id: &str) -> Result<Value> {
 /// refuses an approval, and with CHANGED_EXIT, a head other than `head`, the one the user saw, and a
 /// request whose fingerprint isn't --expect's. The request, in APPROVE_REQUEST, says the commit it
 /// approves and, when that is not the commit the posted review was on, a note saying so; --print
-/// stops there. Then it records the change (method approve) in submit.json's decision_changes.
-pub fn approve(state: &Path, run_id: &str, message: &Message, head: Option<&str>) -> Result<()> {
+/// stops there. Then it records the change (method approve) in submit.json's decision_changes. login,
+/// [user] github_login, is the login it posts as: GitHub refuses an approval of one's own PR, so it
+/// refuses one of a PR login wrote (submit::own_pr) before it reads GitHub.
+pub fn approve(
+    state: &Path,
+    run_id: &str,
+    login: &str,
+    message: &Message,
+    head: Option<&str>,
+) -> Result<()> {
     let command = "whooper review-decision approve";
     let body = match (&message.text, &message.file) {
         (None, None) => String::new(),
@@ -149,6 +157,11 @@ pub fn approve(state: &Path, run_id: &str, message: &Message, head: Option<&str>
     if from == "APPROVE" {
         fail!(
             "{command}: nothing posted: your review already approves the PR; withdraw takes the approval back"
+        );
+    }
+    if crate::submit::own_pr(&p.run, login) {
+        fail!(
+            "{command}: nothing posted: GitHub doesn't let you approve your own pull request, and {login} wrote this one. Your review stays as posted."
         );
     }
     let commit = head_now(&p, command)?;

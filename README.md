@@ -51,7 +51,7 @@ Whooper reads GitHub for them, read-only.
   gets no GitHub credential; Whooper reads GitHub for them through an allowlist of reads.
 - 🥞 **Understands stacks.** Stacked PRs group together, a queued stacked PR diffs from its
   parent's current head, and a rebase that changed no code carries the review forward.
-- 🧪 **Reviews your local work too.** `bin/whooper review-local` gives a branch and its uncommitted
+- 🧪 **Reviews your local work too.** `bin/whooper review-local-work` gives a branch and its uncommitted
   changes the same review before any PR exists, for coding agents to call while they develop, and
   Swarm starts agents that each try to break a change from one angle.
 - 🎬 **Shows what a change does.** Capture runs the change at its base and its head, as screenshots
@@ -95,7 +95,8 @@ git clone https://github.com/mattliu-mygit/whooper.git && cd whooper
 mkdir -p bin && cargo build --release && install target/release/whooper bin/.whooper.new && mv bin/.whooper.new bin/whooper
 mkdir -p ~/.config/whooper && cp examples/config.example.toml ~/.config/whooper/config.toml   # fill it in
 git clone --filter=blob:none --no-checkout https://github.com/<owner>/<repo>.git ~/.cache/whooper/repos/<owner>-<repo>
-bin/whooper round      # one round now; bin/whooper run repeats rounds on the schedule
+bin/whooper run        # runs rounds on the schedule until you stop it
+bin/whooper check      # from another terminal: a round now
 bin/whooper status
 ```
 
@@ -453,7 +454,7 @@ directory for changes:
 
 ```sh
 bin/whooper check          # asks whooper-run for a round now, even while paused; the page's Check now
-bin/whooper check -- make test   # runs a build or test of this checkout in a sandbox on the provider (Run builds and tests in a sandbox)
+bin/whooper sandbox run -- make test   # runs a build or test of this checkout in a sandbox on the provider (Run builds and tests in a sandbox)
 bin/whooper pause          # whooper-run skips each round it comes to, and logs that it did
 bin/whooper resume         # ends the pause
 bin/whooper restart        # restarts whooper-run in place with bin/whooper as it is now; running reviews go on
@@ -462,8 +463,6 @@ bin/whooper status  # what runs, whether Whooper is paused, the next and last ro
 
 A pause lasts until whooper-resume ends it or whooper-run starts again: whooper-run deletes the
 pause when it starts, so when Prompting Time opens and starts whooper-run, Whooper runs.
-
-`bin/whooper round` also runs a round now, in the terminal's process, outside whooper-run.
 
 ### Check now
 
@@ -651,7 +650,9 @@ the last sync, whose line ends `merged` or `closed`. A Not reviewed review's row
 For example, a review that ended with an `approve_once_ci_passes` verdict and one nit is in group
 `ready` with a green dot, the line `example-repo#12 · @alice · 1 finding`, the route
 `/reviews/<run-id>`, where Whooper's page shows it, and the row actions retry (Rerun review), park,
-and remove.
+and remove. A review whose submit pushed its fixes and then failed to post it (`unposted` true) still
+waits on you, to post it on GitHub by hand and mark it done, so it is in `look`, whatever its verdict,
+with the line `example-repo#12 · @alice · fixes pushed, review not posted`.
 Prompting Time draws Whooper's row and its menu bar from `agent`, lists the blockers and the items of
 the groups that wait on you in its Needs you inbox, and reaches every item through Whooper's page and
 Command-K. The format 1 fields, which the schema allows beside format 2's, stay until Prompting Time
@@ -872,7 +873,7 @@ and the PR's records name, the one it learned last. The two differ once the PR h
 the review, and `pr_head_sha` is null when nothing names the PR. whooper-show gives `head_sha` too.
 `rebased` is the run's `rebased.json` when a rebase that changed none of the PR's own lines carried
 the review forward to a newer head ([No-op rebases](#no-op-rebases)), else null: `head_sha`, that
-head, `reviewed_head`, `merge_base` there, `at`, `by`, `select` or `sync`, and `beside`, each hunk
+head, `reviewed_head`, `merge_base` there, `at`, `by`, `select`, `sync`, or `review`, and `beside`, each hunk
 whose surrounding lines the base changed, as `{path, line}` at the new head. While that head is
 `pr_head_sha`, the item's line says `rebased, no code change`, or with `beside`, `rebased, the base
 changed code beside 1 hunk`, in place of the new commits, and
@@ -1078,7 +1079,7 @@ Each refusal posts nothing and exits with its own code, so Prompting Time can te
 
 | Exit | Why | What then |
 | --- | --- | --- |
-| 10 | The PR has new commits since the review. | The reviewed head's record says stale and the PR goes on the recheck list, as whooper-review does when the head moves during a review, so the next round reviews the new commits whatever brought the PR in; `bin/whooper round` runs that round at once. |
+| 10 | The PR has new commits since the review. | The reviewed head's record says stale and the PR goes on the recheck list, as whooper-review does when the head moves during a review, so the next round reviews the new commits whatever brought the PR in; `bin/whooper check` runs that round at once. |
 | 11 | The review approves, and the run is not safe to approve. | It lists why: a review that failed and the reason in its `failure.txt`, a review the run skipped and why, the verdict and its reason, the findings that are not nits, and the included left-out candidates that are not nits. `--approve-anyway` approves after the user has looked. The message tells a Prompting Time user to close the confirmation and press Approve anyway or Post as comment on the review's page. |
 | 12 | An included comment or the message @-mentions a GitHub user or team, so posting would notify them. | It lists each handle and where it is, and says a handle in backticks notifies no one. A handle in inline code or a code block is no mention. For each other handle, gh reads `users/<login>` or `orgs/<org>/teams/<slug>` once per submit. A handle GitHub answers 404 for is no mention, such as the npm package `@example-org/components` in plain text when example-org has no team named components. When gh can't tell, or the token lacks read:org for a team, the handle counts and the message says why. `--allow-mentions` posts without reading GitHub. |
 | 13 | The request is not the one whose fingerprint `--expect` gives, because the drafts changed since `--print` showed it. | `--print` shows the new request for another confirmation. |
@@ -1089,7 +1090,12 @@ someone wrote on the same line since the review, and a link outside the configur
 stop it. It refuses a review that is still running, since a Devin review may still change its
 `findings.json`, a review that did not finish, a run whose `run.json` it cannot read, a review that
 includes no comment, has no message, and does not approve, and a run it already submitted, so a
-review never posts twice.
+review never posts twice. It refuses an approval of a PR whose author, in the run's `github.json`, is
+`[user] github_login`, before it pushes or posts anything, since GitHub refuses an approval of your own
+pull request; the review posts as a comment instead (`bin/whooper draft <run-id> comment`). With
+`--with-fixes` it also checks the author GitHub gives in its read of where to push, so a review whose
+`github.json` has no author, because its read of the PR failed, still pushes nothing.
+whooper-show's `own_pr` says whether you wrote the PR, and the page offers only Comment there.
 
 ### Edit the posted message
 
@@ -1126,7 +1132,8 @@ of the review it posted or dismissed, its `commit_id`, the `message`, and for `r
   for a review whose decision is not an approval, posts a new review that approves the PR at its
   head on GitHub now. `--print` writes `approve-request.json`, with a `note` when that head is not the
   commit the posted review was on; `--head`, the head the user saw, refuses with exit 13 when the
-  PR's head is another now.
+  PR's head is another now. It refuses a PR you wrote (whooper-show's `own_pr`) before it reads
+  GitHub, since GitHub refuses an approval of your own pull request, and the page offers no Approve there.
 - `bin/whooper review-decision withdraw <run-id> --message <text>` (or `--file`), for a review that
   approves, first dismisses the approval (`method` `dismiss`, `to` `DISMISSED`). GitHub lets only
   admins and the people a protected branch's rules name dismiss a review, and refuses anyone else with
@@ -1725,7 +1732,7 @@ place. The player switches between Before and After every 1.2 seconds, like a sh
 change, with red boxes drawn over each screenshot at its scale and around each run of changed lines;
 Pause holds a side, Before and After show one, a checkbox hides the boxes, and j and k step through the
 frames. The capture's conversation is in the Ask panel as "Swarm · Change capture". Views turns the
-line off. For your own work, `bin/whooper review-local --capture --wait` runs a capture once the review
+line off. For your own work, `bin/whooper review-local-work --capture --wait` runs a capture once the review
 ends and returns its frames ([Review your local work](#review-your-local-work)).
 
 ## Fix the comments (fixes)
@@ -1746,7 +1753,7 @@ the top of the review's page, and the Fixes line says so. A follow-up in the fix
 `fixes_level` too; every other ask keeps the ask's mode (Claude's auto mode, Devin's smart mode, or
 Codex's workspace-write sandbox).
 A review starts its first fixes itself once its findings are final, unless `[fixes] auto = false`,
-which leaves them to Generate fixes; a review of local work (every `whooper review-local`, whose
+which leaves them to Generate fixes; a review of local work (every `whooper review-local-work`, whose
 checkout the agent that ran it is still changing), a reply check, a review with no
 included comment to fix, one already submitted, and one being stopped start none, and with eevee's
 config running asks on a provider none starts, since the fix conversation runs on this Mac only. On this Mac the fixer works in the review's own checkout, which
@@ -1767,7 +1774,11 @@ asks it to:
 2. Fix only nits, bug fixes, and removing redundant code; never delete a feature or make a design
    decision (a schema, a table, an API's shape, reworking a large part of the PR); fix only when the
    fix changes just the code the comment is about and its tests, and adds no new file, public API,
-   dependency, or migration. Otherwise record `declined` with why, such as "needs a schema change".
+   dependency, or migration; never choose one of several reasonable behaviors (which of two
+   conflicting values wins, what a fallback returns, whether to add a flag, a gate, or a setting),
+   even when the comment calls the current behavior a bug. Otherwise record `declined` with why,
+   such as "needs a schema change", or for a choice of behavior, which choice the author needs to
+   make.
 3. Make the smallest fix, with a test for a bug, run the nearest tests, and commit only that change
    as `Fix: <title>`, one commit per comment.
 
@@ -1844,6 +1855,11 @@ and Approve, while at least one fix is included.
      `Pushed fixes:` and a line per commit, such as `- a1b2c3d Fix: Line 1`. submit.json's `fixes`
      holds the new `head` and each commit's `sha`, `subject`, and `comment`; follow-ups and
      `review-decision` count the review as on that head, so your own fix commits bring no follow-up.
+     When GitHub then refuses the review, `submit.json` keeps saying `posting`, with `fixes` and
+     GitHub's answer in `error`, so no second submit pushes the fixes again; whooper-show gives the
+     two as `unposted`, and the review's page says "Fixes pushed, review not posted" with the error.
+     Post the review on GitHub by hand, then mark the review done. Until then the review is in
+     Needs a look, whatever its verdict, and its row says `fixes pushed, review not posted`.
    - Rejected as no fast-forward, since the author pushed meanwhile: nothing posts, and the review
      is refused with exit 10 as for any new commits, so the next round reviews them.
    - Refused, as GitHub refuses a user without write access, or not tried, for a fork whose author
@@ -2010,7 +2026,9 @@ failed while Docker was not running, asks whooper-run to start it now, and print
 ([Reviews you ask for start now](#reviews-you-ask-for-start-now)). It reads the PR's head with your
 gh login, puts the run's work item at that head on the recheck list, and marks that head's record
 `retry`. Whooper reviews it whatever earlier reviews at that head did: you asked for it, so
-the limit of 3 failures at a head does not hold it back. When a round's
+the limit of 3 failures at a head does not hold it back. When the head only rebased since the PR's
+newest review, the round keeps that review instead and starts no review
+([No-op rebases](#no-op-rebases)): the row then says `rebased, no code change`. When a round's
 poll lists the PR at that head, as while its review request stands, the round reviews the poll's
 item instead, once. Once the new review starts,
 its record counts toward both limits as usual, and as the PR's newest run it supersedes the run you
@@ -2102,7 +2120,7 @@ row's ⋯ menu tries it again.
 
 ## Review your local work
 
-`bin/whooper review-local [path] [options]` reviews work in one of your checkouts before it is a pull
+`bin/whooper review-local-work [path] [options]` reviews work in one of your checkouts before it is a pull
 request, with the review a PR gets: the repo's setup script, the untested changed lines, the callers
 of the changed code, your review skills and skill sets, the sessions, the walkthrough, the examples,
 and the mutation step. It is for coding agents to call while they develop: the agent starts it, waits,
@@ -2125,13 +2143,14 @@ No round selects, syncs, retries, re-reviews, or follows it up, and it runs at o
 process, beside the round's reviews and outside `[review] local_parallel`. It reads nothing from GitHub: it
 has no `github.json`, PR details, or stack, and its prompt says the work is local, with the branch,
 the checkout, and its commits since the merge base, the snapshot last. It writes no PR record. On the
-page its row and header name the branch and the checkout, and it is read-only: no decision, Submit,
+page its row names the branch and the repo, its header the checkout too, with your home folder as
+`~` (`~/code/widgets`), which whooper-status gives as `home`, and it is read-only: no decision, Submit,
 Park, Rerun review, draft edits, Ask question box, Swarm, or Capture, since what they start would not
 reach the agent; the Ask panel shows the swarm's and the capture's conversations. It starts no fix
 agent, whatever `[fixes] auto` says ([Fix the comments](#fix-the-comments-fixes)). Once it ends, Remove
 on its row or in its header takes it off the list, as for a PR's review, and Restore in Past reviews
 puts it back.
-`review-local` reviews it again.
+`review-local-work` reviews it again.
 
 | Option | Setting it overrides | What it sets |
 | --- | --- | --- |
@@ -2165,10 +2184,10 @@ that can't start leaves the review's result whole. It refuses, before reviewing,
 agents than angles. It exits 1 when the review failed. With `--wait`, a signal that stops it stops the
 review too.
 
-**For coding agents.** `skills/whooper-local-review/SKILL.md` teaches an agent when to run it (after
+**For coding agents.** `skills/whooper-review-local-work/SKILL.md` teaches an agent when to run it (after
 a coherent change, not after every edit, since a review is a paid 10 to 30 minute run), how to read
 the result, and to check each finding, fix what holds, and say why it left the rest. Link it where
-your agents load skills, such as `ln -s ~/whooper-public/skills/whooper-local-review ~/.agents/skills/`
+your agents load skills, such as `ln -s ~/whooper-public/skills/whooper-review-local-work ~/.agents/skills/`
 and the same into `~/.claude/skills/`.
 
 ## Request a review
@@ -2220,7 +2239,9 @@ parked it ([Park a review](#park-a-review)), with the note `you parked it; unpar
 again`, or a review of its head runs now; its
 `notes` say which, and also `reviewed at this head` (its record at the head is done), `already
 queued`, and `draft`. `selected` is what `--queue` queues without `--pick`: each queueable PR not
-reviewed at its head and not already queued.
+reviewed at its head and not already queued. A queued PR whose head only rebased since its newest
+review keeps that review when the round selects it, without starting a review
+([No-op rebases](#no-op-rebases)); a later request then notes it `reviewed at this head`.
 
 `--queue` queues a review of each selected PR, or with `--pick <owner/repo#123>`, given once a PR,
 of exactly those, and says so in each PR's `queued` and the count in the top-level `queued`. It
@@ -2346,12 +2367,15 @@ when the PR's base moved, as after a rebase or a merge of the base branch, the r
 replayed onto the new merge base with `git merge-tree`, as for a follow-up's `follow-up.patch`, the
 diff runs from that replay (`base` says `replayed`), and its line numbers are mapped back to the
 reviewed head's, so lines the base branch brought or moved count for nothing. When the base did not
-move, `base` says `same_base`; when the replay conflicts, the diff runs from the reviewed head, with
-the base branch's changes in it (`base_changes`). A rebase that changed no code saves none.
+move, `base` says `same_base`. When the base edited some of the same lines, the replay keeps the
+reviewed side of each conflict (`base` says `resolved`, and `resolved` names the files where that
+happened), so in those files the base's edits of those lines count as the author's, and the page
+says so; when even that replay fails, the diff runs from the reviewed head, with the base branch's
+changes in it (`base_changes`). A rebase that changed no code saves none.
 
 whooper-show gives `since_impact` while `since.json` is of the review's head and the PR's newest head:
 `places`, `layers`, and `drafts`, each with every part's `ids` and the `changed` ones, `files`, how
-many files the commits change, `base`, and `at`. A place changed when the commits change one of its
+many files the commits change, `base`, `resolved`, and `at`. A place changed when the commits change one of its
 lines or add code between two of them (in a file the PR deletes, any change to the file); a layer
 when they change any of its files; a draft comment, of findings.json's findings, the left-out
 candidates you did not discard, and your added comments, when they change its line, or, for one on
@@ -2726,7 +2750,9 @@ and offers Post anyway, which submits again with `--allow-mentions`; Prompting T
 submit too. The page tells the refusals apart by the exit code Prompting Time passes back. When an included comment sits on a line
 outside the PR's diff (exit 14), no flag helps: the bar says "Some included comments sit on lines
 outside this PR's change. Leave them out or make the point in the review's message." and names each
-such comment as whooper-submit does. After you press an action button (Park,
+such comment as whooper-submit does. On a PR you wrote, the bars offer Comment and no Approve, since
+GitHub refuses an approval of your own pull request, and drafts that approve, as a safe run's start,
+become a comment with whooper-draft as you press Submit review. After you press an action button (Park,
 Remove, Rerun review, Pause, Resume, Submit review, the refusal buttons, or Ask), the page disables
 the action buttons until 600 ms after the action's reply, and 600 ms more when Prompting Time opens
 another item in that time, so a second click can't act on the item Prompting Time moved on to.
@@ -2959,10 +2985,11 @@ on unchanged code whose behavior the change alters, such as a caller of a functi
 changed. The approval and the overview still cover the whole PR at the head. Whooper reviews the
 whole PR instead when there is no earlier review to build on, when the earlier review did not read the
 whole diff (its agent declined the PR), when it read this same head, as a rerun of it, when the
-reviewed head is gone from GitHub, when replaying the earlier change onto the moved base conflicts,
-and when you ask with `bin/whooper rerun --full` (Review anyway). `run.json`'s `scope` says which,
-`{"incremental": true, "since_head": "<sha>", "reason": null}` or with `incremental` false and the
-reason, such as `"the reviewed head is gone"`, and the review page's header shows it: `Reviewed what
+reviewed head is gone from GitHub, when replaying the earlier change onto the moved base fails even
+with the earlier head's side winning each conflict, and when you ask with `bin/whooper rerun --full`
+(Review anyway). `run.json`'s `scope` says which, `{"incremental": true, "since_head": "<sha>",
+"reason": null}`, with `resolved` as `follow-up.json` has it when the replay kept the earlier head's
+side of conflicts with the base, or with `incremental` false and the reason, such as `"the reviewed head is gone"`, and the review page's header shows it: `Reviewed what
 changed since abc1234`, or `Full review: the reviewed head is gone`. A replay, a review of local work,
 and a reply check have no `scope`. For example, the re-review of `def5678` above reads only the line
 the author changed since `abc1234`, and can still flag a caller of that line whose result changed.
@@ -3010,11 +3037,28 @@ replies. It also saves `follow-up.patch`, what the
 author changed since `since_head`, the head you commented on or the one a follow-up you did not post
 read: `git diff` from that head to the new one when the PR's merge base did not move, and when it
 moved, as after a rebase, the diff from that head's change replayed onto the new merge base (`git merge-tree`) to the new head, which leaves out what the base
-brought. When that replay conflicts, the patch is the plain diff, which holds the base's changes too,
-and the prompt says so. `prompts/review-follow-up.md` shows the agent each comment and reply as data
+brought. That head's change starts at the merge base the review of that head read its diff from, its
+`run.json`'s `merge_base`, or `rebased.json`'s when a rebase carried the review there, so a stacked
+PR restacked onto a parent PR whose commits were amended replays only its own change: the merge base
+of the old head and the parent's new head is below the parent's old commits, whose replay onto their
+amended versions would conflict. When the base's own commits edited some of the same lines as that
+head's change, the replay conflicts there, and Whooper replays it again with that head's side winning
+each conflict (`git merge-tree -X theirs`): the patch then leaves out what the base brought elsewhere,
+but in the files where both edited the same lines it may show the base's edits as the author's.
+`follow-up.json`'s `since` says `resolved`, its `resolved` names those `files` and the merge bases
+the base moved between (`old_base`, `new_base`), `base-edits.patch` beside the patch holds the base's
+own changes to those files between the two (`git diff <old_base> <new_base> -- <files>`), and the
+prompt names the files and tells the agent to check a change there against `base-edits.patch` before
+it calls the change the author's. When git cannot write `base-edits.patch`, the patch is the plain
+diff, as below. For example, the author merges main, whose commit renamed
+a variable on the same line the PR changed: the patch shows that rename as a change since the review,
+and the prompt names the file. When even that replay fails, as when one side deleted a file the
+other edited, the patch is the plain diff, which holds the base's changes too, and the prompt says
+so. `prompts/review-follow-up.md` shows the agent each comment and reply as data
 and asks it to judge, by the code at the new head and what it runs, not by a reply's or a commit's
 word, whether each is `fixed`, with the file and line at the new head, `fixed_incorrectly`, a fix
-that doesn't hold, `answered` in its thread, quoting the reply, `answer_wrong`, an answer that
+that doesn't hold, `answered` in its thread or by an edit to the PR's body, quoting the reply or the
+body, `answer_wrong`, an answer that
 doesn't hold, or still `open`, in the overview's `follow_up`, with `problem`, what is still wrong,
 for the two that don't hold. For each of those with a link on GitHub, it drafts a reply in its thread
 in findings.json's `thread_replies` (`comment`, such as `r1-c2`, and `body`), whatever its round. It also reviews what
@@ -3041,11 +3085,13 @@ replies, with `response` null; such a submit counts as no posted review, so the 
 checks the review you posted. When a reply fails, the replies after it are not posted, and
 whooper-submit says which.
 
-The agent may also find that a comment of yours was wrong itself, `doesnt_hold`, with the evidence,
-such as ``"`parse` already trims the input (`src/parse.rs:40`)"``; only a comment may be, not a
-review message. Whooper then drafts a retraction in its thread, `retract-r1-c2`, its text
-`Retracting this: ` and the evidence, which starts included; Your comments shows the comment as
-Comment was wrong, in the text's color, with `Draft retraction in this thread, which resolves it`
+The agent may also find that a comment of yours was wrong itself, when you posted it, `doesnt_hold`,
+with the evidence, such as ``"`parse` already trims the input (`src/parse.rs:40`)"``; only a comment
+may be, not a review message. A comment that a later commit or an edit to the PR's body made stop
+applying is `fixed` or `answered`, never `doesnt_hold`. For a `doesnt_hold` comment, Whooper drafts
+a retraction in its thread, `retract-r1-c2`, its text `Retracting this: ` and the evidence, which
+starts included; Your comments shows the comment as Comment was wrong, in the text's color, with
+`Draft retraction in this thread, which resolves it`
 under it, and it counts neither against approving nor among the items to address. The follow-up saves
 each thread's GraphQL node ID with its comment (`thread_id` in `follow-up.json`, from the review
 threads' `id` the run's GitHub read asks for). whooper-submit names it in the request's reply as
@@ -3168,11 +3214,16 @@ submitted too: those comments are on GitHub, where a follow-up checks them, and 
 before it. A replay with `--as-of` carries none.
 
 `prompts/review-carried.md` lists each draft for the agent with its ID, where it was, whether you
-included it, who wrote it, and its text, and asks it to judge each again in findings.json's
+included it, who wrote it, the head it was first written at when that is older than the earlier
+review's (a draft carried through more than one review), and its text, and asks it to judge each
+again in findings.json's
 `carried`, one entry per draft: `still_applies`, with the draft's `path`, `side`, and `line` in the
 new diff; `check_nearby`, the same with a `note` such as `lines 40–48 changed`; `fixed`, with a
-`reason` such as `Fixed in a1b2c3d: the nil check was added`; or `doesnt_hold`, the point was wrong,
-with the evidence as its `reason`, such as ``"`parse` already trims the input (`src/parse.rs:40`)"``.
+`reason` such as `Fixed in a1b2c3d: the nil check was added`, or `Answered in the PR's body: ...`
+for a question the body now answers; or `doesnt_hold`, the point was wrong when it was written, at
+the head it was written at, with the evidence as its `reason`, such as ``"`parse` already trims the
+input (`src/parse.rs:40`)"``. A draft that a commit or an edit to the PR's body made stop applying
+since it was written is `fixed`, never `doesnt_hold`.
 It must not report a point a draft already makes; one of its own that turns out the same goes in `dropped` with the reason `the user already
 says this`. The agent never writes a draft's text: when the run ends, Whooper reads your drafts in
 the earlier review again, with any change you made while the run worked, and copies each one's text
@@ -3189,7 +3240,9 @@ was on a.go:12 at <head>`. Renamed files count as gone.
 
 The run folder keeps the result as `carried.json`, and the new review's drafts start with each draft
 as a comment of yours, `carried-1`, `carried-2`, ..., with `carried` naming the earlier run and draft,
-its status, how it was placed (`review` or `line`), and its note or reason. A draft that still
+its status, how it was placed (`review` or `line`), its note or reason, and `written_at`, the head it
+was first written at, which later reviews carry along. A draft carried before `written_at` existed
+takes the earlier review's head, the oldest head Whooper knows it at. A draft that still
 applies, or that the review didn't check, starts included or left out as you had it, a finding you
 never touched included as it started; one the review calls fixed or says doesn't hold, with the
 reason `Doesn't hold: <evidence>`, or whose line is gone, starts left out by Whooper. A draft that was one of Whooper's findings or candidates keeps the
@@ -3236,13 +3289,25 @@ naming the new head, and `rebased.patch`, the change there; the record at the ne
 `carried_from` naming the run, so whooper-select drops the head's items, saying `rebased with no change
 to the PR's own lines; review <run-id> still applies`, and takes the PR off the recheck list. The findings and
 drafts stay, their lines counted in `diff.patch` as the page shows them, and whooper-submit posts them
-on the new head. A change that differs in any added or removed line, a head the user asked to review with Rerun,
-Review anyway, or `request --queue`, and a review that failed, runs, waits, or whose PR you parked get a
-review as before, as does any item when git cannot tell, as when the fetch fails, which select and
-sync say on their error output. For example, PR #12 changes line 15 of `a.txt`; main gains 5 lines at
-the top of `a.txt`, and the author rebases: the poll lists #12 at its new head, select starts nothing,
-the row says `rebased, no code change`, and Submit posts the
+on the new head. A change that differs in any added or removed line, and a review that failed, runs,
+waits, or whose PR you parked get a review as before, as does any item when git cannot tell, as when
+the fetch fails, which select and sync say on their error output. For example, PR #12 changes line 15
+of `a.txt`; main gains 5 lines at the top of `a.txt`, and the author rebases: the poll lists #12 at
+its new head, select starts nothing, the row says `rebased, no code change`, and Submit posts the
 finding on line 15 at the new head as a comment on line 20.
+
+A rebase does not get a review because you asked for one either. A head you asked to review with
+Rerun or `request --queue` goes through the same comparison in select and sync. A review that reaches
+whooper-review some other way makes it as it starts, before it makes a run folder or sets anything
+up: when the head only rebased, it carries the review forward the same way, with `by` `review` in
+`rebased.json`, makes no run folder, prints the run whose review still applies, and the round says
+`review of <pr> ended: rebased with no change to the PR's own lines; review <run-id> still applies`
+and notes the review's outcome `rebased` in `last-round.json`. So a requested stack whose lower PRs only
+rebased onto their restacked parents runs the agent only on the PRs whose own lines changed. Only
+Review anyway (`whooper rerun --full`) reviews such a head again, and so does a follow-up of new
+replies in your comments' threads that the PR's newest review hasn't read, which only a review can
+judge: the follow-up counts them against the PR's newest review when it is queued, and a review that
+started after that read them, so a Rerun of a follow-up that already judged its replies carries too.
 
 A PENDING review or a thread reply does not count as reviewing. Slack text is untrusted: an ask
 must name a post, thread reply, or DM slackdump read, and only plain
@@ -3500,7 +3565,10 @@ the code asks for ([Which Go the steps run](#which-go-the-steps-run)), and the r
 `diff.relative=true`, `diff.context=0`, and `color.diff=false`, since gremlins compares paths relative to
 its folder, takes each hunk's added lines as one range, and cannot read color. gremlins runs the folder's
 tests with coverage, those of the folders below it too, then for each changed line they run makes one small change at a time, such as `>` to
-`>=`, in a copy of the module, and runs the line's package's tests again. So, as the test-gaps step does,
+`>=`, in a copy of the module, and runs the line's package's tests again. That copy sits in a temporary
+folder with no `.go-version` or `.tool-versions` above it, where a version manager's `go` (asdf's,
+mise's, goenv's) would run its default Go, so on this Mac gremlins finds first on `PATH` the `go` in
+the `GOROOT` that `go` runs in the folder. So, as the test-gaps step does,
 it leaves out a folder with a package of more than 4 MB of Go source in it or below, which could run the
 environment out of memory, and `limits` says so; a changed folder below it with no such package still runs.
 Whooper keeps only lines the diff adds and `test_gaps.json` does not list as not run, a surviving change first,
@@ -4061,7 +4129,10 @@ head and the merge base without their history, where git finds no merge base, so
 --merge-base <merge base>` runs as `git diff <merge base>`, the same diff, since Whooper already knows
 the merge base; and `go mod download`, which needs the modules' zips that a setup may delete to keep
 the snapshot small, and the network the environment lacks, does nothing, since the setup already
-fetched the modules. gopls runs there for the whole step, spoken to
+fetched the modules. gremlins also gets `GOROOT`, the Go that `go` runs in the folder it starts in:
+it tests each change in a copy of the module in a temporary folder, where a `go` that picks its Go
+by the nearest `.go-version`, as the review images' does, would find none and run its default Go.
+gopls runs there for the whole step, spoken to
 over its stdin, which the provider must keep open. The connections step makes its environment only
 for a diff with Go, JavaScript, or TypeScript files, and doesn't wait, as a local review does, until
 fewer than 2 reviews run gopls or TypeScript on this Mac; its name search, `git grep`, reads this Mac's
@@ -4082,7 +4153,11 @@ still live, the agent's included while it runs, and the snapshot, each until its
 a failed delete being noted in the review's error output; and what ran where (`ran`, such as
 `{"setup": "provider", "connections": "provider"}`; `connections` is "this Mac" for a diff with no Go,
 JavaScript, or TypeScript file, whose name search makes no environment), which a section Whooper adds
-to `log.md`, Where this review ran, says too.
+to `log.md`, Where this review ran, says too. whooper-status and whooper-reviews give each review
+`provider`, the provider `place` names, which a review writes as it starts there, else null; the page marks
+such a review, of a PR or of local work, with a cloud and the provider's name at the start of its
+row's details line, "☁ CoreWeave", as in its entry on the page of a cause that holds it back, and of
+its header's, "☁ Ran on CoreWeave".
 
 Reviews run all on this Mac or all on the provider, never mixed, so a round on a provider runs
 `[review] provider_parallel` reviews at once (5 by default, at most 32), whatever this Mac's load:
@@ -4107,7 +4182,7 @@ as any failed step does. The review's end deletes what the provider still lists 
 environments, and its own setup snapshot, a near miss's or a miss's (a review that started from a
 dependency store made none): a snapshot of 4 GB kept 14 days for each review filled CoreWeave's
 room for snapshots (`CWSANDBOX_FSS_QUOTA_EXCEEDED`). When an ask or a swarm agent uses it as the
-review ends, as `review-local --swarm` has its agents do, it stays until the last of
+review ends, as `review-local-work --swarm` has its agents do, it stays until the last of
 them ends, which deletes it. An ask or a swarm agent about the review later sets the review's
 environment up again at its first message ([Asks on a provider](#asks-on-a-provider)), and keeps
 that snapshot for the run's later asks, which `run.json`'s `place` records with the image's `PATH`
@@ -4292,7 +4367,7 @@ Devin, with the same warning a review on a provider gives). Its answer comes bac
 eevee's redaction, and nothing else of the environment does. Its environments carry the labels
 `owner`, `product=whooper`, `run`, `job=swarm`, `angle`, `ask`, and `phase` (`setup` or `swarm`).
 
-A swarm's agents start from one setup snapshot: the review's, when `review-local --swarm` with
+A swarm's agents start from one setup snapshot: the review's, when `review-local-work --swarm` with
 reviews on the same provider has it left for them, a dependency store that fits the PR, or one an
 earlier ask or agent of the run kept; any other swarm makes its own, as a review would now, in a
 setup environment of the first agent's, topping up the repo's newest dependency store (falling back
@@ -4419,8 +4494,8 @@ while more than its own limit and 5 minutes of that is left.
   message opens an environment of its own. After the sandbox goes, asks open one from the store or the review's
   snapshot as before.
 - **A fix agent** stays on this Mac, since it pushes with your git login, which never goes into a
-  provider's environment. Its brief tells it to run builds and tests with `whooper check --pr <n>
-  --repo <owner/name> -- <command>`, which runs them in the review's sandbox (below), and to run on
+  provider's environment. Its brief tells it to run builds and tests with `whooper sandbox run --pr
+  <n> --repo <owner/name> -- <command>`, which runs them in the review's sandbox (below), and to run on
   this Mac only a check that needs it, such as one in a browser.
 - **Before each follow-up** uses the sandbox, what the one before it left goes: the processes of
   its user (the review's agent and steps, an ask's agent, checks each run as users of their own),
@@ -4439,9 +4514,9 @@ it at its lifetime, and `whooper run`, as it starts and before each round, start
 sandbox-keeper --sweep`, which deletes what is past its time, starts a keeper for each record whose
 keeper is gone, and, as it starts, deletes the check sandboxes no record names.
 
-#### Run builds and tests in a sandbox: whooper check
+#### Run builds and tests in a sandbox: whooper sandbox run
 
-`whooper check [--fresh] [--pr <n>] [--repo <owner/name>] -- <command> [args...]`, from a checkout
+`whooper sandbox run [--fresh] [--pr <n>] [--repo <owner/name>] -- <command> [args...]`, from a checkout
 of a repo with a dependency store ([Dependency stores](#dependency-stores)), runs the command on
 the provider eevee's config names for `[whooper] review` rather than on this Mac, as a coding
 agent's heavy builds and tests should, Devin's and Claude's sessions included. It:
@@ -4467,15 +4542,17 @@ Where it runs:
   its sandbox over, up to 5 minutes, and for another check running in the same sandbox.
 - **Else a check sandbox** of your checkout's own, opened from the repo's newest store with
   `[check] resources` (`{cpu = "8", memory = "16Gi"}` by default), which stays
-  `[review] sandbox_keep_minutes` after its last check; `whooper check --done` deletes it at once.
+  `[review] sandbox_keep_minutes` after its last check; `whooper sandbox delete [--repo
+  <owner/name>]` deletes it at once.
   `--fresh` opens a new one in its place. Check sandboxes count against `[review]
   provider_parallel` with the reviews running: a check that would pass it waits, saying so, and a
   round's reviews wait for them ("held: 1 check sandbox hold provider slots"). They carry the labels
   `owner`, `product=whooper`, `job=check`, and `check` (a hash of the checkout's path).
 
 Run on this Mac what only it can run, such as a test in a browser or one that needs macOS, and
-what the sandbox's image lacks. Measured on CoreWeave from a Whooper checkout, `whooper check --
-cargo test --test blackbox gaps` took 96 s the first time (a check sandbox opened in 14 s, the build
+what the sandbox's image lacks. `whooper check` only runs a review round now: given a command, it
+refuses and names `whooper sandbox run`. Measured on CoreWeave from a Whooper checkout, `whooper
+sandbox run -- cargo test --test blackbox gaps` took 96 s the first time (a check sandbox opened in 14 s, the build
 and 37 tests in 77 s) and 37 s the second (ready in 4 s, tests in 30 s).
 
 ## Approvals
@@ -4518,7 +4595,10 @@ WebSearch tools in `dontAsk` mode, which denies any call that would wait for an 
 allowed by name, git and every Slack tool denied, from an empty folder with `--setting-sources
 project` and `--strict-mcp-config`; Devin starts in an empty directory in accept-edits mode with
 your Devin config minus its allow rules, plus allow rules for the same commands and deny rules for
-git and every Slack tool.
+git and every Slack tool. `devin -p` would end such a run with no answer at the first call that waits
+for an approval, so a `PermissionRequest` hook refuses each one, and a `PreToolUse` hook refuses git,
+and the agent goes on without them; whooper request's lookup run on Devin gets the first hook too.
+A Slack tool's call still ends the run.
 Only Whooper's own commands write to GitHub, with the user's own login, each when the user chooses
 to: whooper-submit posts the one review the user chose in a run's `drafts.json`, and an approval of a
 run that is not safe to approve only after the user looked and passed `--approve-anyway`; editing the
@@ -4638,7 +4718,12 @@ that ignores TERM or a cleanup that hangs, with everything that started, so a st
 ends its round, the reviews, and their runs within about 4 seconds, before the SIGKILL Prompting
 Time sends whooper-run 5 seconds after its TERM; a review cut short so may leave its lock behind,
 with the files it made for itself in the lock, and the next review of the PR takes the lock over and
-deletes them. The next review to take its checkout folder cleans its worktrees, and its `tmp/` and
+deletes them. Its teardown script still runs: a review that runs the repo's setup script on this Mac
+first starts `whooper cleanup --pending <checkout folder>` in a session of its own, which the stop
+doesn't reach, and which, once the killed review lets its checkout folder go, runs the teardown script
+with the variables the setup script left, so what that started, such as a container or a dev server,
+stops; one that fails is a failed cleanup. A review that finds a teardown still pending in the checkout
+folder it takes, as when that process was killed too, runs it before its own setup script. The next review to take its checkout folder cleans its worktrees, and its `tmp/` and
 other scratch folders and refs go at the next round, or as whooper-run starts ([Disk use](#disk-use)). Once whooper-run or a round stops,
 it ignores a second Ctrl-C, which could otherwise leave its lock behind. Interrupt any other
 script with Ctrl-C, or stop a review with `kill $(cat ~/.local/state/whooper/locks/*/pid)`.
@@ -4899,7 +4984,7 @@ the recheck list while the commands above write to it.
   Without it a poll reads the last 24 hours.
 - `prs/<owner>-<repo>-<pr>/<head>.<kind>.json`: a record of work on one head:
   `{"status": "running" | "done" | "failed" | "stale" | "retry", "failures": <n>, "started_at": "<ISO 8601 time>"}`.
-  A record whooper-select or whooper-sync wrote for a no-op rebase says done and names the review it
+  A record whooper-select, whooper-sync, or whooper-review wrote for a no-op rebase says done and names the review it
   carries forward as `carried_from` ([No-op rebases](#no-op-rebases)).
   whooper-review writes running when it starts and failed, with one more failure, when it stops
   without findings, and then puts the review on the recheck list. whooper-review writes done when
@@ -4986,7 +5071,8 @@ the recheck list while the commands above write to it.
   (`done`, `poll_failed`, or `interrupted`), how many items it selected, the PRs whose reviews waited
   for their PR to settle (`settling`), and each review's PR and
   outcome, in the order the reviews ended, where each review the round stopped in is `interrupted`, and one it did not start after
-  another stopped at a cause that stops every review is `waiting`.
+  another stopped at a cause that stops every review is `waiting`, and one that found its head only
+  rebased, which kept the PR's newest review, is `rebased` ([No-op rebases](#no-op-rebases)).
 - `rounds.jsonl`: the rounds that started in the last 15 days, oldest
   first, one JSON object a line, which whooper-round adds as each round ends and whooper-run as it
   skips one while paused: the round's start and end as Unix

@@ -1,12 +1,12 @@
 ---
-name: whooper-local-review
+name: whooper-review-local-work
 description: Use when you have finished a coherent change in a checkout of a repo Whooper reviews and want a full code review before opening a pull request, or the user asks for a Whooper review, a local review, or a swarm of agents to try to break the change.
 ---
 
-# Whooper local review
+# Whooper review of local work
 
-`whooper review-local` gives work in a checkout the review Whooper gives a pull request: the repo's
-setup script, untested changed lines, callers of the changed code, the user's review skills, a
+`whooper review-local-work` gives work in a checkout the review Whooper gives a pull request: the
+repo's setup script, untested changed lines, callers of the changed code, the user's review skills, a
 walkthrough, and mutation testing, then optionally a swarm of agents that each try to break the
 change, and a change capture: the change run at the base and at the head, as screenshots or outputs,
 with what differs marked. It changes nothing in the checkout and posts nothing: uncommitted changes are reviewed from a
@@ -27,13 +27,23 @@ A review is a paid agent run of 10 to 30 minutes. Run it at milestones, not afte
 - When the user asks for a Whooper review, a local review, or a swarm on the change.
 - Not for a one-line fix, and not again until you changed something the last review would see.
 
+## Heavy builds and tests before the review
+
+For a build or test run too heavy for this machine, run it on the review's provider instead:
+`whooper sandbox run -- <command>` from the checkout. It sends the checkout's files, uncommitted
+changes included, to a sandbox made from the repo's dependency store, streams the output, and exits
+with the command's code. Later runs reuse that sandbox; `whooper sandbox delete` deletes it, and it
+also goes `[review] sandbox_keep_minutes` (10 by default) after the last run. A repo with no store
+says so; run the command here then. Keep checks that need macOS or the user's browser on this
+machine.
+
 ## Run it
 
 From the checkout, or with its path:
 
 ```sh
-bin/whooper review-local --wait --json            # from Whooper's folder: add the checkout's path
-whooper review-local ~/code/widgets --wait --json
+bin/whooper review-local-work --wait --json            # from Whooper's folder: add the checkout's path
+whooper review-local-work ~/code/widgets --wait --json
 ```
 
 Useful options (each overrides the user's `[local]`, `[review]`, or `[swarm]` setting for this run):

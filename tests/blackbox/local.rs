@@ -1,4 +1,4 @@
-//! Black-box tests of whooper review-local: a review of work in the user's checkout of
+//! Black-box tests of whooper review-local-work: a review of work in the user's checkout of
 //! sample-org/plain-repo, a branch with a commit and uncommitted changes, with a fake claude.
 
 use std::fs;
@@ -69,9 +69,23 @@ fn a_local_review_reviews_the_branch_and_uncommitted_work_without_changing_the_c
     let w = Whooper::new();
     let top = checkout(&w);
     reviewing_claude(&w);
+    // A node_modules linked to another checkout's, as a worktree's often is, stays out of the review;
+    // an edit to a file the repo commits under a node_modules folder goes in.
+    let fixture = top.join("fixtures/node_modules/pkg");
+    fs::create_dir_all(&fixture).unwrap();
+    fs::write(fixture.join("index.js"), "committed\n").unwrap();
+    w.git(&top, &["add", "fixtures"]);
+    w.git(&top, &["commit", "--quiet", "-m", "A fixture"]);
+    fs::write(fixture.join("index.js"), "edited\n").unwrap();
+    std::os::unix::fs::symlink(w.root(), top.join("node_modules")).unwrap();
     let before = state_of(&w, &top);
 
-    let out = w.run(&["review-local", top.to_str().unwrap(), "--wait", "--json"]);
+    let out = w.run(&[
+        "review-local-work",
+        top.to_str().unwrap(),
+        "--wait",
+        "--json",
+    ]);
     let stderr = String::from_utf8_lossy(&out.stderr);
     assert!(
         out.status.success(),
@@ -95,9 +109,10 @@ fn a_local_review_reviews_the_branch_and_uncommitted_work_without_changing_the_c
     // The review saw the commit, the uncommitted change, and the untracked file.
     let run = w.state.join("runs").join(run_id);
     let diff = fs::read_to_string(run.join("diff.patch")).unwrap();
-    for line in ["+two", "+sting", "+new file"] {
+    for line in ["+two", "+sting", "+new file", "+edited"] {
         assert!(diff.contains(line), "{line} in {diff}");
     }
+    assert!(!diff.contains("b/node_modules"), "{diff}");
     let prompt = fs::read_to_string(w.fakes.join("prompt.md")).unwrap();
     assert!(
         prompt.contains(
@@ -151,14 +166,18 @@ fn a_local_review_reviews_the_branch_and_uncommitted_work_without_changing_the_c
         .expect("the local review is listed");
     assert_eq!(review["pr"], Value::Null);
     assert_eq!(review["local"]["branch"], "feature");
+    // It ran on this Mac, so it names no provider.
+    assert_eq!(review["provider"], Value::Null);
     assert_eq!(
         review["item"],
         json!({"id": run_id, "group": "local", "title": "feature · local work",
-               "detail": "sample-org/plain-repo · needs a look · 1 comment", "dot": "attention",
+               "detail": "plain-repo · uncommitted changes · needs a look · 1 comment", "dot": "attention",
                "project": null, "updated_at": review["ended_at"], "route": format!("/reviews/{run_id}"),
                "actions": ["remove"]})
     );
     let status: Value = serde_json::from_str(&w.ok(&["status"])).unwrap();
+    // The home folder, which the page's header shows as ~ at the start of the checkout's path.
+    assert_eq!(status["home"], w.home.to_str().unwrap(), "{status}");
     assert!(
         status["status_v2"]["items"]
             .as_array()
@@ -176,7 +195,7 @@ fn options_leave_out_uncommitted_work_and_set_the_reviews_model_and_skills() {
     let top = checkout(&w);
     reviewing_claude(&w);
     let out = w.run(&[
-        "review-local",
+        "review-local-work",
         top.to_str().unwrap(),
         "--committed",
         "--model",
@@ -210,6 +229,32 @@ fn options_leave_out_uncommitted_work_and_set_the_reviews_model_and_skills() {
 }
 
 #[test]
+fn a_checkout_whose_only_change_is_a_linked_node_modules_reviews_its_head() {
+    let w = Whooper::new();
+    let top = checkout(&w);
+    reviewing_claude(&w);
+    w.git(&top, &["checkout", "--quiet", "--", "."]);
+    w.git(&top, &["clean", "--quiet", "-fd"]);
+    std::os::unix::fs::symlink(w.root(), top.join("node_modules")).unwrap();
+    let out = w.run(&[
+        "review-local-work",
+        top.to_str().unwrap(),
+        "--skip",
+        "gaps,mutation",
+        "--wait",
+        "--json",
+    ]);
+    assert!(
+        out.status.success(),
+        "{}",
+        String::from_utf8_lossy(&out.stderr)
+    );
+    let result: Value = serde_json::from_slice(&out.stdout).unwrap();
+    assert_eq!(result["snapshot"], false);
+    assert_eq!(result["head_sha"], w.git(&top, &["rev-parse", "HEAD"]));
+}
+
+#[test]
 fn base_takes_any_revision_such_as_the_commit_before_the_last() {
     let w = Whooper::new();
     let top = checkout(&w);
@@ -217,7 +262,7 @@ fn base_takes_any_revision_such_as_the_commit_before_the_last() {
     w.git(&top, &["commit", "--quiet", "-am", "Add sting"]);
     reviewing_claude(&w);
     let out = w.run(&[
-        "review-local",
+        "review-local-work",
         top.to_str().unwrap(),
         "--base",
         "HEAD~1",
@@ -256,17 +301,17 @@ fn review_local_refuses_what_it_cannot_review() {
     };
     let path = top.to_str().unwrap();
     refused(
-        &["review-local", path, "--skip", "lint"],
+        &["review-local-work", path, "--skip", "lint"],
         "--skip takes steps from setup, gaps, connections, examples, mutation, not lint",
     );
     refused(
-        &["review-local", path, "--swarm", "9"],
+        &["review-local-work", path, "--swarm", "9"],
         "--swarm takes a number of agents from 0 to 6, not 9",
     );
     // Each swarm agent takes an angle of its own; this is refused before the review, not after it.
     refused(
         &[
-            "review-local",
+            "review-local-work",
             path,
             "--swarm",
             "3",
@@ -277,21 +322,21 @@ fn review_local_refuses_what_it_cannot_review() {
         "3 agents need 3 angles, and only 2 are chosen: trust, inputs",
     );
     refused(
-        &["review-local", path, "--repo", "example-org/other"],
+        &["review-local-work", path, "--repo", "example-org/other"],
         "example-org/other has no [repos.\"example-org/other\"] table",
     );
     refused(
-        &["review-local", path, "--base", "nope"],
+        &["review-local-work", path, "--base", "nope"],
         "nope names no commit",
     );
     refused(
-        &["review-local", w.root().to_str().unwrap()],
+        &["review-local-work", w.root().to_str().unwrap()],
         "is not in a git checkout",
     );
     // A checkout with nothing new since its base has nothing to review.
     w.git(&top, &["stash", "--include-untracked", "--quiet"]);
     w.git(&top, &["checkout", "--quiet", "main"]);
-    refused(&["review-local", path], "nothing to review");
+    refused(&["review-local-work", path], "nothing to review");
     // A checkout whose remotes name no configured repo needs --repo.
     w.git(
         &top,
@@ -302,7 +347,10 @@ fn review_local_refuses_what_it_cannot_review() {
             "https://github.com/unknown/elsewhere.git",
         ],
     );
-    refused(&["review-local", path], "names a repo in Whooper's config");
+    refused(
+        &["review-local-work", path],
+        "names a repo in Whooper's config",
+    );
     assert!(
         !w.state.join("runs").exists()
             || fs::read_dir(w.state.join("runs")).unwrap().next().is_none()
@@ -327,7 +375,12 @@ fn an_ask_about_a_running_local_review_finds_its_lock_and_waits() {
     );
     assert!(fake.contains(" ask "), "{fake}");
     fs::write(w.fakes.join("claude"), fake).unwrap();
-    let out = w.run(&["review-local", top.to_str().unwrap(), "--wait", "--json"]);
+    let out = w.run(&[
+        "review-local-work",
+        top.to_str().unwrap(),
+        "--wait",
+        "--json",
+    ]);
     assert!(
         out.status.success(),
         "{}",
@@ -352,7 +405,7 @@ fn a_swarm_or_capture_that_cannot_start_still_prints_the_finished_review() {
     assert!(fake.contains("/asks"), "{fake}");
     fs::write(w.fakes.join("claude"), fake).unwrap();
     let out = w.run(&[
-        "review-local",
+        "review-local-work",
         top.to_str().unwrap(),
         "--swarm",
         "1",
@@ -389,7 +442,7 @@ fn swarm_starts_the_swarm_on_the_finished_review_and_wait_waits_for_its_answers(
     let top = checkout(&w);
     reviewing_claude(&w);
     let out = w.run(&[
-        "review-local",
+        "review-local-work",
         top.to_str().unwrap(),
         "--swarm",
         "2",
@@ -451,7 +504,7 @@ fn a_failed_teardown_is_listed_and_cleanup_runs_it_again() {
         "[repos.\"sample-org/plain-repo\"]\n",
         "[repos.\"sample-org/plain-repo\"]\nsetup = \"setup.sh\"\nteardown = \"teardown.sh\"\n",
     );
-    let out = w.run(&["review-local", top.to_str().unwrap(), "--wait"]);
+    let out = w.run(&["review-local-work", top.to_str().unwrap(), "--wait"]);
     assert!(
         out.status.success(),
         "{}",
@@ -508,7 +561,10 @@ fn stop_ends_a_local_reviews_teardown_that_hangs() {
         "[repos.\"sample-org/plain-repo\"]\nsetup = \"setup.sh\"\nteardown = \"teardown.sh\"\n",
     );
     let log = w.root().join("log");
-    let _review = w.start(&["review-local", top.to_str().unwrap(), "--wait"], &log);
+    let _review = w.start(
+        &["review-local-work", top.to_str().unwrap(), "--wait"],
+        &log,
+    );
     wait_for("the teardown", || tearing.exists());
     let id = fs::read_dir(w.state.join("runs"))
         .unwrap()
@@ -541,7 +597,7 @@ fn skipping_setup_runs_neither_the_setup_nor_the_teardown_script() {
         "[repos.\"sample-org/plain-repo\"]\nsetup = \"setup.sh\"\nteardown = \"teardown.sh\"\n",
     );
     let path = top.to_str().unwrap();
-    let out = w.run(&["review-local", path, "--skip", "setup", "--wait"]);
+    let out = w.run(&["review-local-work", path, "--skip", "setup", "--wait"]);
     assert!(
         out.status.success(),
         "{}",
@@ -550,7 +606,7 @@ fn skipping_setup_runs_neither_the_setup_nor_the_teardown_script() {
     for name in ["setup", "teardown"] {
         assert!(!w.root().join(format!("{name}.ran")).exists(), "{name} ran");
     }
-    let out = w.run(&["review-local", path, "--wait"]);
+    let out = w.run(&["review-local-work", path, "--wait"]);
     assert!(
         out.status.success(),
         "{}",
@@ -593,7 +649,7 @@ esac
         ),
     );
     let out = w.run(&[
-        "review-local",
+        "review-local-work",
         top.to_str().unwrap(),
         "--capture",
         "--wait",
@@ -628,7 +684,7 @@ esac
     assert_eq!(result["swarm"], json!([]));
 
     // Without --wait nothing would start them.
-    let out = w.run(&["review-local", top.to_str().unwrap(), "--capture"]);
+    let out = w.run(&["review-local-work", top.to_str().unwrap(), "--capture"]);
     assert_eq!(out.status.code(), Some(1));
     assert!(
         String::from_utf8_lossy(&out.stderr)
@@ -642,7 +698,12 @@ fn a_failed_local_review_leaves_status_and_the_lists_readable_and_is_never_retri
     let top = checkout(&w);
     reviewing_claude(&w);
     w.fake_claude("echo 'the agent crashed' >&2; exit 1;");
-    let out = w.run(&["review-local", top.to_str().unwrap(), "--wait", "--json"]);
+    let out = w.run(&[
+        "review-local-work",
+        top.to_str().unwrap(),
+        "--wait",
+        "--json",
+    ]);
     assert_eq!(out.status.code(), Some(1));
     let result: Value = serde_json::from_slice(&out.stdout).unwrap();
     let run_id = result["run_id"].as_str().unwrap().to_string();
@@ -674,7 +735,12 @@ fn a_local_review_whose_agent_leaves_no_findings_fails_with_why_and_does_not_cra
     reviewing_claude(&w);
     // The review's agent exits 0 but prints no result, so it leaves no findings.
     w.fake_claude("exit 0;");
-    let out = w.run(&["review-local", top.to_str().unwrap(), "--wait", "--json"]);
+    let out = w.run(&[
+        "review-local-work",
+        top.to_str().unwrap(),
+        "--wait",
+        "--json",
+    ]);
     assert_eq!(
         out.status.code(),
         Some(1),
@@ -739,12 +805,17 @@ fn two_local_reviews_started_at_once_each_get_a_run_of_their_own() {
     let children: Vec<_> = [&top, &other]
         .iter()
         .map(|folder| {
-            w.command(&["review-local", folder.to_str().unwrap(), "--wait", "--json"])
-                .env("WHOOPER_RUN_CLOCK", "2031-07-27T01:02:46.123Z")
-                .stdout(std::process::Stdio::piped())
-                .stderr(std::process::Stdio::piped())
-                .spawn_locked()
-                .unwrap()
+            w.command(&[
+                "review-local-work",
+                folder.to_str().unwrap(),
+                "--wait",
+                "--json",
+            ])
+            .env("WHOOPER_RUN_CLOCK", "2031-07-27T01:02:46.123Z")
+            .stdout(std::process::Stdio::piped())
+            .stderr(std::process::Stdio::piped())
+            .spawn_locked()
+            .unwrap()
         })
         .collect();
     let results: Vec<Value> = children
@@ -791,7 +862,7 @@ fn two_local_reviews_started_at_once_each_get_a_run_of_their_own() {
 #[test]
 fn a_local_review_starts_no_fix_agent_with_fixes_auto_on() {
     // The fix agent would edit the review's checkout of the work under review, which the agent that
-    // ran review-local is still changing, so a local review never starts one on its own.
+    // ran review-local-work is still changing, so a local review never starts one on its own.
     let w = Whooper::new();
     w.set_config("[fixes]\nauto = false\n", "[fixes]\nauto = true\n");
     let top = checkout(&w);
@@ -803,7 +874,12 @@ fn a_local_review_starts_no_fix_agent_with_fixes_auto_on() {
                       "title": "sting is unhandled", "draft": "Nothing reads sting."}],
         "approval": {"verdict": "look_first", "reason": "A nit."}}});
     fs::write(w.fakes.join("result.json"), result.to_string()).unwrap();
-    let out = w.run(&["review-local", top.to_str().unwrap(), "--wait", "--json"]);
+    let out = w.run(&[
+        "review-local-work",
+        top.to_str().unwrap(),
+        "--wait",
+        "--json",
+    ]);
     let stderr = String::from_utf8_lossy(&out.stderr);
     assert!(out.status.success(), "{stderr}");
     let result: Value = serde_json::from_slice(&out.stdout).unwrap();

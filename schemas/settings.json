@@ -261,7 +261,7 @@
     },
     "local": {
       "title": "Local reviews",
-      "description": "whooper review-local reviews work in one of your checkouts before it is a pull request. Its options override these for one review.",
+      "description": "whooper review-local-work reviews work in one of your checkouts before it is a pull request. Its options override these for one review.",
       "type": "object",
       "additionalProperties": false,
       "properties": {

@@ -7,6 +7,8 @@ use std::os::unix::fs::PermissionsExt;
 use std::os::unix::process::CommandExt;
 use std::path::{Path, PathBuf};
 use std::process::{Child, Command, Output};
+use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::{Arc, mpsc};
 use std::time::{Duration, Instant};
 
 use eevee_sandbox::spawn::Spawn;
@@ -126,12 +128,86 @@ pub struct Whooper {
     #[allow(dead_code)]
     pub tmp: tempfile::TempDir,
     /// The commands' TMPDIR, beside the throwaway folder rather than in it, as the user's is: a round
-    /// deletes old go-build folders there.
+    /// deletes old go-build folders there. Spelled as the system spells it, /private/var/... on macOS,
+    /// as the folder is, so go names a file there by its shorter path from a folder in the throwaway
+    /// folder, ../../../../.tmpX/..., as it does a review's tmp/ from head/.
     pub temp: tempfile::TempDir,
     pub fakes: PathBuf,
     pub config: PathBuf,
     pub state: PathBuf,
     pub home: PathBuf,
+    limit: TimeLimit,
+}
+
+/// How long a black-box test may run, from its Whooper::new, before TimeLimit kills its processes;
+/// WHOOPER_TEST_SECONDS sets another. The slowest tests took up to 41 seconds with 4 test threads at
+/// a load average near 25 (ask_provider, env_reviews, gaps; 2026-12-23), so 300 leaves room for a
+/// loaded Mac and still stops a hang long before the 17 minutes one ask_provider test once waited.
+const TEST_SECONDS: u64 = 300;
+
+/// A black-box test's time limit. libtest has none, so one test waiting on a process that never ends
+/// would stall the whole run. Past the limit, a thread kills each process whose command line or
+/// environment names the test's folder, which ends the test's waits on them, and says so in the
+/// test's output; dropping the Whooper then fails the test. Other tests go on. It cannot stop a test
+/// that waits on no process, such as a loop of its own, nor kill what running_in cannot see.
+struct TimeLimit {
+    done: Option<mpsc::Sender<()>>,
+    passed: Arc<AtomicBool>,
+    seconds: u64,
+}
+
+impl TimeLimit {
+    fn start(root: &Path) -> TimeLimit {
+        let seconds = std::env::var("WHOOPER_TEST_SECONDS")
+            .ok()
+            .and_then(|s| s.parse().ok())
+            .unwrap_or(TEST_SECONDS);
+        let (done, wait) = mpsc::channel::<()>();
+        let passed = Arc::new(AtomicBool::new(false));
+        let (root, flag) = (root.to_path_buf(), passed.clone());
+        // Named for the test, so its output, which libtest captures, says which test ran out.
+        let test = std::thread::current()
+            .name()
+            .unwrap_or("the test")
+            .to_string();
+        std::thread::spawn(move || {
+            if wait.recv_timeout(Duration::from_secs(seconds))
+                != Err(mpsc::RecvTimeoutError::Timeout)
+            {
+                return;
+            }
+            flag.store(true, Ordering::SeqCst);
+            eprintln!("{test} ran past its {seconds}-second limit; killing its processes:");
+            for _ in 0..10 {
+                let left = running_in(&root);
+                if left.is_empty() {
+                    break;
+                }
+                let pids: Vec<String> = left.iter().map(i32::to_string).collect();
+                if let Ok(named) = Command::new("ps")
+                    .args(["-ww", "-o", "pid=,command=", "-p", &pids.join(",")])
+                    .output_locked()
+                {
+                    eprint!("{}", String::from_utf8_lossy(&named.stdout));
+                }
+                for pid in left {
+                    unsafe { libc::kill(pid, libc::SIGKILL) };
+                }
+                std::thread::sleep(Duration::from_millis(200));
+            }
+        });
+        TimeLimit {
+            done: Some(done),
+            passed,
+            seconds,
+        }
+    }
+
+    /// Ends the limit, and says whether the test ran past it.
+    fn end(&mut self) -> bool {
+        self.done.take();
+        self.passed.load(Ordering::SeqCst)
+    }
 }
 
 /// Writes body as an executable shell script at path. On macOS, /bin/sh only starts bash in its POSIX
@@ -170,6 +246,55 @@ fn stand_in(name: &str, body: &str) -> String {
         None => body.to_string(),
     }
 }
+
+/// A stand-in for `devin -p` that runs as Devin 3000.11.234 does for each command in fakes/commands:
+/// first its config's PreToolUse hooks, where one that exits 2 refuses the call and the run goes on;
+/// then a command a deny rule names ends the run with no answer, and one an allow rule names runs;
+/// and else its PermissionRequest hooks, where one that exits 2 refuses it, or the run ends with no
+/// answer, as no one is there to approve it. It writes fakes/calls, one line a call, saves its
+/// config in fakes/config.json, and answers with fakes/devin-answer in answer.md.
+const DEVIN_PRINT: &str = r#"use strict;
+use JSON::PP;
+(my $fakes = $0) =~ s{/[^/]*$}{};
+exit 0 if $ARGV[0] eq 'rm';
+my %arg;
+for my $i (0 .. $#ARGV - 1) { $arg{$ARGV[$i]} = $ARGV[$i + 1] if $ARGV[$i] =~ /\A--/ }
+sub slurp { local $/; open my $f, '<', $_[0] or die "$_[0]: $!"; <$f> }
+sub spew { open my $f, '>', $_[0] or die "$_[0]: $!"; print $f $_[1]; close $f }
+my $text = slurp($arg{'--config'});
+spew("$fakes/config.json", $text);
+my $config = decode_json($text);
+open my $calls, '>>', "$fakes/calls" or die;
+$calls->autoflush(1);
+sub hooks {
+  my ($event, $input) = @_;
+  for my $group (@{$config->{hooks}{$event} || []}) {
+    # Perl's empty pattern is the last one that matched, so an empty matcher is tested apart.
+    next unless $group->{matcher} eq '' || 'exec' =~ /$group->{matcher}/;
+    for my $hook (@{$group->{hooks}}) {
+      spew("$fakes/hook-in", encode_json({hook_event_name => $event, tool_name => 'exec', tool_input => $input}));
+      system('sh', '-c', "{ $hook->{command}\n} < '$fakes/hook-in' 2> '$fakes/hook-err'");
+      if ($? >> 8 == 2) { (my $why = slurp("$fakes/hook-err")) =~ s/\s+\z//; return $why }
+    }
+  }
+  return undef;
+}
+sub names {
+  my ($kind, $command) = @_;
+  return grep { /\AExec\((.*)\)\z/ && index("$command ", "$1 ") == 0 } @{$config->{permissions}{$kind} || []};
+}
+for my $command (split /\n/, slurp("$fakes/commands")) {
+  my $input = {command => $command};
+  if (defined(my $why = hooks('PreToolUse', $input))) { print $calls "$command: refused: $why\n"; next }
+  if (names('deny', $command)) { print $calls "$command: denied\n"; exit 0 }
+  if (names('allow', $command)) { print $calls "$command: ran\n"; next }
+  if (defined(my $why = hooks('PermissionRequest', $input))) { print $calls "$command: refused: $why\n"; next }
+  print STDERR "warning: rejected a tool call that requires confirmation. Running in non-interactive mode.\n";
+  exit 0;
+}
+spew('answer.md', slurp("$fakes/devin-answer"));
+spew($arg{'--export'}, '{"session_id": "s1", "steps": []}');
+"#;
 
 /// The first line of a claude stand-in after fake_claude, which has a session run CLAUDE_SESSION.
 pub const CLAUDE_SESSION_FIRST: &str = "case \" $* \" in *' --input-format '*) exec perl \"${0%/*}/claude-session.pl\" \"$@\" ;; esac\n";
@@ -311,6 +436,7 @@ impl Whooper {
         fs::create_dir_all(mode.parent().unwrap()).unwrap();
         fs::write(mode, "off").unwrap();
         Whooper {
+            limit: TimeLimit::start(&root),
             state: root.join("whooper"),
             tmp,
             temp: tempfile::tempdir().unwrap(),
@@ -344,7 +470,7 @@ impl Whooper {
             .env("XDG_STATE_HOME", self.root())
             .env("XDG_CACHE_HOME", self.root().join("cache"))
             .env("HOME", &self.home)
-            .env("TMPDIR", self.temp.path())
+            .env("TMPDIR", fs::canonicalize(self.temp.path()).unwrap())
             .env("GIT_CONFIG_GLOBAL", self.home.join(".gitconfig"))
             .env("GIT_CONFIG_NOSYSTEM", "1")
             .env("GIT_AUTHOR_NAME", "Sam")
@@ -357,7 +483,7 @@ impl Whooper {
             // ask's record, last 4 times as long, so a loaded machine doesn't run them out.
             .env("WHOOPER_WAIT_SCALE", "4")
             .env_remove("WHOOPER_RUN")
-            // The settings a review-local or swarm run lays over the config reach its agents, which
+            // The settings a review-local-work or swarm run lays over the config reach its agents, which
             // may run these tests; each test reads only its own config.
             .env_remove("WHOOPER_SETTINGS")
             // Any agent Whooper started that runs these tests has it, which the confirmed actions
@@ -512,6 +638,14 @@ while IFS= read -r line; do
 done"#
             ),
         );
+    }
+
+    /// Has `devin -p` run as DEVIN_PRINT: each of commands, then answer as its answer.
+    pub fn fake_devin_print(&self, commands: &[&str], answer: &str) {
+        fs::write(self.fakes.join("devin-print.pl"), DEVIN_PRINT).unwrap();
+        fs::write(self.fakes.join("commands"), commands.join("\n")).unwrap();
+        fs::write(self.fakes.join("devin-answer"), answer).unwrap();
+        self.fake("devin", r#"exec perl "${0%/*}/devin-print.pl" "$@""#);
     }
 
     /// Runs git in folder with the tests' environment and returns its output, failing the test unless
@@ -771,11 +905,12 @@ impl std::ops::DerefMut for Holder {
 impl Drop for Whooper {
     /// Fails the test if it left a process running whose command line or environment names the
     /// throwaway folder, and kills it; then gives back write permission on the asks' read-only
-    /// checkouts, without which TempDir could not delete them. A test may end while background
-    /// commands it started still end on their own, as a swarm's asks do, so it waits for them up to
-    /// 15 seconds: 3 was too few for a swarm's asks on a loaded Mac. Only a test that leaves a process
-    /// waits that long.
+    /// checkouts, without which TempDir could not delete them; then fails the test if it ran past its
+    /// time limit (TimeLimit). A test may end while background commands it started still end on their
+    /// own, as a swarm's asks do, so it waits for them up to 15 seconds: 3 was too few for a swarm's
+    /// asks on a loaded Mac. Only a test that leaves a process waits that long.
     fn drop(&mut self) {
+        let ran_out = self.limit.end();
         let root = self.root();
         let deadline = Instant::now() + Duration::from_secs(15);
         let mut left = running_in(&root);
@@ -807,6 +942,12 @@ impl Drop for Whooper {
                 .arg("u+w")
                 .arg(&trees)
                 .status_locked();
+        }
+        if ran_out && !std::thread::panicking() {
+            panic!(
+                "the test ran past its {}-second limit, and its processes were killed",
+                self.limit.seconds
+            );
         }
     }
 }

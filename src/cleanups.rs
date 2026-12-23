@@ -5,7 +5,19 @@
 //! Cleanups tab shows, and its Clean up button runs `whooper cleanup <id>`: the script again with the
 //! same variables once nothing holds the folder, which forgets the record when it succeeds. The script
 //! removes what the setup script started, such as containers, so one that failed leaves them running.
+//!
+//! A review that runs its repo's setup script on this Mac first leaves its teardown script pending
+//! for the session's checkout folder, in <state>/cleanups/pending/ (pending): what the script would
+//! run with, as such a record. It starts whooper cleanup --pending <folder> beside it, in a session of
+//! its own, which a stop of the review doesn't reach (after_review), and forgets the pending script
+//! once its teardown script ran, failed or not. A review its round or whooper run kills (stop_tree's
+//! SIGKILL, 4 seconds after its TERM) cannot, so once its flock on the folder goes with its process,
+//! the waiting whooper cleanup --pending runs the teardown script itself, and what the setup script
+//! started, such as a container or a dev server, stops. A review that finds an earlier review's
+//! teardown script still pending for the folder it took, as when that process was killed too, runs it
+//! before its own setup script.
 
+use std::ffi::OsStr;
 use std::fs;
 use std::path::{Path, PathBuf};
 use std::process::{Command, Stdio};
@@ -59,23 +71,143 @@ pub struct Failed<'a> {
     pub log: &'a Path,
 }
 
+/// failed as its record holds it, without why it failed.
+fn entry(failed: &Failed) -> Value {
+    json!({
+        "id": failed.id, "kind": failed.kind, "repo": failed.repo, "pr": failed.pr,
+        "run_id": failed.run_id, "script": failed.script, "folder": failed.folder,
+        "log": failed.log,
+        "env": failed.env.iter().map(|(k, v)| json!([k, v])).collect::<Vec<_>>(),
+    })
+}
+
 /// Records that failed's teardown failed, for why, with a copy of its log beside the record, which a
 /// run again writes, as the folder's own goes when the next review or conversation takes the folder.
 pub fn record(failed: &Failed, why: &str) {
+    save(entry(failed), why);
+}
+
+/// Saves entry, a record without why, as failed for why, with its log copied beside it.
+fn save(mut entry: Value, why: &str) {
+    let id = entry["id"].as_str().unwrap_or_default().to_string();
     let _ = fs::create_dir_all(dir());
-    let log = dir().join(format!("{}.log", failed.id));
-    let _ = fs::copy(failed.log, &log);
-    let entry = json!({
-        "id": failed.id, "kind": failed.kind, "repo": failed.repo, "pr": failed.pr,
-        "run_id": failed.run_id, "script": failed.script, "folder": failed.folder,
-        "log": log, "why": why, "at": jiff::Timestamp::now().to_string(),
-        "env": failed.env.iter().map(|(k, v)| json!([k, v])).collect::<Vec<_>>(),
-    });
+    let log = dir().join(format!("{id}.log"));
+    if let Some(from) = entry["log"].as_str() {
+        let _ = fs::copy(from, &log);
+    }
+    entry["log"] = json!(log);
+    entry["why"] = json!(why);
+    entry["at"] = json!(jiff::Timestamp::now().to_string());
     let _ = fsx::write_file(
-        &dir().join(format!("{}.json", failed.id)),
+        &dir().join(format!("{id}.json")),
         &fsx::pretty(&entry),
         false,
     );
+}
+
+/// The variables a record's teardown script runs with.
+fn env_of(entry: &Value) -> Vec<(String, String)> {
+    entry["env"]
+        .as_array()
+        .into_iter()
+        .flatten()
+        .filter_map(|p| Some((p[0].as_str()?.to_string(), p[1].as_str()?.to_string())))
+        .collect()
+}
+
+/// The file that says the teardown script of the review holding checkout folder folder,
+/// <checkouts>/<owner>-<repo>/<n>, has yet to run, as a record of failed without why, from before
+/// the setup script starts until the teardown script ran: <state>/cleanups/pending/<owner>-<repo>-<n>.json.
+/// It is in Whooper's state, which no review's agent may write, and not in the checkout folder: the
+/// script it names runs after the review, beyond the agent's sandbox and deny rules.
+fn pending(folder: &Path) -> PathBuf {
+    let top = folder.parent().map(fsx::name_of).unwrap_or_default();
+    dir()
+        .join("pending")
+        .join(format!("{top}-{}.json", fsx::name_of(folder)))
+}
+
+/// Leaves failed pending for its folder, which a review holds (pending), replacing what was there.
+pub fn pend(failed: &Failed) {
+    let path = pending(failed.folder);
+    if let Some(parent) = path.parent() {
+        let _ = fs::create_dir_all(parent);
+    }
+    let _ = fsx::write_file(&path, &fsx::pretty(&entry(failed)), false);
+}
+
+/// Forgets the teardown script pending for folder, once it ran or the folder's services went to a
+/// fix conversation.
+pub fn unpend(folder: &Path) {
+    let _ = fs::remove_file(pending(folder));
+}
+
+/// The run whose teardown script is pending for folder.
+fn pending_run(folder: &Path) -> Option<String> {
+    fsx::read_json(&pending(folder))?["run_id"]
+        .as_str()
+        .map(str::to_string)
+}
+
+/// Runs the teardown script pending for folder, whose flock the caller holds, as run does, records
+/// it when it fails, and forgets it. Whether one was pending.
+pub fn run_pending(whooper: &config::Whooper, folder: &Path) -> bool {
+    let Some(entry) = fsx::read_json(&pending(folder)) else {
+        return false;
+    };
+    let field = |key: &str| entry[key].as_str().map(PathBuf::from);
+    if let (Some(script), Some(log)) = (field("script"), field("log")) {
+        if let Some(parent) = log.parent() {
+            let _ = fs::create_dir_all(parent);
+        }
+        if let Some(why) = run(whooper, &script, &env_of(&entry), &log) {
+            save(entry, &why);
+        }
+    }
+    unpend(folder);
+    true
+}
+
+/// Starts whooper cleanup --pending folder in a session of its own (proc::spawn_apart), for the
+/// teardown script a review just left pending in folder (after_review).
+pub fn watch(folder: &Path) {
+    let args = [
+        OsStr::new("cleanup"),
+        OsStr::new("--pending"),
+        folder.as_os_str(),
+    ];
+    if let Err(e) = proc::spawn_apart(&args, Path::new("/dev/null")) {
+        eprintln!(
+            "whooper-review: couldn't start whooper cleanup --pending {}, so a stop that kills the review leaves its teardown script for the next review of the folder: {e}",
+            folder.display()
+        );
+    }
+}
+
+/// How often after_review looks whether the review let its checkout folder go.
+const LOOK_EVERY: Duration = Duration::from_millis(250);
+
+/// whooper cleanup --pending <folder>: waits while the review whose teardown script is pending for
+/// folder holds the folder's flock, and once its process let the flock go, runs that teardown script
+/// if it is still the review's that is pending: a review that ran its teardown script, or handed the
+/// folder's services to a fix conversation, forgot it, and one a stop killed first did not. Ends as
+/// soon as no run's or another run's is pending, as when the next review of the folder ran it before
+/// its own setup script. A stop of the review doesn't end it.
+fn after_review(folder: &Path) -> Result<()> {
+    proc::ignore_signals();
+    let Some(run) = pending_run(folder) else {
+        return Ok(());
+    };
+    while pending_run(folder).as_ref() == Some(&run) {
+        if let Some(_held) = lock::try_exclusive(folder)? {
+            if pending_run(folder).as_ref() == Some(&run) {
+                run_pending(&config::Whooper::load()?, folder);
+            }
+            break;
+        }
+        std::thread::sleep(LOOK_EVERY);
+    }
+    Ok(())
 }
 
 /// Forgets the record id and its log, as once its cleanup succeeded.
@@ -140,6 +272,7 @@ pub fn run(
 pub fn cleanup(args: &[String]) -> Result<()> {
     let usage = || Exit::new(1, "whooper-cleanup: usage: whooper cleanup <id> [--json]");
     let (id, json) = match args {
+        [flag, folder] if flag == "--pending" => return after_review(Path::new(folder)),
         [id] => (id, false),
         [id, flag] if flag == "--json" => (id, true),
         _ => return Err(usage()),
@@ -165,12 +298,7 @@ pub fn cleanup(args: &[String]) -> Result<()> {
             ),
         ));
     };
-    let env: Vec<(String, String)> = entry["env"]
-        .as_array()
-        .into_iter()
-        .flatten()
-        .filter_map(|p| Some((p[0].as_str()?.to_string(), p[1].as_str()?.to_string())))
-        .collect();
+    let env = env_of(&entry);
     // The folder's flock, which a review or ask holds while it uses the folder, so the script removes
     // nothing a running one started there.
     let _held = match fs::create_dir_all(&folder).and_then(|_| lock::try_exclusive(&folder)) {

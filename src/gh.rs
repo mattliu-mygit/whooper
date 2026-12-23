@@ -31,12 +31,13 @@ pub fn head(repo: &str, pr: &str) -> Result<String> {
 }
 
 /// Where whooper submit --with-fixes pushes to repo's pull request pr, read now: {sha, branch, repo,
-/// maintainer_can_modify, base}, its head commit and branch, the repository that holds the branch
-/// (null when GitHub no longer has it, as for a deleted fork), whether the author lets maintainers
-/// push to a fork's branch, and the base branch; or gh's words when the read fails.
+/// maintainer_can_modify, base, author}, its head commit and branch, the repository that holds the
+/// branch (null when GitHub no longer has it, as for a deleted fork), whether the author lets
+/// maintainers push to a fork's branch, the base branch, and the author's login, which submit checks
+/// an approval against before it pushes; or gh's words when the read fails.
 pub fn pr_push_target(repo: &str, pr: &str) -> Result<Value> {
     let path = format!("repos/{repo}/pulls/{pr}");
-    let jq = "{sha: .head.sha, branch: .head.ref, repo: .head.repo.full_name, maintainer_can_modify: .maintainer_can_modify, base: .base.ref}";
+    let jq = "{sha: .head.sha, branch: .head.ref, repo: .head.repo.full_name, maintainer_can_modify: .maintainer_can_modify, base: .base.ref, author: .user.login}";
     send(&["api", &path, "--jq", jq], None)
         .map_err(|said| crate::fsx::Exit::new(1, said.trim().to_string()))
 }

@@ -674,3 +674,72 @@ fn follow_ups_follow_the_newest_decision_a_withdrawn_approval_gets_them_and_a_la
     );
     assert_eq!(sync(&r)["prs"][0]["follow_up_queued"], true);
 }
+
+/// A follow-up whose change since conflicts with a merged base, with Review anyway when force: it names
+/// the files the base also edited and keeps base-edits.patch, which its prompt sends the agent to.
+fn follow_up_with_base_edits(force: bool) {
+    let (r, run, first, _) = changed_pr();
+    posted(&run, &first, "COMMENT");
+    // main changes the PR's line 15 too, and the author merges it, keeping their own line 15 and
+    // rewriting line 15b.
+    r.commit(
+        "main",
+        &[("a.txt", &lines().replace("line 15\n", "line XV\n"))],
+        "main moves",
+    );
+    let merged = lines().replace("line 15\n", "line fifteen\nline 15b, merged\n");
+    let head = r.commit("pr-12-merged", &[("a.txt", &merged)], "merge main");
+    r.w.fake_claude("");
+    r.w.fake(
+        "gh",
+        r#"case "$*" in
+  *conversation.graphql*) cat "${0%/*}/conversation.json" ;;
+  *) echo "fake gh: unexpected call: gh $*" >&2; exit 1 ;;
+esac"#,
+    );
+    fs::write(
+        r.w.fakes.join("conversation.json"),
+        conversation().to_string(),
+    )
+    .unwrap();
+    let mut item = r.item(12, &head, "main");
+    item["kind"] = json!("follow_up");
+    item["follow_up"] = json!({"run_id": RUN_ID, "head_sha": first});
+    if force {
+        item["force_full"] = json!(true);
+    }
+    let item_path = r.w.root().join("item.json");
+    fs::write(&item_path, item.to_string()).unwrap();
+    let out = r.w.run(&["review", item_path.to_str().unwrap()]);
+    assert!(
+        out.status.success(),
+        "{}",
+        String::from_utf8_lossy(&out.stderr)
+    );
+    let follow = PathBuf::from(String::from_utf8_lossy(&out.stdout).trim());
+    let saved = read_json(&follow.join("follow-up.json"));
+    assert_eq!(
+        (&saved["since"], &saved["resolved"]["files"]),
+        (&json!("resolved"), &json!(["a.txt"]))
+    );
+    let patch = fs::read_to_string(follow.join("follow-up.patch")).unwrap();
+    assert!(patch.contains("-line 15b\n+line 15b, merged\n"), "{patch}");
+    let prompt = fs::read_to_string(follow.join("prompt.md")).unwrap();
+    let line = format!(
+        "Where both edited the same lines, in `a.txt`, `{}` may show the base's edits as if the author made them.",
+        follow.join("follow-up.patch").display()
+    );
+    assert!(prompt.contains(&line), "{line}\n---\n{prompt}");
+    assert!(follow.join("base-edits.patch").is_file(), "{prompt}");
+}
+
+#[test]
+fn a_follow_up_whose_change_since_conflicts_with_a_merged_base_names_the_files_the_base_also_edited()
+ {
+    follow_up_with_base_edits(false);
+}
+
+#[test]
+fn review_anyway_on_such_a_follow_up_keeps_the_base_edits_its_prompt_names() {
+    follow_up_with_base_edits(true);
+}

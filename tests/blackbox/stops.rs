@@ -206,9 +206,16 @@ fn stop_review(waits: &str) -> StoppedReview {
     };
     set_script(&w, "setup", &setup);
     let saw = w.root().join("saw");
+    // Killed, the review leaves its teardown script to whooper cleanup --pending, which runs it once
+    // the review is gone (src/cleanups.rs): the script then notes that and ends.
     let teardown = match waits {
         "teardown script" => wait("teardown", false),
-        _ if killed => wait("teardown", true),
+        _ if killed => format!(
+            "kill -0 \"$(cat '{}')\" 2>/dev/null || {{ touch '{}'; exit 0; }}\n{}",
+            w.state.join("locks/sample-org-plain-repo-12/pid").display(),
+            w.root().join("torn-after-kill").display(),
+            wait("teardown", true)
+        ),
         _ => "exit 0".into(),
     };
     set_script(
@@ -308,6 +315,9 @@ fn a_killed_review_leaves_its_files_in_its_lock_for_the_next_review_not_in_tmpdi
             "{waits}: {}",
             s.log
         );
+        wait_for("the teardown script to run once the review is gone", || {
+            s.w.root().join("torn-after-kill").exists()
+        });
         // The next review of the PR takes the lock over, and with it removes those files.
         set_script(&s.w, "teardown", "exit 0");
         s.w.fake_claude("");
@@ -323,6 +333,117 @@ fn a_killed_review_leaves_its_files_in_its_lock_for_the_next_review_not_in_tmpdi
         );
         assert!(!s.lock.exists(), "{waits}");
     }
+}
+
+#[test]
+fn a_review_its_round_kills_still_runs_its_teardown_script_which_stops_what_its_setup_started() {
+    let w = Whooper::new();
+    let (item, _) = w.pull_request(&[("a.txt", "1\n")], &[("a.txt", "2\n")]);
+    // The setup script starts a server in a session of its own, as a database's start does, which no
+    // stop of the review reaches.
+    let server = w.root().join("server.pid");
+    set_script(
+        &w,
+        "setup",
+        &format!(
+            r#"/usr/bin/perl -MPOSIX -e 'POSIX::setsid() or die; open(my $f, ">", "$ARGV[0].tmp") or die; print $f $$; close $f; rename("$ARGV[0].tmp", $ARGV[0]); exec "/bin/sleep", "600"' '{}' </dev/null >/dev/null 2>&1 &
+while [ ! -s '{}' ]; do /bin/sleep 0.05; done"#,
+            server.display(),
+            server.display()
+        ),
+    );
+    // The teardown script stops the server, but while the review runs it hangs, ignoring TERM, so
+    // only the teardown that runs once the round's stop killed the review can stop it.
+    let lock_pid = w.state.join("locks/sample-org-plain-repo-12/pid");
+    set_script(
+        &w,
+        "teardown",
+        &format!(
+            "kill -0 \"$(cat '{}')\" 2>/dev/null && {{ trap '' TERM; exec sleep 600; }}\nkill \"$(cat '{}')\"",
+            lock_pid.display(),
+            server.display()
+        ),
+    );
+    // The review's run ignores TERM, so the review is still stopping it when the round kills it.
+    let run_pid = w.root().join("run.pid");
+    fake_round(
+        &w,
+        &head_of(&item),
+        &format!(
+            "echo $$ > '{}'\ntrap '' TERM\nexec sleep 600",
+            run_pid.display()
+        ),
+    );
+    let log = w.root().join("log");
+    let mut round = w.start(&["round"], &log);
+    wait_for("the review run to start", || {
+        run_pid.exists() || round.try_wait().unwrap().is_some()
+    });
+    let (server, review) = (pid_in(&server), pid_in(&lock_pid));
+    unsafe { libc::killpg(round.id() as i32, libc::SIGTERM) };
+    let exited = ends(&mut round, 30);
+    let review_ended = ends_within(review, 30);
+    let server_ended = ends_within(server, 60);
+    kill_groups(&[server, review, pid_in(&run_pid)]);
+    assert_eq!(
+        (exited, review_ended, server_ended),
+        (Some(130), true, true),
+        "{}",
+        fs::read_to_string(&log).unwrap()
+    );
+    // The teardown script is no longer pending once it ran.
+    let pending = w
+        .state
+        .join("cleanups/pending/sample-org-plain-repo-0.json");
+    wait_for("the pending teardown's file to go", || !pending.exists());
+}
+
+#[test]
+fn a_review_runs_the_teardown_script_an_earlier_review_left_pending_before_its_own_setup() {
+    let w = Whooper::new();
+    let (item, _) = w.pull_request(&[("a.txt", "1\n")], &[("a.txt", "2\n")]);
+    // An earlier review of the folder was killed, and so was what waited to run its teardown script.
+    let folder = w
+        .root()
+        .join("cache/whooper/checkouts/sample-org-plain-repo/0");
+    fs::create_dir_all(&folder).unwrap();
+    let order = w.root().join("order");
+    let earlier = w.root().join("earlier-teardown.sh");
+    script(
+        &earlier,
+        &format!("echo \"earlier $DB_URL\" >> '{}'", order.display()),
+    );
+    let earlier_log = w.root().join("earlier-teardown.log");
+    let pending = w
+        .state
+        .join("cleanups/pending/sample-org-plain-repo-0.json");
+    fs::create_dir_all(pending.parent().unwrap()).unwrap();
+    fs::write(
+        &pending,
+        json!({"id": "earlier-1", "kind": "review", "repo": "sample-org/plain-repo", "pr": 12,
+               "run_id": "earlier", "script": earlier, "folder": folder, "log": earlier_log,
+               "env": [["DB_URL", "postgres://earlier"]]})
+        .to_string(),
+    )
+    .unwrap();
+    set_script(&w, "setup", &format!("echo setup >> '{}'", order.display()));
+    set_script(
+        &w,
+        "teardown",
+        &format!("echo teardown >> '{}'", order.display()),
+    );
+    w.fake_claude("");
+    let out = w.run(&["review", item.to_str().unwrap()]);
+    assert!(
+        out.status.success(),
+        "{}",
+        String::from_utf8_lossy(&out.stderr)
+    );
+    assert_eq!(
+        fs::read_to_string(&order).unwrap(),
+        "earlier postgres://earlier\nsetup\nteardown\n"
+    );
+    assert!(!pending.exists());
 }
 
 #[test]
