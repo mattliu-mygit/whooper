@@ -400,7 +400,10 @@ pub(super) fn once(s: &mut Start, job: &Job, folder: Option<&Path>) -> Result<On
             let config_file = with_suffix(prefix, ".devin-config.json");
             let denied: Vec<&str> = deny.iter().map(String::as_str).collect();
             let mut settings = config(false, &denied);
-            eevee::once::add_devin_reject(&mut settings, &reject)?;
+            // The hook's script beside the config, kept with the ask's record, so Devin's notice
+            // of a rejected call names this file rather than holding the script.
+            let script = with_suffix(prefix, ".devin-reject.pl");
+            eevee::once::add_devin_reject(&mut settings, &reject, &script)?;
             fsx::write_file(&config_file, &fsx::pretty(&settings), false)?;
             let folder = s.empty_folder()?;
             let note = denied_as.map_or_else(String::new, |job| {

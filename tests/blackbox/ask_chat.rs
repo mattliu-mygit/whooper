@@ -737,3 +737,55 @@ fn a_devin_turn_that_goes_silent_ends_at_the_asks_time_limit_and_a_follow_up_res
     let log = c.agent_log();
     assert!(log.iter().any(|e| e["event"] == "load"), "{log:?}");
 }
+
+/// A turn the user stopped stops the services ask-setup started in the conversation's folder, as a
+/// stopped ask did; a turn past the time limit doesn't, as a timed-out ask didn't. Either lets the
+/// folder go once its session closes, which starts the folder's idle time.
+#[test]
+fn a_stopped_turn_runs_the_folders_teardown_and_a_timed_out_one_doesnt() {
+    let c = Chat::new();
+    let log = c.w.root().join("teardown.log");
+    c.w.set_config(
+        "[repos.\"sample-org/plain-repo\"]\n",
+        "[repos.\"sample-org/plain-repo\"]\nteardown = \"teardown.sh\"\n",
+    );
+    script(
+        &c.w.config.with_file_name("teardown.sh"),
+        &format!("echo teardown >> '{}'", log.display()),
+    );
+    let record = c.folder().join("ask.json");
+    // As ask-setup leaves it once the setup script ran, with the time the folder was let go cleared.
+    let set_up = || {
+        let mut held = read_json(&record);
+        held["setup"] = json!({"env": {}});
+        held["used_at"] = Value::Null;
+        fs::write(&record, held.to_string()).unwrap();
+    };
+    let let_go = || read_json(&record)["used_at"].is_i64();
+    // Once the agent has started, in the folder the session took.
+    let started = |n: usize| wait_for("the agent to start", || c.starts().len() == n);
+    let id = c.start(&["slow"]);
+    started(1);
+    set_up();
+    c.ok(&["--chat", &id, "--stop"]);
+    c.until(&id, "idle");
+    wait_for("the folder to be let go", let_go);
+    assert_eq!(fs::read_to_string(&log).unwrap_or_default(), "teardown\n");
+    assert_eq!(read_json(&record)["setup"], Value::Null);
+
+    c.ask_limit("0.05");
+    c.ok(&["--chat", &id, "slow"]);
+    started(2);
+    set_up();
+    c.until(&id, "idle");
+    assert!(
+        c.ended_error(&id)
+            .as_str()
+            .is_some_and(|e| e.contains("timed out")),
+        "{}",
+        c.ended_error(&id)
+    );
+    wait_for("the folder to be let go", let_go);
+    assert_eq!(fs::read_to_string(&log).unwrap_or_default(), "teardown\n");
+    assert_eq!(read_json(&record)["setup"], json!({"env": {}}));
+}

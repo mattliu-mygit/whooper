@@ -1303,10 +1303,11 @@ pub fn open<'a>(number: i64, head: &'a str, base: &'a str) -> Pr<'a> {
     }
 }
 
-/// The rules of the reject hook in the Devin config the stand-in saved last, as the words of an inline
-/// hook's command (`exec perl -e <script> -- 'rule' ...`): eevee's own configs give the hook a file,
-/// devin-reject.pl beside the config, which the stand-in copies, whose rules are read back in the
-/// same words; add_devin_reject, which Whooper's own ACP client uses, still inlines them.
+/// The rules of the reject hook in the Devin config the stand-in saved last, after the hook's
+/// command (`exec perl '<script>'`), as `<command> -- 'rule' ...`. Its script is the file the
+/// command names, which Whooper's own ACP client keeps beside its config in the ask's folder, or
+/// eevee's devin-reject.pl beside a run's config, which the stand-in copies, as eevee removes its
+/// own folder once the run ends.
 pub fn reject_hook(w: &Whooper) -> String {
     let config = read_json(&w.fakes.join("config.json"));
     let hooks = config["hooks"]["PreToolUse"]
@@ -1319,11 +1320,15 @@ pub fn reject_hook(w: &Whooper) -> String {
         .find(|command| command.starts_with("exec perl "))
         .unwrap_or_else(|| panic!("no reject hook in {config}"))
         .to_string();
-    if command.starts_with("exec perl -e ") {
-        return command;
-    }
-    let file = fs::read_to_string(w.fakes.join("devin-reject.pl"))
-        .unwrap_or_else(|e| panic!("{command}: the stand-in kept no devin-reject.pl: {e}"));
+    let script = command
+        .strip_prefix("exec perl '")
+        .and_then(|rest| rest.strip_suffix('\''))
+        .unwrap_or_else(|| panic!("{command} names no script"));
+    let file = fs::read_to_string(script)
+        .or_else(|_| fs::read_to_string(w.fakes.join("devin-reject.pl")))
+        .unwrap_or_else(|e| {
+            panic!("{command}: no script, nor a devin-reject.pl the stand-in kept: {e}")
+        });
     let rules = file
         .lines()
         .find_map(|line| line.strip_prefix("@ARGV = (")?.strip_suffix(");"))

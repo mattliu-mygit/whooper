@@ -238,7 +238,16 @@ fn a_fix_agent_at_fixes_level_auto_runs_in_smart_mode_where_what_it_asks_is_reje
     assert_eq!(marker, format!("fix:{RUN_ID}/{ask}"));
     // Whooper's deny list holds at auto too.
     assert!(denied(&w).iter().any(|r| r == "Exec(sudo)"));
-    // So does its reject hook, in the config Whooper's own ACP client writes.
+    // So does its reject hook, in the config Whooper's own ACP client writes, whose command names
+    // the script it keeps beside the config, so Devin's notice of a rejected call shows a path.
+    assert!(
+        reject_hook(&w).starts_with(&format!(
+            "exec perl '{}",
+            w.state.join("runs").join(RUN_ID).join("asks").display()
+        )) && reject_hook(&w).contains(".devin-reject.pl' -- "),
+        "{}",
+        reject_hook(&w)
+    );
     assert!(
         reject_hook(&w).contains(" 'Exec(sudo)'"),
         "{}",

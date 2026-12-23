@@ -68,7 +68,7 @@ pub fn spec(whooper: &Whooper, agent_name: &str, ask: &ChatAsk) -> Result<(RunSp
     let mut s = Start {
         whooper,
         env: ask.env,
-        // eevee-chat sets the chat's id in its place (ChatConfig::session_spec).
+        // eevee-chat sets the chat's id in its place (Plan::session_spec).
         marker: super::marker(&job),
         schemas: config::root().join("schemas"),
         work: None,

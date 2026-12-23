@@ -10,14 +10,14 @@
 //! whooper show <run-id> --asks                                 each chat in eevee-chat's format 1 (chats)
 //! whooper approval <run-id> <request> <option> --chat <id>     answer_text / answer_apply, confirmed
 //! whooper run                                                  Host: eevee_chat::host::run, CONCURRENCY at once
-//!   config.spec, as a chat's session opens (equip):
+//!   Asks::open, as a chat's session opens (equip), a Plan of:
 //!     the conversation's checkout folder (src/ask_workspace.rs, key chat-<id>)
 //!     the review's instructions (prompts/ask.md, its record, the quote, the finding, the stack)
 //!     the ask's run on its AI (src/agent/chat.rs): Claude's auto mode, Devin's smart mode, or
 //!       Codex's workspace-write sandbox, with a GitHub reader of its own
-//!   config.tools: `whooper mcp`, the GitHub reads of src/ask_tools.rs, through that reader
-//!   config.release_idle: a turn that ends with nothing waiting stops its session and drops its claim
-//!   beside it, every LOOK: an equipped chat so let go lets its folder and reader go (release)
+//!     tools: `whooper mcp`, the GitHub reads of src/ask_tools.rs, through that reader
+//!     keep: UntilTurnEnds, so a turn that ends with nothing waiting closes its session
+//!   Asks::closed, as it closes: its folder and reader go, after the teardown on a stop
 //! ```
 //!
 //! An Ask conversation runs at the level a plain ask always ran at on this Mac (AGENTS.md, "Why `ask`
@@ -31,11 +31,11 @@
 //! provider (src/ask_place.rs, src/ask_host.rs).
 //!
 //! A chat holds its checkout folder only while a turn runs, as an ask held it while it ran: once a
-//! turn ends with no message waiting, the chat's thread gives up its session and claim
-//! (release_idle), then the folder's IDLE time starts and its reader stops (release), so its next
+//! turn ends with no message waiting, the host closes its session (Keep::UntilTurnEnds) and tells
+//! Asks::closed, which lets the folder go, starting its IDLE time, and stops its reader, so its next
 //! message opens the session again, from the folder its conversation still owns, or one made ready
-//! for it. A turn the user stopped runs the folder's teardown script too, as a stopped
-//! ask's did.
+//! for it. A turn the user stopped runs the folder's teardown script first, as a stopped ask's did;
+//! a turn past the time limit ends failed and doesn't, as a timed-out ask's didn't.
 //!
 //! A chat has no stall watchdog, as an ask has (src/watch.rs), and none of its Retry: a turn whose
 //! agent goes silent, such as Devin's on a dead connection, ends at [ask] timeout_minutes with
@@ -46,7 +46,7 @@
 
 use std::collections::HashMap;
 use std::fs;
-use std::path::Path;
+use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex};
 use std::time::Duration;
@@ -55,7 +55,7 @@ use eevee::events::EndReason;
 use eevee_chat::format::{Item, Status};
 use eevee_chat::store::{FileStore, Reply, Steer, Store};
 use eevee_chat::tools::ToolServer;
-use eevee_chat::{ChatConfig, ChatId, actions, host};
+use eevee_chat::{ChatId, Closed, Keep, Opening, Plan, Product, actions, host};
 use serde_json::{Value, json};
 
 use crate::config::Whooper;
@@ -76,9 +76,6 @@ pub const READER: &str = "github-reader";
 /// folder; a fifth waits for one to end its turn. Raise it should several conversations at once
 /// ever wait on each other.
 const CONCURRENCY: usize = 4;
-
-/// How often the thread beside the host looks for idle chats to release, and for a stop.
-const LOOK: Duration = Duration::from_millis(250);
 
 fn die(message: impl Into<String>) -> Exit {
     Exit::new(1, format!("whooper-ask: {}", message.into()))
@@ -408,16 +405,68 @@ pub fn answer(
     Ok(())
 }
 
-/// What a chat's open session holds while a turn may run: its checkout folder, its tools and
-/// GitHub reader, and whether the user's stop of the last turn should stop the folder's services.
+/// What a chat's open session holds while a turn may run: its checkout folder, and its tools and
+/// GitHub reader.
 struct Equipment {
     workspace: Option<crate::ask_workspace::Workspace>,
     _kept: crate::agent::chat::Kept,
 }
 
-type Equipped = Arc<Mutex<HashMap<ChatId, Equipment>>>;
+/// Whooper's Ask conversations, as eevee-chat's host runs them: each session opens with equip's
+/// spec and Whooper's tools, and closes once its turn ends, letting its folder and reader go.
+struct Asks {
+    state: PathBuf,
+    store: FileStore,
+    tools: ToolServer,
+    /// Each chat's equipment while its session is open.
+    equipped: Mutex<HashMap<ChatId, Equipment>>,
+}
 
-/// The host of the Ask conversations, on a thread of whooper run's own, until stop or a signal.
+impl Product for Asks {
+    /// equip's spec, with Whooper's tools, kept only while a turn runs, as an ask held its folder
+    /// only while it ran.
+    fn open(&self, opening: &Opening) -> std::result::Result<Plan, String> {
+        // A session that opens again, after its resume failed, drops what it held before, its
+        // folder's lock among it, so equip can take the folder again.
+        self.equipped
+            .lock()
+            .unwrap_or_else(|p| p.into_inner())
+            .remove(opening.chat);
+        let (spec, equipment) = equip(&self.state, &self.store, opening.chat, opening.settings)
+            .map_err(|e| e.message.trim_start_matches("whooper-ask: ").to_string())?;
+        self.equipped
+            .lock()
+            .unwrap_or_else(|p| p.into_inner())
+            .insert(opening.chat.clone(), equipment);
+        let mut plan = Plan::new(spec);
+        plan.tools = vec![self.tools.clone()];
+        plan.keep = Keep::UntilTurnEnds;
+        Ok(plan)
+    }
+
+    /// Lets the chat's folder go, which starts its IDLE time, after its teardown script when the
+    /// user stopped the turn, as a stopped ask's did; and stops its reader. A turn past [ask]
+    /// timeout_minutes ends failed, not stopped, so its folder's services stay, as a timed-out
+    /// ask's did.
+    fn closed(&self, chat: &ChatId, why: Closed) {
+        let held = self
+            .equipped
+            .lock()
+            .unwrap_or_else(|p| p.into_inner())
+            .remove(chat);
+        let Some(workspace) = held.and_then(|equipment| equipment.workspace) else {
+            return;
+        };
+        if why == Closed::Stopped
+            && let Ok(whooper) = Whooper::load()
+        {
+            workspace.tear_down(&whooper);
+        }
+        workspace.done();
+    }
+}
+
+/// The host of the Ask conversations, on a thread of whooper run's own, until stop.
 pub struct Host {
     stop: Arc<AtomicBool>,
     thread: Option<std::thread::JoinHandle<()>>,
@@ -454,7 +503,8 @@ impl Drop for Host {
     }
 }
 
-/// whooper run's host, which a restart in place and the end of whooper run stop (stop_host).
+/// whooper run's host, which a restart in place and the end of whooper run stop (stop_host), a
+/// signal's stop among them.
 static HOST: Mutex<Option<Host>> = Mutex::new(None);
 
 /// Starts whooper run's host of the Ask conversations.
@@ -465,13 +515,14 @@ pub fn start_host(state: &Path) {
     }
 }
 
-/// Stops whooper run's host, if it runs: each running turn ends with a note, its queue held.
+/// Stops whooper run's host, if it runs: each running turn ends with a note, its queue held, and
+/// each chat's folder and reader go (Asks::closed).
 pub fn stop_host() {
     let host = HOST.lock().unwrap_or_else(|p| p.into_inner()).take();
     drop(host);
 }
 
-/// The thread's body: runs the chats until stop or a signal, releasing each idle chat's folder.
+/// The thread's body: runs the chats, CONCURRENCY at once, with Whooper's tools, until stop.
 fn serve(state: &Path, stop: &AtomicBool) {
     let store = match store(state) {
         Ok(store) => store,
@@ -480,108 +531,40 @@ fn serve(state: &Path, stop: &AtomicBool) {
             return;
         }
     };
-    let equipped: Equipped = Arc::default();
-    let config = config(state, &store, &equipped);
-    let halt = AtomicBool::new(false);
-    std::thread::scope(|scope| {
-        let host = scope.spawn(|| host::run(&store, &config, &halt));
-        while !host.is_finished() {
-            if stop.load(Ordering::SeqCst) || crate::proc::stopping() {
-                halt.store(true, Ordering::SeqCst);
-            }
-            release(&store, &equipped, false);
-            std::thread::sleep(LOOK);
-        }
-        match host.join() {
-            Ok(Ok(())) => {}
-            Ok(Err(e)) => eprintln!("whooper-run: Ask conversations stopped: {}", e.message),
-            Err(_) => eprintln!("whooper-run: the host of Ask conversations failed"),
-        }
-    });
-    release(&store, &equipped, true);
-}
-
-/// Lets go each equipped chat whose thread gave up its session (release_idle), or every one with
-/// all: its folder starts its IDLE time (after its teardown script, when the user stopped the last
-/// turn) and its reader stops; its next message opens a session again (equip).
-///
-/// A chat counts as given up once it is idle and unclaimed. A message sent since has the host claim
-/// the chat before it opens the session, and equip waits on the lock held here, so the folder and
-/// reader of a turn that runs are never let go.
-fn release(store: &FileStore, equipped: &Equipped, all: bool) {
-    let mut held = equipped.lock().unwrap_or_else(|p| p.into_inner());
-    let idle: Vec<ChatId> = held
-        .keys()
-        .filter(|chat| {
-            all || store.read(chat).is_ok_and(|stored| {
-                stored.head.status == Status::Idle && stored.head.claim.is_none()
-            })
-        })
-        .cloned()
-        .collect();
-    if idle.is_empty() {
-        return;
-    }
-    let whooper = Whooper::load().ok();
-    for chat in idle {
-        let Some(equipment) = held.remove(&chat) else {
-            continue;
-        };
-        if let Some(workspace) = equipment.workspace {
-            let stopped = store.read(&chat).is_ok_and(|stored| {
-                stored.items.iter().rev().find_map(|item| match item {
-                    Item::Ended { reason, .. } => Some(*reason == EndReason::Interrupted),
-                    _ => None,
-                }) == Some(true)
-            });
-            if stopped && let Some(whooper) = &whooper {
-                workspace.tear_down(whooper);
-            }
-            workspace.done();
-        }
+    let asks = Asks {
+        state: state.to_path_buf(),
+        store: store.clone(),
+        tools: ToolServer {
+            name: SERVER.into(),
+            command: vec![
+                fsx::me().map_or_else(|_| "whooper".into(), |me| me.display().to_string()),
+                "mcp".into(),
+                "--state".into(),
+                state.display().to_string(),
+            ],
+        },
+        equipped: Mutex::default(),
+    };
+    let config = eevee_chat::Host {
+        concurrency: CONCURRENCY,
+        ..eevee_chat::Host::default()
+    };
+    if let Err(e) = host::run(&store, &asks, &config, stop) {
+        eprintln!("whooper-run: Ask conversations stopped: {}", e.message);
     }
 }
 
-/// The host's config: CONCURRENCY chats at once, each on equip's session, with Whooper's tools.
-fn config(state: &Path, store: &FileStore, equipped: &Equipped) -> ChatConfig {
-    let (state_folder, store, equipped) =
-        (state.to_path_buf(), store.clone(), Arc::clone(equipped));
-    let mut config = ChatConfig::new(move |chat: &ChatId, settings: &Value| {
-        equip(&state_folder, &store, &equipped, chat, settings)
-            .map_err(|e| e.message.trim_start_matches("whooper-ask: ").to_string())
-    });
-    config.concurrency = CONCURRENCY;
-    // The chat's folder and reader go once it is idle (release), so its session mustn't run on.
-    config.release_idle = true;
-    config.tools = Some(ToolServer {
-        name: SERVER.into(),
-        command: vec![
-            fsx::me().map_or_else(|_| "whooper".into(), |me| me.display().to_string()),
-            "mcp".into(),
-            "--state".into(),
-            state.display().to_string(),
-        ],
-    });
-    config
-}
-
-/// The spec of chat's session, with settings: takes the conversation's checkout folder, writes the
-/// review's instructions, and starts its run's tools and GitHub reader, which it keeps in equipped
-/// until the chat is idle (release).
+/// The spec of chat's session, with settings, and what it holds while it lives: takes the
+/// conversation's checkout folder, writes the review's instructions, and starts its run's tools and
+/// GitHub reader.
 fn equip(
     state: &Path,
     store: &FileStore,
-    equipped: &Equipped,
     chat: &ChatId,
     settings: &Value,
-) -> Result<eevee::spec::RunSpec> {
+) -> Result<(eevee::spec::RunSpec, Equipment)> {
     let settings =
         Settings::of(settings).ok_or_else(|| die("the chat's settings name no review or AI"))?;
-    // A session that opens again drops what it held before.
-    equipped
-        .lock()
-        .unwrap_or_else(|p| p.into_inner())
-        .remove(chat);
     let whooper = Whooper::load()?;
     let run = crate::status::run_dir(state, &settings.run_id, "whooper-ask")?;
     let ran = fsx::read_json(&run.join("run.json")).unwrap_or_default();
@@ -647,14 +630,13 @@ fn equip(
     )?;
     keep_out_of_state(&mut spec, &state.join("chats"));
     crate::approvals::write_private(&folder.join(READER), &kept.reader())?;
-    equipped.lock().unwrap_or_else(|p| p.into_inner()).insert(
-        chat.clone(),
+    Ok((
+        spec,
         Equipment {
             workspace,
             _kept: kept,
         },
-    );
-    Ok(spec)
+    ))
 }
 
 /// Denies the agent's file tools Whooper's chats folder, where its approvals and their answers
