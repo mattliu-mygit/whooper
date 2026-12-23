@@ -40,8 +40,9 @@ struct Denied {
 }
 
 /// The paths of HOME, and each of Whooper's state's entries but `runs`, which holds the run folder
-/// the agent writes in: its approvals (even before the folder exists), its sessions, locks, and
-/// records. A run folder of another review is not covered, since its folder sits beside this one's.
+/// the agent writes in: its approvals and its chats, where a chat's approvals wait (each even
+/// before its folder exists), its sessions, locks, and records. A run folder of another review is
+/// not covered, since its folder sits beside this one's.
 fn paths(state: &Path) -> Vec<Denied> {
     let mut paths: Vec<Denied> = HOME
         .iter()
@@ -51,8 +52,10 @@ fn paths(state: &Path) -> Vec<Denied> {
         })
         .collect();
     let mut entries = fs_entries(state);
-    if !entries.iter().any(|(name, _)| name == "approvals") {
-        entries.push(("approvals".into(), true));
+    for always in ["approvals", "chats"] {
+        if !entries.iter().any(|(name, _)| name == always) {
+            entries.push((always.into(), true));
+        }
     }
     entries.sort();
     paths.extend(
@@ -270,8 +273,10 @@ mod tests {
             "Write(~/.claude/hooks/**)".into(),
             "Write(~/.claude.json)".into(),
             "Write(~/.codex/**)".into(),
-            // Its approvals before their folder exists, and each other entry of the state.
+            // Its approvals and its chats' before their folders exist, and each other entry of
+            // the state.
             format!("Write({s}/approvals/**)"),
+            format!("Write({s}/chats/**)"),
             format!("Write({s}/locks/**)"),
             format!("Write({s}/rounds.jsonl)"),
         ] {
@@ -308,6 +313,7 @@ mod tests {
             "Edit(~/.ssh/**)".into(),
             "Edit(~/.zshrc)".into(),
             format!("Edit(/{s}/approvals/**)"),
+            format!("Edit(/{s}/chats/**)"),
         ] {
             assert!(rules.contains(&rule), "no {rule} in {rules:#?}");
         }
