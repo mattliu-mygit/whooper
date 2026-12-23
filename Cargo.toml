@@ -20,16 +20,16 @@ path = "src/bin/whooper-fake-provider.rs"
 clap = { version = "4", features = ["derive"] }
 # A git dependency pinned by rev; bump the rev to take a new eevee. Feature `fake` builds the fake
 # provider into the whooper-fake-provider test binary; bins can't use dev-dependencies.
-eevee = { git = "https://github.com/mattliu-mygit/rust-eevee", rev = "f51938880422f0551d2bbac593c863861546197b" }
-eevee-sandbox = { git = "https://github.com/mattliu-mygit/rust-eevee", rev = "f51938880422f0551d2bbac593c863861546197b", features = ["fake"] }
+eevee = { git = "https://github.com/mattliu-mygit/rust-eevee", rev = "aef17f324e4df531fc3f7bb38aa1ebe90c7f8373" }
+eevee-sandbox = { git = "https://github.com/mattliu-mygit/rust-eevee", rev = "aef17f324e4df531fc3f7bb38aa1ebe90c7f8373", features = ["fake"] }
 # Environment files, setup secrets and steps, dependency stores, and the scripts that prepare an
 # environment.
-eevee-env = { git = "https://github.com/mattliu-mygit/rust-eevee", rev = "f51938880422f0551d2bbac593c863861546197b" }
+eevee-env = { git = "https://github.com/mattliu-mygit/rust-eevee", rev = "aef17f324e4df531fc3f7bb38aa1ebe90c7f8373" }
 # The chat layer Ask conversations run on (src/ask_chat.rs): its host in whooper run, its file store
 # in <state>/chats/, and the format the page reads.
-eevee-chat = { git = "https://github.com/mattliu-mygit/rust-eevee", rev = "f51938880422f0551d2bbac593c863861546197b" }
+eevee-chat = { git = "https://github.com/mattliu-mygit/rust-eevee", rev = "aef17f324e4df531fc3f7bb38aa1ebe90c7f8373" }
 # The spawn lock every child process starts under, and the stop flag eevee-env's store sync reads.
-eevee-os = { git = "https://github.com/mattliu-mygit/rust-eevee", rev = "f51938880422f0551d2bbac593c863861546197b" }
+eevee-os = { git = "https://github.com/mattliu-mygit/rust-eevee", rev = "aef17f324e4df531fc3f7bb38aa1ebe90c7f8373" }
 # The gzip of an ask's workspace archive on a provider (src/ask_place.rs); the version eevee's
 # session carry already brought into Cargo.lock.
 flate2 = "=1.1.11"
@@ -49,7 +49,7 @@ toml_edit = "0.25"
 [dev-dependencies]
 assert_cmd = "2"
 # eevee's stand-in CLIs (eevee::fake), which the Ask conversation tests run as claude, devin, and codex.
-eevee = { git = "https://github.com/mattliu-mygit/rust-eevee", rev = "f51938880422f0551d2bbac593c863861546197b", features = ["fake"] }
+eevee = { git = "https://github.com/mattliu-mygit/rust-eevee", rev = "aef17f324e4df531fc3f7bb38aa1ebe90c7f8373", features = ["fake"] }
 
 [profile.release]
 strip = true
