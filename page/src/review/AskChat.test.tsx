@@ -4,7 +4,7 @@ import { NAME_RUN } from "../fixtures";
 import type { AskChat } from "../protocol";
 import { fireEvent, openReview, walkthrough } from "../test/review";
 
-// The Ask panel's conversations about a review that ran on this Mac: Ask conversations on eevee-chat
+// The Ask panel's conversations, every one the user starts: Ask conversations on eevee-chat
 // (src/ask_chat.rs), which AgentChat draws from the chat whooper show reads, and whose actions are
 // whooper ask --chat, with answers to what the agent asks confirmed (answer-approval --chat).
 

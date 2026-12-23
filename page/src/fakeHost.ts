@@ -137,8 +137,8 @@ export interface FakeHostOptions {
   /** What a call of action with args waits for before it runs, as a slow command keeps the page
    * waiting; undefined runs it at once. */
   wait?: (action: string, args: string[]) => Promise<void> | undefined;
-  /** Whether whooper ask starts a new question as an Ask conversation on eevee-chat, as it does about
-   * a review that ran on this Mac, rather than as a saved ask, as about one that ran on a provider. */
+  /** Whether whooper ask starts a new question as an Ask conversation on eevee-chat, as it does for
+   * every conversation the user starts, rather than as a saved ask, as an older Whooper did. */
   askChats?: boolean;
   /** Whether a chat's turn about `text` asks for an approval, "Run make test", before it answers. */
   chatApproval?: (text: string) => boolean;

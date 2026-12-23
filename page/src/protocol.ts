@@ -76,9 +76,9 @@
 //   ask <run-id> <question> (--quote <text> --from <where> | --thread <n>)? --json
 //                              bin/whooper-ask: the Ask panel's question, about selected text or a
 //                              follow-up in conversation n, and Ask why on a failed or waiting
-//                              review; prints the saved Ask, or, for a review
-//                              that ran on this Mac, {chat, state}: the Ask conversation on
-//                              eevee-chat it started (AskChat)
+//                              review; prints {chat, state}: the Ask conversation on
+//                              eevee-chat it started (AskChat), or the saved Ask from an
+//                              older Whooper
 //   ask <run-id> --chat <id> (<message> | --stop | --steer <text> | --steer-queued <qid> |
 //   --queue-edit <qid> <text> | --queue-remove <qid> | --queue-resume)
 //                              bin/whooper-ask: what AgentChat does to an Ask conversation on
@@ -740,7 +740,7 @@ export interface Shown {
    * that started it, from asks/queue.json; an older Whooper leaves it out. */
   ask_queue?: Record<string, string[]>;
   /** The review's Ask conversations on eevee-chat (src/ask_chat.rs), oldest first: each one the user
-   * started about a review that ran on this Mac; an older Whooper leaves it out. */
+   * started; an older Whooper leaves it out. */
   chats?: AskChat[];
   /** The agents' captures of what the change does (whooper capture), oldest first; an older Whooper
    * leaves it out. */

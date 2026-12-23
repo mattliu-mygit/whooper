@@ -143,9 +143,9 @@ export interface PageState {
 
 export type PageStore = ReturnType<typeof createPageStore>;
 
-/** What whooper ask --json prints when it starts an Ask conversation on eevee-chat, as for a review
- * that ran on this Mac: the chat's id (the state it prints too goes unread; the review's asks are read
- * again). */
+/** What whooper ask --json prints when it starts an Ask conversation on eevee-chat, as it does for
+ * every conversation the user starts: the chat's id (the state it prints too goes unread; the
+ * review's asks are read again). */
 export interface StartedChat {
   chat: string;
 }
@@ -895,9 +895,9 @@ export function createPageStore(link: HostLink) {
     return saved;
   }
 
-  /** askInRun, for a question whooper ask may start as an Ask conversation on eevee-chat instead, as
-   * it does about a review that ran on this Mac: then it reads the review's asks again, so the chat
-   * shows, and resolves with its id. */
+  /** askInRun, for a question whooper ask starts as an Ask conversation on eevee-chat instead, as it
+   * does for every conversation the user starts (an older Whooper saved an ask): then it reads the
+   * review's asks again, so the chat shows, and resolves with its id. */
   async function askOrChat(id: string, args: string[]): Promise<Ask | StartedChat> {
     let saved: Ask | StartedChat;
     try {
