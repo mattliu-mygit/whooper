@@ -1419,6 +1419,11 @@ pub fn submit(state: &Path, run_id: &str, login: &str, flags: &SubmitFlags) -> R
                 to.unwrap_or_default()
             ),
         });
+        if wont_push.is_none() {
+            said.push(
+                "checks the review with GitHub first, and if GitHub refuses it after the push, reverts the fixes with one commit and posts nothing".into(),
+            );
+        }
         let base = t["base"].as_str().unwrap_or_default();
         // Only --print says it, for the confirmation, so the submit after it reads nothing more.
         if flags.print
@@ -1550,6 +1555,7 @@ pub fn submit(state: &Path, run_id: &str, login: &str, flags: &SubmitFlags) -> R
         .map(|(posted, (r, _))| (answers(r), posted.clone()))
         .collect();
     post_review_and_replies(Posting {
+        state,
         run: &run,
         repo: &repo,
         pr: &pr,
@@ -1619,8 +1625,45 @@ fn check_on_github(repo: &str, pr: &str, review: &Value) -> Result<()> {
     Ok(())
 }
 
+/// Reverts the fixes a submit pushed, as pushed (submit.json's fixes) from request's head to request's
+/// branch (push::revert), and carries run's review forward to the revert commit, whose PR change is the
+/// one it reviewed unless the author changed the branch meanwhile (rebase::carry_forward), so the
+/// submit can run again; the revert commit's SHA, or why it couldn't revert.
+fn revert_fixes(
+    state: &Path,
+    run: &Path,
+    repo: &str,
+    request: &Value,
+    pushed: &Value,
+) -> std::result::Result<String, String> {
+    let text = |v: &Value| v.as_str().unwrap_or_default().to_string();
+    let commits: Vec<(String, String)> = pushed["commits"]
+        .as_array()
+        .into_iter()
+        .flatten()
+        .map(|c| (text(&c["sha"]), text(&c["subject"])))
+        .collect();
+    let sha = crate::push::revert(
+        &crate::config::repo_clone(repo),
+        &text(&request["commit_id"]),
+        &text(&pushed["head"]),
+        &commits,
+        &text(&request["fixes"]["repo"]),
+        &text(&request["fixes"]["branch"]),
+    )?;
+    let mut item = read_object(&run.join("run.json")).unwrap_or_default();
+    item.insert("head_sha".into(), json!(sha));
+    let moves = [crate::rebase::Move {
+        run: run.to_path_buf(),
+        item,
+    }];
+    let _ = crate::rebase::carry_forward(state, &moves, "submit");
+    Ok(sha)
+}
+
 /// What post_review_and_replies posts and records in submit.json.
 struct Posting<'a> {
+    state: &'a Path,
     run: &'a Path,
     repo: &'a str,
     pr: &'a str,
@@ -1648,13 +1691,38 @@ fn post_review_and_replies(p: Posting) -> Result<()> {
             match gh::post_review(repo, pr, review) {
                 Ok(response) => response,
                 Err(printed) if !p.fixes["head"].is_null() => {
+                    // A submit's push goes with its review: one commit undoes the fixes, and the
+                    // submit is as if it never ran, its fixes still included.
+                    let reverted = match p.post_only {
+                        true => Err("--post-only posts fixes an earlier submit pushed".to_string()),
+                        false => revert_fixes(p.state, run, repo, request, &p.fixes),
+                    };
+                    if let Ok(sha) = reverted {
+                        let _ = fs::remove_file(run.join("submit.json"));
+                        fail!(
+                            "whooper-submit: GitHub refused the review after the fixes were pushed, so Whooper reverted the fixes with commit {}; the PR's files are as they were, and the fixes are still included, so you can submit again once GitHub's answer is dealt with:\n{printed}",
+                            &sha[..sha.len().min(12)]
+                        )
+                    }
+                    let error = match (&reverted, p.post_only) {
+                        (Err(why), false) => {
+                            format!("{}\n\nCouldn't revert the fixes: {why}", printed.trim())
+                        }
+                        _ => printed.trim().to_string(),
+                    };
                     // The commits are on the PR, so submit.json stays, saying posting, which keeps a second
                     // submit from pushing them again; with GitHub's answer, which the page shows.
-                    let claim = json!({"status": "posting", "request": request, "fixes": p.fixes, "error": printed.trim()});
+                    let claim = json!({"status": "posting", "request": request, "fixes": p.fixes, "error": error});
                     fsx::write_file(&run.join("submit.json"), &fsx::pretty(&claim), false)?;
                     let run_id = fsx::name_of(run);
+                    let why = match reverted {
+                        Err(why) if !p.post_only => {
+                            format!(", and Whooper couldn't revert them ({why})")
+                        }
+                        _ => String::new(),
+                    };
                     fail!(
-                        "whooper-submit: pushed the fixes, but posting the review failed; check the PR, then post the review with bin/whooper submit {run_id} --post-only, or post it on GitHub by hand and record that with bin/whooper submit {run_id} --posted-by-hand; submitting again would push the fixes twice:\n{printed}"
+                        "whooper-submit: pushed the fixes, but posting the review failed{why}; check the PR, then post the review with bin/whooper submit {run_id} --post-only, or post it on GitHub by hand and record that with bin/whooper submit {run_id} --posted-by-hand; submitting again would push the fixes twice:\n{printed}"
                     )
                 }
                 Err(printed) => {
@@ -1910,6 +1978,7 @@ pub fn post_only(
         })
         .collect();
     post_review_and_replies(Posting {
+        state,
         run: &run,
         repo: &repo,
         pr: &pr,

@@ -316,6 +316,11 @@ case "$*" in
       exit 0
     fi
     [ -f "$fakes/on-post" ] && sh "$fakes/on-post"
+    if [ -f "$fakes/refuse-post" ]; then
+      printf '{"message":"Unprocessable Entity","errors":["%s"],"status":"422"}\n' "$(cat "$fakes/refuse-post")"
+      echo 'gh: Unprocessable Entity (HTTP 422)' >&2
+      exit 1
+    fi
     n=$(ls "$fakes" | grep -c '^posted-')
     cp "$input" "$fakes/posted-$n.json"
     echo '{"id": 7001, "html_url": "https://github.com/sample-org/plain-repo/pull/12#pullrequestreview-7001"}' ;;
@@ -377,6 +382,10 @@ fn submit_with_fixes_pushes_one_commit_per_fix_as_the_user_and_posts_at_the_new_
     let (said, fingerprint) = printed(&submit(&w, &["--with-fixes", "--print"]));
     assert!(
         said.contains("pushes 2 fix commits to sample-org/plain-repo branch pr-12, then posts the review at the new head"),
+        "{said}"
+    );
+    assert!(
+        said.contains("if GitHub refuses it after the push, reverts the fixes with one commit and posts nothing"),
         "{said}"
     );
     let request = read_json(&run.join("submit-request.json"));
@@ -476,6 +485,28 @@ fn submit_with_fixes_signs_the_fix_commits_when_the_user_signs_commits() {
             "{raw}"
         );
     }
+    // A revert after a refused post is signed too.
+    let fresh = generated();
+    let (w2, bare2) = (fresh.0, fresh.2);
+    let clone2 = w2.root().join("cache/whooper/repos/sample-org-plain-repo");
+    let gpg2 = w2.root().join("fake-gpg");
+    std::fs::copy(&gpg, &gpg2).unwrap();
+    w2.git(&clone2, &["config", "commit.gpgSign", "true"]);
+    w2.git(
+        &clone2,
+        &["config", "gpg.program", &gpg2.display().to_string()],
+    );
+    refuse_posts(&w2, "Line could not be resolved");
+    assert_eq!(submit(&w2, &["--with-fixes"]).status.code(), Some(1));
+    let revert = w2.git(&bare2, &["cat-file", "commit", "pr-12"]);
+    assert!(
+        revert.contains("Revert the fixes Whooper pushed"),
+        "{revert}"
+    );
+    assert!(
+        revert.contains("gpgsig -----BEGIN PGP SIGNATURE-----"),
+        "{revert}"
+    );
 }
 
 #[test]
@@ -671,65 +702,113 @@ fn approving_the_users_own_pr_without_an_author_in_github_json_takes_the_pushs_r
 
 /// GitHub refusing the review after the push leaves submit.json saying posting, so no second submit
 /// pushes the fixes again, now with GitHub's answer, which whooper show gives the page as unposted.
+/// Has the fake GitHub refuse the review's post, as it can refuse one its check took: why is GitHub's
+/// error.
+fn refuse_posts(w: &Whooper, why: &str) {
+    fs::write(w.fakes.join("refuse-post"), why).unwrap();
+}
+
+/// Has the PR's author push a commit to its branch while the review posts, made by change in their
+/// clone of it.
+fn author_pushes_while_posting(w: &Whooper, bare: &std::path::Path, change: &str) {
+    let author = w.root().join("author");
+    fs::write(
+        w.fakes.join("on-post"),
+        format!(
+            "set -e\ngit clone -q -b pr-12 '{}' '{}'\ncd '{}'\n{change}\ngit add -A\ngit -c user.name=Ada -c user.email=ada@example.com commit -qm \"Author's change\"\ngit push -q origin pr-12\n",
+            bare.display(),
+            author.display(),
+            author.display()
+        ),
+    )
+    .unwrap();
+}
+
 #[test]
-fn a_review_github_refuses_after_the_push_keeps_githubs_answer_for_the_page() {
+fn a_review_github_refuses_after_the_push_reverts_the_fixes_and_can_be_submitted_again() {
     let (w, run, bare, head) = generated();
-    let gh = fs::read_to_string(w.fakes.join("gh")).unwrap();
-    let refuse = r#"echo '{"message":"Unprocessable Entity","errors":["Can not approve your own pull request"],"status":"422"}'
-    echo 'gh: Unprocessable Entity (HTTP 422)' >&2
-    exit 1"#;
-    let refusing = gh.replacen(
-        r#"[ -f "$fakes/on-post" ] && sh "$fakes/on-post""#,
-        refuse,
-        1,
-    );
-    assert_ne!(refusing, gh);
-    w.fake("gh", &refusing);
+    refuse_posts(&w, "Line could not be resolved");
     let show = || -> Value { serde_json::from_str(&w.ok(&["show", RUN_ID])).unwrap() };
-    assert_eq!(show()["unposted"], Value::Null);
     let out = submit(&w, &["--with-fixes"]);
     assert_eq!(out.status.code(), Some(1));
     let stderr = String::from_utf8_lossy(&out.stderr);
+    assert!(stderr.contains("reverted the fixes"), "{stderr}");
+    assert!(stderr.contains("Line could not be resolved"), "{stderr}");
+    let subjects = w.git(&bare, &["log", "--format=%s", &format!("{head}..pr-12")]);
+    let mut subjects: Vec<&str> = subjects.lines().collect();
+    assert_eq!(subjects.remove(0), "Revert the fixes Whooper pushed");
     assert!(
-        stderr.contains("pushed the fixes, but posting the review failed"),
-        "{stderr}"
+        !subjects.is_empty() && subjects.iter().all(|s| s.starts_with("Fix: ")),
+        "{subjects:?}"
     );
-    let new = w.git(&bare, &["rev-parse", "pr-12"]);
-    assert_ne!(new, head);
+    // The PR's files are as they were, the revert is the user's, and it names each fix commit.
+    assert_eq!(w.git(&bare, &["diff", &head, "pr-12"]), "");
+    assert_eq!(
+        w.git(&bare, &["log", "-1", "--format=%an <%ae>", "pr-12"]),
+        "Sam Example <sam@example.com>"
+    );
+    let message = w.git(&bare, &["log", "-1", "--format=%B", "pr-12"]);
+    for subject in &subjects {
+        assert!(message.contains(subject), "{message}");
+    }
+    // Nothing waits on the user, and the fixes are still included: a submit pushes and posts them.
+    assert!(!run.join("submit.json").exists());
+    assert_eq!(show()["unposted"], Value::Null);
+    // GitHub's PR now has the revert commit as its head, which the review carried to.
+    let reverted = w.git(&bare, &["rev-parse", "pr-12"]);
+    let pr = fs::read_to_string(w.fakes.join("pr.json")).unwrap();
+    fs::write(w.fakes.join("pr.json"), pr.replace(&head, &reverted)).unwrap();
+    fs::remove_file(w.fakes.join("refuse-post")).unwrap();
+    let again = submit(&w, &["--with-fixes"]);
+    assert!(
+        again.status.success(),
+        "{}",
+        String::from_utf8_lossy(&again.stderr)
+    );
+    assert!(w.fakes.join("posted-0.json").exists());
+    assert_ne!(w.git(&bare, &["diff", &head, "pr-12"]), "");
+}
+
+#[test]
+fn a_revert_goes_on_top_of_a_commit_the_author_pushed_meanwhile() {
+    let (w, run, bare, head) = generated();
+    refuse_posts(&w, "Line could not be resolved");
+    author_pushes_while_posting(&w, &bare, "echo theirs > b.txt");
+    let out = submit(&w, &["--with-fixes"]);
+    assert_eq!(out.status.code(), Some(1));
+    let subjects = w.git(&bare, &["log", "--format=%s", "-2", "pr-12"]);
+    assert_eq!(subjects, "Revert the fixes Whooper pushed\nAuthor's change");
+    // Only the author's change stays.
+    assert_eq!(
+        w.git(&bare, &["diff", "--name-only", &head, "pr-12"]),
+        "b.txt"
+    );
+    assert!(!run.join("submit.json").exists());
+}
+
+#[test]
+fn a_revert_that_cannot_apply_leaves_the_review_stuck_with_why() {
+    let (w, run, bare, _head) = generated();
+    refuse_posts(&w, "Line could not be resolved");
+    author_pushes_while_posting(&w, &bare, "perl -pi -e 's/^ONE$/Uno/' a.txt");
+    let out = submit(&w, &["--with-fixes"]);
+    assert_eq!(out.status.code(), Some(1));
+    let stderr = String::from_utf8_lossy(&out.stderr);
+    assert!(stderr.contains("couldn't revert"), "{stderr}");
+    // Nothing of the author's is lost.
+    assert_eq!(
+        w.git(&bare, &["log", "-1", "--format=%s", "pr-12"]),
+        "Author's change"
+    );
     let saved = read_json(&run.join("submit.json"));
     assert_eq!(saved["status"], "posting");
-    assert_eq!(saved["fixes"]["head"], new.as_str());
     let error = saved["error"].as_str().unwrap();
     assert!(
-        error.starts_with("gh: Unprocessable Entity (HTTP 422)\n")
-            && error.contains("Can not approve your own pull request"),
+        error.contains("Line could not be resolved") && error.contains("Couldn't revert the fixes"),
         "{error}"
     );
-    let shown = show();
-    assert_eq!(
-        shown["unposted"],
-        json!({"fixes": saved["fixes"], "error": error})
-    );
-    assert_eq!(shown["submitted"], Value::Null);
-    // The lists keep it waiting on the user, in Needs a look, and say why.
-    let status: Value = serde_json::from_str(&w.ok(&["status"])).unwrap();
-    let item = status["items"]
-        .as_array()
-        .unwrap()
-        .iter()
-        .find(|i| i["id"] == RUN_ID)
-        .unwrap();
-    assert_eq!(item["group"], "look");
-    assert!(
-        item["detail"]
-            .as_str()
-            .unwrap()
-            .ends_with(" · fixes pushed, review not posted"),
-        "{item}"
-    );
-    // A second submit pushes nothing.
-    assert_eq!(submit(&w, &["--with-fixes"]).status.code(), Some(1));
-    assert_eq!(w.git(&bare, &["rev-parse", "pr-12"]), new);
+    let shown: Value = serde_json::from_str(&w.ok(&["show", RUN_ID])).unwrap();
+    assert_ne!(shown["unposted"], Value::Null);
 }
 
 /// The comments of a review request, each (path, side).
@@ -828,24 +907,21 @@ fn post_only_posts_the_users_own_pr_review_as_a_comment_at_the_pushed_head() {
     let (w, run, bare, head) = generated();
     w.ok(&["draft", RUN_ID, "leave-out-fix", "3"]);
     w.ok(&["draft", RUN_ID, "approve"]);
-    let gh = fs::read_to_string(w.fakes.join("gh")).unwrap();
-    let refuse = r#"echo '{"message":"Unprocessable Entity","errors":["Can not approve your own pull request"],"status":"422"}'
-    echo 'gh: Unprocessable Entity (HTTP 422)' >&2
-    exit 1"#;
-    w.fake(
-        "gh",
-        &gh.replacen(
-            r#"[ -f "$fakes/on-post" ] && sh "$fakes/on-post""#,
-            refuse,
-            1,
-        ),
-    );
+    // A submit stays stuck at posting only when it can't revert the fixes, as when the author changed
+    // the fixed lines meanwhile; the author then takes their change back off the branch.
+    refuse_posts(&w, "Can not approve your own pull request");
+    author_pushes_while_posting(&w, &bare, "perl -pi -e 's/^ONE$/Uno/' a.txt");
     let out = submit(&w, &["--with-fixes", "--approve-anyway"]);
     assert_eq!(out.status.code(), Some(1));
-    let new = w.git(&bare, &["rev-parse", "pr-12"]);
+    let new = read_json(&run.join("submit.json"))["fixes"]["head"]
+        .as_str()
+        .unwrap()
+        .to_string();
     assert_ne!(new, head);
+    w.git(&bare, &["update-ref", "refs/heads/pr-12", &new]);
+    fs::remove_file(w.fakes.join("refuse-post")).unwrap();
+    fs::remove_file(w.fakes.join("on-post")).unwrap();
     written_by(&run, "sam-example");
-    w.fake("gh", &gh);
     let clone = w.root().join("cache/whooper/repos/sample-org-plain-repo");
     w.git(
         &clone,

@@ -1850,14 +1850,24 @@ and Approve, while at least one fix is included.
    which it gives git on its standard input, so a patch file changed after the hash changes nothing
    pushed, and commits it with your git identity as author and committer, with the fix's message.
    No git hook runs.
-3. It pushes to `https://github.com/<branch's repo>.git` without force, with your git credentials.
+3. Before pushing, it checks the review with GitHub: it creates the review, at the PR's head, as a
+   pending review, which only you see, then deletes it. When GitHub refuses it, such as for a comment
+   on a line outside the diff or while you have a pending review of your own open on the PR, or the
+   pending review can't be deleted, nothing is pushed or posted and the fixes stay included.
+4. It pushes to `https://github.com/<branch's repo>.git` without force, with your git credentials.
    - Pushed: the review posts at the new head, without a thread for each fixed comment, the other
      comments moved past the lines the fixes add or remove, and its message ends with
      `Pushed fixes:` and a line per commit, such as `- a1b2c3d Fix: Line 1`. submit.json's `fixes`
      holds the new `head` and each commit's `sha`, `subject`, and `comment`; follow-ups and
      `review-decision` count the review as on that head, so your own fix commits bring no follow-up.
-     When GitHub then refuses the review, `submit.json` keeps saying `posting`, with `fixes` and
-     GitHub's answer in `error`, so no second submit pushes the fixes again; whooper-show gives the
+     When GitHub then refuses the review anyway, the submit goes with it: Whooper pushes one commit,
+     without force, on top of the branch as it is, that reverts every fix commit and names each,
+     `Revert the fixes Whooper pushed`, with your identity and signature, as the fix commits have;
+     deletes `submit.json`; and carries the review forward to the revert commit, as for a head that
+     only rebased, so the fixes are still included and Submit can run again. Only when the revert
+     can't apply, as when the author changed the fixed lines meanwhile, or can't be pushed,
+     `submit.json` keeps saying `posting`, with `fixes` and GitHub's answer and why the revert failed
+     in `error`, so no second submit pushes the fixes again; whooper-show gives the
      two as `unposted`, and the review's page says "Fixes pushed, review not posted" with the error.
      Until it posts the review is in Needs a look, whatever its verdict, and its row says
      `fixes pushed, review not posted`. Two commands act on such a submit, and only on one whose

@@ -227,6 +227,86 @@ pub fn push(
     Ok(Pushed::Done { head: new, commits })
 }
 
+/// Pushes, without force, one commit on top of branch of repo as it is now that undoes the fixes a
+/// submit pushed, head..pushed, each commits' (short SHA, subject), after GitHub refused the review
+/// they came with: the diff of head and pushed applied in reverse to the branch's head, in an index
+/// of its own, as push commits, with the user's identity and signature. The revert commit's SHA, or
+/// why it couldn't revert, as when the author changed the fixed lines since or pushed again meanwhile.
+pub fn revert(
+    clone: &Path,
+    head: &str,
+    pushed: &str,
+    commits: &[(String, String)],
+    repo: &str,
+    branch: &str,
+) -> std::result::Result<String, String> {
+    let _held = crate::lock::clone_write(&clone.join(".git")).map_err(|e| e.message)?;
+    crate::fsx::progress("Reverting the fixes");
+    let now = branch_head(clone, repo, branch)
+        .ok_or_else(|| format!("couldn't read branch {branch} of {repo}"))?;
+    if git(clone, &["cat-file", "-e", &format!("{now}^{{commit}}")]).is_err() {
+        git(
+            clone,
+            &[
+                "fetch",
+                "--quiet",
+                "--no-write-fetch-head",
+                &url(repo),
+                &format!("refs/heads/{branch}"),
+            ],
+        )?;
+    }
+    let dir = tempfile::tempdir().map_err(|e| e.to_string())?;
+    let index = dir.path().join("index");
+    let diff = dir.path().join("diff");
+    let in_index = |args: &[&str], input: Option<&str>| git_fed(clone, args, input, Some(&index));
+    in_index(&["read-tree", &now], None)?;
+    let fixes = git(clone, &["diff", "--binary", head, pushed])?;
+    std::fs::write(&diff, fixes).map_err(|e| e.to_string())?;
+    in_index(
+        &[
+            "apply",
+            "--cached",
+            "--reverse",
+            &diff.display().to_string(),
+        ],
+        None,
+    )
+    .map_err(|why| format!("the fixes no longer undo on the branch's head {now}: {why}"))?;
+    let tree = in_index(&["write-tree"], None)?;
+    let listed: String = commits
+        .iter()
+        .map(|(sha, subject)| format!("- {sha} {subject}\n"))
+        .collect();
+    let message = format!(
+        "Revert the fixes Whooper pushed\n\nGitHub refused the review they came with, so this reverts:\n{listed}"
+    );
+    let sign =
+        git(clone, &["config", "--type=bool", "commit.gpgSign"]).is_ok_and(|v| v.trim() == "true");
+    let new = git_fed(
+        clone,
+        &[
+            &["commit-tree", tree.trim(), "-p", &now, "-F", "-"][..],
+            if sign { &["-S"] } else { &[] },
+        ]
+        .concat(),
+        Some(&message),
+        None,
+    )?
+    .trim()
+    .to_string();
+    git(
+        clone,
+        &[
+            "push",
+            "--quiet",
+            &url(repo),
+            &format!("{new}:refs/heads/{branch}"),
+        ],
+    )?;
+    Ok(new)
+}
+
 /// The head of branch of repo on GitHub now, as git reads it from clone, for a push git rejected; None
 /// when it cannot tell.
 pub fn branch_head(clone: &Path, repo: &str, branch: &str) -> Option<String> {
