@@ -1500,8 +1500,8 @@ and rewrites it when the run ends: `answered` with `answer`, or `failed` with `e
 whose page the user leaves, by opening another review, reloading the page, or opening another of
 Prompting Time's plugins, keeps running and saves its answer, since Prompting Time runs the command
 apart from the page. Each record holds `id`, its number, `thread`, the number of the ask that started
-its conversation (its own for a new one), `question`, `finding` (its ID or null), `quote` and `from`
-(or null), `agent`, `place` (the provider it ran on, if any) or `place_note` (why it ran on this Mac
+its conversation (its own for a new one), `question` (a record from before chats may also hold
+`finding`, `quote`, and `from`), `agent`, `place` (the provider it ran on, if any) or `place_note` (why it ran on this Mac
 when its conversation ran on a provider) once it ends, `started_at`, and once it ends `ended_at`, both in UTC, and for an answer
 `transcript`, the transcript's path. `asks/<n>.prompt.md` is the run's prompt. A run that passes
 `[ask] timeout_minutes` (30 by default, at most 60) is stopped with everything it started, or kept from starting
