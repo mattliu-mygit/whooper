@@ -2,6 +2,7 @@
 //! sample-org/plain-repo, a branch with a commit and uncommitted changes, with a fake claude.
 
 use std::fs;
+use std::os::unix::process::CommandExt;
 use std::path::PathBuf;
 
 use crate::common::*;
@@ -897,4 +898,58 @@ fn a_local_review_starts_no_fix_agent_with_fixes_auto_on() {
                 .is_none()
     );
     assert!(!stderr.contains("fixes"), "{stderr}");
+}
+
+#[test]
+fn a_running_local_review_lists_under_processes_and_counts_as_stuck_once_it_stalls() {
+    let w = Whooper::new();
+    let top = checkout(&w);
+    reviewing_claude(&w);
+    let out = w.run(&[
+        "review-local-work",
+        top.to_str().unwrap(),
+        "--wait",
+        "--json",
+    ]);
+    assert!(
+        out.status.success(),
+        "{}",
+        String::from_utf8_lossy(&out.stderr)
+    );
+    let result: Value = serde_json::from_slice(&out.stdout).unwrap();
+    let run_id = result["run_id"].as_str().unwrap().to_string();
+    // The review runs again, as a lock a live whooper review holds says, and stalled; its run.json
+    // names no PR.
+    let reviewer = Started::spawn(
+        std::process::Command::new("sleep")
+            .arg0("/x/bin/whooper review local")
+            .arg("60"),
+    );
+    let lock = w.state.join("locks/local-plain-repo");
+    fs::create_dir_all(&lock).unwrap();
+    fs::write(lock.join("run_id"), format!("{run_id}\n")).unwrap();
+    fs::write(lock.join("pid"), format!("{}\n", reviewer.id())).unwrap();
+    fs::write(
+        w.state.join("runs").join(&run_id).join("progress.json"),
+        json!({"phase": "agent", "label": "Agent", "stalled_since": "2031-07-27T02:10:00Z"})
+            .to_string(),
+    )
+    .unwrap();
+
+    let listed: Value = serde_json::from_str(&w.ok(&["processes", "--json"])).unwrap();
+    let review = listed["running"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|i| i["id"] == format!("review:{run_id}"))
+        .unwrap_or_else(|| panic!("{listed}"));
+    assert_eq!(review["title"], "Review · plain-repo");
+    let stuck: Vec<&str> = listed["stuck"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|i| i["id"].as_str().unwrap())
+        .collect();
+    assert_eq!(stuck, [format!("stalled:{run_id}")]);
+    assert_eq!(w.status()["stuck"], 1);
 }

@@ -49,32 +49,49 @@ pub fn clear(state: &Path, run_id: &str) {
 /// interrupted), or whose review, about to start the ask, still runs. It deletes the rest, such as one
 /// whose ask ended or whose run was deleted.
 pub fn running(state: &Path) -> usize {
-    fsx::entries(&state.join(DIR))
+    look(state, true).0
+}
+
+/// How many markers running would delete, deleting them only with remove; each sweep calls it
+/// (clean::sweep), as a round calls running only while reviews run on this Mac.
+pub fn stale(state: &Path, remove: bool) -> usize {
+    look(state, remove).1
+}
+
+/// How many markers name a fix agent that still runs (running), and how many name none, which it
+/// deletes with remove.
+fn look(state: &Path, remove: bool) -> (usize, usize) {
+    let (mut asking, mut stale) = (0, 0);
+    for path in fsx::entries(&state.join(DIR))
         .into_iter()
         // Not a marker fsx::write_file still writes, under a name that starts with a dot.
         .filter(|path| !fsx::name_of(path).starts_with('.'))
-        .filter(|path| {
-            let run_id = fsx::name_of(path);
-            let marker = fsx::read_json(path).unwrap_or_default();
-            let asking = match (marker["ask"].as_u64(), marker["review"].as_i64()) {
-                (Some(n), _) => {
-                    let asks = state.join("runs").join(&run_id).join("asks");
-                    crate::ask::read_ask(&asks.join(format!("{n}.json")))
-                        .is_some_and(|ask| ask["status"] == "asking")
-                }
-                (None, Some(pid)) => {
-                    // A live process ps didn't list means ps failed, as it can on a loaded Mac,
-                    // which says nothing about the review: its marker stays until a look that can.
-                    holds(&crate::lock::Processes::of([pid]), pid)
-                }
-                (None, None) => false,
-            };
-            if !asking {
+    {
+        let run_id = fsx::name_of(&path);
+        let marker = fsx::read_json(&path).unwrap_or_default();
+        let runs = match (marker["ask"].as_u64(), marker["review"].as_i64()) {
+            (Some(n), _) => {
+                let asks = state.join("runs").join(&run_id).join("asks");
+                crate::ask::read_ask(&asks.join(format!("{n}.json")))
+                    .is_some_and(|ask| ask["status"] == "asking")
+            }
+            (None, Some(pid)) => {
+                // A live process ps didn't list means ps failed, as it can on a loaded Mac,
+                // which says nothing about the review: its marker stays until a look that can.
+                holds(&crate::lock::Processes::of([pid]), pid)
+            }
+            (None, None) => false,
+        };
+        if runs {
+            asking += 1;
+        } else {
+            stale += 1;
+            if remove {
                 clear(state, &run_id);
             }
-            asking
-        })
-        .count()
+        }
+    }
+    (asking, stale)
 }
 
 /// Whether review pid still holds its slot, given what ps listed: it runs whooper-review, or ps
@@ -84,7 +101,7 @@ fn holds(seen: &crate::lock::Processes, pid: i64) -> bool {
 }
 
 /// Whether a process pid exists, by kill's check, which needs no other program.
-fn alive(pid: i64) -> bool {
+pub(crate) fn alive(pid: i64) -> bool {
     let Ok(pid) = i32::try_from(pid) else {
         return false;
     };
@@ -194,5 +211,26 @@ mod tests {
         }
         assert_eq!(running(state.path()), 0);
         assert_eq!(running(&state.path().join("none")), 0);
+    }
+
+    #[test]
+    fn stale_counts_the_markers_running_would_drop_and_drops_them_only_with_remove() {
+        let state = tempfile::tempdir().unwrap();
+        // An ask its process left asking, which reads as interrupted, and a run since deleted.
+        let asks = state.path().join("runs/dead/asks");
+        fs::create_dir_all(&asks).unwrap();
+        fs::write(
+            asks.join("1.json"),
+            json!({"status": "asking", "pid": 999_999_999}).to_string(),
+        )
+        .unwrap();
+        mark(state.path(), "dead", 1).unwrap();
+        mark(state.path(), "no-run", 1).unwrap();
+        assert_eq!(stale(state.path(), false), 2);
+        assert_eq!(fsx::entries(&state.path().join(DIR)).len(), 2);
+        assert_eq!(stale(state.path(), true), 2);
+        assert!(fsx::entries(&state.path().join(DIR)).is_empty());
+        assert_eq!(stale(state.path(), true), 0);
+        assert_eq!(stale(&state.path().join("none"), false), 0);
     }
 }

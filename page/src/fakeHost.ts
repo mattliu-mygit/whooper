@@ -34,6 +34,7 @@ import {
   type CodeExplanation,
   type PageMessage,
   type PrDetails,
+  type Processes,
   type QueuedRequest,
   type QueuedReview,
   type RequestedPr,
@@ -46,6 +47,8 @@ import {
   type DecisionChange,
   type ReviewDecision,
   type Shown,
+  type StuckItem,
+  type Submitted,
   type UserStart,
   type WhooperStatus,
 } from "./protocol";
@@ -119,6 +122,9 @@ export interface FakeHostOptions {
    * status, such as an older Whooper's without rounds_by_day. Its reviews and items are every review
    * whooper-reviews lists; status, as Whooper's, lists at most 50 items. */
   status?: Partial<WhooperStatus>;
+  /** Parts of what whooper processes prints that replace the fixture's (fixtures.processes); the
+   * status's stuck counts its stuck items unless `status` sets it. */
+  processes?: Partial<Processes>;
   /** What whooper-settings get prints, in place of the fixture's settings. */
   settings?: Record<string, unknown>;
   /** The runs whose PRs the fake check's sync finds merged, which puts their reviews in Done. */
@@ -400,6 +406,9 @@ export function createFakeHost(send: (message: HostMessage) => void, options: Fa
   const submitted = new Map<string, string>();
   /** The event and message each submit posted, by run. */
   const postedRequests = new Map<string, { event: "APPROVE" | "COMMENT"; body: string }>();
+  /** submit.json of each run whose submit pushed the fixes and failed to post the review, once
+   * whooper submit --post-only posted it or --posted-by-hand recorded that the user did, by run. */
+  const unpostedEnded = new Map<string, Submitted>();
   /** GitHub's copy of each posted review's message, once the fake read or changed it, by run. */
   const github = new Map<string, string>();
   /** submit.json's message_edits, by run. */
@@ -573,11 +582,68 @@ export function createFakeHost(send: (message: HostMessage) => void, options: Fa
 
   /** The failed cleanups whooper cleanup ran again, which succeeded. */
   const cleaned = new Set<string>();
+  /** The checkout folders whose pending teardown script whooper cleanup --pending ran. */
+  const tornDown = new Set<string>();
+  /** The processes whooper processes --stop stopped, by their IDs in the list. */
+  const stoppedProcesses = new Set<string>();
+  /** Whether whooper processes --clear removed what was left behind. */
+  let leftCleared = false;
 
   /** What bin/whooper-status --json prints, with the user's marks and submissions since. */
   function status(): WhooperStatus {
     const all = marked();
-    return { ...all, items: all.items.slice(0, STATUS_ITEMS), truncated: all.items.length > STATUS_ITEMS };
+    return {
+      ...all,
+      stuck: options.status?.stuck ?? processes().stuck.length,
+      items: all.items.slice(0, STATUS_ITEMS),
+      truncated: all.items.length > STATUS_ITEMS,
+    };
+  }
+
+  /** What bin/whooper processes --json prints, without what the page's buttons ended since: the failed
+   * cleanups whooper cleanup ran again, the pending ones it ran, the unposted reviews posted or marked
+   * posted, the processes stopped, with the stalled reviews among them, and what --clear removed. */
+  function processes(): Processes {
+    const listed: Processes = { ...fixtures.processes(), ...structuredClone(options.processes) };
+    const ended = (item: StuckItem) => {
+      switch (item.kind) {
+        case "failed_teardown":
+          return !!item.cleanup && cleaned.has(item.cleanup.id);
+        case "pending_teardown":
+          return tornDown.has(item.id.slice("pending:".length));
+        case "unposted":
+          return !!item.run_id && unpostedEnded.has(item.run_id);
+        case "stalled":
+          return stoppedProcesses.has(`review:${item.run_id}`);
+      }
+    };
+    return {
+      stuck: listed.stuck.filter((item) => !ended(item)),
+      running: listed.running.filter((item) => !stoppedProcesses.has(item.id)),
+      left_behind: leftCleared ? [] : listed.left_behind,
+    };
+  }
+
+  /** whooper processes --stop <id> and --clear: stops what the list shows as id, a stalled review's
+   * review:<run> among them, refusing a process that ends on its own, and removes what was left behind. */
+  function actOnProcesses(args: string[]): string {
+    const listed = processes();
+    if (args[0] === "--clear" && args.length === 1) {
+      const removed = listed.left_behind.length;
+      leftCleared = true;
+      changed(["locks"]);
+      return `removed ${removed} ${removed === 1 ? "item" : "items"} left behind\n`;
+    }
+    const [flag, id] = args;
+    if (flag !== "--stop" || !id || args.length !== 2) throw new CallError("whooper-processes: usage: whooper processes --stop <id> | --clear", { exit_code: 1 });
+    const stalled = listed.stuck.some((item) => item.kind === "stalled" && `review:${item.run_id}` === id);
+    const item = listed.running.find((running) => running.id === id);
+    if (!item && !stalled) throw new CallError(`whooper-processes: nothing that runs now is ${id}`, { exit_code: 1 });
+    if (item && ["run", "round", "host", "reaper", "teardown_watcher"].includes(item.kind))
+      throw new CallError(`whooper-processes: ${item.title} ends on its own`, { exit_code: 1 });
+    stoppedProcesses.add(id);
+    changed(["locks"]);
+    return item?.kind === "keeper" ? `deleted the sandbox ${id.slice("keeper:".length)}\n` : `stopped ${item?.title ?? id}\n`;
   }
 
   /** What bin/whooper reviews prints: each PR's newest review, when it started since --since, always
@@ -625,6 +691,8 @@ export function createFakeHost(send: (message: HostMessage) => void, options: Fa
       if (merged.has(review.run_id)) review.pr_state = "merged";
       review.removed_by_user = removed.has(review.run_id);
       if (submitted.has(review.run_id)) review.submitted = { event: decisionChanges.get(review.run_id)?.at(-1)?.to ?? draftsOf(review.run_id).event, at: "2031-07-27T15:40:00-07:00" };
+      const ended = unpostedEnded.get(review.run_id);
+      if (ended) review.submitted = { event: ended.request?.event ?? "COMMENT", at: "2031-07-27T15:40:00-07:00" };
       if (review.hold || review.removed_by_user || review.submitted || merged.has(review.run_id)) review.needs_you = false;
       // A review whooper stop stopped fails, as stopped by the user, with no progress.
       if (stopped.has(review.run_id)) {
@@ -767,6 +835,7 @@ export function createFakeHost(send: (message: HostMessage) => void, options: Fa
       ...(codeExplains.has(runId) ? { code_explains: structuredClone(codeExplains.get(runId)!) } : {}),
       ...(readDetails.has(runId) ? { pr_details: structuredClone(readDetails.get(runId)!) } : {}),
       ...structuredClone(headFound.get(runId)),
+      ...(unpostedEnded.has(runId) ? { unposted: null, submitted: structuredClone(unpostedEnded.get(runId)!) } : {}),
     };
   }
 
@@ -1577,7 +1646,17 @@ export function createFakeHost(send: (message: HostMessage) => void, options: Fa
     switch (action) {
       case "status":
         return status();
+      case "processes":
+        return processes();
+      case "processes-act":
+        return actOnProcesses(args);
       case "cleanup":
+        // As whooper cleanup --pending: it ran the pending script and prints nothing.
+        if (runId === "--pending") {
+          tornDown.add(rest[0]);
+          changed(["cleanups/pending"]);
+          return "";
+        }
         // As whooper cleanup: the script succeeded, so the failure is forgotten.
         cleaned.add(runId);
         changed([`cleanups/${runId}.json`]);
@@ -1649,6 +1728,36 @@ export function createFakeHost(send: (message: HostMessage) => void, options: Fa
         postedRequests.set(runId, { event: preview.request.event, body: preview.request.body });
         changed([`runs/${runId}/submit.json`]);
         return `${printed}\n`;
+      }
+      case "post-review":
+      case "mark-posted": {
+        if (args.some((arg) => arg.startsWith("--print") || arg.startsWith("--expect")))
+          throw new Error(`${action} asks to confirm first when it posts, so Prompting Time adds --print and --expect itself.`);
+        // As whooper submit --post-only and --posted-by-hand: each acts only on a submit.json saying
+        // posting that holds the pushed fixes, which whooper show gives as unposted.
+        const stuck = show(runId).unposted;
+        const flag = action === "post-review" ? "--post-only" : "--posted-by-hand";
+        if (!stuck)
+          throw new CallError(`whooper-submit: ${flag} acts on a submit that did not finish, and ${runId} has none`, {
+            stage: action === "post-review" ? "preview" : "run",
+            exit_code: 1,
+          });
+        const head = (stuck.fixes as { head?: string } | null)?.head ?? "";
+        const { repo, pr } = record(runId);
+        const drafted = draftsOf(runId);
+        // GitHub doesn't let the user approve their own PR, so the review posts as a comment.
+        const event = drafted.event === "APPROVE" && show(runId).own_pr ? "COMMENT" : drafted.event;
+        const request = { commit_id: head, event, body: drafted.message };
+        if (action === "post-review") {
+          if (!(await options.confirmSubmit?.(JSON.stringify(request, null, 2)))) throw new CallError("Nothing ran: the confirmation was cancelled.", { stage: "cancelled" });
+          const url = `https://github.com/${repo}/pull/${pr}#pullrequestreview-1`;
+          unpostedEnded.set(runId, { status: "posted", request, response: { id: 1, html_url: url } });
+          changed([`runs/${runId}/submit.json`]);
+          return `posted the review: ${url}\n`;
+        }
+        unpostedEnded.set(runId, { status: "posted", request });
+        changed([`runs/${runId}/submit.json`]);
+        return `recorded that you posted the review of ${runId} on GitHub yourself; Whooper won't submit it again\n`;
       }
       case "review-message":
         return postedMessage(runId);
@@ -1903,6 +2012,11 @@ export function createFakeHost(send: (message: HostMessage) => void, options: Fa
     streamAsk(runId: string, id: number, partial: string) {
       asks.set(runId, asksOf(runId).map((a) => (a.id === id ? { ...a, partial } : a)));
       changed([`runs/${runId}/asks/${id}.partial.md`]);
+    },
+    /** Says files in Whooper's state folder changed, as Prompting Time's watch does when a command
+     * the page didn't start writes them, such as a review taking its PR's lock. */
+    filesChanged(files: string[]) {
+      changed(files);
     },
     /** Writes run `runId`'s steps, as a running review appends to activity.jsonl, and says that file
      * changed. */

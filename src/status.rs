@@ -374,7 +374,7 @@ const SUMMARY_FILES: &[&str] = &[
 ];
 
 /// The modification time of path in whole Unix seconds, or None when it cannot be read.
-fn modified_unix(path: &Path) -> Option<u64> {
+pub(crate) fn modified_unix(path: &Path) -> Option<u64> {
     Some(
         fs::metadata(path)
             .ok()?
@@ -1784,7 +1784,8 @@ impl<'a> Reader<'a> {
             .and_then(|p| p["provider"].as_str())
             .map_or(Value::Null, Value::from);
         // Whether a submit pushed the review's fixes and then failed to post it (unposted), which
-        // waits on the user to post it by hand and mark it done.
+        // waits on the user to post it with whooper submit --post-only, or to record with
+        // --posted-by-hand that they posted it.
         record["unposted"] = json!(ended_review("unposted") == true);
         record.as_object().cloned().unwrap()
     }
@@ -1813,6 +1814,17 @@ fn read_runs<'a>(
     let mut reader = Reader::new(state)?;
     reader.queue = reader.queue(&runs, repos);
     Ok((runs, reader))
+}
+
+/// The reviews of the runs that started in the last REVIEW_DAYS, newest first, then local work's, as
+/// whooper status reads them for its stuck count, for whooper processes, which finds the stuck ones in
+/// them.
+pub(crate) fn recent_reviews(state: &Path, repos: &crate::config::Reviewed) -> Result<Vec<Object>> {
+    let (runs, reader) = read_runs(state, repos)?;
+    let since = fsx::now().timestamp() - jiff::SignedDuration::from_hours(24 * REVIEW_DAYS);
+    let mut reviews = reviews_since(runs, &reader, since);
+    reviews.extend(local_reviews(state, &reader, Some(since))?);
+    Ok(reviews)
 }
 
 /// The reviews that wait to start, in the order they start: whooper status's queued, which whooper
@@ -2802,6 +2814,7 @@ pub fn read_status(state: &Path, repos: &crate::config::Reviewed) -> Result<Valu
     let since = now.timestamp() - jiff::SignedDuration::from_hours(24 * REVIEW_DAYS);
     let mut reviews = reviews_since(runs, &reader, since);
     reviews.extend(local_reviews(state, &reader, Some(since))?);
+    let stuck = crate::processes::stuck_count(state, &reviews);
     let local = |v: &Value| v.as_i64().map(local_time);
     let last_round = last.map(|mut l| {
         let started = local(&l["started_at"]);
@@ -2828,9 +2841,11 @@ pub fn read_status(state: &Path, repos: &crate::config::Reviewed) -> Result<Valu
             "to_ask": to_ask,
         },
         "blocked": read_blocked(&reviews),
-        // Teardown scripts that failed or ran over their limit, which the page's Cleanups tab lists
-        // with Clean up (src/cleanups.rs).
+        // Teardown scripts that failed or ran over their limit (src/cleanups.rs), which the page's
+        // Processes tab lists with Clean up, from whooper processes.
         "cleanups": crate::cleanups::list(state),
+        // How many items the Processes tab lists as stuck (whooper processes), the sidebar's count.
+        "stuck": stuck,
         "reviews": reviews,
         // The home folder, which the page shows as ~ at the start of local work's checkout path, as
         // in ~/code/widgets; null when HOME is unset or empty.
@@ -3197,7 +3212,7 @@ pub fn line_drafts(findings: Option<&Value>, drafts: Option<&Value>) -> Vec<Valu
 /// A submit that pushed its fixes and then failed to post the review, from submit.json, which stays
 /// saying posting so no second submit pushes them again: the pushed fixes, as submit.json's fixes, and
 /// GitHub's answer, error, null from a Whooper before it saved one. null for any other run.
-fn unposted(run: &Path) -> Value {
+pub(crate) fn unposted(run: &Path) -> Value {
     match read_object(&run.join("submit.json")) {
         Some(s)
             if str_of(&s, "status") == Some("posting")

@@ -21,6 +21,7 @@ import {
   type FileLines,
   type HeadCheck,
   type PostedMessage,
+  type Processes,
   type ReviewDecision,
   type DraftChange,
   type Finding,
@@ -62,25 +63,26 @@ export function parentLink(): HostLink {
 }
 
 /** What a route shows: the list of reviews, the past reviews, the causes that stop every review, the
- * settings, one review, or one cause. */
+ * processes, the settings, one review, or one cause. */
 export type Place =
   | { kind: "home" }
   | { kind: "past" }
   | { kind: "causes" }
-  | { kind: "cleanups" }
+  | { kind: "processes" }
   | { kind: "settings" }
   | { kind: "review"; runId: string }
   | { kind: "cause"; cause: string }
   | null;
 
 /** The place a route names: / for the reviews, which Prompting Time opens from Whooper's name, /past,
- * /causes, and /settings for the page's other tabs, and the routes of whooper-status's items and
- * blockers; null for any other route. */
+ * /causes, /processes, and /settings for the page's other tabs, and the routes of whooper-status's
+ * items and blockers; null for any other route. /cleanups, the Processes tab's route before it
+ * replaced the Cleanups tab, opens the processes. */
 export function placeOf(route: string | null): Place {
   if (route === "/") return { kind: "home" };
   if (route === "/past") return { kind: "past" };
   if (route === "/causes") return { kind: "causes" };
-  if (route === "/cleanups") return { kind: "cleanups" };
+  if (route === "/processes" || route === "/cleanups") return { kind: "processes" };
   if (route === "/settings") return { kind: "settings" };
   const match = route ? /^\/(reviews|causes)\/([^/]+)$/.exec(route) : null;
   if (!match) return null;
@@ -105,6 +107,9 @@ export interface PageState {
   route: string | null;
   /** What whooper-status printed last, or null before the first read. */
   status: WhooperStatus | null;
+  /** What whooper processes printed last, which the Processes tab reads while it shows, or null
+   * before its first read. */
+  processes: Processes | null;
   /** How far back the lists go; today until the user picks another span. */
   span: Span;
   /** What whooper-reviews printed for the span, or null while it is read. */
@@ -511,6 +516,7 @@ export function createPageStore(link: HostLink) {
   const [state, setState] = createStore<PageState>({
     route: null,
     status: null,
+    processes: null,
     span: "today",
     listed: null,
     shown: null,
@@ -641,6 +647,23 @@ export function createPageStore(link: HostLink) {
         if (status && !same(state.status, status))
           setState((s) => {
             s.status = status;
+          });
+      } catch (e) {
+        setState((s) => {
+          s.loadError = message(e);
+        });
+      }
+    });
+
+  /** Reads what whooper processes lists, for the Processes tab, which reads it as it opens and again
+   * for each change of files while it shows. */
+  const readProcesses = () =>
+    coalesce("processes", async () => {
+      try {
+        const listed = (await retried("processes", () => readCall("processes"))) as Processes | null;
+        if (listed && !same(state.processes, listed))
+          setState((s) => {
+            s.processes = listed;
           });
       } catch (e) {
         setState((s) => {
@@ -1296,6 +1319,7 @@ export function createPageStore(link: HostLink) {
     });
     const id = openRun();
     readLists();
+    if (placeOf(next)?.kind === "processes") void readProcesses();
     // The check of the PR's head waits for the review's read, so opening many reviews in a row checks
     // only the one still open once its read ends.
     if (id) void readReview(id).then(() => checkHead(id));
@@ -1306,6 +1330,7 @@ export function createPageStore(link: HostLink) {
    * for any file. */
   function readAgain(files: Iterable<string> | null) {
     readLists();
+    if (placeOf(route)?.kind === "processes") void readProcesses();
     const id = openRun();
     if (!id) return;
     const mine = files === null ? null : [...files].filter((file) => file.startsWith(`runs/${id}/`));
@@ -1396,6 +1421,27 @@ export function createPageStore(link: HostLink) {
     const printed = await holding(() => call(action, args));
     readLists();
     return printedText(printed);
+  }
+
+  /** Runs action, post-review or mark-posted, on run `id`, whose submit pushed the fixes and then
+   * failed to post the review, and reads the lists, the review, and the processes again. */
+  async function actOnUnposted(action: "post-review" | "mark-posted", id: string): Promise<string> {
+    try {
+      return await act(action, [id]);
+    } finally {
+      if (openRun() === id) void readReview(id);
+      if (placeOf(route)?.kind === "processes") void readProcesses();
+    }
+  }
+
+  /** Runs action on what the Processes tab lists, then reads the status and the processes again, so
+   * what it ended leaves the tab; resolves with what it printed and rejects with why it refused. */
+  async function actOnProcesses(action: "processes-act" | "cleanup", args: string[]): Promise<string> {
+    try {
+      return printedText(await call(action, args));
+    } finally {
+      await Promise.all([readStatus(), readProcesses()]);
+    }
   }
 
   /** Runs action on runs with one call, the run ID alone for one and --item for each of several, and
@@ -1881,6 +1927,13 @@ export function createPageStore(link: HostLink) {
      * guidance, the reject-once option, and the agent gets the text as its next message. */
     answerApproval: (id: string, option: string, guidance?: string) =>
       act("answer-approval", [runId(), id, option, ...(guidance === undefined ? [] : ["--guide", guidance])]),
+    /** Post review…: posts the review that run `id`'s submit saved once it pushed the fixes and GitHub
+     * refused the review (whooper submit --post-only), after Prompting Time's confirmation, then reads
+     * the lists and the review again, so its banner goes. */
+    postUnposted: (id: string) => actOnUnposted("post-review", id),
+    /** I posted it: records that the user posted run `id`'s review on GitHub themselves (whooper submit
+     * --posted-by-hand), then reads the lists and the review again; Submit stays locked. */
+    markPosted: (id: string) => actOnUnposted("mark-posted", id),
     /** Start now: starts the re-review or follow-up queued for the open review's PR now. */
     startNow: () => act("start-now", [runId()]),
     /** Review anyway: queues a full review of the open review's PR, which the agent declined. */
@@ -1948,15 +2001,19 @@ export function createPageStore(link: HostLink) {
       return { queued, started, paused, stopped, refused };
     },
     check,
-    /** Runs failed cleanup `id`'s teardown script again (whooper cleanup), then reads the status, so
-     * one that succeeded leaves the Cleanups tab. Rejects with why it failed again. */
-    async cleanUp(id: string) {
-      try {
-        await call("cleanup", [id, "--json"]);
-      } finally {
-        await readStatus();
-      }
-    },
+    /** Runs failed cleanup `id`'s teardown script again (whooper cleanup), then reads the status and
+     * the processes, so one that succeeded leaves the Processes tab's Stuck. Rejects with why it
+     * failed again. */
+    cleanUp: (id: string) => actOnProcesses("cleanup", [id, "--json"]),
+    /** Run teardown now: runs the teardown script left pending for checkout folder `folder`, which no
+     * process will run (whooper cleanup --pending); one that fails again lists as a failed teardown. */
+    runPendingTeardown: (folder: string) => actOnProcesses("cleanup", ["--pending", folder]),
+    /** Stop… or Delete sandbox…: stops what the Processes tab lists as `id`, such as review:<run>,
+     * ask:<run>/<n>, keeper:<sandbox>, or pid:<pid> (whooper processes --stop); rejects with why
+     * Whooper refused, as for a helper that ends on its own or a sandbox still in use. */
+    stopProcess: (id: string) => actOnProcesses("processes-act", ["--stop", id]),
+    /** Clear all: removes what the Processes tab lists as left behind (whooper processes --clear). */
+    clearLeftBehind: () => actOnProcesses("processes-act", ["--clear"]),
     start,
     checkOnceRunning,
     /** How far the round that runs got, as whooper-status says, or null while none runs or for a

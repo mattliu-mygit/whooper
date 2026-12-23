@@ -2,7 +2,7 @@
 
 use std::collections::HashMap;
 use std::fs;
-use std::path::Path;
+use std::path::{Path, PathBuf};
 use std::sync::LazyLock;
 
 use regex::Regex;
@@ -1055,6 +1055,14 @@ fn review_to_submit(state: &Path, run: &Path) -> Result<ToSubmit> {
                 run.display()
             )
         };
+        if str_of(&submit, "status") == Some("posting")
+            && submit.get("fixes").is_some_and(|f| !f["head"].is_null())
+        {
+            let run_id = fsx::name_of(run);
+            fail!(
+                "whooper-submit: a submit of {run_id} pushed the fixes and then failed to post the review; post it with bin/whooper submit {run_id} --post-only, or post it on GitHub by hand and record that with bin/whooper submit {run_id} --posted-by-hand; submitting again would push the fixes twice"
+            );
+        }
         if str_of(&submit, "status") == Some("posting") {
             fail!(
                 "whooper-submit: another submit of {} is posting or did not finish, so its review may be on GitHub; check the PR, then delete submit.json to submit again",
@@ -1150,13 +1158,9 @@ pub struct SubmitFlags {
     pub with_fixes: bool,
 }
 
-/// whooper-submit: checks the review, reads the PR's head, refuses with the exit codes Prompting Time
-/// tells apart, writes submit-request.json, and unless --print, claims submit.json saying posting,
-/// posts the request with gh, and marks submit.json posted with GitHub's response. With --with-fixes it
-/// pushes the included fixes first (src/push.rs) and posts at the head they make, or, when GitHub
-/// refuses the push, posts each fix with its comment. login is the login it posts as, [user]
-/// github_login.
-pub fn submit(state: &Path, run_id: &str, login: &str, flags: &SubmitFlags) -> Result<()> {
+/// The folder of run run_id, and its run.json, which names the PR; refuses a run it cannot find or
+/// whose run.json it cannot read.
+fn open_run(state: &Path, run_id: &str) -> Result<(PathBuf, Object)> {
     let given = run_dir(state, run_id, "whooper-submit")?;
     let run = fs::canonicalize(&given).unwrap_or(given.clone());
     if !run.join("run.json").exists() {
@@ -1173,6 +1177,17 @@ pub fn submit(state: &Path, run_id: &str, login: &str, flags: &SubmitFlags) -> R
             given.join("run.json").display()
         )
     };
+    Ok((run, item))
+}
+
+/// whooper-submit: checks the review, reads the PR's head, refuses with the exit codes Prompting Time
+/// tells apart, writes submit-request.json, and unless --print, claims submit.json saying posting,
+/// posts the request with gh, and marks submit.json posted with GitHub's response. With --with-fixes it
+/// pushes the included fixes first (src/push.rs) and posts at the head they make, or, when GitHub
+/// refuses the push, posts each fix with its comment. login is the login it posts as, [user]
+/// github_login.
+pub fn submit(state: &Path, run_id: &str, login: &str, flags: &SubmitFlags) -> Result<()> {
+    let (run, item) = open_run(state, run_id)?;
     let (repo, pr) = (
         str_of(&item, "repo").unwrap_or_default().to_string(),
         item["pr"].to_string(),
@@ -1511,27 +1526,7 @@ pub fn submit(state: &Path, run_id: &str, login: &str, flags: &SubmitFlags) -> R
                 pushed = json!({"refused": why});
             }
             Pushed::Done { head: new, commits } => {
-                // The remaining comments' lines, at the new head, which the fixes may have moved.
-                let changes = crate::push::changes(&clone, head, &new);
-                for c in review["comments"].as_array_mut().into_iter().flatten() {
-                    if c["side"] != "LEFT" {
-                        let path = c["path"].as_str().unwrap_or_default().to_string();
-                        let line = c["line"].as_i64().unwrap_or_default();
-                        c["line"] = json!(crate::push::moved_line(&changes, &path, line));
-                    }
-                }
-                let listed: String = commits
-                    .iter()
-                    .map(|(sha, subject)| format!("\n- {sha} {subject}"))
-                    .collect();
-                let body = review["body"]
-                    .as_str()
-                    .unwrap_or_default()
-                    .trim_end()
-                    .to_string();
-                let gap = if body.is_empty() { "" } else { "\n\n" };
-                review["body"] = json!(format!("{body}{gap}Pushed fixes:{listed}"));
-                review["commit_id"] = json!(new);
+                at_pushed_head(&mut review, &clone, head, &new, &commits);
                 println!(
                     "pushed {} to {to} branch {branch}",
                     fsx::plural(commits.len(), "commit", "commits")
@@ -1540,60 +1535,137 @@ pub fn submit(state: &Path, run_id: &str, login: &str, flags: &SubmitFlags) -> R
             }
         }
     }
-    let response = if posts_review {
-        fsx::progress("Posting the review");
-        match gh::post_review(&repo, &pr, &review) {
-            Ok(response) => response,
-            Err(printed) if !pushed["head"].is_null() => {
-                // The commits are on the PR, so submit.json stays, saying posting, which keeps a second
-                // submit from pushing them again; with GitHub's answer, which the page shows.
-                let claim = json!({"status": "posting", "request": request, "fixes": pushed, "error": printed.trim()});
-                fsx::write_file(&run.join("submit.json"), &fsx::pretty(&claim), false)?;
-                fail!(
-                    "whooper-submit: pushed the fixes, but posting the review failed; check the PR, post the review on GitHub by hand, then mark the review done; submitting again would push the fixes twice:\n{printed}"
-                )
-            }
-            Err(printed) => {
-                let _ = fs::remove_file(run.join("submit.json"));
-                fail!(
-                    "whooper-submit: posting failed; unless GitHub answered with an error, check the PR before submitting again:\n{printed}"
-                )
+    let replies = request["replies"]
+        .as_array()
+        .into_iter()
+        .flatten()
+        .zip(&replies)
+        .map(|(posted, (r, _))| (answers(r), posted.clone()))
+        .collect();
+    post_review_and_replies(Posting {
+        run: &run,
+        repo: &repo,
+        pr: &pr,
+        request: &request,
+        review: posts_review.then_some(&review),
+        replies,
+        fixes: pushed,
+        post_only: false,
+    })
+}
+
+/// review, the review a submit posts, as it posts at new, the head its push of the fixes made from
+/// head: each comment on the head's side moved past the lines the fixes add or remove, as clone's
+/// diff of the two says, its message ending with Pushed fixes: and a line for each of commits,
+/// (short SHA, subject), and its commit_id new.
+fn at_pushed_head(
+    review: &mut Value,
+    clone: &Path,
+    head: &str,
+    new: &str,
+    commits: &[(String, String)],
+) {
+    // The remaining comments' lines, at the new head, which the fixes may have moved.
+    let changes = crate::push::changes(clone, head, new);
+    for c in review["comments"].as_array_mut().into_iter().flatten() {
+        if c["side"] != "LEFT" {
+            let path = c["path"].as_str().unwrap_or_default().to_string();
+            let line = c["line"].as_i64().unwrap_or_default();
+            c["line"] = json!(crate::push::moved_line(&changes, &path, line));
+        }
+    }
+    let listed: String = commits
+        .iter()
+        .map(|(sha, subject)| format!("\n- {sha} {subject}"))
+        .collect();
+    let body = review["body"]
+        .as_str()
+        .unwrap_or_default()
+        .trim_end()
+        .to_string();
+    let gap = if body.is_empty() { "" } else { "\n\n" };
+    review["body"] = json!(format!("{body}{gap}Pushed fixes:{listed}"));
+    review["commit_id"] = json!(new);
+}
+
+/// What post_review_and_replies posts and records in submit.json.
+struct Posting<'a> {
+    run: &'a Path,
+    repo: &'a str,
+    pr: &'a str,
+    /// The request the user confirmed, which submit.json keeps.
+    request: &'a Value,
+    /// The review to post; None for a comment with nothing in it, which posts only its replies.
+    review: Option<&'a Value>,
+    /// Each thread reply as the request has it, with what it answers, as messages name it.
+    replies: Vec<(String, Value)>,
+    /// What the push of the fixes did, as submit.json's fixes; null without one.
+    fixes: Value,
+    /// Whether whooper submit --post-only posts the review a submit saved after it pushed the fixes.
+    post_only: bool,
+}
+
+/// Posts the review, then each reply, and marks submit.json posted with GitHub's answers. When the
+/// review fails to post after the fixes were pushed, submit.json stays saying posting, with GitHub's
+/// answer, which keeps a second submit from pushing them again; any other failure to post anything
+/// deletes it, so the review can be submitted again.
+fn post_review_and_replies(p: Posting) -> Result<()> {
+    let (run, repo, pr, request) = (p.run, p.repo, p.pr, p.request);
+    let response = match p.review {
+        Some(review) => {
+            fsx::progress("Posting the review");
+            match gh::post_review(repo, pr, review) {
+                Ok(response) => response,
+                Err(printed) if !p.fixes["head"].is_null() => {
+                    // The commits are on the PR, so submit.json stays, saying posting, which keeps a second
+                    // submit from pushing them again; with GitHub's answer, which the page shows.
+                    let claim = json!({"status": "posting", "request": request, "fixes": p.fixes, "error": printed.trim()});
+                    fsx::write_file(&run.join("submit.json"), &fsx::pretty(&claim), false)?;
+                    let run_id = fsx::name_of(run);
+                    fail!(
+                        "whooper-submit: pushed the fixes, but posting the review failed; check the PR, then post the review with bin/whooper submit {run_id} --post-only, or post it on GitHub by hand and record that with bin/whooper submit {run_id} --posted-by-hand; submitting again would push the fixes twice:\n{printed}"
+                    )
+                }
+                Err(printed) => {
+                    let _ = fs::remove_file(run.join("submit.json"));
+                    fail!(
+                        "whooper-submit: posting failed; unless GitHub answered with an error, check the PR before submitting again:\n{printed}"
+                    )
+                }
             }
         }
-    } else {
-        Value::Null
+        None => Value::Null,
     };
+    let posts_review = p.review.is_some();
+    let replies = &p.replies;
     // The replies post one by one after the review; the first that fails stops the rest, and
     // submit.json says which posted. A posted retraction then resolves its thread; one that fails is
     // reported, not retried, since the retraction is on GitHub.
     let mut posted_replies = vec![];
     let mut failed = None;
     let mut unresolved = vec![];
-    for (i, (r, body)) in replies.iter().enumerate() {
+    for (i, (what, r)) in replies.iter().enumerate() {
         fsx::progress(&format!("Posting reply {} of {}", i + 1, replies.len()));
-        let answer = match r["comment"].as_str() {
-            Some(id) if is_message(id) => gh::post_issue_comment(&repo, &pr, body),
-            _ => gh::post_reply(
-                &repo,
-                &pr,
-                r["github_id"].as_i64().unwrap_or_default(),
-                body,
-            ),
+        let body = r["body"].as_str().unwrap_or_default();
+        let answer = match r["issue_comment"] == true {
+            true => gh::post_issue_comment(repo, pr, body),
+            false => gh::post_reply(repo, pr, r["comment_id"].as_i64().unwrap_or_default(), body),
         };
         match answer {
             Ok(answer) => posted_replies.push(answer),
             Err(printed) => {
-                failed = Some((answers(r), printed));
+                failed = Some((what.clone(), printed));
                 break;
             }
         }
-        if r["kind"] == "retraction" {
-            let resolved = match r["thread_id"].as_str() {
+        // A retraction names the thread it resolves, null when Whooper has no node ID for it.
+        if let Some(thread) = r.get("resolve_thread") {
+            let resolved = match thread.as_str() {
                 Some(thread) => gh::resolve_thread(thread),
                 None => Err("Whooper has no node ID for its thread".into()),
             };
             if let Err(why) = resolved {
-                unresolved.push((answers(r), why));
+                unresolved.push((what.clone(), why));
             }
         }
     }
@@ -1616,8 +1688,11 @@ pub fn submit(state: &Path, run_id: &str, login: &str, flags: &SubmitFlags) -> R
             .map(|(what, why)| json!({"thread_of": what, "error": why}))
             .collect();
     }
-    if !pushed.is_null() {
-        posted["fixes"] = pushed;
+    if !p.fixes.is_null() {
+        posted["fixes"] = p.fixes;
+    }
+    if p.post_only {
+        posted["posted_after_fixes"] = json!(true);
     }
     fsx::write_file(&run.join("submit.json"), &fsx::pretty(&posted), false)?;
     if posts_review {
@@ -1655,9 +1730,199 @@ pub fn submit(state: &Path, run_id: &str, login: &str, flags: &SubmitFlags) -> R
     Ok(())
 }
 
+/// An exclusive flock on run, which --post-only and --posted-by-hand hold while they read and rewrite
+/// submit.json, so of two at once, as two confirmed presses of Post review…, only one posts.
+fn hold_claim(run: &Path) -> Result<crate::lock::Flock> {
+    match crate::lock::try_exclusive(run)? {
+        Some(held) => Ok(held),
+        None => fail!(
+            "whooper-submit: nothing posted: another --post-only or --posted-by-hand of {} is running; check the PR once it ends",
+            run.display()
+        ),
+    }
+}
+
+/// submit.json of a submit that pushed the fixes and then failed to post the review, so it still says
+/// posting (status.rs's unposted), which flag acts on. Refuses any other, such as one a submit is
+/// still writing before its push.
+fn stuck_claim(run: &Path, flag: &str) -> Result<Object> {
+    let Some(claim) = read_object(&run.join("submit.json")) else {
+        fail!(
+            "whooper-submit: {flag} acts on a submit that did not finish, and {} has none: it has no submit.json, or one that cannot be read",
+            run.display()
+        )
+    };
+    if str_of(&claim, "status") != Some("posting") {
+        fail!(
+            "whooper-submit: {flag} acts on a submit that did not finish, and {} was already submitted; see its submit.json",
+            run.display()
+        );
+    }
+    if claim
+        .get("fixes")
+        .and_then(|f| f["head"].as_str())
+        .is_none()
+    {
+        fail!(
+            "whooper-submit: nothing done: {flag} acts on a review whose submit pushed the fixes and then failed to post it, and the submit of {} pushed none: it may still be posting, or it stopped before it pushed; check the PR",
+            run.display()
+        );
+    }
+    Ok(claim)
+}
+
+/// whooper submit --post-only: posts the review that a submit saved in submit.json once it pushed the
+/// fixes and GitHub refused the review, at the head the push made and as that submit would have posted
+/// it, then its thread replies, pushing nothing. An approval of the user's own PR, which GitHub refuses,
+/// posts as a comment. --print writes the review and replies to submit-request.json and prints their
+/// fingerprint, and --expect posts only that request, as for a submit. A review that fails to post
+/// again leaves submit.json saying posting, with GitHub's new answer.
+pub fn post_only(
+    state: &Path,
+    run_id: &str,
+    login: &str,
+    print: bool,
+    expect: Option<&str>,
+) -> Result<()> {
+    let (run, item) = open_run(state, run_id)?;
+    let (repo, pr) = (
+        str_of(&item, "repo").unwrap_or_default().to_string(),
+        item["pr"].to_string(),
+    );
+    let _held = hold_claim(&run)?;
+    let claim = stuck_claim(&run, "--post-only")?;
+    let Some(mut request) = claim.get("request").filter(|r| r.is_object()).cloned() else {
+        fail!(
+            "whooper-submit: nothing posted: the submit.json of {} has no review to post; check the PR",
+            run.display()
+        )
+    };
+    let fixes = claim.get("fixes").cloned().unwrap_or_default();
+    let head = request["commit_id"]
+        .as_str()
+        .unwrap_or_default()
+        .to_string();
+    let new = fixes["head"].as_str().unwrap_or_default();
+    let commits: Vec<(String, String)> = fixes["commits"]
+        .as_array()
+        .into_iter()
+        .flatten()
+        .map(|c| {
+            let text = |key: &str| c[key].as_str().unwrap_or_default().to_string();
+            (text("sha"), text("subject"))
+        })
+        .collect();
+    let clone = crate::config::repo_clone(&repo);
+    // The fixes' commits are on no branch of the clone, so git may have pruned them since the push.
+    crate::push::fetch_missing(&clone, &[&head, new]);
+    let mut review = request.clone();
+    if let Some(r) = review.as_object_mut() {
+        r.remove("replies");
+        r.remove("fixes");
+    }
+    at_pushed_head(&mut review, &clone, &head, new, &commits);
+    let mut said = vec![format!(
+        "posts the review the submit saved when it pushed the fixes, at their head {}, and pushes nothing",
+        &new[..new.len().min(12)]
+    )];
+    if review["event"] == "APPROVE" && own_pr(&run, login) {
+        review["event"] = json!("COMMENT");
+        request["event"] = json!("COMMENT");
+        said.push(format!(
+            "posts it as a comment, since GitHub doesn't let you approve your own pull request, and {login} wrote this one"
+        ));
+    }
+    let posted_replies = request["replies"].as_array().cloned().unwrap_or_default();
+    let mut shown = review.clone();
+    if !posted_replies.is_empty() {
+        shown["replies"] = json!(posted_replies);
+        said.push(format!(
+            "then posts {}",
+            fsx::plural(posted_replies.len(), "reply", "replies")
+        ));
+    }
+    // As for a submit, the fingerprint names these exact bytes.
+    let text = fsx::pretty(&shown);
+    let fingerprint = format!("{:x}", Sha256::digest(text.as_bytes()));
+    if let Some(expect) = expect
+        && expect != fingerprint
+    {
+        return Err(refuse(
+            CHANGED_EXIT,
+            format!(
+                "whooper-submit: nothing posted: the review changed since --print showed it, so its fingerprint is now {fingerprint}, not {expect}. Run with --print to show it again."
+            ),
+        ));
+    }
+    let request_file = run.join("submit-request.json");
+    fsx::write_file(&request_file, &text, false)?;
+    if print {
+        println!(
+            "printed the request to {}; nothing posted",
+            request_file.display()
+        );
+        for line in &said {
+            println!("{line}");
+        }
+        println!("fingerprint: {fingerprint}");
+        return Ok(());
+    }
+    // A reply to the review message posts as a comment in the PR's conversation.
+    let replies = posted_replies
+        .into_iter()
+        .map(|r| {
+            let what = match r["issue_comment"] == true {
+                true => "your review message".to_string(),
+                false => format!("your comment {}", r["comment_id"]),
+            };
+            (what, r)
+        })
+        .collect();
+    post_review_and_replies(Posting {
+        run: &run,
+        repo: &repo,
+        pr: &pr,
+        request: &request,
+        review: Some(&review),
+        replies,
+        fixes,
+        post_only: true,
+    })
+}
+
+/// whooper submit --posted-by-hand: records that the user posted on GitHub the review of a submit that
+/// did not finish, as one whose push of the fixes went through and whose review GitHub refused: it marks
+/// submit.json posted, by hand, so the review no longer waits on them and no submit runs again.
+pub fn posted_by_hand(state: &Path, run_id: &str) -> Result<()> {
+    let (run, _) = open_run(state, run_id)?;
+    let _held = hold_claim(&run)?;
+    let mut claim = stuck_claim(&run, "--posted-by-hand")?;
+    claim.insert("status".into(), json!("posted"));
+    claim.insert("by_hand".into(), json!(true));
+    fsx::write_file(
+        &run.join("submit.json"),
+        &fsx::pretty(&Value::Object(claim)),
+        false,
+    )?;
+    println!(
+        "recorded that you posted the review of {run_id} on GitHub yourself; Whooper won't submit it again"
+    );
+    Ok(())
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn of_two_post_onlys_at_once_the_second_refuses_until_the_first_ends() {
+        let run = tempfile::tempdir().unwrap();
+        let first = hold_claim(run.path()).unwrap();
+        let second = hold_claim(run.path()).err().unwrap();
+        assert!(second.message.contains("is running"), "{}", second.message);
+        drop(first);
+        assert!(hold_claim(run.path()).is_ok());
+    }
 
     #[test]
     fn a_handle_in_prose_is_a_mention_and_an_email_or_a_path_is_none() {

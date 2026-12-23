@@ -3748,7 +3748,7 @@ impl Review {
                 self.phase("teardown");
                 self.act(|a| a.start("teardown"));
                 // The session's folder keeps what it printed as teardown.log. One that fails or runs
-                // over its limit is recorded, so the page's Cleanups tab can run it again.
+                // over its limit is recorded, so the page's Processes tab can run it again.
                 let ended = self.run_repo_script(
                     teardown,
                     "teardown",
@@ -3837,11 +3837,7 @@ impl Review {
                 .status_locked();
         }
         // tmp/, and the folders the agent made for scratch, such as a Terraform provider cache.
-        let sessions = fsx::entries(&self.run.join(crate::sessions::DIR));
-        for folder in std::iter::once(&self.run)
-            .chain(&sessions)
-            .flat_map(|f| crate::clean::review_folders(f))
-        {
+        for folder in crate::clean::review_folders(&self.run) {
             let _ = fs::remove_dir_all(folder);
         }
         let _ = &self.item_path;

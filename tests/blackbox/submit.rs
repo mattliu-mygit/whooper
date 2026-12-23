@@ -1981,3 +1981,207 @@ fn an_approval_of_the_users_own_pr_is_refused_and_a_comment_posts() {
     assert_eq!(s.posted().len(), 1);
     assert_eq!(s.posted()[0]["event"], "COMMENT");
 }
+
+/// The submit.json a submit --with-fixes leaves when it pushed the fixes and GitHub then refused the
+/// review: saying posting, with the request it would have posted at h1, the push's new head h2 and its
+/// commit, and GitHub's answer. Returns the request.
+fn stuck_at_posting(s: &Submit, event: &str) -> Value {
+    let request = json!({"commit_id": "h1", "event": event, "body": "Pre-approving to unblock",
+        "comments": [nit_comment()],
+        "fixes": {"repo": "example-org/example-repo", "branch": "add-retries",
+                  "commits": [{"comment": "1", "patch_sha256": "ab12"}], "if_refused": []}});
+    let claim = json!({"status": "posting", "request": request,
+        "fixes": {"head": "h2", "commits": [{"sha": "a1b2c3d", "subject": "Fix: Bad JSON", "comment": "1"}]},
+        "error": "gh: Unprocessable Entity (HTTP 422)"});
+    fs::write(s.run.join("submit.json"), claim.to_string()).unwrap();
+    request
+}
+
+/// The review the stuck submit would have posted at the head its push made, as event.
+fn at_pushed_head(event: &str) -> Value {
+    json!({"commit_id": "h2", "event": event,
+        "body": "Pre-approving to unblock\n\nPushed fixes:\n- a1b2c3d Fix: Bad JSON",
+        "comments": [nit_comment()]})
+}
+
+fn shown_unposted(s: &Submit) -> Value {
+    let shown: Value = serde_json::from_str(&s.w.ok(&["show", RUN_ID])).unwrap();
+    shown["unposted"].clone()
+}
+
+#[test]
+fn post_only_posts_the_saved_review_at_the_pushed_head_without_pushing() {
+    let s = Submit::new();
+    let request = stuck_at_posting(&s, "APPROVE");
+    assert_ne!(shown_unposted(&s), Value::Null);
+    let result = s.submit(&["--post-only"]);
+    assert_eq!(code(&result), Some(0), "{}", err(&result));
+    assert_eq!(s.posted(), [at_pushed_head("APPROVE")]);
+    // It reads nothing from GitHub and posts only the review; the run has no clone to push from.
+    let calls = s.gh_calls();
+    assert_eq!(calls.len(), 1, "{calls:?}");
+    assert!(
+        calls[0].starts_with("api --method POST repos/example-org/example-repo/pulls/12/reviews "),
+        "{calls:?}"
+    );
+    let response: Value = serde_json::from_str(RESPONSE).unwrap();
+    assert_eq!(
+        read_json(&s.run.join("submit.json")),
+        json!({"status": "posted", "request": request, "response": response,
+               "fixes": {"head": "h2", "commits": [{"sha": "a1b2c3d", "subject": "Fix: Bad JSON", "comment": "1"}]},
+               "posted_after_fixes": true})
+    );
+    assert!(out(&result).contains(response["html_url"].as_str().unwrap()));
+    assert_eq!(shown_unposted(&s), Value::Null);
+    // It posts once.
+    let again = s.submit(&["--post-only"]);
+    assert_eq!(code(&again), Some(1));
+    assert!(err(&again).contains("already submitted"), "{}", err(&again));
+    assert_eq!(s.posted().len(), 1);
+}
+
+/// The stuck submit of the user's own PR, which GitHub refused to approve, posts as a comment, and
+/// submit.json records the comment it posted.
+#[test]
+fn post_only_on_the_users_own_pr_posts_the_approval_as_a_comment() {
+    let s = Submit::new();
+    fs::write(
+        s.run.join("github.json"),
+        json!({"pr": {"title": "Add retries", "author": "sam-example"}}).to_string(),
+    )
+    .unwrap();
+    let mut request = stuck_at_posting(&s, "APPROVE");
+    let said = out(&s.submit(&["--post-only", "--print"]));
+    assert!(
+        said.contains("posts it as a comment, since GitHub doesn't let you approve your own pull request, and sam-example wrote this one"),
+        "{said}"
+    );
+    assert_eq!(s.request(), at_pushed_head("COMMENT"));
+    let result = s.submit(&["--post-only"]);
+    assert_eq!(code(&result), Some(0), "{}", err(&result));
+    assert_eq!(s.posted(), [at_pushed_head("COMMENT")]);
+    request["event"] = json!("COMMENT");
+    assert_eq!(read_json(&s.run.join("submit.json"))["request"], request);
+}
+
+#[test]
+fn post_only_print_posts_nothing_and_expect_posts_only_the_review_it_showed() {
+    let s = Submit::new();
+    stuck_at_posting(&s, "COMMENT");
+    let fingerprint = s.shown(&["--post-only"]);
+    assert!(s.posted().is_empty());
+    assert!(s.gh_calls().is_empty());
+    let text = fs::read_to_string(s.run.join("submit-request.json")).unwrap();
+    assert_eq!(
+        fingerprint,
+        format!("{:x}", Sha256::digest(text.as_bytes()))
+    );
+    assert_eq!(s.request(), at_pushed_head("COMMENT"));
+    // The claim is untouched, so the review still waits on the user.
+    assert_eq!(read_json(&s.run.join("submit.json"))["status"], "posting");
+    // The saved review changes after the confirmation showed it.
+    let mut claim = read_json(&s.run.join("submit.json"));
+    claim["request"]["body"] = json!("Changed since.");
+    fs::write(s.run.join("submit.json"), claim.to_string()).unwrap();
+    let changed = s.submit(&["--post-only", "--expect", &fingerprint]);
+    assert_eq!(code(&changed), Some(13), "{}", err(&changed));
+    assert!(
+        err(&changed).contains("nothing posted"),
+        "{}",
+        err(&changed)
+    );
+    assert!(s.posted().is_empty());
+    let now = s.shown(&["--post-only"]);
+    let result = s.submit(&["--post-only", "--expect", &now]);
+    assert_eq!(code(&result), Some(0), "{}", err(&result));
+    assert_eq!(s.posted().len(), 1);
+    assert_eq!(
+        s.posted()[0]["body"],
+        "Changed since.\n\nPushed fixes:\n- a1b2c3d Fix: Bad JSON"
+    );
+}
+
+#[test]
+fn post_only_and_posted_by_hand_refuse_a_run_not_stuck_at_posting() {
+    let s = Submit::new();
+    s.draft(&["include", "1"]);
+    let refused = |flag: &str, why: &str| {
+        let result = s.submit(&[flag]);
+        assert_eq!(code(&result), Some(1), "{flag}: {}", out(&result));
+        assert!(err(&result).contains(why), "{flag}: {}", err(&result));
+    };
+    // Nothing submitted yet.
+    for flag in ["--post-only", "--posted-by-hand"] {
+        refused(flag, "acts on a submit that did not finish");
+    }
+    // A submit posting that pushed no fixes, which may still post.
+    let posting = r#"{"status": "posting", "request": {}}"#;
+    fs::write(s.run.join("submit.json"), posting).unwrap();
+    for flag in ["--post-only", "--posted-by-hand"] {
+        refused(flag, "pushed none");
+    }
+    assert_eq!(
+        fs::read_to_string(s.run.join("submit.json")).unwrap(),
+        posting
+    );
+    // One that pushed them and then failed to post; the user posted it by hand, so it is submitted.
+    fs::write(
+        s.run.join("submit.json"),
+        r#"{"status": "posting", "request": {}, "fixes": {"head": "h2"}}"#,
+    )
+    .unwrap();
+    assert_eq!(code(&s.submit(&["--posted-by-hand"])), Some(0));
+    for flag in ["--post-only", "--posted-by-hand"] {
+        refused(flag, "was already submitted");
+    }
+    assert!(s.posted().is_empty());
+    assert!(!s.run.join("submit-request.json").exists());
+}
+
+#[test]
+fn posted_by_hand_keeps_submit_locked_and_show_drops_unposted() {
+    let s = Submit::new();
+    let request = stuck_at_posting(&s, "APPROVE");
+    assert_ne!(shown_unposted(&s), Value::Null);
+    let result = s.submit(&["--posted-by-hand"]);
+    assert_eq!(code(&result), Some(0), "{}", err(&result));
+    assert!(s.gh_calls().is_empty());
+    let saved = read_json(&s.run.join("submit.json"));
+    assert_eq!(saved["status"], "posted");
+    assert_eq!(saved["by_hand"], true);
+    assert_eq!(saved["request"], request);
+    assert_eq!(saved["fixes"]["head"], "h2");
+    assert_eq!(shown_unposted(&s), Value::Null);
+    // No submit runs again, which would push the fixes twice.
+    for flags in [&[][..], &["--with-fixes"], &["--post-only"]] {
+        let again = s.submit(flags);
+        assert_eq!(code(&again), Some(1), "{flags:?}");
+        assert!(err(&again).contains("already submitted"), "{}", err(&again));
+    }
+    assert!(s.posted().is_empty());
+}
+
+#[test]
+fn a_failed_post_only_keeps_the_claim_with_githubs_new_answer() {
+    let s = Submit::new();
+    let request = stuck_at_posting(&s, "COMMENT");
+    fs::write(s.w.fakes.join("refuse"), "").unwrap();
+    let result = s.submit(&["--post-only"]);
+    assert_eq!(code(&result), Some(1));
+    assert!(
+        err(&result).contains("pushed the fixes, but posting the review failed"),
+        "{}",
+        err(&result)
+    );
+    let saved = read_json(&s.run.join("submit.json"));
+    assert_eq!(saved["status"], "posting");
+    assert_eq!(saved["request"], request);
+    assert_eq!(saved["fixes"]["head"], "h2");
+    let error = saved["error"].as_str().unwrap();
+    assert!(error.contains("Line could not be resolved"), "{error}");
+    assert_eq!(shown_unposted(&s)["error"], error);
+    // Once GitHub takes it, it posts.
+    fs::remove_file(s.w.fakes.join("refuse")).unwrap();
+    assert_eq!(code(&s.submit(&["--post-only"])), Some(0));
+    assert_eq!(s.posted(), [at_pushed_head("COMMENT")]);
+}

@@ -43,7 +43,7 @@ fn last_check(state: &Path, asked: i64) -> Option<Value> {
 }
 
 /// The words the page and whooper check say for a round's step.
-fn step_words(step: &str) -> &'static str {
+pub(crate) fn step_words(step: &str) -> &'static str {
     match step {
         "sync" => "Checking GitHub…",
         "fetch" => "Fetching requests…",

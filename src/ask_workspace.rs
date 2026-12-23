@@ -571,7 +571,7 @@ fn prepare(
 
 /// Runs the repo's teardown script with the variables the setup script ran with, when ask-setup ran
 /// it in folder, and records that it no longer did. What it prints goes to teardown.log in folder; one
-/// that fails or runs over its limit is recorded, so the page's Cleanups tab can run it again
+/// that fails or runs over its limit is recorded, so the page's Processes tab can run it again
 /// (src/cleanups.rs).
 fn tear_down(whooper: &Whooper, folder: &Path) {
     let Some(mut record) = fsx::read_json(&folder.join(RECORD)) else {

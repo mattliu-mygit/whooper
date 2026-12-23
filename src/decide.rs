@@ -82,7 +82,8 @@ fn closed(review: &Object) -> bool {
 /// the run it reruns no longer needs the user; done when GitHub merged or closed the PR, before the
 /// review started, which left nothing to review, or after; not-reviewed when the review agent declined
 /// to review the PR, until the user submits it; ready or look while it waits on the user's decision,
-/// look when its submit pushed the fixes but didn't post it (unposted), which the user posts by hand;
+/// look when its submit pushed the fixes but didn't post it (unposted), until the user posts it with
+/// whooper submit --post-only or records with --posted-by-hand that they posted it;
 /// done once the user is finished with it, by posting it or marking it done at its head; reviewing
 /// while it runs or waits without a cause that stops every review; waiting while it waits or failed at
 /// such a cause; and failed when it failed at a cause of its own PR's.

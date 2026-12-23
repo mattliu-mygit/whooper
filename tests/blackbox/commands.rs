@@ -278,6 +278,7 @@ fn the_manifest_names_only_bin_whooper_and_files_in_the_checkout() {
             action["name"].as_str(),
             Some(
                 "submit"
+                    | "post-review"
                     | "edit-review-message"
                     | "comment-on-pr"
                     | "approve-review"

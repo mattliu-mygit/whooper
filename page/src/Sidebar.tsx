@@ -5,7 +5,7 @@ import { waitingCount } from "./Reviews";
 import { TITLE } from "./text";
 
 /** The page's tabs, each at its route. */
-export type Tab = "reviews" | "past" | "causes" | "cleanups" | "settings";
+export type Tab = "reviews" | "past" | "causes" | "processes" | "settings";
 
 /** Whooper's row as whooper-status words it, which names a pause that a cause outranks there too. */
 export function agentWords(store: PageStore): string {
@@ -17,8 +17,7 @@ export function agentWords(store: PageStore): string {
 /**
  * The page's own sidebar, which stands in for Prompting Time's while it folds to a rail: Whooper's name
  * and status, then its tabs, Reviews with how many of its reviews wait on you, Past reviews, Causes
- * with how many stop every review, Cleanups with how many teardown scripts failed, while any did, and
- * Settings. Each opens its route; the open one is marked, also while one of its reviews or
+ * with how many stop every review, Processes with how much is stuck there, and Settings. Each opens its route; the open one is marked, also while one of its reviews or
  * causes shows. While a review shows, « at its top folds it back to the rail.
  */
 export function Sidebar(props: { store: PageStore; tab: Tab; onFold?: () => void }) {
@@ -28,10 +27,7 @@ export function Sidebar(props: { store: PageStore; tab: Tab; onFold?: () => void
     { id: "reviews", label: "Reviews", route: "/", count: status() ? waitingCount(store) : undefined },
     { id: "past", label: "Past reviews", route: "/past" },
     { id: "causes", label: "Causes", route: "/causes", count: status()?.blockers.length },
-    // Only while a cleanup failed, or while it shows.
-    ...(status()?.cleanups?.length || props.tab === "cleanups"
-      ? [{ id: "cleanups" as const, label: "Cleanups", route: "/cleanups", count: status()?.cleanups?.length }]
-      : []),
+    { id: "processes", label: "Processes", route: "/processes", count: status()?.stuck },
     { id: "settings", label: "Settings", route: "/settings" },
   ];
   return (

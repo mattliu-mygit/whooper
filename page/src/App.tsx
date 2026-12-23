@@ -1,6 +1,6 @@
 import { createEffect, createMemo, createSignal, Match, Show, Switch, untrack } from "solid-js";
 import { CausesTab } from "./Causes";
-import { CleanupsTab } from "./Cleanups";
+import { ProcessesTab } from "./Processes";
 import { FailedReview, NothingToReview, NotReviewed, RunningReview } from "./FailedReview";
 import { ReviewScreen } from "./Review";
 import { ReviewHeader } from "./ReviewHeader";
@@ -81,7 +81,7 @@ export function App(props: { store: PageStore }) {
     const place = store.place();
     if (place?.kind === "past") return "past";
     if (place?.kind === "causes" || place?.kind === "cause") return "causes";
-    if (place?.kind === "cleanups") return "cleanups";
+    if (place?.kind === "processes") return "processes";
     if (place?.kind === "settings") return "settings";
     if (place?.kind === "review") return store.listOf(place.runId);
     return "reviews";
@@ -108,8 +108,8 @@ export function App(props: { store: PageStore }) {
             <Match when={store.place()?.kind === "past"}>
               <PastTab store={store} filters={filters} stackPanel={stackPanel} />
             </Match>
-            <Match when={store.place()?.kind === "cleanups"}>
-              <CleanupsTab store={store} />
+            <Match when={store.place()?.kind === "processes"}>
+              <ProcessesTab store={store} />
             </Match>
             <Match when={store.place()?.kind === "causes"}>
               <CausesTab store={store} cause={null} />

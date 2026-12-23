@@ -1340,6 +1340,39 @@ ul {
   font-size: var(--s-size-sm);
 }
 
+/* Processes: each section's dot, name, and count on one line, then its cards or rows, which open
+   nothing. */
+.w-processes .w-section-title {
+  display: flex;
+  align-items: center;
+  gap: var(--s-space-8);
+}
+
+.w-row-open.w-process {
+  cursor: default;
+}
+
+/* A running process's Stop… or Delete sandbox… ends its row, and what the button did goes on a line
+   of its own under it. */
+.w-process-row {
+  flex-wrap: wrap;
+}
+
+.w-process-row > button {
+  margin-inline-end: var(--s-space-12);
+}
+
+.w-process-row > .w-notice,
+.w-process-row > .w-failed-line {
+  flex-basis: 100%;
+  margin: 0 var(--s-space-12) var(--s-space-12);
+}
+
+/* A stuck card's buttons stay their own width. */
+.w-cause > .w-banner-actions {
+  justify-self: start;
+}
+
 /* Rounds per day, below the causes: the legend, one bar per day on a baseline, oldest first, the first and
    last dates, then the chosen day's counts. A result has one color, the same in the bars and beside its word
    in the legend: red for a poll that failed, orange for a round stopped partway, gray for a round that

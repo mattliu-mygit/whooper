@@ -47,6 +47,7 @@ mod local;
 mod lock;
 mod poll;
 mod proc;
+mod processes;
 mod prompt;
 mod push;
 mod queue_order;
@@ -98,6 +99,20 @@ struct Cli {
 enum Command {
     /// Prints Whooper's status as JSON.
     Status,
+    /// Lists what is stuck, the Whooper processes that run, and what stopped reviews left behind;
+    /// as JSON with --json. --stop <id> stops one running item it lists, and --clear removes what it
+    /// lists as left behind.
+    Processes {
+        #[arg(long, conflicts_with_all = ["stop", "clear"])]
+        json: bool,
+        /// Stops the running item with this ID, as whooper processes lists it: a review, an ask or
+        /// fix agent, a sync, a whooper sandbox run, or a sandbox keeper, whose sandbox it deletes.
+        #[arg(long, conflicts_with = "clear")]
+        stop: Option<String>,
+        /// Removes what whooper processes lists as left behind.
+        #[arg(long)]
+        clear: bool,
+    },
     /// Prints one review run as JSON, or with --asks only its asks, or with --activity only its
     /// steps and setup.log's last lines, or with --file lines of one of its changed files at its head
     /// or merge base, or with --image one image of its PR description.
@@ -145,6 +160,14 @@ enum Command {
         /// Push the included fixes to the PR's branch first, one commit each.
         #[arg(long)]
         with_fixes: bool,
+        /// Post the review a submit saved after it pushed the fixes and GitHub refused the review,
+        /// at the head the push made, pushing nothing.
+        #[arg(long, conflicts_with_all = ["allow_mentions", "approve_anyway", "with_fixes", "posted_by_hand"])]
+        post_only: bool,
+        /// Record that you posted on GitHub yourself the review a submit pushed the fixes of and
+        /// couldn't post, so it no longer waits on you; posts nothing.
+        #[arg(long, conflicts_with_all = ["print", "expect", "allow_mentions", "approve_anyway", "with_fixes"])]
+        posted_by_hand: bool,
     },
     /// Reads, or replaces, the message of the review whooper submit posted, on GitHub, or posts a
     /// comment on the PR for a review submitted without one.
@@ -764,6 +787,9 @@ fn run(cli: Cli) -> Result<()> {
             return Ok(());
         }
         Command::Run => return round::run(),
+        Command::Processes { json, stop, clear } => {
+            return processes::command(json, stop.as_deref(), clear);
+        }
         Command::Cache { action } if action == "clear" => return cache::clear(),
         Command::Cache { .. } => fail!("usage: whooper cache clear"),
         Command::Clean {
@@ -997,11 +1023,30 @@ fn run(cli: Cli) -> Result<()> {
                 Command::Draft { args } => submit::draft(&state, &args)?,
                 Command::Submit {
                     run_id,
+                    posted_by_hand: true,
+                    ..
+                } => submit::posted_by_hand(&state, &run_id)?,
+                Command::Submit {
+                    run_id,
+                    print,
+                    expect,
+                    post_only: true,
+                    ..
+                } => submit::post_only(
+                    &state,
+                    &run_id,
+                    &config::github_login(&config.values),
+                    print,
+                    expect.as_deref(),
+                )?,
+                Command::Submit {
+                    run_id,
                     print,
                     allow_mentions,
                     approve_anyway,
                     expect,
                     with_fixes,
+                    ..
                 } => submit::submit(
                     &state,
                     &run_id,
@@ -1207,13 +1252,14 @@ fn run(cli: Cli) -> Result<()> {
 fn usage(command: &str) -> Option<&'static str> {
     Some(match command {
         "status" => "usage: whooper status",
+        "processes" => "usage: whooper processes [--json] | --stop <id> | --clear",
         "show" => {
             "usage: whooper show <run-id> [--asks | --activity | --image <n> | --capture <n> <frame> base|head | --file <path> [--side head|base] [--lines <first>-<last>]]"
         }
         "details" => "usage: whooper details <run-id>",
         "draft" => submit::DRAFT_USAGE,
         "submit" => {
-            "whooper-submit: usage: whooper submit <run-id> [--print] [--allow-mentions] [--approve-anyway] [--with-fixes] [--expect <fingerprint>]"
+            "whooper-submit: usage: whooper submit <run-id> [--print] [--allow-mentions] [--approve-anyway] [--with-fixes] [--expect <fingerprint>] | <run-id> --post-only [--print | --expect <fingerprint>] | <run-id> --posted-by-hand"
         }
         "reviews" => "usage: whooper reviews [--since <time>]",
         "review-message" => {

@@ -6,7 +6,9 @@
 //! go_cache_gb after each review, sparing what a running review may use; and a round and whooper clean
 //! --yes trim the checkout folders' node_modules above [review] node_modules_gb, sparing a held folder;
 //! and a round removes the worktrees of checkout folders unused for 3 days beyond local_parallel, the
-//! installs and Rust builds of those unused for a day, and old go-build folders in TMPDIR.
+//! installs and Rust builds of those unused for a day, and old go-build folders in TMPDIR; and a round
+//! and whooper clean --yes remove the PR locks, fix-agent markers, and sessions' tmp/ that dead
+//! processes left, also with reviews on a provider, sparing a live review's and a lock still made.
 
 use std::fs;
 use std::path::{Path, PathBuf};
@@ -242,6 +244,131 @@ fn clean_lists_what_killed_reviews_left_and_removes_it_only_with_yes() {
         again.contains("No checkouts or scratch folders of reviews that no longer run."),
         "{again}"
     );
+}
+
+/// What a review killed with its fix agent left beside its run folder's files: its session's tmp/
+/// beside the session's transcript; the lock of PR 14, with its work/, whose process is gone; and the
+/// marker of its fix agent, whose ask's process is gone too. Returns the run folder, the lock, and the
+/// marker.
+fn left_by_dead_processes(w: &Whooper) -> (PathBuf, PathBuf, PathBuf) {
+    let mut gone = std::process::Command::new("true").spawn_locked().unwrap();
+    gone.wait().unwrap();
+    let run = w.state.join("runs/20300101T000000Z-14");
+    fs::create_dir_all(run.join("sessions/1/tmp")).unwrap();
+    fs::write(run.join("sessions/1/tmp/build.out"), vec![1u8; 64 * 1024]).unwrap();
+    fs::write(run.join("sessions/1/transcript.jsonl"), "{}\n").unwrap();
+    fs::write(run.join("run.json"), "{}").unwrap();
+    let lock = w.state.join("locks/sample-org-plain-repo-14");
+    w.hold(&lock, gone.id());
+    fs::write(lock.join("run_id"), "20300101T000000Z-14\n").unwrap();
+    fs::create_dir_all(lock.join("work/provider")).unwrap();
+    fs::write(lock.join("work/provider/plugin"), vec![1u8; 64 * 1024]).unwrap();
+    fs::create_dir_all(run.join("asks")).unwrap();
+    let asking = serde_json::json!({"status": "asking", "pid": gone.id()});
+    fs::write(run.join("asks/1.json"), asking.to_string()).unwrap();
+    let marker = w.state.join("fixing/20300101T000000Z-14");
+    fs::create_dir_all(marker.parent().unwrap()).unwrap();
+    fs::write(&marker, r#"{"ask": 1}"#).unwrap();
+    (run, lock, marker)
+}
+
+#[test]
+fn clean_lists_the_locks_markers_and_session_scratch_dead_processes_left_and_removes_them_only_with_yes()
+ {
+    let w = Whooper::new();
+    let (run, lock, marker) = left_by_dead_processes(&w);
+
+    let listed = w.ok(&["clean"]);
+    assert!(
+        listed.contains("Would remove 1 folder of reviews that no longer run"),
+        "{listed}"
+    );
+    assert!(
+        listed.contains("20300101T000000Z-14/sessions/1/tmp"),
+        "{listed}"
+    );
+    assert!(
+        listed.contains("Would remove 1 PR lock of reviews that no longer run"),
+        "{listed}"
+    );
+    assert!(
+        listed.contains("locks/sample-org-plain-repo-14"),
+        "{listed}"
+    );
+    assert!(
+        listed.contains("Would remove 1 fix-agent marker under"),
+        "{listed}"
+    );
+    assert!(run.join("sessions/1/tmp/build.out").is_file());
+    assert!(lock.join("work/provider/plugin").is_file());
+    assert!(marker.is_file());
+
+    let removed = w.ok(&["clean", "--yes"]);
+    assert!(removed.contains("Removed 1 folder"), "{removed}");
+    assert!(removed.contains("Removed 1 PR lock"), "{removed}");
+    assert!(removed.contains("Removed 1 fix-agent marker"), "{removed}");
+    assert!(!run.join("sessions/1/tmp").exists());
+    assert!(run.join("sessions/1/transcript.jsonl").is_file());
+    assert!(run.join("asks/1.json").is_file());
+    assert!(!lock.exists());
+    assert!(!marker.exists());
+
+    let again = w.ok(&["clean"]);
+    assert!(
+        again.contains("No PR locks of reviews that no longer run."),
+        "{again}"
+    );
+    assert!(!again.contains("fix-agent marker"), "{again}");
+}
+
+#[test]
+fn a_round_removes_stale_pr_locks_leftover_fix_agent_markers_and_session_scratch_with_reviews_on_a_provider()
+ {
+    let w = Whooper::new();
+    let (run, lock, marker) = left_by_dead_processes(&w);
+    // A review that runs, whose lock and session's tmp/ stay.
+    let holder = w.holder("whooper-review");
+    let live = w.state.join("locks/sample-org-plain-repo-15");
+    w.hold(&live, holder.id());
+    fs::write(live.join("run_id"), "20300101T000000Z-15\n").unwrap();
+    let running = w.state.join("runs/20300101T000000Z-15");
+    fs::create_dir_all(running.join("sessions/1/tmp")).unwrap();
+    // A lock with no process ID yet, as a command killed while making it left, which stays for the
+    // PR's next review to take over.
+    let making = w.state.join("locks/sample-org-plain-repo-16");
+    fs::create_dir_all(&making).unwrap();
+    // eevee's config names a provider for reviews, so the round doesn't count the fix agents'
+    // markers (fixing::running); its sweep removes the stale one anyway.
+    let eevee = w.root().join("eevee.toml");
+    fs::write(
+        &eevee,
+        format!(
+            "[providers.fake]\ncommand = [\"{}\"]\n\n[whooper]\nreview = \"fake\"\n",
+            env!("CARGO_BIN_EXE_whooper-fake-provider")
+        ),
+    )
+    .unwrap();
+
+    let out = w
+        .command(&["round"])
+        .env("EEVEE_CONFIG", &eevee)
+        .output_locked()
+        .unwrap();
+    let printed = String::from_utf8_lossy(&out.stdout);
+    assert!(
+        printed
+            .contains("removed what reviews that no longer run left: 1 checkout or scratch folder"),
+        "{printed}"
+    );
+    assert!(printed.contains("; 1 stale PR lock, "), "{printed}");
+    assert!(printed.contains("; 1 fix-agent marker"), "{printed}");
+    assert!(!lock.exists());
+    assert!(!marker.exists());
+    assert!(!run.join("sessions/1/tmp").exists());
+    assert!(run.join("sessions/1/transcript.jsonl").is_file());
+    assert!(live.join("pid").is_file());
+    assert!(running.join("sessions/1/tmp").is_dir());
+    assert!(making.is_dir());
 }
 
 #[test]

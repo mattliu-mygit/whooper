@@ -431,7 +431,7 @@ struct Process {
 }
 
 /// Seconds in ps's time or etime, [[dd-]hh:]mm:ss[.ss].
-fn seconds(text: &str) -> Option<f64> {
+pub(crate) fn seconds(text: &str) -> Option<f64> {
     let (days, rest) = match text.split_once('-') {
         Some((d, r)) => (d.parse::<f64>().ok()?, r),
         None => (0.0, text),

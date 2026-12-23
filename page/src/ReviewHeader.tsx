@@ -302,6 +302,24 @@ export function ReviewHeader(props: {
         const approvals = () => (earlier() ? [] : [...(running() ? (review().progress?.approvals ?? []) : []), ...fixApprovals()]);
         const rerun = () =>
           run("Starting a rerun…", store.retry, (printed) => ({ text: startedText([startOf(printed)], "rerun") }));
+        // A merged or closed PR takes no review, so its unposted banner offers only I posted it.
+        const prOpen = () => review().pr_state !== "merged" && review().pr_state !== "closed";
+        // Post review…: Prompting Time shows the review and confirms it first; a cancel says nothing.
+        const postUnposted = () => {
+          const id = review().run_id;
+          if (store.heldNow()) return;
+          void feedback.run("Posting the review…", async () => {
+            try {
+              await store.postUnposted(id);
+              return { text: "Posted the review on GitHub." };
+            } catch (e) {
+              if (e instanceof CallError && e.failure.stage === "cancelled") return {};
+              throw e;
+            }
+          });
+        };
+        const markPosted = () =>
+          run("Recording that you posted it…", () => store.markPosted(review().run_id), () => ({ text: "Recorded that you posted the review on GitHub." }));
         // The re-review or follow-up queued for the PR, such as one a sync queued after new commits.
         const next = () => (earlier() ? null : (review().next_review ?? null));
         return (
@@ -466,9 +484,21 @@ export function ReviewHeader(props: {
                     <strong>Fixes pushed, review not posted</strong> · Whooper pushed the fixes to the PR's branch, then GitHub refused the review
                     {unposted().error ? ":" : "."}
                     <Show when={unposted().error}>{(error) => <pre class="w-log">{error()}</pre>}</Show>
-                    Post your review on GitHub by hand, then mark this review done from the list. Whooper won't submit it again, since that would push
-                    the fixes twice.
+                    <Show when={prOpen()} fallback="If you posted your review on GitHub yourself, press I posted it.">
+                      Post the review from here, or if you posted it on GitHub yourself, press I posted it.
+                    </Show>{" "}
+                    Whooper won't submit it again, since that would push the fixes twice.
                   </div>
+                  <span class="w-banner-actions">
+                    <Show when={prOpen()}>
+                      <Button variant="primary" disabled={busy()} onClick={postUnposted}>
+                        Post review…
+                      </Button>
+                    </Show>
+                    <Button disabled={busy()} onClick={markPosted}>
+                      I posted it
+                    </Button>
+                  </span>
                 </div>
               )}
             </Show>

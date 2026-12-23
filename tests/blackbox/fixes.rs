@@ -716,6 +716,89 @@ fn a_review_github_refuses_after_the_push_keeps_githubs_answer_for_the_page() {
     assert_eq!(w.git(&bare, &["rev-parse", "pr-12"]), new);
 }
 
+/// A submit that pushed the fixes of the user's own PR and then had its approval refused, as an older
+/// Whooper's could, posts with --post-only as a comment at the head the push made, as the submit would
+/// have posted it: the other comments moved past the fixes' lines, and the message listing the commits.
+/// It fetches the fix commits again once git pruned them from the clone, which keeps them on no branch.
+#[test]
+fn post_only_posts_the_users_own_pr_review_as_a_comment_at_the_pushed_head() {
+    let (w, run, bare, head) = generated();
+    w.ok(&["draft", RUN_ID, "leave-out-fix", "3"]);
+    w.ok(&["draft", RUN_ID, "approve"]);
+    let gh = fs::read_to_string(w.fakes.join("gh")).unwrap();
+    let refuse = r#"echo '{"message":"Unprocessable Entity","errors":["Can not approve your own pull request"],"status":"422"}'
+    echo 'gh: Unprocessable Entity (HTTP 422)' >&2
+    exit 1"#;
+    w.fake(
+        "gh",
+        &gh.replacen(
+            r#"[ -f "$fakes/on-post" ] && sh "$fakes/on-post""#,
+            refuse,
+            1,
+        ),
+    );
+    let out = submit(&w, &["--with-fixes", "--approve-anyway"]);
+    assert_eq!(out.status.code(), Some(1));
+    let new = w.git(&bare, &["rev-parse", "pr-12"]);
+    assert_ne!(new, head);
+    written_by(&run, "sam-example");
+    w.fake("gh", &gh);
+    let clone = w.root().join("cache/whooper/repos/sample-org-plain-repo");
+    w.git(
+        &clone,
+        &[
+            "remote",
+            "set-url",
+            "origin",
+            "https://github.com/sample-org/plain-repo.git",
+        ],
+    );
+    w.git(&clone, &["reflog", "expire", "--expire=now", "--all"]);
+    w.git(&clone, &["gc", "--quiet", "--prune=now"]);
+    let has_new = || {
+        std::process::Command::new("git")
+            .arg("-C")
+            .arg(&clone)
+            .args(["cat-file", "-e", &format!("{new}^{{commit}}")])
+            .output_locked()
+            .unwrap()
+            .status
+            .success()
+    };
+    assert!(!has_new());
+    let (said, fingerprint) = printed(&submit(&w, &["--post-only", "--print"]));
+    assert!(said.contains("posts it as a comment"), "{said}");
+    let out = submit(&w, &["--post-only", "--expect", &fingerprint]);
+    assert!(
+        out.status.success(),
+        "{}",
+        String::from_utf8_lossy(&out.stderr)
+    );
+    assert_eq!(w.git(&bare, &["rev-parse", "pr-12"]), new);
+    assert!(has_new());
+    let posted = read_json(&w.fakes.join("posted-0.json"));
+    assert_eq!(posted["event"], "COMMENT");
+    assert_eq!(posted["commit_id"], new.as_str());
+    let short = w.git(&bare, &["log", "--format=%h", "-1", "pr-12"]);
+    let body = posted["body"].as_str().unwrap();
+    assert!(
+        body.starts_with("Pre-approving to unblock\n\nPushed fixes:\n- "),
+        "{body}"
+    );
+    assert!(body.ends_with(&format!("- {short} Fix: eight")), "{body}");
+    let lines: Vec<i64> = posted["comments"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|c| c["line"].as_i64().unwrap())
+        .collect();
+    assert_eq!(lines, [2, 3, 4]);
+    let saved = read_json(&run.join("submit.json"));
+    assert_eq!(saved["status"], "posted");
+    assert_eq!(saved["request"]["event"], "COMMENT");
+    assert_eq!(saved["fixes"]["head"], new.as_str());
+}
+
 #[test]
 fn submit_with_fixes_pushes_the_patches_it_hashed_though_the_run_folder_changes_after() {
     let (w, run, bare, head) = generated();

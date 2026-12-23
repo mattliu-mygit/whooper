@@ -239,6 +239,32 @@ pub fn branch_head(clone: &Path, repo: &str, branch: &str) -> Option<String> {
     (sha.len() == 40).then(|| sha.to_string())
 }
 
+/// Fetches each of shas that clone lacks from GitHub, under the clone's write flock, as for the
+/// commits a push of the fixes made, which no branch of the clone keeps, so git may prune them. A
+/// fetch that fails leaves it to the reads after it, which then find nothing.
+pub fn fetch_missing(clone: &Path, shas: &[&str]) {
+    if !clone.join(".git").is_dir() {
+        return;
+    }
+    let missing: Vec<&str> = shas
+        .iter()
+        .copied()
+        .filter(|sha| git(clone, &["cat-file", "-e", &format!("{sha}^{{commit}}")]).is_err())
+        .collect();
+    if missing.is_empty() {
+        return;
+    }
+    let Ok(_held) = crate::lock::clone_write(&clone.join(".git")) else {
+        return;
+    };
+    for sha in missing {
+        let _ = git(
+            clone,
+            &["fetch", "--quiet", "--no-write-fetch-head", "origin", sha],
+        );
+    }
+}
+
 /// The lines between the commits old and new in clone, one diff part per file with no context, which
 /// moved_line reads; empty when git cannot tell.
 pub fn changes(clone: &Path, old: &str, new: &str) -> Vec<FileDiff> {

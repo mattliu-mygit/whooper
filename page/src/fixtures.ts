@@ -1,4 +1,4 @@
-import type { Approval, Cause, Connections, DescriptionImage, Drafts, Dot, Examples, FindingsResult, Overview, PrDetails, QueuedReview, RequestedPr, SavedStack, Shown, StatusItem, StatusReview, TestGaps, WhooperStatus } from "./protocol";
+import type { Approval, Cause, Connections, DescriptionImage, Drafts, Dot, Examples, FindingsResult, Overview, PrDetails, Processes, QueuedReview, RequestedPr, SavedStack, Shown, StatusItem, StatusReview, TestGaps, WhooperStatus } from "./protocol";
 import { plural } from "./text";
 import REGIONS_PATCH_TEXT from "./regionsFixture.patch?raw";
 
@@ -1416,5 +1416,22 @@ export function mergedRequest(): RequestedPr {
     queueable: false,
     selected: false,
     notes: ["merged on GitHub, so not queued"],
+  };
+}
+
+/** What whooper processes prints while a round reviews: whooper run, its round, a review on a
+ * provider, a fix agent, a kept sandbox's keeper, and a provider cleanup; nothing stuck or left. */
+export function processes(): Processes {
+  return {
+    stuck: [],
+    running: [
+      { id: "run", kind: "run", title: "whooper run", detail: "", pid: 92857, started_at: "2031-07-26T16:20:00-07:00" },
+      { id: "round", kind: "round", title: "Round", detail: "Reviewing widgets#120", pid: 41022, started_at: "2031-07-27T15:15:01-07:00" },
+      { id: "review:20310727T014000Z-120", kind: "review", title: "Review · widgets#120", detail: "Agent since 6:41 PM", pid: 41030, started_at: "2031-07-26T18:40:00-07:00", run_id: "20310727T014000Z-120", place: "coreweave" },
+      { id: `ask:${RETRY_RUN}/2`, kind: "fix", title: "Fix agent · widgets#131", detail: "Fixes the review's comments", pid: 51100, started_at: "2031-07-26T19:20:00-07:00", run_id: RETRY_RUN },
+      { id: "keeper:2a51fc48", kind: "keeper", title: "Sandbox keeper · widgets#131 review sandbox", detail: "", pid: 51200, started_at: "2031-07-26T19:15:00-07:00", ends: "deletes in 8 min", place: "coreweave" },
+      { id: "pid:51340", kind: "reaper", title: "Provider cleanup · widgets#107", detail: "Deletes the stopped review's environments", pid: 51340, started_at: "2031-07-27T15:20:00-07:00", run_id: "20310727T011502Z-107", ends: "within 20 s", place: "coreweave" },
+    ],
+    left_behind: [],
   };
 }

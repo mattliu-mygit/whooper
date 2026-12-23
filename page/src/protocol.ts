@@ -284,9 +284,13 @@ export interface WhooperStatus {
   /** How many rounds started on each of the last 15 local days, oldest first and today last, by how
    * they ended: date is the local day, such as 2031-07-30. An older Whooper leaves it out. */
   rounds_by_day?: { date: string; done: number; poll_failed: number; interrupted: number; skipped: number }[];
-  /** Teardown scripts that failed or ran over their limit, newest first, which the Cleanups tab lists.
+  /** Teardown scripts that failed or ran over their limit, newest first, which the Processes tab lists
+   * from `processes`.
    * An older Whooper leaves it out. */
   cleanups?: FailedCleanup[];
+  /** How many items the Processes tab lists as stuck, which its sidebar count shows. An older Whooper
+   * leaves it out. */
+  stuck?: number;
   // Prompting Time's status format 2 (schemas/prompting-time-status.json), beside format 1.
   format: 2;
   /** Whooper's row in Prompting Time, such as "Running · next poll 3:45 PM". */
@@ -313,6 +317,58 @@ export interface FailedCleanup {
   log_tail: string;
   why: string;
   at: string;
+}
+
+/** `bin/whooper processes --json` (src/processes.rs), which the Processes tab shows: what waits on the
+ * user, the Whooper processes that run, and what stopped reviews left behind. */
+export interface Processes {
+  /** Newest first. */
+  stuck: StuckItem[];
+  /** whooper run, then its round, then the rest, oldest first. */
+  running: RunningItem[];
+  left_behind: LeftItem[];
+}
+
+/** Work that waits on the user: a review whose fixes pushed but whose post failed (unposted), a
+ * teardown script that failed or that no process will run (pending_teardown), or a running review
+ * that shows no progress (stalled). Its ID is the kind and what it names, such as "unposted:<run>",
+ * "cleanup:<id>", "pending:<folder>", or "stalled:<run>". */
+export interface StuckItem {
+  id: string;
+  kind: "unposted" | "failed_teardown" | "pending_teardown" | "stalled";
+  title: string;
+  detail: string;
+  at: string;
+  run_id?: string;
+  repo?: string | null;
+  pr?: number | null;
+  /** For unposted: whether its PR is still open, so Post review… may show. */
+  pr_open?: boolean;
+  /** For failed_teardown: the failed cleanup, as status's cleanups has it. */
+  cleanup?: FailedCleanup;
+}
+
+/** A live Whooper process: what it is, its ID ("run", "round", "review:<run>", "ask:<run>/<n>",
+ * "host:<run>/<thread>", "keeper:<sandbox>", or "pid:<pid>"), what it does, and since when. A
+ * helper says when it ends on its own in `ends`, and `place` names the provider it works on. */
+export interface RunningItem {
+  id: string;
+  kind: "run" | "round" | "sync" | "review" | "ask" | "fix" | "host" | "keeper" | "reaper" | "teardown_watcher" | "sandbox_run";
+  title: string;
+  detail: string;
+  pid?: number;
+  started_at: string;
+  run_id?: string;
+  ends?: string;
+  place?: string;
+}
+
+/** What a stopped review left that a round's sweep removes, with its size when it is on disk. */
+export interface LeftItem {
+  id: string;
+  kind: "lock" | "folder" | "marker" | "sandbox_record";
+  title: string;
+  bytes?: number;
 }
 
 /** A dot of status format 2: error red, attention orange, success green, running uncolored, idle none. */

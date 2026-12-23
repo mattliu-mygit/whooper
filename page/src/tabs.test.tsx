@@ -525,7 +525,7 @@ describe("selecting rows to act on several reviews at once", () => {
   });
 });
 
-describe("the Cleanups tab", () => {
+describe("the Processes tab's failed teardowns", () => {
   const failed = {
     id: "20310727T010246Z-12-1",
     kind: "review" as const,
@@ -539,33 +539,46 @@ describe("the Cleanups tab", () => {
     at: "2031-07-27T10:00:00Z",
     log_tail: "stopping db\ndocker: daemon not running",
   };
+  /** The failed cleanup as whooper processes lists it under stuck. */
+  const stuck = {
+    id: `cleanup:${failed.id}`,
+    kind: "failed_teardown" as const,
+    title: "widgets#12 · review teardown failed",
+    detail: "/config/teardown.sh exited 3",
+    at: failed.at,
+    run_id: failed.run_id,
+    repo: failed.repo,
+    pr: failed.pr,
+    cleanup: failed,
+  };
 
-  it("lists each failed cleanup with why and its log, and Clean up runs it again; with none left, the tab goes once another shows", async () => {
-    const host = renderWithFakeHost({ openOnReady: "/", status: { cleanups: [failed] } });
+  it("lists each failed cleanup with why and its log, and Clean up runs it again; one that succeeds leaves Stuck and the tab's count", async () => {
+    const host = renderWithFakeHost({ openOnReady: "/", processes: { stuck: [stuck] } });
     expect(await screen.findByRole("heading", { name: "Reviews" })).toBeInTheDocument();
-    await waitFor(() => expect(tab("Cleanups")).toHaveTextContent("Cleanups1"));
-    fireEvent.click(tab("Cleanups"));
-    expect(await screen.findByRole("heading", { name: "Cleanups" })).toBeInTheDocument();
-    const item = screen.getByRole("region", { name: "widgets#12 · review teardown" });
+    await waitFor(() => expect(tab("Processes")).toHaveTextContent("Processes1"));
+    fireEvent.click(tab("Processes"));
+    expect(await screen.findByRole("heading", { name: "Processes" })).toBeInTheDocument();
+    const item = await screen.findByRole("region", { name: "widgets#12 · review teardown failed" });
     expect(item).toHaveTextContent("exited 3");
     expect(item).toHaveTextContent("docker: daemon not running");
 
     fireEvent.click(within(item).getByRole("button", { name: "Clean up" }));
     await waitFor(() => expect(host.calls("cleanup")).toEqual([[failed.id, "--json"]]));
-    expect(await screen.findByText("No cleanup failed.")).toBeInTheDocument();
-    // The tab stays while it shows, and goes once another tab does.
-    expect(tab("Cleanups").textContent).toBe("Cleanups");
+    expect(await screen.findByText("Nothing is stuck.")).toBeInTheDocument();
+    // The tab stays, with no count once nothing is stuck.
+    await waitFor(() => expect(tab("Processes").textContent).toBe("Processes"));
     fireEvent.click(tab("Reviews"));
-    await waitFor(() => expect(within(screen.getByRole("navigation", { name: "Whooper" })).queryByRole("button", { name: /^Cleanups/ })).toBeNull());
+    expect(await screen.findByRole("heading", { name: "Reviews" })).toBeInTheDocument();
+    expect(tab("Processes").textContent).toBe("Processes");
   });
 
   it("keeps a cleanup that fails again, beside why", async () => {
     renderWithFakeHost({
-      openOnReady: "/cleanups",
-      status: { cleanups: [failed] },
+      openOnReady: "/processes",
+      processes: { stuck: [stuck] },
       refuse: (action) => (action === "cleanup" ? "whooper-cleanup: /config/teardown.sh exited 3; see the log" : null),
     });
-    const item = await screen.findByRole("region", { name: "widgets#12 · review teardown" });
+    const item = await screen.findByRole("region", { name: "widgets#12 · review teardown failed" });
     fireEvent.click(within(item).getByRole("button", { name: "Clean up" }));
     expect(await within(item).findByText(/exited 3; see the log/)).toBeInTheDocument();
   });

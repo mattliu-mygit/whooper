@@ -13,6 +13,17 @@
 //! while one of the PR locks under <state>/locks names the run in run_id and its pid is a live whooper
 //! review, so a sweep never touches the files of a review that runs, whoever started it.
 //!
+//! A killed review also leaves the scratch folders of each of its sessions, sessions/<n>/tmp and the
+//! like, which sweep removes with its own while their transcripts stay; its PR's lock under
+//! <state>/locks, with the lock's work/ folder, which only that PR's next review would take over, so
+//! never a merged PR's; and the marker under <state>/fixing of a fix agent it started, once that ask's
+//! process is gone (src/fixing.rs). sweep removes each PR lock whose process no longer runs whooper
+//! review, under the exclusive flock on <state>/locks that a command holds while it makes or takes
+//! over a lock, so it keeps a lock that has no pid yet, which a killed command left and the PR's next
+//! review takes over, and the lock of a run whose teardown script is still pending (src/cleanups.rs),
+//! which runs with the variables file in the lock's work/; and each marker whose ask no longer asks,
+//! also while reviews run on a provider, where a round does not count the fix agents' markers.
+//!
 //! Reviews build Go with GOCACHE set to [review] go_cache (Whooper::go_cache), apart from the user's
 //! own cache. go keys what it caches partly by the source files' folders; while each review built in a
 //! run folder of its own, each added entries no later review used (about 5 GB an hour with two
@@ -76,15 +87,26 @@ const IN_USE: Duration = Duration::from_secs(2 * 3600);
 /// The folders in run that only its review uses, which go when the review ends: its tmp/, the worktrees
 /// head/ and base/ of a review from before checkout folders, and whatever folders its agent made there
 /// for scratch, such as the Terraform provider caches (tfcache/, tfdata/) that three reviews of
-/// Terraform changes left, 5.2 GB, or a probe's clone. Its files stay: they are the review's record, and small.
+/// Terraform changes left, 5.2 GB, or a probe's clone; and the same folders of each of its sessions,
+/// sessions/<n>/ (src/sessions.rs), such as sessions/1/tmp. Its files stay: they are the review's
+/// record, and small, a session's transcript included.
 pub fn review_folders(run: &Path) -> Vec<PathBuf> {
-    fsx::entries(run)
-        .into_iter()
-        .filter(|f| {
-            fs::symlink_metadata(f).is_ok_and(|m| m.is_dir())
-                && !KEPT_FOLDERS.contains(&fsx::name_of(f).as_str())
-        })
-        .collect()
+    let own = |folder: &Path| -> Vec<PathBuf> {
+        fsx::entries(folder)
+            .into_iter()
+            .filter(|f| {
+                fs::symlink_metadata(f).is_ok_and(|m| m.is_dir())
+                    && !KEPT_FOLDERS.contains(&fsx::name_of(f).as_str())
+            })
+            .collect()
+    };
+    let mut folders = own(run);
+    for session in fsx::entries(&run.join(crate::sessions::DIR)) {
+        if fs::symlink_metadata(&session).is_ok_and(|m| m.is_dir()) {
+            folders.extend(own(&session));
+        }
+    }
+    folders
 }
 
 /// How many days old a run folder is, at least, to count as old in whooper clean's report.
@@ -168,17 +190,27 @@ pub struct Swept {
     /// Whether the sweep left the run folders alone, as a review that runs had not yet written its
     /// run_id.
     pub runs_skipped: bool,
+    /// The PR lock folders under <state>/locks whose process no longer runs whooper review
+    /// (stale_locks), each with its work/, and its size.
+    pub locks: Vec<(PathBuf, u64)>,
+    /// The fix agents' markers under <state>/fixing whose ask no longer asks (fixing::stale).
+    pub markers: usize,
 }
 
 impl Swept {
     /// What a sweep removed, as a line for whooper run's and whooper round's output, or None when it
     /// removed nothing.
     pub fn removed_line(&self) -> Option<String> {
-        if self.folders.is_empty() && self.refs == 0 && self.entries == 0 {
+        if self.folders.is_empty()
+            && self.refs == 0
+            && self.entries == 0
+            && self.locks.is_empty()
+            && self.markers == 0
+        {
             return None;
         }
         let bytes: u64 = self.folders.iter().map(|(_, b)| b).sum();
-        Some(format!(
+        let mut line = format!(
             "removed what reviews that no longer run left: {}, {}; {} and {} in the repos' clones",
             fsx::plural(
                 self.folders.len(),
@@ -188,7 +220,22 @@ impl Swept {
             size(bytes),
             fsx::plural(self.refs, "ref", "refs"),
             fsx::plural(self.entries, "worktree entry", "worktree entries"),
-        ))
+        );
+        if !self.locks.is_empty() {
+            let bytes: u64 = self.locks.iter().map(|(_, b)| b).sum();
+            line += &format!(
+                "; {}, {}",
+                fsx::plural(self.locks.len(), "stale PR lock", "stale PR locks"),
+                size(bytes)
+            );
+        }
+        if self.markers > 0 {
+            line += &format!(
+                "; {}",
+                fsx::plural(self.markers, "fix-agent marker", "fix-agent markers")
+            );
+        }
+        Some(line)
     }
 }
 
@@ -206,11 +253,69 @@ fn git(clone: &Path) -> Command {
     command
 }
 
-/// Removes, or with remove false only lists, what reviews that no longer run left: the folders of their
-/// runs that only the review used (review_folders), and in each clone in the cache their refs under refs/whooper/ and
-/// the worktree entries whose folders are gone (git worktree prune). A stop ends a wait for a clone's
-/// flock and fails the sweep.
-pub fn sweep(state: &Path, remove: bool) -> Result<Swept> {
+/// How long a sweep waits for the exclusive flock on <state>/locks, which a command holds for
+/// milliseconds while it makes or takes over a lock; one stopped meanwhile holds it until it goes on,
+/// and the next sweep tries again.
+const LOCKS_WAIT: Duration = Duration::from_secs(10);
+
+/// Whether a PR lock whose pid file names pid is stale, given what ps listed: its process doesn't run
+/// whooper review, and ps listed it as another program or it is gone. A live process ps didn't list
+/// means ps failed, as it can on a loaded Mac, and its lock stays until a look that can tell.
+fn stale_lock(seen: &lock::Processes, pid: i64) -> bool {
+    !seen.runs(pid, "whooper-review") && (seen.listed(pid) || !crate::fixing::alive(pid))
+}
+
+/// Removes, or with remove false only lists, the PR locks under <state>/locks whose review no longer
+/// runs (stale_lock), each with its size, the work/ folder in it included. Only PR locks are folders
+/// with a pid file there (src/review.rs): run.lock and round.lock sit in <state>, and the slots
+/// (lock::wait_slot) are files. It removes them under the exclusive flock lock::take holds while it
+/// makes or takes over a lock, and keeps a lock with no pid yet, so it never removes one a command
+/// is still making; a dry run reads under the shared flock, as live_runs does. It also keeps the lock
+/// of a run whose teardown script is still pending (cleanups::pending_runs), which runs, after the
+/// killed review, with the variables file in the lock's work/ (WHOOPER_SETUP_ENV).
+fn stale_locks(state: &Path, remove: bool) -> Vec<(PathBuf, u64)> {
+    let locks = state.join("locks");
+    if !locks.is_dir() {
+        return vec![];
+    }
+    let _flock = match remove {
+        true => match lock::wait_exclusive_for(&locks, LOCKS_WAIT) {
+            Some(held) => Some(held),
+            None => return vec![],
+        },
+        false => lock::reading(state),
+    };
+    let held: Vec<(PathBuf, i64)> = fsx::entries(&locks)
+        .into_iter()
+        .filter(|l| fs::symlink_metadata(l).is_ok_and(|m| m.is_dir()))
+        .filter_map(|l| {
+            let pid = lock::pid_in(&l)?;
+            Some((l, pid))
+        })
+        .collect();
+    let seen = lock::Processes::of(held.iter().map(|(_, pid)| *pid));
+    let pending = crate::cleanups::pending_runs(state);
+    let mut stale = vec![];
+    for (folder, pid) in held {
+        let run = fsx::read_text(&folder.join("run_id")).map(|t| t.trim().to_string());
+        if !stale_lock(&seen, pid) || run.is_some_and(|r| pending.contains(&r)) {
+            continue;
+        }
+        let bytes = disk_usage(&folder);
+        // A lock it cannot remove stays, and the next sweep tries again.
+        if remove && fs::remove_dir_all(&folder).is_err() {
+            continue;
+        }
+        stale.push((folder, bytes));
+    }
+    stale
+}
+
+/// The part of sweep in Whooper's state, which takes no clone's flock and runs no git, so whooper
+/// processes lists it while reviews hold their clones: the folders of runs that only their review used
+/// (review_folders), their PRs' stale locks (stale_locks), and the fix agents' markers whose asks
+/// ended (fixing::stale), removing them only with remove. Its refs and entries stay 0.
+pub fn left_in_state(state: &Path, remove: bool) -> Swept {
     let mut swept = Swept::default();
     // The run folders listed before the locks are read: a review takes its lock before it makes its run
     // folder, so each folder listed here whose review runs has a lock already.
@@ -237,6 +342,18 @@ pub fn sweep(state: &Path, remove: bool) -> Result<Swept> {
     } else {
         swept.runs_skipped = true;
     }
+    swept.locks = stale_locks(state, remove);
+    swept.markers = crate::fixing::stale(state, remove);
+    swept
+}
+
+/// Removes, or with remove false only lists, what reviews that no longer run left: the folders of their
+/// runs that only the review used (review_folders), their PRs' locks (stale_locks), the markers of the
+/// fix agents they started whose asks ended (fixing::stale), and in each clone in the cache their refs
+/// under refs/whooper/ and the worktree entries whose folders are gone (git worktree prune). A stop
+/// ends a wait for a clone's flock and fails the sweep.
+pub fn sweep(state: &Path, remove: bool) -> Result<Swept> {
+    let mut swept = left_in_state(state, remove);
     for clone in clones() {
         // Under the clone's flock, which a review holds from its fetch through its checkouts and while
         // it removes them, so each ref and worktree entry seen here belongs to a review that wrote its
@@ -940,6 +1057,28 @@ pub fn clean(yes: bool) -> Result<()> {
             "Left the run folders alone: a review was starting; run whooper clean again in a moment."
         );
     }
+    if swept.locks.is_empty() {
+        println!("No PR locks of reviews that no longer run.");
+    } else {
+        println!(
+            "{} {} of reviews that no longer run, {}:",
+            if yes { "Removed" } else { "Would remove" },
+            fsx::plural(swept.locks.len(), "PR lock", "PR locks"),
+            size(swept.locks.iter().map(|(_, b)| b).sum())
+        );
+        for (lock, bytes) in &swept.locks {
+            let name = lock.strip_prefix(state).unwrap_or(lock);
+            println!("  {:>8}  {}", size(*bytes), name.display());
+        }
+    }
+    if swept.markers > 0 {
+        println!(
+            "{} {} under {} whose ask no longer runs.",
+            if yes { "Removed" } else { "Would remove" },
+            fsx::plural(swept.markers, "fix-agent marker", "fix-agent markers"),
+            shown(&state.join("fixing"))
+        );
+    }
     println!(
         "{} {} under refs/whooper/ and {} whose folders are gone in the repos' clones{}.",
         if yes { "Deleted" } else { "Would delete" },
@@ -1085,5 +1224,108 @@ mod tests {
         assert_eq!(size(512 * 1024), "512 KB");
         assert_eq!(size(840 * 1024 * 1024), "840 MB");
         assert_eq!(size(5 * 1024 * 1024 * 1024 + 400 * 1024 * 1024), "5.4 GB");
+    }
+
+    #[test]
+    fn a_runs_review_folders_include_its_sessions_scratch_and_keep_their_files() {
+        let run = tempfile::tempdir().unwrap();
+        let run = run.path();
+        for folder in [
+            "tmp",
+            "asks",
+            "sessions/1/tmp",
+            "sessions/2/tfcache",
+            "sessions/2/asks",
+        ] {
+            fs::create_dir_all(run.join(folder)).unwrap();
+        }
+        fs::write(run.join("sessions/1/transcript.jsonl"), "{}").unwrap();
+        fs::write(run.join("sessions/same-findings.prompt.md"), "").unwrap();
+        let folders: Vec<String> = review_folders(run)
+            .iter()
+            .map(|f| f.strip_prefix(run).unwrap().display().to_string())
+            .collect();
+        assert_eq!(folders, ["tmp", "sessions/1/tmp", "sessions/2/tfcache"]);
+    }
+
+    #[test]
+    fn a_ps_that_lists_nothing_leaves_a_live_processs_lock_alone() {
+        let me = i64::from(std::process::id());
+        let failed = lock::Processes::listing(&[]);
+        assert!(!stale_lock(&failed, me));
+        assert!(stale_lock(&failed, 999_999_999));
+        let other = lock::Processes::listing(&[(me, "/bin/zsh")]);
+        assert!(stale_lock(&other, me));
+        let review = lock::Processes::listing(&[(me, "/x/bin/whooper review item.json")]);
+        assert!(!stale_lock(&review, me));
+    }
+
+    #[test]
+    fn stale_locks_lists_the_locks_no_review_holds_and_removes_them_only_with_remove() {
+        let state = tempfile::tempdir().unwrap();
+        let locks = state.path().join("locks");
+        // A process whose command line names whooper-review, as a review's does.
+        let mut reviewer = std::process::Command::new("sh")
+            .args(["-c", "sleep 30; :", "whooper-review"])
+            .spawn_locked()
+            .unwrap();
+        let pr_lock = |name: &str, pid: Option<u32>| {
+            let folder = locks.join(name);
+            fs::create_dir_all(folder.join("work")).unwrap();
+            fs::write(folder.join("work/provider"), vec![1u8; 16 * 1024]).unwrap();
+            if let Some(pid) = pid {
+                fs::write(folder.join("pid"), format!("{pid}\n")).unwrap();
+            }
+            folder
+        };
+        let dead = pr_lock("org-repo-1", Some(999_999_999));
+        let live = pr_lock("org-repo-2", Some(reviewer.id()));
+        // One a command is still making, and a slot's flock file.
+        let making = pr_lock("org-repo-3", None);
+        fs::write(locks.join("connections.0"), "").unwrap();
+        // A killed review's lock, whose teardown script, still pending, reads the lock's work/.
+        let tearing_down = pr_lock("org-repo-4", Some(999_999_999));
+        fs::write(tearing_down.join("run_id"), "r4\n").unwrap();
+        let pending = state.path().join("cleanups/pending");
+        fs::create_dir_all(&pending).unwrap();
+        fs::write(pending.join("org-repo-0.json"), r#"{"run_id": "r4"}"#).unwrap();
+
+        let listed = stale_locks(state.path(), false);
+        let names: Vec<&PathBuf> = listed.iter().map(|(l, _)| l).collect();
+        assert_eq!(names, [&dead]);
+        assert!(listed[0].1 >= 16 * 1024, "{}", listed[0].1);
+        assert!(dead.is_dir());
+
+        assert_eq!(stale_locks(state.path(), true).len(), 1);
+        assert!(!dead.exists());
+        assert!(live.join("pid").is_file() && making.is_dir());
+        assert!(tearing_down.join("work/provider").is_file());
+        assert!(locks.join("connections.0").is_file());
+        let _ = reviewer.kill();
+        let _ = reviewer.wait();
+        assert!(stale_locks(&state.path().join("none"), true).is_empty());
+    }
+
+    #[test]
+    fn the_removed_line_names_locks_and_markers_only_when_there_are_some() {
+        let swept = Swept::default();
+        assert_eq!(swept.removed_line(), None);
+        let swept = Swept {
+            locks: vec![
+                (PathBuf::from("a"), 8 * 1024),
+                (PathBuf::from("b"), 16 * 1024),
+            ],
+            markers: 1,
+            ..Swept::default()
+        };
+        assert_eq!(
+            swept.removed_line().unwrap(),
+            "removed what reviews that no longer run left: 0 checkout and scratch folders, 0 KB; 0 refs and 0 worktree entries in the repos' clones; 2 stale PR locks, 24 KB; 1 fix-agent marker"
+        );
+        let swept = Swept {
+            folders: vec![(PathBuf::from("tmp"), 1024)],
+            ..Swept::default()
+        };
+        assert!(!swept.removed_line().unwrap().contains("lock"));
     }
 }

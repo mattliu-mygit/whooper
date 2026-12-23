@@ -414,6 +414,20 @@ fn keeper_lock(state: &Path, id: &str) -> PathBuf {
     path(state, id).with_extension("keeper")
 }
 
+/// Appends line to the keepers' log, after the time, as a keeper writes its own: for what another
+/// command did to a kept sandbox, such as whooper processes deleting one.
+pub fn log(state: &Path, line: &str) {
+    use std::io::Write;
+    let _ = fs::create_dir_all(folder(state));
+    if let Ok(mut file) = fs::OpenOptions::new()
+        .create(true)
+        .append(true)
+        .open(folder(state).join(LOG))
+    {
+        let _ = writeln!(file, "{} {line}", fsx::utc_stamp());
+    }
+}
+
 /// Starts `whooper sandbox-keeper <args>` in a session of its own, which outlives this process,
 /// its output going to the records' log.
 pub fn spawn(state: &Path, args: &[String]) {

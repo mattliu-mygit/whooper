@@ -1,8 +1,8 @@
 //! Failed cleanups: a teardown script that exits other than 0, or runs past LIMIT and is stopped, after
 //! a review's session or when an Ask conversation lets its folder go, leaves a record in
 //! <state>/cleanups/<id>.json: what ran, with which variables, in which checkout folder, why it failed,
-//! and its log. whooper status lists them (cleanups, with each log's last lines), which the page's
-//! Cleanups tab shows, and its Clean up button runs `whooper cleanup <id>`: the script again with the
+//! and its log. whooper status lists them (cleanups, with each log's last lines), and whooper processes
+//! under stuck, which the page's Processes tab shows, and its Clean up button runs `whooper cleanup <id>`: the script again with the
 //! same variables once nothing holds the folder, which forgets the record when it succeeds. The script
 //! removes what the setup script started, such as containers, so one that failed leaves them running.
 //!
@@ -17,6 +17,7 @@
 //! teardown script still pending for the folder it took, as when that process was killed too, runs it
 //! before its own setup script.
 
+use std::collections::HashSet;
 use std::ffi::OsStr;
 use std::fs;
 use std::path::{Path, PathBuf};
@@ -140,6 +141,25 @@ pub fn pend(failed: &Failed) {
 /// fix conversation.
 pub fn unpend(folder: &Path) {
     let _ = fs::remove_file(pending(folder));
+}
+
+/// The runs whose teardown script is pending in state, which the sweep keeps the PR locks of
+/// (clean::sweep): the script runs with the variables file in its review's lock's work/
+/// (WHOOPER_SETUP_ENV).
+pub fn pending_runs(state: &Path) -> HashSet<String> {
+    fsx::entries(&state.join(DIR).join("pending"))
+        .iter()
+        .filter_map(|p| Some(fsx::read_json(p)?["run_id"].as_str()?.to_string()))
+        .collect()
+}
+
+/// The teardown scripts pending in state, each record's file with the record (pend), for whooper
+/// processes.
+pub fn pending_list(state: &Path) -> Vec<(PathBuf, Value)> {
+    fsx::entries(&state.join(DIR).join("pending"))
+        .into_iter()
+        .filter_map(|p| Some((p.clone(), fsx::read_json(&p)?)))
+        .collect()
 }
 
 /// The run whose teardown script is pending for folder.

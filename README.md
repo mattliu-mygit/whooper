@@ -651,7 +651,8 @@ For example, a review that ended with an `approve_once_ci_passes` verdict and on
 `ready` with a green dot, the line `example-repo#12 · @alice · 1 finding`, the route
 `/reviews/<run-id>`, where Whooper's page shows it, and the row actions retry (Rerun review), park,
 and remove. A review whose submit pushed its fixes and then failed to post it (`unposted` true) still
-waits on you, to post it on GitHub by hand and mark it done, so it is in `look`, whatever its verdict,
+waits on you, to post it with Post review… or record with I posted it that you posted it on GitHub,
+so it is in `look`, whatever its verdict,
 with the line `example-repo#12 · @alice · fixes pushed, review not posted`.
 Prompting Time draws Whooper's row and its menu bar from `agent`, lists the blockers and the items of
 the groups that wait on you in its Needs you inbox, and reaches every item through Whooper's page and
@@ -1858,8 +1859,24 @@ and Approve, while at least one fix is included.
      When GitHub then refuses the review, `submit.json` keeps saying `posting`, with `fixes` and
      GitHub's answer in `error`, so no second submit pushes the fixes again; whooper-show gives the
      two as `unposted`, and the review's page says "Fixes pushed, review not posted" with the error.
-     Post the review on GitHub by hand, then mark the review done. Until then the review is in
-     Needs a look, whatever its verdict, and its row says `fixes pushed, review not posted`.
+     Until it posts the review is in Needs a look, whatever its verdict, and its row says
+     `fixes pushed, review not posted`. Two commands act on such a submit, and only on one whose
+     `submit.json` says `posting` with the pushed `fixes`:
+     - `bin/whooper submit <run-id> --post-only` (the banner's **Post review…**, while the PR is
+       open, action `post-review`) posts the review that `submit.json` saved, as the submit would
+       have: at the push's new head, the other comments moved past the fixes' lines, the message
+       ending with `Pushed fixes:`, then its thread replies; it pushes nothing. When the clone no
+       longer has the fix commits, which no branch keeps, it fetches them first. An approval of your
+       own PR posts as a comment, since GitHub refuses it, and `submit.json`'s `request` then says
+       `COMMENT`. It confirms like submit: `--print` writes the review and replies to
+       `submit-request.json` and prints their fingerprint, and `--expect` posts only that request,
+       else exits 13. Posted, `submit.json` says `posted`, with GitHub's `response`, the `fixes`, and
+       `posted_after_fixes`; refused again, it keeps saying `posting`, with GitHub's new answer.
+     - `bin/whooper submit <run-id> --posted-by-hand` (**I posted it**, action `mark-posted`)
+       records that you posted the review on GitHub yourself: `submit.json` says `posted`, with
+       `by_hand`, and keeps the request and fixes. It posts nothing, so it needs no confirmation.
+     Either way the review no longer waits on you, and Submit stays locked, since a second submit
+     would push the fixes twice.
    - Rejected as no fast-forward, since the author pushed meanwhile: nothing posts, and the review
      is refused with exit 10 as for any new commits, so the next round reviews them.
    - Refused, as GitHub refuses a user without write access, or not tried, for a fork whose author
@@ -2594,8 +2611,8 @@ first (`gh`, slackdump, and the CLI of each AI a job runs on, which `settings ge
 the settings schema (`schemas/settings.json`), the groups whooper-status's status format 2 puts
 its items in and the actions their rows offer ([See reviews](#see-reviews)), and the commands it runs
 as actions. An action with `confirm: true` waits for the user's yes in Prompting Time; the actions
-that post to GitHub have it, `submit`, `edit-review-message`, `comment-on-pr`, `approve-review`, and
-`withdraw-approval`, and so does `answer-approval`. Every agent Whooper starts, on this Mac or a
+that post to GitHub have it, `submit`, `post-review`, `edit-review-message`, `comment-on-pr`,
+`approve-review`, and `withdraw-approval`, and so does `answer-approval`. Every agent Whooper starts, on this Mac or a
 provider, runs with `EEVEE_CHAT_AGENT` set: an Ask conversation's to its chat's id, and a review's,
 fix agent's, swarm agent's, capture's, or other ask's to its job, such as `review:<run-id>` or
 `fix:<run-id>/<n>`. The commands it runs inherit it, so it can run these actions' `--print` but not
@@ -2615,7 +2632,7 @@ checkout, and that each action declares a limit or is one of those two.
 
 `page/` is the page Prompting Time shows for Whooper and for one of its reviews or blockers. While
 it shows, Prompting Time folds its own sidebar to a rail, so the page draws its own: Whooper's name
-and agent row, such as `Paused` or `Running · next poll 3:45 PM`, then four tabs, each at its route.
+and agent row, such as `Paused` or `Running · next poll 3:45 PM`, then five tabs, each at its route.
 Reviews, at `/`, which Prompting Time opens when you click Whooper's name, lists the newest review of
 each pull request that started today, from whooper-reviews ([See reviews](#see-reviews)), in one section
 per group status format 2 puts them in, in this order: Ready to approve, Needs a look, and Review failed,
@@ -2665,7 +2682,9 @@ that stops every review with the reviews it holds back, then Whooper's rounds pe
 for a poll that failed, orange for a round interrupted, gray for one done, and an outline for one
 skipped while paused, under a legend that names each color with its total. A click on a bar, or
 Enter on the bar j and k move to once the strip has the focus, shows that day's counts in a line
-below; an older Whooper's status, without `rounds_by_day`, shows no chart. In Reviews and Past reviews, j and k select
+below; an older Whooper's status, without `rounds_by_day`, shows no chart. Processes, at `/processes`, lists what
+is stuck, the Whooper processes that run, and what stopped reviews left behind, with how much is stuck
+on its tab (see below). In Reviews and Past reviews, j and k select
 the next and previous row shown, from one section to the next, past a folded one, and around the
 ends, as they step through a walkthrough, and Enter opens it; Escape closes any open menu. To act on
 several reviews at once, in one section or several, a click on the checkbox at the start of each row
@@ -3611,14 +3630,55 @@ as running until its cleanup ends.
 A teardown script that exits other than 0, or runs past 10 minutes, which Whooper then stops, is a
 failed cleanup, after a review's session or an Ask conversation alike, since what the setup script
 started, such as containers, may still run. Whooper records it in `cleanups/<id>.json` in its state
-folder, with the variables the script ran with and a copy of its log, `cleanups/<id>.log`. While one
-is recorded, the page's sidebar shows a **Cleanups** tab, with how many: each failed cleanup, newest
-first, with what it ran after (`widgets#12 · review teardown`), why (`exited 3`, or `ran over 10
-minutes, so Whooper stopped it`), when, its log's last 20 lines, and **Clean up**, which runs
-`whooper cleanup <id>`: the script again, with the same variables, once no review or ask holds its
-checkout folder and no later Ask conversation's services run there, refused meanwhile. When it succeeds, the record and its log go; when it fails
-again, the record says why. `whooper status` lists them under `cleanups`, without the variables,
-which can hold the setup script's passwords.
+folder, with the variables the script ran with and a copy of its log, `cleanups/<id>.log`. The page's
+**Processes** tab, always in its sidebar with how many items are stuck (`whooper status`'s `stuck`),
+reads `whooper processes --json` as it opens and again as files change while it shows, in three
+sections. **Stuck** lists what waits on you, newest first: a review whose fixes pushed but whose post
+failed, unless you marked it done; each failed cleanup, with what it ran after (`widgets#12 · review
+teardown failed`), why (`exited 3`, or `ran over 10 minutes, so Whooper stopped it`), when, its log's
+last 20 lines, and **Clean up**, which runs `whooper cleanup <id>`: the script again, with the same
+variables, once no review or ask holds its checkout folder and no later Ask conversation's services
+run there, refused meanwhile. When it succeeds, the record and its log go; when it fails again, the
+record says why. Stuck also lists a teardown script still pending a minute after its review left it
+while no process holds its checkout folder, so nothing will run it, with **Run teardown now**
+(`whooper cleanup --pending <folder>`); a review whose fixes pushed but whose post failed, with
+**Post review…** while its PR is open and **I posted it**, as on its banner; and a running review
+that shows no progress, with **Stop…**. **Running** lists each live Whooper process that a record in
+Whooper's state names, from one `ps` call: `whooper run`, its round, each review and ask, fix
+agents, an ask's host on a provider, sandbox keepers, provider cleanups, teardown watchers, syncs,
+and `whooper sandbox run`, each with what it does, where it runs, and how long it has run, or, for a
+helper that ends on its own, when it ends, such as `deletes in 8 min`. A process's own children, such
+as a review's steps and its agent, are part of its row. **Left behind** lists what a round's sweep
+would remove, each with its size: stale PR locks, scratch folders of reviews that no longer run, and
+leftover fix-agent markers, and the kept sandboxes' records whose keeper is gone, which the next
+round starts one for.
+
+The tab's other buttons run `whooper processes` (action `processes-act`), each after the page's own
+dialog, and act only on what `whooper processes` would list at that moment, read again inside the
+command, so a row that went stale since the tab read it does nothing:
+
+- **Stop…** on a review, an ask, a fix agent, a sync, or a `whooper sandbox run` runs
+  `whooper processes --stop <id>`, with the row's ID, such as `review:<run-id>` or
+  `ask:<run-id>/<n>`. A review stops as `whooper stop` stops it, an ask or fix agent as
+  `whooper ask <run-id> --stop <n>` does, and a sync or `whooper sandbox run` (`pid:<pid>`) by its
+  process tree, once `ps` says that process still runs that command.
+- **Delete sandbox…** on a sandbox keeper runs `whooper processes --stop keeper:<id>`, which deletes
+  the kept sandbox at once, running the repo's teardown command first, as its keeper would once it
+  was due, and records it in `sandboxes/keeper.log`. It refuses while a live process, such as a
+  check's `whooper sandbox run`, uses the sandbox.
+- `whooper run` and its round have no button: Pause starts no new rounds. Neither do an ask's host,
+  provider cleanups, and teardown watchers, which end on their own, and stopping one early would leave
+  environments on the provider; `--stop` refuses them all and says why.
+- **Clear all** under Left behind lists each item with its size in its dialog, then runs
+  `whooper processes --clear`, which removes them as a round's sweep would, under the same checks,
+  and starts a keeper for each kept sandbox's record that has none, which deletes the sandbox once it
+  is due.
+
+Each prints one line saying what it did, or exits 1 saying why it refused, which the row's feedback
+line shows.
+`whooper status` lists failed cleanups under `cleanups` and `whooper processes` under `stuck`, both
+without the variables, which can hold the setup script's passwords. `/cleanups`, the route of the
+Cleanups tab the Processes tab replaced, opens it.
 
 A run that passes
 `[review] timeout_minutes` (a number of minutes from 0.05 to 100000) is stopped, or kept from starting when the limit passes before it starts,
@@ -4833,7 +4893,14 @@ Each round, before its sync, and whooper-run, as it starts (a restart in place i
 them for every run whose review no longer runs, and run `git worktree prune` on each clone in
 `~/.cache/whooper/repos` under the clone's lock, and say what they removed. A run's review runs while
 a PR lock under `locks/` names the run in its `run_id` and its `pid` is a live whooper review, so
-the files of a review that runs stay, whichever round or command started it. Agents wrote scratch
+the files of a review that runs stay, whichever round or command started it. They also remove each
+session's `tmp/` and other scratch folders (`sessions/<n>/tmp`), keeping its transcript and other
+files; each PR lock under `locks/` whose `pid` no longer runs whooper review, with its `work/`, which
+otherwise only the PR's next review would take over, never a merged PR's, under the exclusive lock
+on `locks/` that a command holds while it makes a lock, keeping one with no `pid` yet and one whose
+review's teardown script is still pending, as that reads `WHOOPER_SETUP_ENV` in the lock's
+`work/`; and each `fixing/` marker whose fix agent's ask no longer runs, also while reviews run on a
+provider, where a round doesn't count fix agents. Agents wrote scratch
 folders in the run folder, which the prompt lets them write in; three reviews of Terraform changes
 left 5.2 GB of Terraform providers there (`tfcache/`, `tfdata/`). The prompt now asks for scratch
 files and tool caches in `$TMPDIR`, the run's `tmp/`.
@@ -4911,9 +4978,11 @@ history_days = 365
 clone_gb = 2
 ```
 
-`bin/whooper clean` lists what killed reviews left, with each folder's size, and prints the sizes
+`bin/whooper clean` lists what killed reviews left, with each folder's and lock's size: their
+scratch folders and their sessions', their PRs' stale locks, and their fix agents' leftover markers,
+as a round removes them, and prints the sizes
 of the caches, the checkout folders included, of the run folders, and of the five largest run folders; `bin/whooper clean --yes`
-removes those folders, refs, and worktree entries, trims the Go build cache as a round does, drops
+removes those folders, locks, markers, refs, and worktree entries, trims the Go build cache as a round does, drops
 the file contents a clone fetched once it takes more than `[cache] clone_gb`, as a backfill does, and
 deletes the asks' read-only checkouts in `~/.cache/whooper/ask-trees` not used in the last hour. A new
 checkout already deletes the least recently used ones once they all take more than 5 GB, about 15 of
@@ -4937,6 +5006,8 @@ Would remove 4 folders of reviews that no longer run, 5.2 GB:
     840 MB  20301130T204816Z-63449/head
     3.6 GB  20301130T204816Z-63449/tfcache
       4 MB  20301130T204816Z-63449/tmp
+Would remove 1 PR lock of reviews that no longer run, 4 MB:
+      4 MB  locks/example-org-widgets-63449
 Would delete 2 refs under refs/whooper/ and 0 worktree entries whose folders are gone in the repos' clones (git worktree prune).
 
 Caches in ~/.cache/whooper:

@@ -741,7 +741,7 @@ pub(crate) const STOP_WAIT: Duration = Duration::from_secs(8);
 /// SIGKILL 4 seconds later) and saves the record as stopped. An ask that has not saved it STOP_WAIT
 /// later is killed with its children's process trees, and this command saves the record. Prints the
 /// record with --json, else what it did.
-fn stop_ask(run: &Path, run_id: &str, n: &str, as_json: bool) -> Result<()> {
+pub(crate) fn stop_ask(run: &Path, run_id: &str, n: &str, as_json: bool) -> Result<()> {
     let asks = run.join("asks");
     let missing = || die(format!("no saved ask {n} in {} to stop", asks.display()));
     let n: u64 = n.parse().map_err(|_| missing())?;
