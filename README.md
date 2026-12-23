@@ -3734,7 +3734,8 @@ this Mac at `environments/<owner>/<name>.json` beside its config, such as
   to build and push it. `sandbox/review-work.Dockerfile` builds the one the author's work repos
   (`example-org/example-monorepo`, `example-org/example-app`) share, `ghcr.io/mattliu-mygit/whooper-review-work`, with only
   public tools: Go, Bun, Node, uv with Python, gopls, gremlins, and MySQL and ClickHouse
-  servers, which each repo's environment file fills and starts. Both hold the CLIs of Devin,
+  servers, which each repo's environment file fills and starts. Both hold `zstd`, which a store's
+  archive uses ([Dependency stores](#dependency-stores)), and the CLIs of Devin,
   Claude Code, and Codex, at the versions Prompting Time's cloud image pins, and GitHub's `gh`,
   with no login: each comes from a secret of the provider's (`DEVIN_CREDS`,
   `CLAUDE_CODE_OAUTH_TOKEN`, `CODEX_AUTH_JSON`, `GH_TOKEN`). A job whose image lacks its AI's CLI ends with
@@ -4218,8 +4219,9 @@ for their asks (`<eevee state>/stores/usage/whooper.json`).
 A provider restores a snapshot file by file: on CoreWeave a 4.5 GB store whose `node_modules` and
 Go module cache held 540,000 files took 3.5 to 7 minutes to restore, where one file of the same
 size took 32 seconds, and a review makes several environments from it. So the store's build keeps
-the folders `archive` names as one tar, compressed with zstd when the image has it, else gzip, as
-eevee-env does (a store built before eevee compressed them keeps one plain tar a folder until it is
+the folders `archive` names as one tar, compressed with zstd when the image has it, as both review
+images do, else with single-core gzip, which took twice as long to unpack and four times as long
+to make; eevee-env does the same (a store built before eevee compressed them keeps one plain tar a folder until it is
 rebuilt), and each environment unpacks them first, into a folder of
 its own in `/dev/shm`, which is in memory, linked from where they were, when it has room for them
 with a quarter to spare: 3.7 GB took 4 seconds there, and 192 seconds unpacked in place. Without
