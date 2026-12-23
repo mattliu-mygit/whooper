@@ -179,12 +179,11 @@ function PlaceCode(props: { store: PageStore; id: string; entry: PlaceEntry; fil
               file={more.file() ?? file()}
               layout="unified"
               excerpt={shownLines()}
-              marks={marks()}
+              marks={{ ranges: marks() }}
               target={regions.target()}
               css={regions.css()}
               separators={regions.separators()}
-              folds={regions.folds()}
-              onFoldClick={regions.onFoldClick}
+              folds={{ ranges: regions.folds(), onClick: regions.onFoldClick }}
               highlights={regions.highlights()}
               onTokenClick={regions.onTokenClick}
               annotations={between()}
@@ -896,13 +895,11 @@ function WalkthroughView(props: Props) {
                 file={more.file() ?? file()}
                 layout="unified"
                 excerpt={shownRanges()}
-                marks={marks()}
-                onMark={(id) => toggleMark(id, fileProps.file)}
+                marks={{ ranges: marks(), onClick: (id) => toggleMark(id, fileProps.file) }}
                 target={regions.target()}
                 css={regions.css()}
                 separators={regions.separators()}
-                folds={regions.folds()}
-                onFoldClick={regions.onFoldClick}
+                folds={{ ranges: regions.folds(), onClick: regions.onFoldClick }}
                 highlights={regions.highlights()}
                 onTokenClick={regions.onTokenClick}
                 annotations={annotations()}

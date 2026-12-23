@@ -1192,7 +1192,7 @@ function AskQueueList(props: {
       label="Queued follow-ups"
       editLabel="Queued follow-up"
       items={props.queue.queued.map((item) => ({ id: item.id, text: item.question }))}
-      paused={props.paused}
+      paused={props.paused === null ? undefined : props.paused ? { reason: props.paused } : {}}
       onResume={() => props.store.resumeQueue(props.thread)}
       onClear={() => props.store.clearQueue(props.thread)}
       sendNowDisabled={sending.pending()}

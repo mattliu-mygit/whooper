@@ -2135,10 +2135,11 @@ body.ask-resizing {
   overflow-wrap: anywhere;
 }
 
-/* The conversation (solid-chat's Thread) fills the tab above the question box. */
-.ask-thread {
-  --sc-thread-padding: var(--s-space-12);
-  --sc-steps-font-size: var(--s-size-xs);
+/* The conversation (solid-chat's Thread) fills the tab above the question box, its steps in small
+   text, as in an Ask conversation on eevee-chat (.ask-chat). Ditto pads the thread by 12 already. */
+.ask-thread .sc-steps,
+.ask-chat .sc-steps {
+  font-size: var(--s-size-xs);
 }
 
 /* Jump to latest, shown once the reader scrolls up, takes its own line under the conversation instead
@@ -2168,8 +2169,6 @@ body.ask-resizing {
 .ask-chat {
   flex: 1;
   min-block-size: 0;
-  --sc-thread-padding: var(--s-space-12);
-  --sc-steps-font-size: var(--s-size-xs);
 }
 
 .ask-chat-draft {

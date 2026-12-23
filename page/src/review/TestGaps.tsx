@@ -282,7 +282,7 @@ export function TestGapsView(props: { testGaps: TestGaps; patch: string | null; 
                     </div>
                   </Show>
                   <Show when={file.patchFile} fallback={<p class="walk-note">{file.path} isn't in the review's diff.</p>}>
-                    {(patchFile) => <Diff file={patchFile()} layout="unified" excerpt={file.excerpt} marks={file.marks} />}
+                    {(patchFile) => <Diff file={patchFile()} layout="unified" excerpt={file.excerpt} marks={{ ranges: file.marks }} />}
                   </Show>
                 </section>
               )}

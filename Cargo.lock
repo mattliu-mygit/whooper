@@ -278,7 +278,7 @@ dependencies = [
 [[package]]
 name = "eevee"
 version = "0.1.0"
-source = "git+https://github.com/mattliu-mygit/rust-eevee?rev=b6c516b890aaf827491374f2e779d807c42ed39b#b6c516b890aaf827491374f2e779d807c42ed39b"
+source = "git+https://github.com/mattliu-mygit/rust-eevee?rev=f51938880422f0551d2bbac593c863861546197b#f51938880422f0551d2bbac593c863861546197b"
 dependencies = [
  "base64",
  "eevee-os",
@@ -296,7 +296,7 @@ dependencies = [
 [[package]]
 name = "eevee-chat"
 version = "0.1.0"
-source = "git+https://github.com/mattliu-mygit/rust-eevee?rev=b6c516b890aaf827491374f2e779d807c42ed39b#b6c516b890aaf827491374f2e779d807c42ed39b"
+source = "git+https://github.com/mattliu-mygit/rust-eevee?rev=f51938880422f0551d2bbac593c863861546197b#f51938880422f0551d2bbac593c863861546197b"
 dependencies = [
  "eevee",
  "eevee-os",
@@ -311,7 +311,7 @@ dependencies = [
 [[package]]
 name = "eevee-env"
 version = "0.1.0"
-source = "git+https://github.com/mattliu-mygit/rust-eevee?rev=b6c516b890aaf827491374f2e779d807c42ed39b#b6c516b890aaf827491374f2e779d807c42ed39b"
+source = "git+https://github.com/mattliu-mygit/rust-eevee?rev=f51938880422f0551d2bbac593c863861546197b#f51938880422f0551d2bbac593c863861546197b"
 dependencies = [
  "eevee-os",
  "eevee-sandbox",
@@ -326,7 +326,7 @@ dependencies = [
 [[package]]
 name = "eevee-os"
 version = "0.1.0"
-source = "git+https://github.com/mattliu-mygit/rust-eevee?rev=b6c516b890aaf827491374f2e779d807c42ed39b#b6c516b890aaf827491374f2e779d807c42ed39b"
+source = "git+https://github.com/mattliu-mygit/rust-eevee?rev=f51938880422f0551d2bbac593c863861546197b#f51938880422f0551d2bbac593c863861546197b"
 dependencies = [
  "etcetera",
  "libc",
@@ -339,7 +339,7 @@ dependencies = [
 [[package]]
 name = "eevee-sandbox"
 version = "0.1.0"
-source = "git+https://github.com/mattliu-mygit/rust-eevee?rev=b6c516b890aaf827491374f2e779d807c42ed39b#b6c516b890aaf827491374f2e779d807c42ed39b"
+source = "git+https://github.com/mattliu-mygit/rust-eevee?rev=f51938880422f0551d2bbac593c863861546197b#f51938880422f0551d2bbac593c863861546197b"
 dependencies = [
  "base64",
  "eevee-os",

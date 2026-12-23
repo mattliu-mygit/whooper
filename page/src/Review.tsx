@@ -325,8 +325,7 @@ function FileCard(props: { store: PageStore; file: PatchFile; findings: Finding[
             target={regions.target()}
             css={regions.css()}
             separators={regions.separators()}
-            folds={regions.folds()}
-            onFoldClick={regions.onFoldClick}
+            folds={{ ranges: regions.folds(), onClick: regions.onFoldClick }}
             highlights={regions.highlights()}
             onTokenClick={regions.onTokenClick}
           />

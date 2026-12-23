@@ -11,7 +11,7 @@
 //!   Whooper's process answers with the user's login for an allowlist of reads (broker.rs). That is
 //!   no OS sandbox: a program that means to can still read the user's login from the keychain or
 //!   ~/.ssh.
-//! - Every job's agent runs with eevee_chat::AGENT_VAR naming its job (marker), on this Mac and on a
+//! - Every job's agent runs with eevee_os::agent::AGENT_VAR naming its job (marker), on this Mac and on a
 //!   provider, which the commands it runs inherit, so the actions the user confirms in Prompting
 //!   Time refuse a run it starts.
 //! - A review starts in the PR's head worktree and loads what a normal session there loads, with every
@@ -199,7 +199,7 @@ pub enum Job<'a> {
     },
 }
 
-/// What eevee_chat::AGENT_VAR holds in job's agent's environment, which the commands it runs inherit,
+/// What eevee_os::agent::AGENT_VAR holds in job's agent's environment, which the commands it runs inherit,
 /// on this Mac and on a provider: review:<run-id>, ask:<run-id>/<n> (a swarm agent's, a capture's,
 /// and any other ask's), fix:<run-id>/<n>, read:<run-id>, judge:<name>, or request:<folder>. The
 /// actions the user confirms in Prompting Time refuse a run that has it (src/main.rs
@@ -259,7 +259,7 @@ struct Start<'a> {
     whooper: &'a Whooper,
     /// What the caller adds to the run's environment.
     env: &'a [(String, String)],
-    /// The job's value of eevee_chat::AGENT_VAR in the agent's environment (marker).
+    /// The job's value of eevee_os::agent::AGENT_VAR in the agent's environment (marker).
     marker: String,
     /// Whooper's schemas/ folder.
     schemas: PathBuf,
@@ -357,7 +357,7 @@ pub fn run_watched(
         for (key, value) in env {
             command.env(key, value);
         }
-        command.env(eevee_chat::AGENT_VAR, &s.marker);
+        command.env(eevee_os::agent::AGENT_VAR, &s.marker);
         if let Some(path) = &s.path {
             command.env("PATH", path);
         }

@@ -77,7 +77,7 @@ describe("an Ask conversation on eevee-chat", () => {
       finding: null,
       started_at: "2031-07-27T01:00:00Z",
       context: "Whooper review: example-org/widgets#133",
-      chat: { format: 1, id, status, items: [{ kind: "user", id: "u", text, at: 0 }], queue: [], queue_held: false },
+      chat: { format: 1, id, status, items: [{ kind: "user", id: "u", text, at: 0 }], queue: [], queue_held: false, context: null },
     });
     openReview(RUN, { chats: [chat("a".repeat(32), "An old question", "idle"), chat("b".repeat(32), "Still running", "running")] }, { askChats: true });
     await walkthrough();

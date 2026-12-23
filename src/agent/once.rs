@@ -403,7 +403,7 @@ pub(super) fn provider_spec(
     marker: &str,
 ) -> RunSpec {
     let mut env = step.env.clone();
-    env.insert(eevee_chat::AGENT_VAR.to_string(), marker.to_string());
+    env.insert(eevee_os::agent::AGENT_VAR.to_string(), marker.to_string());
     env.insert(
         super::broker::VAR.to_string(),
         broker.map_or(String::new(), |b| Step::reader(b.pass())),
@@ -475,7 +475,7 @@ pub(super) fn spec(
         }
     }
     env.extend(s.env.iter().cloned());
-    env.insert(eevee_chat::AGENT_VAR.to_string(), s.marker.clone());
+    env.insert(eevee_os::agent::AGENT_VAR.to_string(), s.marker.clone());
     if let Some(path) = &s.path {
         env.insert("PATH".into(), path.to_string_lossy().into_owned());
     }

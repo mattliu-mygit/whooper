@@ -69,7 +69,7 @@ sends nothing. An approval is the very decision these levels ask the user for, a
 message to an agent that runs tools, so a page alone, such as one a compromised npm package took
 over, must never be able to send either. Keep it confirmed. For the same reason, every confirmed action
 refuses to act when any agent Whooper starts runs it from its shell (`src/main.rs` `confirmed_action`):
-only `--print` runs there. Every agent's environment holds `eevee_chat::AGENT_VAR`, set by eevee-chat
+only `--print` runs there. Every agent's environment holds `eevee_os::agent::AGENT_VAR`, set by eevee-chat
 for an Ask conversation and by `agent::marker` for every other job, a review's and a fix agent's at
 `full` among them; a new way of starting an agent must set it too.
 

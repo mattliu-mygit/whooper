@@ -1210,7 +1210,7 @@ export function createFakeHost(send: (message: HostMessage) => void, options: Fa
         finding: null,
         started_at: new Date().toISOString(),
         context: `Whooper review: ${r.repo}#${r.pr}`,
-        chat: { format: 1, id, status: "idle", items: [], queue: [], queue_held: false },
+        chat: { format: 1, id, status: "idle", items: [], queue: [], queue_held: false, context: null },
       };
       chatsOf(runId).push(chat);
       startTurn(runId, chat, rest[0]);
