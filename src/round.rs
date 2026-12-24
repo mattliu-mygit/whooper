@@ -2039,7 +2039,7 @@ pub fn run() -> Result<()> {
         looked: None,
     };
     let mut asks_looked: Option<std::time::Instant> = None;
-    // The host of the Ask conversations, which converts the old ones first (src/ask_chat.rs).
+    // The host of the Ask conversations (src/ask_chat.rs).
     crate::ask_chat::start_host(&state);
     // And `whooper sandbox` for agents, which have no Forge key (src/sandbox_host.rs).
     crate::sandbox_host::serve(&state);
