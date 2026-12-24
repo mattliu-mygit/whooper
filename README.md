@@ -2873,7 +2873,11 @@ from a Mac in these ways:
   agent, setup script, or step on the instance gets it ([GitHub access of
   agents](#github-access-of-agents)). A fix agent's `whooper sandbox run` has `whooper run` start
   the sandbox with it ([Run builds and tests in a
-  sandbox](#run-builds-and-tests-in-a-sandbox-whooper-sandbox-run)). A setup secret `from` `keychain` fails the same way, so use
+  sandbox](#run-builds-and-tests-in-a-sandbox-whooper-sandbox-run)). That keeps the key out of
+  what an agent prints or a script logs, not from an agent that looks for it: agents run as
+  Whooper's user, which can read `whooper run`'s environment on Linux, as it can read the Keychain
+  on a Mac. Running agents as a user of their own would close that; until then, review only PRs
+  whose authors you trust with the key. A setup secret `from` `keychain` fails the same way, so use
   `env` or `file` there. eevee's dependency stores are in
   `$XDG_STATE_HOME/eevee`, which Whooper's user can't make, so each round's store sync says so and
   goes on.
