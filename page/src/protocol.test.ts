@@ -1,5 +1,12 @@
 import { describe, expect, it } from "vitest";
-import { callArgsRefusal, MAX_CALL_ARGS, MAX_CALL_ARGS_LENGTH, readHostMessage, readPageMessage } from "./protocol";
+import manifest from "../../prompting-time-plugin.json";
+import { callArgsRefusal, MAX_CALL_ARGS, MAX_CALL_ARGS_LENGTH, PROTOCOL_VERSION, readHostMessage, readPageMessage } from "./protocol";
+
+describe("the page protocol", () => {
+  it("is the one the manifest names", () => {
+    expect(PROTOCOL_VERSION).toBe(manifest.page.protocol);
+  });
+});
 
 describe("the page's messages, page protocol 2", () => {
   it("reads a host message only at version 2 with exactly its type's fields", () => {

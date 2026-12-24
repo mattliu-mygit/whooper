@@ -141,7 +141,22 @@
 
 import type { ChatState } from "solid-ditto/chat";
 
-export const PROTOCOL_VERSION = 2;
+// Page protocol 2 itself, its messages, limits, and checks, is solid-ditto's, which Prompting Time's
+// host and every plugin page share.
+export {
+  callArgsRefusal,
+  CallError,
+  MAX_CALL_ARGS,
+  MAX_CALL_ARGS_LENGTH,
+  MAX_CALLS_IN_FLIGHT,
+  PROTOCOL_VERSION,
+  readPageMessage,
+  type ActionFailure,
+  type HostMessage,
+  type HostUpdate,
+  type PageMessage,
+} from "solid-ditto/plugin-page";
+import { PROTOCOL_VERSION, type HostMessage } from "solid-ditto/plugin-page";
 
 export type RoundStep = "sync" | "fetch" | "poll" | "start" | "reviews";
 
@@ -1719,35 +1734,8 @@ export type DraftChange =
   | { op: "approve" | "comment" }
   | { op: "message"; text: string };
 
-export type PageMessage =
-  | { version: typeof PROTOCOL_VERSION; type: "ready" }
-  | { version: typeof PROTOCOL_VERSION; type: "call"; id: number; action: string; args: string[] }
-  | { version: typeof PROTOCOL_VERSION; type: "open_url"; id: number; url: string }
-  | { version: typeof PROTOCOL_VERSION; type: "open_file"; id: number; path: string }
-  | { version: typeof PROTOCOL_VERSION; type: "start"; id: number };
-
-/** How far a failed call got, and when Whooper's command refused, its exit code and stderr. */
-export type ActionFailure = { stage?: "cancelled" | "preview" | "run"; exit_code?: number | null; stderr?: string };
-
-/** A failed call as the page's promises reject with it: the host's message, and what else it said. */
-export class CallError extends Error {
-  constructor(
-    message: string,
-    readonly failure: ActionFailure = {},
-  ) {
-    super(message);
-  }
-}
-
-export type HostUpdate =
-  | { type: "result"; reply_to: number; json: unknown }
-  | ({ type: "error"; reply_to?: number; message: string } & ActionFailure)
-  | { type: "open"; route: string }
-  | { type: "changed"; files: string[] | null }
-  | { type: "theme"; mode: "light" | "dark" };
-
-export type HostMessage = HostUpdate & { version: typeof PROTOCOL_VERSION };
-
+// solid-ditto/plugin-page checks a host message (readHostMessage) but exports only connectHost, which
+// would replace this page's own message loop in store.ts; until then the page reads them itself.
 const isRecord = (value: unknown): value is Record<string, unknown> =>
   typeof value === "object" && value !== null && !Array.isArray(value);
 
@@ -1787,46 +1775,4 @@ export function readHostMessage(data: unknown): HostMessage | null {
     default:
       return null;
   }
-}
-
-/** The most arguments one call passes, and the most characters they hold together, as Prompting Time
- * limits a page's call; the page splits a call on many reviews into calls within them. */
-export const MAX_CALL_ARGS = 64;
-export const MAX_CALL_ARGS_LENGTH = 64 * 1024;
-/** The most of a page's calls Prompting Time runs at once. Before c64fd8c a call past it got an error
- * at once; since then it waits its turn, up to 64 more. The fake host still refuses it, so a test
- * catches a page that piles up calls; the page runs at most READS_AT_ONCE reads at once. */
-export const MAX_CALLS_IN_FLIGHT = 16;
-
-/** Why Prompting Time runs no call with args, naming the limit they pass, or null when they fit, in
- * Prompting Time's words; the fake host answers such a call with it. Prompting Time before 8162643
- * dropped such a call with no reply, so the page never sends one. */
-export function callArgsRefusal(args: readonly string[]): string | null {
-  if (args.length > MAX_CALL_ARGS)
-    return `Prompting Time passes at most ${MAX_CALL_ARGS} arguments to one call, and this call has ${args.length}; nothing ran. Split it into calls of ${MAX_CALL_ARGS} or fewer.`;
-  const length = args.reduce((total, arg) => total + arg.length, 0);
-  if (length > MAX_CALL_ARGS_LENGTH)
-    return `Prompting Time passes at most ${MAX_CALL_ARGS_LENGTH} characters of arguments to one call, and this call's arguments hold ${length}; nothing ran.`;
-  return null;
-}
-
-/** The page message in data, or null when data is not one: the check Prompting Time runs on what the
- * page sends before it runs anything, which the fake host runs too. A call past the argument limits
- * fits; Prompting Time then refuses it with callArgsRefusal's words. */
-export function readPageMessage(data: unknown): PageMessage | null {
-  if (!isRecord(data) || data.version !== PROTOCOL_VERSION) return null;
-  if (data.type === "ready") return hasKeys(data, ["version", "type"]) ? (data as PageMessage) : null;
-  if (data.type === "open_url")
-    return hasKeys(data, ["version", "type", "id", "url"]) && Number.isSafeInteger(data.id) && typeof data.url === "string" ? (data as PageMessage) : null;
-  if (data.type === "open_file")
-    return hasKeys(data, ["version", "type", "id", "path"]) && Number.isSafeInteger(data.id) && typeof data.path === "string" ? (data as PageMessage) : null;
-  if (data.type === "start") return hasKeys(data, ["version", "type", "id"]) && Number.isSafeInteger(data.id) ? (data as PageMessage) : null;
-  if (data.type !== "call" || !hasKeys(data, ["version", "type", "id", "action", "args"])) return null;
-  const fits =
-    Number.isSafeInteger(data.id) &&
-    typeof data.action === "string" &&
-    data.action !== "" &&
-    Array.isArray(data.args) &&
-    data.args.every((arg) => typeof arg === "string");
-  return fits ? (data as PageMessage) : null;
 }
