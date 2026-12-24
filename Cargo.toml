@@ -33,7 +33,7 @@ eevee-os = { git = "https://github.com/mattliu-mygit/rust-eevee", rev = "55bdc87
 # The plugin side of Prompting Time's contract: confirm actions' fingerprints and exit code, progress
 # lines, and the schemas of the manifest and status. Its eevee-os is eevee's rev above, so the build has
 # one eevee-os; bump both together.
-prompting-time-plugin = { git = "https://github.com/mattliu-mygit/prompting-time", rev = "4eddc6e906253eb1f6f182d0b6e4786aa2dc7642" }
+prompting-time-plugin = { git = "https://github.com/mattliu-mygit/prompting-time", rev = "c8d42f8391e4cf30bccdf1f5e71063ed021c3409" }
 # The gzip of an ask's workspace archive on a provider (src/ask_place.rs); the version eevee's
 # session carry already brought into Cargo.lock.
 flate2 = "=1.1.11"

@@ -15,7 +15,6 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "3019c0b8d883a8a17df3129e417ef463c087807d245e8881a31d583dee1c0519"
 dependencies = [
  "cfg-if",
- "getrandom 0.3.4",
  "getrandom 0.4.3",
  "once_cell",
  "serde",
@@ -985,7 +984,7 @@ dependencies = [
 [[package]]
 name = "prompting-time-plugin"
 version = "0.1.0"
-source = "git+https://github.com/mattliu-mygit/prompting-time?rev=4eddc6e906253eb1f6f182d0b6e4786aa2dc7642#4eddc6e906253eb1f6f182d0b6e4786aa2dc7642"
+source = "git+https://github.com/mattliu-mygit/prompting-time?rev=c8d42f8391e4cf30bccdf1f5e71063ed021c3409#c8d42f8391e4cf30bccdf1f5e71063ed021c3409"
 dependencies = [
  "eevee-os",
  "jsonschema 0.65.0",
@@ -1319,7 +1318,7 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "32497e9a4c7b38532efcdebeef879707aa9f794296a4f0244f6f69e9bc8574bd"
 dependencies = [
  "fastrand",
- "getrandom 0.3.4",
+ "getrandom 0.4.3",
  "once_cell",
  "rustix",
  "windows-sys",
