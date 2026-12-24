@@ -9,7 +9,6 @@ import { highlighterProblem } from "./highlighter";
 import { readPatch, showsLine, type PatchFile } from "./patch";
 import { createSameMemo } from "./same";
 import { createDecision, OWN_PR, SubmitRefusal } from "./decision";
-import { MessageMarkers, pendingOn, PendingDraft, useDraftView } from "./review/answerDrafts";
 import { PostedMessage, postedReview } from "./PostedMessage";
 import type { Finding, Review } from "./protocol";
 import { draftFindings, type PageStore } from "./store";
@@ -55,20 +54,6 @@ export function ReviewScreen(props: { store: PageStore; top?: JSX.Element; openA
     setChosen(lines.path);
     setShownAt({ ...lines });
   };
-  // PROTOTYPE (answerDrafts.tsx): a draft's place link in the Ask panel shows its line here, or puts
-  // the focus in the review message's box.
-  let root: HTMLDivElement | undefined;
-  useDraftView(store, {
-    reveal(place) {
-      if (place.kind === "line") showLines({ path: place.path, start: place.line, end: place.line, old: place.side === "LEFT" });
-      else {
-        const box = root?.querySelector<HTMLInputElement>(".w-message");
-        box?.scrollIntoView?.({ block: "nearest" });
-        box?.focus();
-      }
-      return true;
-    },
-  });
   // The file chosen in the list, or else the first with a finding, or else the first.
   const file = createMemo(() => {
     const all = files();
@@ -102,10 +87,7 @@ export function ReviewScreen(props: { store: PageStore; top?: JSX.Element; openA
   return (
     <div
       class="w-review"
-      ref={(element: HTMLDivElement) => {
-        root = element;
-        fit.observe(element);
-      }}
+      ref={(element: HTMLDivElement) => fit.observe(element)}
     >
       <header class="w-header">
         {/* The PR's title, link, author, and size head the review's header (ReviewHeader's TitleRow). */}
@@ -258,8 +240,8 @@ function FileList(props: {
   );
 }
 
-/** An annotation of the Diff: a draft comment, by its finding's ID, the bar of the hidden lines from line `more`, Explain this code's row, by its unit's key, or a pending draft from an Ask answer, by its number. */
-type Note = string | { more: number } | { explain: string } | { pending: number };
+/** An annotation of the Diff: a draft comment, by its finding's ID, the bar of the hidden lines from line `more`, or Explain this code's row, by its unit's key. */
+type Note = string | { more: number } | { explain: string };
 
 function FileCard(props: { store: PageStore; file: PatchFile; findings: Finding[]; layout: "split" | "unified"; patch: string; target: { start: number; end: number; old?: boolean } | null }) {
   let card: HTMLElement | undefined;
@@ -288,7 +270,6 @@ function FileCard(props: { store: PageStore; file: PatchFile; findings: Finding[
       .filter((f) => showsLine(props.file, f))
       .map((f): DiffLineAnnotation<Note> => ({ side: f.side === "LEFT" ? "deletions" : "additions", lineNumber: f.line, metadata: f.id })),
     ...more.between().map((gap): DiffLineAnnotation<Note> => ({ side: "additions", lineNumber: gap.from - 1, metadata: { more: gap.from } })),
-    ...pendingOn(props.store, props.file.path).map((d): DiffLineAnnotation<Note> => ({ side: d.side === "LEFT" ? "deletions" : "additions", lineNumber: d.line, metadata: { pending: d.n } })),
   ]);
   const offLine = () => props.findings.filter((f) => !showsLine(props.file, f));
   return (
@@ -312,12 +293,11 @@ function FileCard(props: { store: PageStore; file: PatchFile; findings: Finding[
             annotations={annotations()}
             annotationKey={(annotation) => {
               const note = annotation.metadata;
-              return typeof note === "string" ? note : "explain" in note ? `explain:${note.explain}` : "pending" in note ? `pending:${note.pending}:${annotation.side}:${annotation.lineNumber}` : `more:${note.more}`;
+              return typeof note === "string" ? note : "explain" in note ? `explain:${note.explain}` : `more:${note.more}`;
             }}
             renderAnnotation={(annotation) => {
               const note = untrack(annotation).metadata;
               if (typeof note === "string") return <DraftThread store={props.store} findingId={note} />;
-              if ("pending" in note) return <PendingDraft store={props.store} n={note.pending} />;
               if ("explain" in note) return <Show when={regions.explainUnit(note.explain)}>{(unit) => <ExplainRow store={props.store} unit={unit()} />}</Show>;
               return <Show when={more.gapAt(note.more)}>{(gap) => <MoreLinesBar more={more} gap={gap()} />}</Show>;
             }}
@@ -411,7 +391,6 @@ function SubmitBar(props: { store: PageStore }) {
           </Button>
         </Show>
         <SubmitRefusal store={store} decision={decision} class="w-submit-line" />
-        <MessageMarkers store={store} />
         <FixesLine store={store} />
       </Show>
       <Show when={store.state.draftsSaid}>

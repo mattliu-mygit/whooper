@@ -10,7 +10,6 @@ import {
   MAX_CALLS_IN_FLIGHT,
   PROTOCOL_VERSION,
   readPageMessage,
-  type Ask,
   type AskChat,
   type BatchResults,
   type Drafts,
@@ -141,20 +140,13 @@ export interface FakeHostOptions {
   /** What a call of action with args waits for before it runs, as a slow command keeps the page
    * waiting; undefined runs it at once. */
   wait?: (action: string, args: string[]) => Promise<void> | undefined;
-  /** Whether whooper ask starts a new question as an Ask conversation on eevee-chat, as it does for
-   * every conversation the user starts, rather than as a saved ask, as an older Whooper did. */
-  askChats?: boolean;
   /** Whether a chat's turn about `text` asks for an approval, "Run make test", before it answers. */
   chatApproval?: (text: string) => boolean;
   /** What whooper explain-code saves for `name` in path; a canned explanation without it. */
   codeExplanation?: (path: string, name: string) => CodeExplanation;
-  /** What whooper-ask answers to question, with the ask's arguments after it; without it, a sentence
-   * that names the question. */
+  /** What a chat's agent answers to a message, with the arguments after it; without it, a sentence
+   * that names the message. */
   answer?: (question: string, args: string[]) => string;
-  /** Why the Ask panel's whooper-ask run gives no answer to question, after it saved the ask as
-   * asking and waited for `wait`, which saves the ask as failed; null answers. A refusal before
-   * whooper-ask starts, which saves nothing, is `refuse`'s. */
-  askFails?: (question: string, args: string[]) => string | null;
   /** What whooper request finds for text, in place of the fake's own: the invented stack of
    * fixtures.requestStack for a reference to one of its PRs or a description that says stack or ledger,
    * and the merged fixtures.mergedRequest for #290. */
@@ -364,38 +356,22 @@ export function createFakeHost(send: (message: HostMessage) => void, options: Fa
     }),
   );
   const drafts = new Map<string, Drafts>();
-  /** Each run's saved asks once the page asked about it: the record's, or a test's in their place,
-   * and the page's, which show-review lists. */
-  const asks = new Map<string, Ask[]>();
   /** The steps of a running review that stepReview wrote. */
   const activities = new Map<string, ActivityStep[]>();
   /** Each run's captures since whooper capture started one, which replace those options.shown gives. */
   const captures = new Map<string, Capture[]>();
   /** Each run's fixes since whooper fixes started a job, which replace those options.shown gives. */
   const fixes = new Map<string, Fixes>();
-  /** Each run's Ask queues once the page saved one, as whooper ask --queue keeps asks/queue.json. */
-  const queues = new Map<string, Record<string, string[]>>();
   // whooper explain-code's records by run, oldest first.
   const codeExplains = new Map<string, CodeExplainRecord[]>();
-  /** Each run's Ask conversations on eevee-chat, which whooper ask starts with options.askChats. */
+  /** Each run's Ask conversations on eevee-chat, which whooper ask starts. */
   const chats = new Map<string, AskChat[]>();
   function chatsOf(runId: string): AskChat[] {
     if (!chats.has(runId)) chats.set(runId, structuredClone(options.shown?.[runId]?.chats ?? []));
     return chats.get(runId)!;
   }
-  // What ends the wait of each ask being answered, by "<run-id> <id>", for --stop.
-  const stops = new Map<string, () => void>();
-  function asksOf(runId: string): Ask[] {
-    if (!asks.has(runId)) asks.set(runId, structuredClone(options.shown?.[runId]?.asks ?? record(runId, "whooper-ask").asks ?? []));
-    return asks.get(runId)!;
-  }
-  /** Saves ask `id` of run `runId` changed, as whooper-ask rewrites asks/<id>.json. */
   /** The runs whooper stop stopped. */
   const stopped = new Set<string>();
-  function saveAsk(runId: string, ask: Ask) {
-    asks.set(runId, asksOf(runId).map((a) => (a.id === ask.id ? ask : a)));
-    changed([`runs/${runId}/asks/${ask.id}.json`]);
-  }
   const submitted = new Map<string, string>();
   /** The event and message each submit posted, by run. */
   const postedRequests = new Map<string, { event: "APPROVE" | "COMMENT"; body: string }>();
@@ -793,8 +769,6 @@ export function createFakeHost(send: (message: HostMessage) => void, options: Fa
       diff: r.patch,
       failure: r.failure,
       failure_log: null,
-      asks: structuredClone(r.asks),
-      ask_queue: {},
       submitted: submitted.has(runId)
         ? { status: "posted", request: postedRequests.get(runId), response: { id: 1, html_url: `https://github.com/${r.repo}/pull/${r.pr}#pullrequestreview-1` } }
         : posting.has(runId)
@@ -815,12 +789,10 @@ export function createFakeHost(send: (message: HostMessage) => void, options: Fa
       places_patch: null,
       ...structuredClone(r.extras),
       ...structuredClone(options.shown?.[runId]),
-      ...(asks.has(runId) ? { asks: structuredClone(asks.get(runId)!) } : {}),
       ...(chats.has(runId) ? { chats: structuredClone(chats.get(runId)!) } : {}),
       ...(activities.has(runId) ? { activity: structuredClone(activities.get(runId)!) } : {}),
       ...(captures.has(runId) ? { captures: structuredClone(captures.get(runId)!) } : {}),
       ...fixesShown(runId),
-      ...(queues.has(runId) ? { ask_queue: structuredClone(queues.get(runId)!) } : {}),
       ...(codeExplains.has(runId) ? { code_explains: structuredClone(codeExplains.get(runId)!) } : {}),
       ...(readDetails.has(runId) ? { pr_details: structuredClone(readDetails.get(runId)!) } : {}),
       ...structuredClone(headFound.get(runId)),
@@ -889,8 +861,6 @@ export function createFakeHost(send: (message: HostMessage) => void, options: Fa
       suggestingPlace(runId, place);
       if (!(current.dismissed ??= []).includes(place)) current.dismissed.push(place);
     } else if (op === "add") {
-      const flag = rest.indexOf("--from-ask");
-      const fromAsk = flag >= 0 ? rest.splice(flag, 2)[1] : undefined;
       const chatFlag = rest.indexOf("--from-chat");
       const fromChat = chatFlag >= 0 ? rest.splice(chatFlag, 2)[1] : undefined;
       if (fromChat !== undefined && !chatsOf(runId).some((c) => c.id === fromChat))
@@ -912,8 +882,6 @@ export function createFakeHost(send: (message: HostMessage) => void, options: Fa
       const id = `you-${k}`;
       const origin = fromChat
         ? { origin: "ask" as const, chat: fromChat }
-        : fromAsk
-        ? { origin: "ask" as const, ask: Number(fromAsk) }
         : fromPlace
           ? { origin: "place" as const, place: fromPlace }
           : { origin: "user" as const };
@@ -1173,12 +1141,6 @@ export function createFakeHost(send: (message: HostMessage) => void, options: Fa
 
   const fakeAnswer = (question: string) =>
     `The fake host stands in for whooper-ask here, which would run the review's agent and answer from the review's record, about: ${question}`;
-  /** whooper-ask: the Ask panel's question (--json), which it saves as asking before its agent
-   * answers, waits for `wait`, then saves answered, or failed as `askFails` says; or Ask why, which
-   * prints the answer. --retry <n> asks a saved ask that was interrupted, stopped, or failed again in
-   * place. --stop <n> saves an ask being answered as stopped, keeping its answer so far and steps, and
-   * the ask's own call then fails. --queue <n> saves the follow-ups queued in conversation n, each
-   * --queued, in order. */
   /** Starts a job's chat in run `runId`, as whooper swarm, capture, and fixes do (ask_chat::start_job):
    * kind, with its angle or capture, and its brief as its first message, whose turn runs as a
    * question's does; returns its id. */
@@ -1210,108 +1172,22 @@ export function createFakeHost(send: (message: HostMessage) => void, options: Fa
     const flag = (name: string) => (rest.includes(name) ? rest[rest.indexOf(name) + 1] : undefined);
     const chatId = flag("--chat");
     if (chatId !== undefined) return chatAction(runId, chatId, rest.filter((_, i) => rest[i] !== "--chat" && rest[i - 1] !== "--chat"));
-    const plain = ["--thread", "--retry", "--stop", "--queue", "--resume"].every((f) => !rest.includes(f));
-    if (options.askChats && plain && rest.includes("--json")) {
-      const id = (chatsOf(runId).length + 1).toString(16).padStart(32, "0");
-      const r = record(runId);
-      const chat: AskChat = {
-        id,
-        run_id: runId,
-        agent: "claude",
-        quote: flag("--quote") ?? null,
-        from: flag("--from") ?? null,
-        finding: null,
-        started_at: new Date().toISOString(),
-        context: `Whooper review: ${r.repo}#${r.pr}`,
-        chat: { format: 1, id, status: "idle", items: [], queue: [], queue_held: false, context: null },
-      };
-      chatsOf(runId).push(chat);
-      startTurn(runId, chat, rest[0]);
-      return { chat: id, state: structuredClone(chat.chat) };
-    }
-    const queue = flag("--queue");
-    if (queue !== undefined) {
-      if (!asksOf(runId).some((a) => a.id === Number(queue) && a.thread === a.id))
-        throw new Error(`whooper-ask: no saved ask ${queue} in the run's asks to follow up`);
-      const queued = rest.filter((_, i) => rest[i - 1] === "--queued");
-      const all = { ...(queues.get(runId) ?? structuredClone(options.shown?.[runId]?.ask_queue ?? {})) };
-      if (queued.length > 0) all[queue] = queued;
-      else delete all[queue];
-      queues.set(runId, all);
-      changed([`runs/${runId}/asks/queue.json`]);
-      return { thread: Number(queue), queued };
-    }
-    const resume = flag("--resume");
-    if (resume !== undefined) {
-      const old = asksOf(runId).find((a) => a.id === Number(resume));
-      if (!old || old.status !== "asking") throw new Error(`whooper-ask: ask ${resume} is not being answered`);
-      const { progress: _, ...going } = old;
-      saveAsk(runId, going);
-      return structuredClone(going);
-    }
-    const stop = flag("--stop");
-    if (stop !== undefined) {
-      const old = asksOf(runId).find((a) => a.id === Number(stop));
-      if (!old) throw new Error(`whooper-ask: no saved ask ${stop} in the run's asks to stop`);
-      if (old.status !== "asking") throw new Error(`whooper-ask: ask ${stop} is not being answered; it is ${old.status ?? "answered"}`);
-      const stopped: Ask = { ...old, status: "stopped" };
-      saveAsk(runId, stopped);
-      stops.get(`${runId} ${old.id}`)?.();
-      return structuredClone(stopped);
-    }
-    if (!rest.includes("--json")) {
-      await options.wait?.("ask", args);
-      const question = rest[0];
-      return `${options.answer?.(question, rest.slice(1)) ?? fakeAnswer(question)}\n`;
-    }
-    const saved = asksOf(runId);
-    const retry = flag("--retry");
-    let asking: Ask;
-    if (retry !== undefined) {
-      const old = saved.find((a) => a.id === Number(retry));
-      if (!old) throw new Error(`whooper-ask: no saved ask ${retry} in the run's asks to retry`);
-      if (old.status === "asking") throw new Error(`whooper-ask: ask ${retry} is still being answered, in process 4242`);
-      if (old.status !== "interrupted" && old.status !== "failed" && old.status !== "stopped")
-        throw new Error(`whooper-ask: ask ${retry} has its answer; ask a follow-up instead`);
-      const { partial: _, steps: __, ...again } = old;
-      asking = { ...again, status: "asking", answer: null, error: null, started_at: new Date().toISOString() };
-      saveAsk(runId, asking);
-    } else {
-      const thread = flag("--thread");
-      if (thread !== undefined && !saved.some((a) => a.id === Number(thread) && a.thread === a.id))
-        throw new Error(`whooper-ask: no saved ask ${thread} in the run's asks to follow up`);
-      const id = Math.max(0, ...saved.map((a) => a.id)) + 1;
-      asking = {
-        id,
-        thread: thread === undefined ? id : Number(thread),
-        question: rest[0],
-        finding: null,
-        quote: flag("--quote") ?? null,
-        from: flag("--from") ?? null,
-        status: "asking",
-        started_at: new Date().toISOString(),
-      };
-      asks.set(runId, [...saved, asking]);
-      changed([`runs/${runId}/asks/${id}.json`]);
-    }
-    const key = `${runId} ${asking.id}`;
-    const stopped = new Promise<"stopped">((resolve) => stops.set(key, () => resolve("stopped")));
-    const how = await Promise.race([Promise.resolve(options.wait?.("ask", args)).then(() => "answered" as const), stopped]);
-    stops.delete(key);
-    if (how === "stopped") throw new Error(`whooper-ask: ask ${asking.id} was stopped; --retry ${asking.id} asks it again`);
-    const failed = options.askFails?.(asking.question, rest);
-    // An answer that streamed in partway stays with the failed ask; its steps show only while it asks.
-    const { steps: __, ...streamed } = asksOf(runId).find((a) => a.id === asking.id) ?? asking;
-    asking = streamed;
-    if (failed) {
-      saveAsk(runId, { ...asking, status: "failed", error: failed });
-      throw new Error(`whooper-ask: ${failed}`);
-    }
-    const answer = options.answer?.(asking.question, rest) ?? fakeAnswer(asking.question);
-    const { partial: _, ...answered } = asking;
-    const done: Ask = { ...answered, status: "answered", answer };
-    saveAsk(runId, done);
-    return structuredClone(done);
+    const id = (chatsOf(runId).length + 1).toString(16).padStart(32, "0");
+    const r = record(runId);
+    const chat: AskChat = {
+      id,
+      run_id: runId,
+      agent: "claude",
+      quote: flag("--quote") ?? null,
+      from: flag("--from") ?? null,
+      finding: null,
+      started_at: new Date().toISOString(),
+      context: `Whooper review: ${r.repo}#${r.pr}`,
+      chat: { format: 1, id, status: "idle", items: [], queue: [], queue_held: false, context: null },
+    };
+    chatsOf(runId).push(chat);
+    startTurn(runId, chat, rest[0]);
+    return { chat: id, state: structuredClone(chat.chat) };
   }
 
   let chatItems = 0;
@@ -1601,7 +1477,7 @@ export function createFakeHost(send: (message: HostMessage) => void, options: Fa
           const saved = shownAsSaved(runId);
           return { run_id: runId, activity: saved.activity ?? [], setup_tail: saved.setup_tail ?? null };
         }
-        return rest[0] === "--asks" ? { run_id: runId, asks: show(runId).asks, ask_queue: show(runId).ask_queue, chats: show(runId).chats ?? [] } : show(runId);
+        return rest[0] === "--asks" ? { run_id: runId, chats: show(runId).chats ?? [] } : show(runId);
       case "details": {
         // As whooper details reads the PR now: its pending checks have passed since, and a PR read
         // for the first time has no labels, reviewers, or checks.
@@ -1920,11 +1796,14 @@ export function createFakeHost(send: (message: HostMessage) => void, options: Fa
     limited,
     opened,
     openedFiles,
-    /** Writes the answer so far of ask `id` of run `runId`, as whooper ask rewrites
-     * asks/<id>.partial.md while Claude writes the answer, and says that file changed. */
-    streamAsk(runId: string, id: number, partial: string) {
-      asks.set(runId, asksOf(runId).map((a) => (a.id === id ? { ...a, partial } : a)));
-      changed([`runs/${runId}/asks/${id}.partial.md`]);
+    /** Writes the answer so far of chat `chatId`'s turn in run `runId`, as the chat's host rewrites
+     * its items while the agent writes, and says the chat's file changed. */
+    streamChat(runId: string, chatId: string, soFar: string) {
+      const items = chatsOf(runId).find((c) => c.id === chatId)!.chat.items;
+      const last = items.at(-1);
+      if (last?.kind === "assistant" && last.streaming) last.text = soFar;
+      else items.push({ kind: "assistant", id: chatItem(), text: soFar, streaming: true });
+      changed([`chats/${chatId}/items.jsonl`]);
     },
     /** Says files in Whooper's state folder changed, as Prompting Time's watch does when a command
      * the page didn't start writes them, such as a review taking its PR's lock. */
@@ -1936,12 +1815,6 @@ export function createFakeHost(send: (message: HostMessage) => void, options: Fa
     stepReview(runId: string, activity: ActivityStep[]) {
       activities.set(runId, structuredClone(activity));
       changed([`runs/${runId}/activity.jsonl`]);
-    },
-    /** Writes what ask `id` of run `runId` did so far, as whooper ask rewrites asks/<id>.steps.txt
-     * while Claude calls tools, and says that file changed. */
-    stepAsk(runId: string, id: number, steps: string[]) {
-      asks.set(runId, asksOf(runId).map((a) => (a.id === id ? { ...a, steps } : a)));
-      changed([`runs/${runId}/asks/${id}.steps.txt`]);
     },
     /** How many times the page asked Prompting Time to start whooper-run. */
     starts: () => received.filter((m) => m.type === "start").length,
@@ -2052,12 +1925,6 @@ export function createFakeHost(send: (message: HostMessage) => void, options: Fa
     /** Runs one of the manifest's actions as Whooper from a terminal would, past the page, such as a
      * park, which then says which files changed. */
     fromTerminal: (action: string, args: string[]) => run(action, args),
-    /** Saves ask `id` answered, as a whooper ask the page started before it went away and came back
-     * does when its answer comes, and says the ask's file changed. */
-    answerFromElsewhere(runId: string, id: number, answer: string) {
-      const ask = asksOf(runId).find((a) => a.id === id)!;
-      saveAsk(runId, { ...ask, status: "answered", answer });
-    },
     /** Changes the run's drafts as whooper-draft from a terminal would, and says drafts.json changed. */
     changeFromElsewhere(runId: string, op: string, ...rest: string[]) {
       draft(runId, op, ...rest);

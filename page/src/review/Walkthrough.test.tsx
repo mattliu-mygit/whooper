@@ -651,7 +651,7 @@ describe("a review's walkthrough", () => {
         findings: { "1": { included: true }, "you-1": { included: true }, "you-2": { included: true } },
         comments: [
           { id: "you-1", path: "src/retry.rs", line: 3, side: "RIGHT", text: "Why three attempts?" },
-          { id: "you-2", path: "src/retry.rs", line: 5, side: "RIGHT", text: "It backs off.", origin: "ask", ask: 1 },
+          { id: "you-2", path: "src/retry.rs", line: 5, side: "RIGHT", text: "It backs off.", origin: "ask", chat: "0a".repeat(16) },
         ],
       },
     });

@@ -110,8 +110,8 @@ describe("a comment beside the Ask panel", () => {
     }
   }, 30_000);
 
-  it("keeps an answer in the Ask panel and on a failed review to their own width", () => {
-    for (const name of ["ask-answer", "w-answer", "w-ask", "place-card", "w-thread"]) {
+  it("keeps the Ask why form, a place's card, and a draft's thread to their own width", () => {
+    for (const name of ["w-ask", "place-card", "w-thread"]) {
       const element = document.createElement("div");
       element.className = name;
       document.body.append(element);

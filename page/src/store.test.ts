@@ -1,8 +1,7 @@
 import { createRoot, flush } from "solid-js";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { CallError, type PageMessage } from "./protocol";
-import { createPageStore, HOLD_MS, keepStreamed, ACTIVITY, ASK_SO_FAR, CHAT_CHANGED, UNREAD } from "./store";
-import type { Ask } from "./protocol";
+import { createPageStore, HOLD_MS, ACTIVITY, CHAT_CHANGED, UNREAD } from "./store";
 
 /** A store wired to a host the test answers by hand. */
 function storeWithHost() {
@@ -23,34 +22,39 @@ function storeWithHost() {
   const held = () => (flush(), store.held());
   /** The arguments of each call of action. */
   const calls = (action: string) => posted.flatMap((m) => (m.type === "call" && m.action === action ? [m.args] : []));
-  return { store, send, lastCall, held, calls };
+  /** Lets the promises waiting on a reply go on. */
+  const settle = async () => {
+    for (let i = 0; i < 10; i++) await Promise.resolve();
+  };
+  /** Answers the read of the open review's chats, whooper show --asks, once the store sent it. */
+  const replyChats = async () => {
+    await settle();
+    const read = posted.flatMap((m) => (m.type === "call" && m.action === "show-review" && m.args.includes("--asks") ? [m.id] : [])).at(-1)!;
+    send({ type: "result", reply_to: read, json: { run_id: "r1", chats: [] } });
+  };
+  return { store, send, lastCall, held, calls, settle, replyChats };
 }
 
 describe("the page store", () => {
   beforeEach(() => vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout"] }));
   afterEach(() => vi.useRealTimers());
 
-  it("reads the review again before a failed Ask panel question rejects, so the panel knows whether whooper ask saved it as failed", async () => {
-    const { store, send, lastCall, calls } = storeWithHost();
-    const settle = async () => {
-      for (let i = 0; i < 10; i++) await Promise.resolve();
-    };
-    const shownWith = (asks: object[]) => ({ run_id: "r1", outcome: "failed", asks });
+  it("reads the review again before a failed Ask panel question rejects", async () => {
+    const { store, send, lastCall, calls, settle } = storeWithHost();
+    const shown = { run_id: "r1", outcome: "failed" };
     send({ type: "open", route: "/reviews/r1" });
-    send({ type: "result", reply_to: lastCall("show-review"), json: shownWith([]) });
+    send({ type: "result", reply_to: lastCall("show-review"), json: shown });
     await settle();
     const reads = calls("show-review").length;
     let rejected: Error | null = null;
     const asked = store.askInPanel("Why?", null).catch((e: Error) => (rejected = e));
-    // Prompting Time replies as the command ends, before its watch says the ask's file changed.
-    send({ type: "error", reply_to: lastCall("ask"), message: "whooper-ask: the ask run exited 1 without an answer" });
+    send({ type: "error", reply_to: lastCall("ask"), message: "whooper-ask: the review is still running" });
     await settle();
     expect(calls("show-review")).toHaveLength(reads + 1);
     expect(rejected).toBeNull();
-    send({ type: "result", reply_to: lastCall("show-review"), json: shownWith([{ id: 1, thread: 1, question: "Why?", finding: null, status: "failed", error: "it broke" }]) });
+    send({ type: "result", reply_to: lastCall("show-review"), json: shown });
     await asked;
-    expect(rejected!.message).toBe("whooper-ask: the ask run exited 1 without an answer");
-    expect(store.state.shown?.asks?.[0].status).toBe("failed");
+    expect(rejected!.message).toBe("whooper-ask: the review is still running");
   });
 
   it("numbers its calls above those of the page it reloads, so a reply to the old page's Ask is not taken for its own call", async () => {
@@ -66,7 +70,7 @@ describe("the page store", () => {
     after.send({ type: "open", route: "/reviews/r1" });
     const read = after.lastCall("show-review");
     expect(read).toBeGreaterThan(old);
-    after.send({ type: "result", reply_to: old, json: { id: 1, thread: 1, question: "Why?", finding: null, answer: "Because." } });
+    after.send({ type: "result", reply_to: old, json: { chat: "0a".repeat(16) } });
     flush();
     expect(after.store.state.shown).toBeNull();
   });
@@ -191,7 +195,7 @@ describe("the page store", () => {
   });
 
   it("holds no button while an ask runs, so other actions stay usable, and every button for HOLD_MS after its reply", async () => {
-    const { store, send, lastCall, held } = storeWithHost();
+    const { store, send, lastCall, held, replyChats } = storeWithHost();
     send({ type: "open", route: "/reviews/r1" });
     const asked = store.askInPanel("Why?", null);
     expect(held()).toBe(false);
@@ -204,11 +208,11 @@ describe("the page store", () => {
     vi.advanceTimersByTime(HOLD_MS);
     expect(held()).toBe(false);
 
-    const saved = { id: 1, thread: 1, question: "Why?", finding: null, status: "answered", answer: "It timed out." };
-    send({ type: "result", reply_to: lastCall("ask"), json: saved });
-    expect(await asked).toEqual(saved);
+    const chat = "0a".repeat(16);
+    send({ type: "result", reply_to: lastCall("ask"), json: { chat, state: {} } });
+    await replyChats();
+    expect(await asked).toEqual({ chat });
     expect(held()).toBe(true);
-    expect(store.state.asked).toEqual([saved]);
     vi.advanceTimersByTime(HOLD_MS - 1);
     expect(held()).toBe(true);
     vi.advanceTimersByTime(1);
@@ -216,13 +220,14 @@ describe("the page store", () => {
   });
 
   it("leaves the hold to an action that still runs when an ask's reply arrives", async () => {
-    const { store, send, lastCall, held } = storeWithHost();
+    const { store, send, lastCall, held, replyChats } = storeWithHost();
     send({ type: "open", route: "/reviews/r1" });
     const asked = store.askInPanel("Why?", null);
     const submitted = store.submit();
-    const saved = { id: 1, thread: 1, question: "Why?", finding: null, status: "answered", answer: "It timed out." };
-    send({ type: "result", reply_to: lastCall("ask"), json: saved });
-    expect(await asked).toEqual(saved);
+    const chat = "0a".repeat(16);
+    send({ type: "result", reply_to: lastCall("ask"), json: { chat, state: {} } });
+    await replyChats();
+    expect(await asked).toEqual({ chat });
     vi.advanceTimersByTime(HOLD_MS);
     expect(held()).toBe(true);
     send({ type: "result", reply_to: lastCall("submit"), json: "posted\n" });
@@ -252,8 +257,6 @@ describe("the page store", () => {
       `${run}/base`,
       `${run}/asks/2.prompt.md`,
       `${run}/asks/2.transcript.jsonl`,
-      `${run}/asks/queue.json`,
-      `${run}/asks/.queue.json.Ab12Cd`,
       "locks/example-org-widgets-101/work/clone/x.go",
       "run.log",
     ];
@@ -263,7 +266,6 @@ describe("the page store", () => {
       `${run}/diff.patch`,
       `${run}/failure.json`,
       `${run}/submit.json`,
-      `${run}/asks/2.json`,
       `${run}/headline.json`,
       `${run}/sessions/2/run.json`,
       "locks/example-org-widgets-101/pid",
@@ -275,7 +277,7 @@ describe("the page store", () => {
     expect(read.filter((file) => UNREAD.test(file))).toEqual([]);
   });
 
-  it("reads the open review's asks alone for a chat its host writes, and nothing for the chats' other files", () => {
+  it("reads the open review's chats alone for a chat its host writes, and nothing for the chats' other files", () => {
     const chat = `chats/${"0a".repeat(16)}`;
     for (const file of [`${chat}/items.jsonl`, `${chat}/chat.json`, `${chat}/.chat.json.Ab12Cd`]) {
       expect(CHAT_CHANGED.test(file)).toBe(true);
@@ -287,16 +289,6 @@ describe("the page store", () => {
     }
   });
 
-  it("names an ask's answer so far and its steps, and the temporary file whooper ask writes each to, by run", () => {
-    const run = "runs/20310727T010246Z-12";
-    expect(ASK_SO_FAR.exec(`${run}/asks/2.partial.md`)?.[1]).toBe("20310727T010246Z-12");
-    expect(ASK_SO_FAR.exec(`${run}/asks/.2.partial.md.Ab3dEf`)?.[1]).toBe("20310727T010246Z-12");
-    expect(ASK_SO_FAR.exec(`${run}/asks/2.steps.txt`)?.[1]).toBe("20310727T010246Z-12");
-    expect(ASK_SO_FAR.exec(`${run}/asks/.2.steps.txt.Ab3dEf`)?.[1]).toBe("20310727T010246Z-12");
-    for (const other of [`${run}/asks/2.json`, `${run}/asks/2.prompt.md`, `${run}/partial.md`, `${run}/asks/x.partial.md`]) expect(ASK_SO_FAR.test(other)).toBe(false);
-    expect(UNREAD.test(`${run}/asks/2.partial.md`)).toBe(false);
-  });
-
   it("names a review's steps and its setup.log by run, which no whole read of the review reads again for", () => {
     const run = "runs/20310727T010246Z-12";
     for (const file of [`${run}/activity.jsonl`, `${run}/setup.log`]) {
@@ -304,30 +296,5 @@ describe("the page store", () => {
       expect(UNREAD.test(file)).toBe(true);
     }
     for (const other of [`${run}/sessions/2/setup.log`, `${run}/activity.json`, `${run}/progress.json`]) expect(ACTIVITY.test(other)).toBe(false);
-  });
-
-  it("keeps the longer answer so far of the same attempt when a slower read brings less of it", () => {
-    const ask = (partial: string | undefined, more: Partial<Ask> = {}): Ask => ({ id: 1, thread: 1, question: "Q?", finding: null, status: "asking", started_at: "2031-07-27T10:00:00Z", partial, ...more });
-    const before = [ask("They hide a")];
-    expect(keepStreamed(before, [ask("They hide")])[0].partial).toBe("They hide a");
-    expect(keepStreamed(before, [ask(undefined)])[0].partial).toBe("They hide a");
-    // More of it, a new message's text, a retry, and an answer each show as read.
-    expect(keepStreamed(before, [ask("They hide a change")])[0].partial).toBe("They hide a change");
-    expect(keepStreamed(before, [ask("Let me read")])[0].partial).toBe("Let me read");
-    expect(keepStreamed(before, [ask("They", { started_at: "2031-07-27T10:05:00Z" })])[0].partial).toBe("They");
-    const done = ask(undefined, { status: "answered", answer: "They hide a change." });
-    expect(keepStreamed(before, [done])).toEqual([done]);
-    expect(keepStreamed(undefined, [done])).toEqual([done]);
-  });
-
-  it("keeps the longer steps of the same attempt when a slower read brings fewer", () => {
-    const ask = (steps: string[] | undefined, more: Partial<Ask> = {}): Ask => ({ id: 1, thread: 1, question: "Q?", finding: null, status: "asking", started_at: "2031-07-27T10:00:00Z", steps, ...more });
-    const before = [ask(["Reading diff.patch", "Searching for readConfig"])];
-    expect(keepStreamed(before, [ask(["Reading diff.patch"])])[0].steps).toEqual(["Reading diff.patch", "Searching for readConfig"]);
-    expect(keepStreamed(before, [ask(undefined)])[0].steps).toEqual(["Reading diff.patch", "Searching for readConfig"]);
-    const more = ask(["Reading diff.patch", "Searching for readConfig", "Reading config.go"]);
-    expect(keepStreamed(before, [more])[0]).toBe(more);
-    const retried = ask(["Reading github.json"], { started_at: "2031-07-27T10:05:00Z" });
-    expect(keepStreamed(before, [retried])[0]).toBe(retried);
   });
 });

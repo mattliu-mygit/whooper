@@ -21,7 +21,6 @@ export interface RunRecord {
   patch: string | null;
   failure: string | null;
   cause: Cause | null;
-  asks: Shown["asks"];
   /** What whooper-show adds for a review that wrote an overview, and its other views; each part left out
    * prints as missing (null, or [] for co_change). */
   extras?: Partial<Pick<Shown, "overview" | "overview_problems" | "overview_dropped" | "commits_since_review" | "co_change" | "connections" | "test_gaps" | "examples" | "places_patch" | "description" | "pr_details" | "stack">>;
@@ -780,7 +779,7 @@ export const NAME_RUN = "20310727T021000Z-133";
 
 const DOCKER: Cause = { id: "docker_unavailable", summary: "Docker isn't running", scope: "all" };
 const NO_FINDINGS: Cause = { id: "agent_no_findings", summary: "The review agent left no usable findings", scope: "pr" };
-const NOTHING_ELSE = { failure: null, cause: null, asks: [] };
+const NOTHING_ELSE = { failure: null, cause: null };
 
 export function reviewRecords(): RunRecord[] {
   return [
@@ -870,7 +869,6 @@ export function reviewRecords(): RunRecord[] {
       patch: "",
       failure: "the review run exited 0 without findings; see its stderr.log\n",
       cause: NO_FINDINGS,
-      asks: [{ id: 1, thread: 1, question: "Why did this review fail?", finding: null, answer: "The agent stopped before it wrote **findings.json**." }],
     },
     {
       run_id: "20310727T014000Z-120",
@@ -896,7 +894,6 @@ export function reviewRecords(): RunRecord[] {
       patch: null,
       failure: null,
       cause: DOCKER,
-      asks: [],
     },
   ];
 }

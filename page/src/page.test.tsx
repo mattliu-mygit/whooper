@@ -2,7 +2,7 @@ import { fireEvent as dom, screen, waitFor, within } from "@testing-library/dom"
 import { flush } from "solid-js";
 import { describe, expect, it, vi } from "vitest";
 import { reviewRecords, ORDERS_PATCH, status } from "./fixtures";
-import type { FindingsResult, Shown } from "./protocol";
+import type { AskChat, FindingsResult, Shown } from "./protocol";
 import { renderWithFakeHost } from "./test/connect";
 import { usePageCss } from "./test/layout";
 
@@ -217,10 +217,22 @@ describe("Whooper's page with the fake host", () => {
 
   it("shows an Ask answer's comment as From Ask, and the confirmation marks it as a vetted AI comment, edited or not, but not the user's own", async () => {
     const confirmSubmit = vi.fn().mockResolvedValue(true);
-    const host = renderWithFakeHost({ ...OPEN, confirmSubmit });
+    const chat = "0a".repeat(16);
+    const asked: AskChat = {
+      id: chat,
+      run_id: RUN,
+      agent: "claude",
+      quote: null,
+      from: null,
+      finding: null,
+      started_at: "2031-07-27T01:00:00Z",
+      context: null,
+      chat: { format: 1, id: chat, status: "idle", items: [], queue: [], queue_held: false, context: null },
+    };
+    const host = renderWithFakeHost({ ...OPEN, confirmSubmit, shown: { [RUN]: { chats: [asked] } } });
     await thread("config_test.go:18");
     host.changeFromElsewhere(RUN, "add", "internal/cacheconfig/config_test.go", "RIGHT", "12", "Why a second bound?");
-    host.changeFromElsewhere(RUN, "add", "internal/cacheconfig/config_test.go", "RIGHT", "13", "It caps retries.", "--from-ask", "1");
+    host.changeFromElsewhere(RUN, "add", "internal/cacheconfig/config_test.go", "RIGHT", "13", "It caps retries.", "--from-chat", chat);
     const answer = await thread("config_test.go:13");
     expect(answer).toHaveTextContent("From Ask · draft comment · config_test.go:13 · included");
     expect(await thread("config_test.go:12")).toHaveTextContent("You · draft comment · config_test.go:12 · included");
@@ -546,13 +558,12 @@ describe("Whooper's page with the fake host", () => {
     expect(host.opened).toEqual([]);
   });
 
-  it("shows a failed review: why it failed, earlier answers, Ask why, and Rerun review", async () => {
+  it("shows a failed review: why it failed, Ask why, and Rerun review", async () => {
     const failed = "20310727T005510Z-109";
     const host = renderWithFakeHost({ openOnReady: `/reviews/${failed}` });
     expect(await screen.findByRole("heading", { name: "Review failed" })).toBeInTheDocument();
     expect(screen.getByText("The review agent left no usable findings")).toBeInTheDocument();
     expect(screen.getByLabelText("Why it failed")).toHaveTextContent("the review run exited 0 without findings");
-    expect(screen.getByText("Why did this review fail?")).toBeInTheDocument();
     // The header names the PR once; the card under it says why, in the text's color, not all in red.
     expect(screen.getAllByText("keep only shared types in domain")).toHaveLength(1);
     const removeCss = usePageCss();

@@ -39,7 +39,7 @@ describe("Ask why on a failed review", () => {
   it("shows an Ask why answer from the review's chats, still there after the user opens another screen and comes back", async () => {
     const host = renderWithFakeHost({
       openOnReady: `/reviews/${FAILED}`,
-      shown: { [FAILED]: { asks: [], chats: [chat("1".repeat(32), answered("Did it run out of time?", "It stopped at the 45-minute limit."))] } },
+      shown: { [FAILED]: { chats: [chat("1".repeat(32), answered("Did it run out of time?", "It stopped at the 45-minute limit."))] } },
     });
     await failedHeading();
     const conversation = screen.getByRole("region", { name: "Conversation: Did it run out of time?" });
@@ -55,7 +55,7 @@ describe("Ask why on a failed review", () => {
     const note = "Converted from Whooper's earlier format for Ask conversations; the original is in asks.bak-20311201-101500/ of the review's folder.";
     renderWithFakeHost({
       openOnReady: `/reviews/${FAILED}`,
-      shown: { [FAILED]: { asks: [], chats: [chat("2".repeat(32), answered("Why did this review fail?", "The fetch failed.", note))] } },
+      shown: { [FAILED]: { chats: [chat("2".repeat(32), answered("Why did this review fail?", "The fetch failed.", note))] } },
     });
     await failedHeading();
     const conversation = screen.getByRole("region", { name: "Conversation: Why did this review fail?" });
@@ -68,7 +68,6 @@ describe("Ask why on a failed review", () => {
     const confirmApproval = vi.fn().mockResolvedValue(true);
     const host = renderWithFakeHost({
       openOnReady: `/reviews/${FAILED}`,
-      askChats: true,
       chatApproval: (text) => text.includes("tests"),
       confirmApproval,
       answer: (question) => `Answer to ${question}`,

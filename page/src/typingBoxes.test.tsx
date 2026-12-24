@@ -34,10 +34,11 @@ describe("typing while running reviews change their files", () => {
     expect(await typeWhileChanging(host, question, unshown(NAME_RUN))).toEqual(noReads);
     fireEvent.click(within(panel).getByRole("button", { name: /^Ask/ }));
     await within(panel).findByText("It allows a--b.");
-    // The page reads the review again for the ask's record, which whooper ask writes as it starts and ends.
+    // The page reads the review's chats again as the chat's host writes it.
     await pause(800);
-    expect(question).toHaveAttribute("placeholder", "Ask a follow-up");
-    expect(await typeWhileChanging(host, question, unshown(NAME_RUN))).toEqual(noReads);
+    // The conversation's own box takes the follow-up.
+    const followUp = within(panel).getByRole("textbox") as HTMLTextAreaElement;
+    expect(await typeWhileChanging(host, followUp, unshown(NAME_RUN))).toEqual(noReads);
   }, 30_000);
 
   it("keeps the Reviews tab's Request a review box as typed", async () => {

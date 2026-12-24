@@ -1,11 +1,11 @@
 import { createSignal, For, Show, untrack } from "solid-js";
-import { Button, Markdown, StatusDot, Textarea, createFeedback, FeedbackLine } from "solid-ditto";
+import { Button, StatusDot, Textarea, createFeedback, FeedbackLine } from "solid-ditto";
 import { newestAtCause } from "./Causes";
 import { ReviewSteps } from "./ReviewSteps";
 import { AskChatView } from "./review/Ask";
-import { askStatus, type Shown, type StatusReview } from "./protocol";
-import { askThreads, type PageStore } from "./store";
-import { answerMarkdown, shortSha, startedText, startOf, startWords, waitingText } from "./text";
+import { type Shown, type StatusReview } from "./protocol";
+import { type PageStore } from "./store";
+import { shortSha, startedText, startOf, startWords, waitingText } from "./text";
 
 /** The PR's title above the card, only for a review without run.json: the header's title row names
  * the PR, its repo, and its author from run.json, so the column would repeat them. */
@@ -53,9 +53,6 @@ export function FailedReview(props: { store: PageStore; shown: Shown }) {
   const [question, setQuestion] = createSignal(untrack(waiting) ? "Why is this review waiting?" : "Why did this review fail?");
   const [busy, setBusy] = createSignal(false);
   const [error, setError] = createSignal<string | null>(null);
-  // An ask of the old format still being answered, or one that got none, shows once it has its
-  // answer; one the page asked shows from its reply until whooper show lists it.
-  const answers = () => askThreads(props.shown.asks ?? [], store.state.asked).flat().filter((a) => askStatus(a) === "answered");
   const chats = () => props.shown.chats ?? [];
   // The chat Ask why sent its question to, whose turn the form waits for.
   const [waitingOn, setWaitingOn] = createSignal<string | null>(null);
@@ -86,8 +83,7 @@ export function FailedReview(props: { store: PageStore; shown: Shown }) {
         await store.chat(newest.id).send(text);
         setWaitingOn(newest.id);
       } else {
-        const started = await store.askInPanel(text, null);
-        if ("chat" in started) setWaitingOn(started.chat);
+        setWaitingOn((await store.askInPanel(text, null)).chat);
       }
       setQuestion("");
       setAsking(false);
@@ -172,21 +168,6 @@ export function FailedReview(props: { store: PageStore; shown: Shown }) {
           )}
         </Show>
       </section>
-      <Show when={answers().length > 0}>
-        <section class="w-card" aria-labelledby="failed-review-answers">
-          <h2 id="failed-review-answers">Answers</h2>
-          <ol class="w-answers" aria-labelledby="failed-review-answers">
-            <For each={answers()}>
-              {(entry) => (
-                <li class="w-answer">
-                  <p class="w-answer-question">{entry.question}</p>
-                  <Markdown content={answerMarkdown(entry.answer ?? "")} />
-                </li>
-              )}
-            </For>
-          </ol>
-        </section>
-      </Show>
       {/* By id, so a new read of a chat passes AgentChat its new state rather than drawing it again. */}
       <For each={chats().map((c) => c.id)}>
         {(id) => (

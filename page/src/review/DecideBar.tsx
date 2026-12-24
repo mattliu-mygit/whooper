@@ -4,7 +4,6 @@ import { createDecision, OWN_PR, SubmitRefusal } from "../decision";
 import { overlayOpen, typing } from "../keys";
 import { draftFindings, threadReplies, type PageStore } from "../store";
 import { plural } from "../text";
-import { MessageMarkers } from "./answerDrafts";
 import { FixesLine } from "./Fixes";
 
 /**
@@ -93,7 +92,6 @@ export function DecideBar(props: { store: PageStore; active: boolean; open: bool
           onInput={(e) => decision.typeMessage(e.currentTarget.value)}
           onChange={() => decision.saveMessage()}
         />
-        <MessageMarkers store={store} />
         <FixesLine store={store} />
         <span class="decide-spacer" />
         <Show when={store.state.draftsSaid}>

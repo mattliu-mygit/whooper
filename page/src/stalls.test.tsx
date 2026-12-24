@@ -1,13 +1,13 @@
 import { fireEvent, screen, waitFor, within } from "@testing-library/dom";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { NAME_RUN, status as fixtureStatus } from "./fixtures";
-import type { Ask, Progress, WhooperStatus } from "./protocol";
+import type { Progress, WhooperStatus } from "./protocol";
 import { renderWithFakeHost } from "./test/connect";
-import { openReview, SLOW, walkthrough } from "./test/review";
+import { openReview, SLOW } from "./test/review";
 
-// What a running review's and an ask's watchdog says (src/watch.rs): the step and its time on the
-// Reviewing row and the review's header, counting on by the second; once stalled, the warning with
-// Stop and Rerun review; and an answer that stalled, with Retry, or Offline.
+// What a running review's watchdog says (src/watch.rs): the step and its time on the Reviewing row
+// and the review's header, counting on by the second; once stalled, the warning with Stop and Rerun
+// review.
 
 /** An hour after NAME_RUN started, so the Reviews list shows it today. */
 const NOW = new Date("2031-07-27T03:10:00Z");
@@ -118,36 +118,5 @@ describe("a running review's progress", () => {
     openReview(NAME_RUN, {}, { status: runningStatus(progress(), "Agent since 11:48 AM") });
     await screen.findByText("Agent · 12 min · last activity 20 s ago", {}, SLOW);
     expect(document.querySelector(".w-stalled")).toBeNull();
-  }, 30_000);
-});
-
-describe("an answer that stalled", () => {
-  const panel = () => screen.queryByRole("complementary", { name: "Ask about this PR" });
-  const asking = (p: Progress): Ask => ({
-    id: 1, thread: 1, question: "Who calls it?", finding: null, status: "asking", started_at: new Date(Date.now() - 7 * 60_000).toISOString(),
-    steps: ["Reading diff.patch", "Connection dropped · the agent is trying again"], progress: p,
-  });
-
-  it("says no progress, with Retry, which starts the agent again in its session", async () => {
-    const quiet = { ...progress(), stall_minutes: 5, last_activity_at: new Date(Date.now() - 6 * 60_000).toISOString(), stalled_since: new Date(Date.now() - 6 * 60_000).toISOString() };
-    const host = openReview(NAME_RUN, { asks: [asking(quiet)] });
-    await walkthrough();
-    await waitFor(() => expect(panel()).toBeInTheDocument());
-    const warning = panel()!.querySelector<HTMLElement>(".ask-stalled")!;
-    expect(warning).toHaveTextContent("No progress for 6 min");
-    expect(panel()).toHaveTextContent("Connection dropped · the agent is trying again");
-    fireEvent.click(within(warning).getByRole("button", { name: "Retry" }));
-    await waitFor(() => expect(host.calls("ask")).toEqual([[NAME_RUN, "--resume", "1", "--json"]]));
-    await waitFor(() => expect(panel()!.querySelector(".ask-stalled")).toBeNull());
-  }, 30_000);
-
-  it("says Offline without Retry while the Mac has no connection", async () => {
-    const offline = { ...progress(), offline: true, stalled_since: new Date(Date.now() - 60_000).toISOString() };
-    openReview(NAME_RUN, { asks: [asking(offline)] });
-    await walkthrough();
-    await waitFor(() => expect(panel()).toBeInTheDocument());
-    const warning = panel()!.querySelector<HTMLElement>(".ask-stalled")!;
-    expect(warning).toHaveTextContent("Offline · will retry when back");
-    expect(within(warning).queryByRole("button", { name: "Retry" })).toBeNull();
   }, 30_000);
 });

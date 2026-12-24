@@ -2,14 +2,12 @@ import { createSignal, createStore, snapshot } from "solid-js";
 import { withSession } from "./sessions";
 import { applyTheme } from "solid-ditto";
 import {
-  askStatus,
   CallError,
   fixIncluded,
   MAX_CALL_ARGS,
   PROTOCOL_VERSION,
   readHostMessage,
   type AddedComment,
-  type Ask,
   type AskChat,
   type BatchResults,
   type SwarmStarted,
@@ -123,11 +121,6 @@ export interface PageState {
   sessions: Record<string, number>;
   /** Why the last read failed, or null. */
   loadError: string | null;
-  /** The Ask panel's answers this session, which whooper-show lists too once it reads the review again. */
-  asked: Ask[];
-  /** Each review's Ask queues, by run and then by the number of the ask that started the
-   * conversation, from asks/queue.json as the page first read the review and the page's own since. */
-  askQueues: Record<string, Record<string, AskQueue>>;
   /** What the last draft comment the Comment box saved or the last Discard did, "Added a draft comment
    * on …" or "Discarded. …", which the Submit bar and the decision bar show once the box or the card is
    * gone; null before one. */
@@ -150,7 +143,7 @@ export type PageStore = ReturnType<typeof createPageStore>;
 
 /** What whooper ask --json prints when it starts an Ask conversation on eevee-chat, as it does for
  * every conversation the user starts: the chat's id (the state it prints too goes unread; the
- * review's asks are read again). */
+ * review's chats are read again). */
 export interface StartedChat {
   chat: string;
 }
@@ -165,30 +158,6 @@ export interface AskChatActions {
   queueRemove(id: string): Promise<void>;
   queueResume(): Promise<void>;
   answer(request: string, reply: { option: string; guidance?: string } | { answers: string[] }): Promise<void>;
-}
-
-/** A follow-up the user queued in the Ask panel: its question, and a number the page gives it for
- * Edit and Remove. */
-export interface QueuedAsk {
-  id: number;
-  question: string;
-}
-
-/** One conversation's queue: the follow-ups the user sent while an answer ran, which the page asks
- * one at a time, in order, as each answer ends. */
-export interface AskQueue {
-  /** The follow-ups waiting, oldest first, which whooper ask --queue saves in asks/queue.json. */
-  queued: QueuedAsk[];
-  /** The follow-up whose whooper ask call runs, with the newest ask's number in the run when it
-   * started, until the call ends. */
-  sending: { question: string; after: number } | null;
-  /** Why whooper ask refused the last follow-up before it started it; the queue waits for Resume. */
-  refused: string | null;
-  /** The conversation's newest ask as the page read it when its last call ended: a read of the asks
-   * that started before then shows less, and sends nothing. */
-  seen: number;
-  /** Why the last save of the queue failed, or null. */
-  saveFailed: string | null;
 }
 
 /** What one call of an action printed for run `id`, or the host's error message when it failed. */
@@ -296,7 +265,6 @@ function draftArgs(id: string, change: DraftChange): string[] {
   if ("finding" in change) args.push(change.finding);
   if (change.op === "add") args.push(change.path, change.side, String(change.line));
   if ("text" in change) args.push(change.text);
-  if (change.op === "add" && change.fromAsk !== undefined) args.push("--from-ask", String(change.fromAsk));
   if (change.op === "add" && change.fromChat !== undefined) args.push("--from-chat", change.fromChat);
   if (change.op === "add" && change.fromPlace !== undefined) args.push("--from-place", change.fromPlace);
   if (change.op === "dismiss") args.push(change.place);
@@ -396,38 +364,6 @@ export function addedComment(review: Review, id: string): AddedComment | undefin
   return (review.drafts.comments ?? []).find((c) => c.id === id);
 }
 
-/** The review's asks in conversations, each oldest first, the conversations in the order they started:
- * whooper-show's, then this session's that it does not list yet, or lists from before its answer. */
-export function askThreads(shown: readonly Ask[], asked: readonly Ask[]): Ask[][] {
-  const answers = new Map(asked.map((a) => [a.id, a]));
-  const listed = shown.map((s) => (askStatus(s) === "answered" ? s : answers.get(s.id) ?? s));
-  const all = [...listed, ...asked.filter((a) => !shown.some((s) => s.id === a.id))].sort((a, b) => a.id - b.id);
-  const threads = new Map<number, Ask[]>();
-  for (const ask of all) threads.set(ask.thread, [...(threads.get(ask.thread) ?? []), ask]);
-  return [...threads.values()];
-}
-
-/** Conversation `thread`'s newest ask among asks, or null. */
-export const lastAsk = (asks: readonly Ask[], thread: number): Ask | null =>
-  asks.reduce<Ask | null>((last, a) => (a.thread === thread && (!last || a.id > last.id) ? a : last), null);
-
-/** A run's asks as a new read lists them, keeping the answer so far and the steps an earlier read
- * showed when the new one shows less of the same: a read of the whole review takes a second, so one
- * that started before the answer grew can end after a read of the asks alone, and the answer would
- * shrink and grow again. */
-export function keepStreamed(before: readonly Ask[] | undefined, next: Ask[]): Ask[] {
-  if (!before) return next;
-  return next.map((ask) => {
-    const old = before.find((a) => a.id === ask.id);
-    if (!old || askStatus(old) !== "asking" || askStatus(ask) !== "asking" || old.started_at !== ask.started_at) return ask;
-    const kept = { ...ask };
-    if (old.partial && old.partial !== ask.partial && old.partial.startsWith(ask.partial ?? "")) kept.partial = old.partial;
-    // One attempt's steps only grow.
-    if (old.steps && old.steps.length > (ask.steps?.length ?? 0)) kept.steps = old.steps;
-    return kept.partial === ask.partial && kept.steps === ask.steps ? ask : kept;
-  });
-}
-
 /** How long the action buttons stay disabled after an action's reply, or after an open that arrives
  * in that time: long enough for Prompting Time to open the next item the action moved past. */
 export const HOLD_MS = 600;
@@ -468,26 +404,20 @@ export const READ_TRIES = 3;
 export const READ_RETRY_MS = 1000;
 
 /** The files in Whooper's state folder that no read prints anything from: what a running review's
- * agent writes as it works (its transcript, output logs, and prompt, and an ask's), the review's log
+ * agent writes as it works (its transcript, output logs, and prompt), the review's log
  * and its steps' logs, the clones and temporary files of a review in head/, base/, and tmp/ (and a
  * session's in sessions/<n>/tmp/, where its agent's tests and package caches write), a review
  * lock's work folder, and Whooper's own logs; the open review's steps, activity.jsonl, and setup.log
- * read alone (ACTIVITY). They change many times a second while reviews run, so
- * the page reads nothing again for them. The Ask queues, asks/queue.json, are read, but only the page
- * changes them, so it reads nothing again for them either. */
+ * read alone (ACTIVITY), and the chats (CHAT_CHANGED). They change many times a second while reviews
+ * run, so the page reads nothing again for them. */
 export const UNREAD =
-  /^chats\/|^runs\/[^/]+\/((head|base|tmp|sessions\/[^/]+\/tmp)(\/|$)|(log\.md|setup\.log|teardown\.log|fetch\.log|activity\.jsonl)$|(.*\/)?([^/]*\.)?(transcript\.jsonl?|stdout\.log|stderr\.log|prompt\.md)$|asks\/\.?queue\.json(\.[^/]*)?$|captures\/\d+\/boxes\.json$)|^locks\/[^/]+\/work(\/|$)|^[^/]+\.log$/;
+  /^chats\/|^runs\/[^/]+\/((head|base|tmp|sessions\/[^/]+\/tmp)(\/|$)|(log\.md|setup\.log|teardown\.log|fetch\.log|activity\.jsonl)$|(.*\/)?([^/]*\.)?(transcript\.jsonl?|stdout\.log|stderr\.log|prompt\.md)$|captures\/\d+\/boxes\.json$)|^locks\/[^/]+\/work(\/|$)|^[^/]+\.log$/;
 
 /** A chat of an Ask conversation on eevee-chat as its host writes it, chats/<id>/chat.json or
  * items.jsonl in Whooper's state folder, a few times a second while its agent works. Its path names no
- * review, so the page reads the open review's asks alone, at once, when that review has chats. The
+ * review, so the page reads the open review's chats alone, at once, when that review has chats. The
  * chats' other files, such as the session's transcript, are UNREAD. */
 export const CHAT_CHANGED = /^chats\/[0-9a-f]{32}\/\.?(chat\.json|items\.jsonl)(\.[^/]*)?$/;
-
-/** An ask's answer so far, asks/<n>.partial.md in a run's folder, or its steps so far,
- * asks/<n>.steps.txt, or the temporary file whooper ask writes either to first, which it rewrites a
- * few times a second while the agent works. The page reads only the review's asks for them, at once. */
-export const ASK_SO_FAR = /^runs\/([^/]+)\/asks\/\.?\d+\.(partial\.md|steps\.txt)(\.[^/]*)?$/;
 
 /** A review's steps, activity.jsonl in its run's folder, which it appends to as it goes, or its
  * setup.log, the Setup step's log. The page reads only the open review's steps for them, at once. */
@@ -523,8 +453,6 @@ export function createPageStore(link: HostLink) {
     review: null,
     sessions: {},
     loadError: null,
-    asked: [],
-    askQueues: {},
     draftsSaid: null,
     sending: [],
     submitFailure: null,
@@ -829,10 +757,8 @@ export function createPageStore(link: HostLink) {
           detailsOnOpen.add(id);
           void readDetails(id).catch(() => {});
         }
-        seedQueues(id, shown.ask_queue);
         whenNotTyping(id, "review", () => {
           // A read that finds what the page shows changes nothing, so nothing draws again.
-          shown.asks = keepStreamed(state.shown?.run_id === id ? state.shown.asks : undefined, shown.asks ?? []);
           // A review that ended well comes without its steps, which its Steps view read and keeps.
           if (stepsShown === id && shown.activity === undefined && state.shown?.run_id === id) {
             shown.activity = state.shown.activity;
@@ -844,7 +770,6 @@ export function createPageStore(link: HostLink) {
             s.review = reviewOf(shown, s.sessions[id]);
             s.loadError = null;
           });
-          advanceShown(id, shown.asks);
         });
       } catch (e) {
         if (openRun() === id)
@@ -856,28 +781,24 @@ export function createPageStore(link: HostLink) {
   }
 
   /**
-   * Reads only the open review's asks, as whooper show --asks lists them, for an answer that streams
-   * in: the whole review takes a second to read, and the answer so far changes a few times a second.
-   * It shows at once, even while the user types in a box: only the Ask panel's answer grows, which
-   * moves no box, as the panel's question box sits below its conversation and the review beside it.
+   * Reads only the open review's chats, as whooper show --asks lists them, for a turn that streams
+   * in: the whole review takes a second to read, and a chat changes a few times a second while its
+   * agent works. It shows at once, even while the user types in a box: only the Ask panel's chat
+   * grows, which moves no box, as the panel's message box sits below its conversation and the review
+   * beside it.
    */
-  function readAsks(id: string) {
-    return coalesce(`asks ${id}`, async () => {
+  function readChats(id: string) {
+    return coalesce(`chats ${id}`, async () => {
       if (openRun() !== id) return;
       try {
-        const read = (await readCall("show-review", [id, "--asks"])) as { asks: Ask[]; chats?: AskChat[] } | null;
+        const read = (await readCall("show-review", [id, "--asks"])) as { chats: AskChat[] } | null;
         if (!read || openRun() !== id || state.shown?.run_id !== id) return;
-        const asks = keepStreamed(state.shown.asks, read.asks);
-        const chats = read.chats ?? [];
-        if (same(state.shown.asks, asks) && same(state.shown.chats ?? [], chats)) return;
+        if (same(state.shown.chats ?? [], read.chats)) return;
         setState((s) => {
-          if (!s.shown) return;
-          s.shown.asks = asks;
-          s.shown.chats = chats;
+          if (s.shown) s.shown.chats = read.chats;
         });
-        advanceShown(id, asks);
       } catch {
-        // The next change of the answer, or the review's read once it ends, reads the asks again.
+        // The chat's next change, or the review's read once it ends, reads the chats again.
       }
     });
   }
@@ -908,165 +829,6 @@ export function createPageStore(link: HostLink) {
     });
   }
 
-  /** Runs whooper ask with args for the Ask panel, about run `id`, and keeps the ask it saved until
-   * whooper-show lists it, unless the user opened another route meanwhile. When it fails, it reads the
-   * review again before it rejects, so the panel knows whether whooper ask saved the ask as failed,
-   * which then says why with Retry, or refused before it started. */
-  async function askInRun(id: string, args: string[]): Promise<Ask> {
-    const saved = await askOrChat(id, args);
-    if ("chat" in saved) throw new Error("whooper ask started an Ask conversation where the page asked for a saved ask");
-    return saved;
-  }
-
-  /** askInRun, for a question whooper ask starts as an Ask conversation on eevee-chat instead, as it
-   * does for every conversation the user starts (an older Whooper saved an ask): then it reads the
-   * review's asks again, so the chat shows, and resolves with its id. */
-  async function askOrChat(id: string, args: string[]): Promise<Ask | StartedChat> {
-    let saved: Ask | StartedChat;
-    try {
-      saved = (await holdingAsk(() => call("ask", args))) as Ask | StartedChat;
-    } catch (e) {
-      if (openRun() === id) await readReview(id);
-      throw e;
-    }
-    if ("chat" in saved) {
-      if (openRun() === id) await readAsks(id);
-      return { chat: saved.chat };
-    }
-    setState((s) => {
-      if (openRun() !== id) return;
-      s.asked = [...s.asked.filter((a) => a.id !== saved.id), saved];
-    });
-    return saved;
-  }
-
-  // The Ask panel's queues (AskQueue). The page sends each queued follow-up itself, and only saves
-  // the list with whooper ask --queue, so it lasts past a reload of the page. The plain copies here
-  // decide, by run and then by conversation; state.askQueues only draws them, since the store applies
-  // a write at its next flush.
-  const askQueues = new Map<string, Map<number, AskQueue>>();
-  let queuedIds = 0;
-  const queuedAsk = (question: string): QueuedAsk => ({ id: ++queuedIds, question });
-  // The conversations, by "<run> <thread>", where the user edits a queued follow-up, which send none meanwhile.
-  const editingQueue = new Set<string>();
-  // Each run's last save of a queue, which the next waits for, so the saves reach whooper ask in order.
-  const queueSaves = new Map<string, Promise<void>>();
-
-  const queueOf = (run: string, thread: number) => askQueues.get(run)?.get(thread);
-
-  /** Changes conversation `thread`'s queue in run `run`, making an empty one first when it has none,
-   * and draws it. */
-  function changeQueue(run: string, thread: number, change: (queue: AskQueue) => void) {
-    const runs = askQueues.get(run) ?? askQueues.set(run, new Map()).get(run)!;
-    const queue = runs.get(thread) ?? { queued: [], sending: null, refused: null, seen: 0, saveFailed: null };
-    change(queue);
-    runs.set(thread, queue);
-    const drawn = structuredClone(queue);
-    setState((s) => {
-      (s.askQueues[run] ??= {})[thread] = drawn;
-    });
-  }
-
-  /** Takes the queues whooper show read from asks/queue.json the first time the page reads run `run`
-   * this page load; after that the page's own are the newer, since it alone changes them. */
-  function seedQueues(run: string, read: Record<string, string[]> | undefined) {
-    if (askQueues.has(run)) return;
-    askQueues.set(run, new Map());
-    for (const [thread, questions] of Object.entries(read ?? {})) changeQueue(run, Number(thread), (q) => (q.queued = questions.map(queuedAsk)));
-  }
-
-  /** Saves conversation `thread`'s queue with whooper ask --queue, as it stands once the save before
-   * it ended. */
-  function saveQueue(run: string, thread: number) {
-    const save = (queueSaves.get(run) ?? Promise.resolve()).then(async () => {
-      const questions = queueOf(run, thread)?.queued.map((q) => q.question) ?? [];
-      try {
-        await call("ask", [run, "--queue", String(thread), ...questions.flatMap((q) => ["--queued", q]), "--json"]);
-        changeQueue(run, thread, (q) => (q.saveFailed = null));
-      } catch (e) {
-        changeQueue(run, thread, (q) => (q.saveFailed = message(e)));
-      }
-    });
-    queueSaves.set(run, save);
-  }
-
-  /** The open review's asks as the Ask panel shows them, or null when run `run` is not the one shown. */
-  const shownAsks = (run: string) => (state.shown?.run_id === run ? askThreads(state.shown.asks ?? [], state.asked).flat() : null);
-
-  /** Run `run`'s asks as whooper show reads them now, or as the page shows them when the read fails. */
-  async function asksNow(run: string): Promise<Ask[]> {
-    try {
-      return ((await readCall("show-review", [run, "--asks"])) as { asks: Ask[] }).asks;
-    } catch {
-      return shownAsks(run) ?? [];
-    }
-  }
-
-  /**
-   * Asks conversation `thread`'s next queued follow-up in run `run`, as the run's asks `asks` stand,
-   * once the conversation's last ask is answered or stopped, none of the page's calls in it runs, and
-   * the user edits none of its queue. A last ask that failed, was interrupted, or the user stopped,
-   * or a follow-up that whooper ask refused, pauses the queue: then only `resume`, the user's Resume
-   * or Send now, asks it. So Stop, and Esc, which presses it, end one answer and start none.
-   */
-  function advance(run: string, thread: number, asks: readonly Ask[], resume = false) {
-    const queue = queueOf(run, thread);
-    if (!queue || queue.sending || queue.queued.length === 0 || editingQueue.has(`${run} ${thread}`)) return;
-    const last = lastAsk(asks, thread);
-    if ((last?.id ?? 0) < queue.seen) return;
-    const status = last ? askStatus(last) : null;
-    if (status === "asking") return;
-    if (!resume && (queue.refused !== null || status === "failed" || status === "interrupted" || status === "stopped")) return;
-    const next = queue.queued[0];
-    changeQueue(run, thread, (q) => {
-      q.queued = q.queued.slice(1);
-      q.refused = null;
-    });
-    saveQueue(run, thread);
-    void askFollowUp(run, thread, next, asks);
-  }
-
-  /** Advances each queue of run `run` as the asks the page shows of it, `shown`, now stand. */
-  function advanceShown(run: string, shown: readonly Ask[]) {
-    const asks = askThreads(shown, state.asked).flat();
-    for (const thread of askQueues.get(run)?.keys() ?? []) advance(run, thread, asks);
-  }
-
-  /** Advances conversation `thread`'s queue in run `run` as whooper show reads its asks now, after a
-   * call of the page in it ended; a conversation with nothing queued reads nothing. */
-  async function advanceAfter(run: string, thread: number) {
-    if (!queueOf(run, thread)?.queued.length) return;
-    const asks = await asksNow(run);
-    changeQueue(run, thread, (q) => (q.seen = Math.max(q.seen, lastAsk(asks, thread)?.id ?? 0)));
-    advance(run, thread, asks);
-  }
-
-  /** Asks `item` as a follow-up in conversation `thread` of run `run`, whose asks were `asks`. One
-   * whooper ask refused before it started goes back first in the queue, which then waits for Resume.
-   * Then the queue sends its next, as advance says. */
-  async function askFollowUp(run: string, thread: number, item: QueuedAsk, asks: readonly Ask[]) {
-    const after = Math.max(0, ...asks.map((a) => a.id));
-    changeQueue(run, thread, (q) => (q.sending = { question: item.question, after }));
-    let refusal: string | null = null;
-    try {
-      await askInRun(run, [run, item.question, "--thread", String(thread), "--json"]);
-    } catch (e) {
-      refusal = message(e);
-    }
-    const now = await asksNow(run);
-    const refused = refusal !== null && !now.some((a) => a.thread === thread && a.id > after);
-    changeQueue(run, thread, (q) => {
-      q.sending = null;
-      q.seen = Math.max(q.seen, lastAsk(now, thread)?.id ?? 0);
-      if (refused) {
-        q.queued = [item, ...q.queued];
-        q.refused = refusal;
-      }
-    });
-    if (refused) saveQueue(run, thread);
-    advance(run, thread, now);
-  }
-
   /** Starts whooper swarm's agents on the open review, each an ask that tries to break the PR from one
    * angle, then reads the asks again, so their conversations show; resolves with the asks it started. */
   async function startSwarm(): Promise<SwarmStarted> {
@@ -1074,7 +836,7 @@ export function createPageStore(link: HostLink) {
     try {
       return (await call("swarm", [id, "--json"])) as SwarmStarted;
     } finally {
-      if (openRun() === id) await readAsks(id);
+      if (openRun() === id) await readChats(id);
     }
   }
 
@@ -1087,7 +849,7 @@ export function createPageStore(link: HostLink) {
       return (await call("fixes", [id, "--json"])) as FixesStarted;
     } finally {
       // The job, and its chat, which the review's chats read lists.
-      if (openRun() === id) await Promise.all([readReview(id), readAsks(id)]);
+      if (openRun() === id) await Promise.all([readReview(id), readChats(id)]);
     }
   }
 
@@ -1100,29 +862,7 @@ export function createPageStore(link: HostLink) {
       return (await call("capture", [id, "--json"])) as CaptureStarted;
     } finally {
       // The job, and its chat, which the review's chats read lists.
-      if (openRun() === id) await Promise.all([readReview(id), readAsks(id)]);
-    }
-  }
-
-  /** Stops ask `ask` of the open review while its agent answers; whooper ask saves it stopped, with its
-   * answer so far and steps, and the asks are read again. Rejects with why it could not stop it. */
-  async function stopAsk(ask: number) {
-    const id = runId();
-    try {
-      await call("ask", [id, "--stop", String(ask), "--json"]);
-    } finally {
-      if (openRun() === id) await readAsks(id);
-    }
-  }
-
-  /** Starts ask `ask`'s stalled agent again in its session (whooper ask --resume), keeping its
-   * answer so far and steps; its watchdog takes the request within seconds. */
-  async function resumeAsk(ask: number) {
-    const id = runId();
-    try {
-      await call("ask", [id, "--resume", String(ask), "--json"]);
-    } finally {
-      if (openRun() === id) await readAsks(id);
+      if (openRun() === id) await Promise.all([readReview(id), readChats(id)]);
     }
   }
 
@@ -1313,7 +1053,6 @@ export function createPageStore(link: HostLink) {
       s.shown = null;
       s.review = null;
       s.loadError = null;
-      s.asked = [];
       s.draftsSaid = null;
       // A review the user opens after an approval ended leaves its word behind; one still posting
       // keeps it, for the list to show when the user comes back.
@@ -1353,12 +1092,11 @@ export function createPageStore(link: HostLink) {
     const claimed = files === null ? [] : [...accepting].filter(([id]) => files.includes(`runs/${id}/submit.json`));
     for (const [, leave] of claimed) leave();
     if (claimed.length > 0) return;
-    // The open review's answer so far reads its asks alone, at once; another review's reads nothing.
+    // The open review's chats read alone, at once; another review's read nothing.
     const open = openRun();
-    if (open && files?.some((file) => ASK_SO_FAR.exec(file)?.[1] === open)) void readAsks(open);
-    if (open && state.shown?.run_id === open && state.shown.chats?.length && files?.some((file) => CHAT_CHANGED.test(file))) void readAsks(open);
+    if (open && state.shown?.run_id === open && state.shown.chats?.length && files?.some((file) => CHAT_CHANGED.test(file))) void readChats(open);
     if (open && followsSteps(open) && files?.some((file) => ACTIVITY.exec(file)?.[1] === open)) void readActivity(open);
-    const read = files === null ? null : files.filter((file) => !UNREAD.test(file) && !ASK_SO_FAR.test(file));
+    const read = files === null ? null : files.filter((file) => !UNREAD.test(file));
     if (read?.length === 0) return;
     if (gathered === undefined)
       gathering = setTimeout(() => {
@@ -1701,15 +1439,22 @@ export function createPageStore(link: HostLink) {
       }
     },
     /** The Ask panel's new question, and Ask why's on a failed review: about text the user selected,
-     * with where it sits, or else about the whole review. Resolves with the saved ask, or the Ask
-     * conversation it started. */
-    askInPanel: async (question: string, quote: { quote: string; from: string } | null): Promise<Ask | StartedChat> => {
+     * with where it sits, or else about the whole review. Reads the review's chats again, so the
+     * conversation shows, and resolves with the chat whooper ask started. When it fails, it reads the
+     * review again before it rejects. */
+    askInPanel: async (question: string, quote: { quote: string; from: string } | null): Promise<StartedChat> => {
       const id = runId();
       const args = [id, question];
       if (quote) args.push("--quote", quote.quote, "--from", quote.from);
-      const saved = await askOrChat(id, [...args, "--json"]);
-      if (!("chat" in saved)) void advanceAfter(id, saved.thread);
-      return saved;
+      let started: StartedChat;
+      try {
+        started = (await holdingAsk(() => call("ask", [...args, "--json"]))) as StartedChat;
+      } catch (e) {
+        if (openRun() === id) await readReview(id);
+        throw e;
+      }
+      if (openRun() === id) await readChats(id);
+      return { chat: started.chat };
     },
     /** What AgentChat does to Ask conversation `chat` of the open review (AskChatActions), each a call
      * of whooper ask --chat, after which the review's asks are read again. Rejects with why it refused. */
@@ -1717,7 +1462,7 @@ export function createPageStore(link: HostLink) {
       const id = runId();
       const on = async (args: string[]) => {
         await call("ask", [id, "--chat", chat, ...args]);
-        if (openRun() === id) await readAsks(id);
+        if (openRun() === id) await readChats(id);
       };
       return {
         send: (text) => on([text]),
@@ -1731,103 +1476,16 @@ export function createPageStore(link: HostLink) {
           const args = "answers" in reply ? ["answers", ...reply.answers.flatMap((a) => ["--answer", a])] : [reply.option, ...(reply.guidance === undefined ? [] : ["--guide", reply.guidance])];
           const [option, ...rest] = args;
           await act("answer-approval", [id, request, option, "--chat", chat, ...rest]);
-          if (openRun() === id) await readAsks(id);
+          if (openRun() === id) await readChats(id);
         },
       };
     },
-    /** Asks ask `ask` of the open review again, in place, after it was interrupted, stopped, or failed.
-     * Resolves with the saved ask. */
-    retryAsk: async (ask: number) => {
-      const id = runId();
-      const thread = shownAsks(id)?.find((a) => a.id === ask)?.thread;
-      try {
-        return await askInRun(id, [id, "--retry", String(ask), "--json"]);
-      } finally {
-        if (thread !== undefined) void advanceAfter(id, thread);
-      }
-    },
-    stopAsk,
     startSwarm,
     startCapture,
     startFixes,
     /** One side of a capture's frame of the open review, a screenshot as a data URL or an output's text. */
     captureSide: async (capture: number, frame: number, side: "base" | "head") =>
       (await readCall("show-review", [runId(), "--capture", String(capture), String(frame), side])) as CaptureSide,
-    resumeAsk,
-    /** Conversation `thread`'s queue in the review shown, or undefined before anything was queued or
-     * asked in it this page load. */
-    askQueue: (thread: number): AskQueue | undefined => {
-      const id = shownRun();
-      return id ? state.askQueues[id]?.[thread] : undefined;
-    },
-    /** Asks `question` as a follow-up in conversation `thread` of the open review: at once when no
-     * answer runs and nothing waits in it, else last in its queue. */
-    followUp(thread: number, question: string) {
-      const id = runId();
-      const asks = shownAsks(id) ?? [];
-      const queue = queueOf(id, thread);
-      const last = lastAsk(asks, thread);
-      if (!queue?.queued.length && !queue?.sending && (!last || askStatus(last) !== "asking")) {
-        changeQueue(id, thread, (q) => (q.refused = null));
-        void askFollowUp(id, thread, queuedAsk(question), asks);
-        return;
-      }
-      changeQueue(id, thread, (q) => (q.queued = [...q.queued, queuedAsk(question)]));
-      saveQueue(id, thread);
-    },
-    /** Replaces queued follow-up `item`'s question in conversation `thread`. */
-    editQueued(thread: number, item: number, question: string) {
-      const id = runId();
-      changeQueue(id, thread, (q) => (q.queued = q.queued.map((i) => (i.id === item ? { ...i, question } : i))));
-      saveQueue(id, thread);
-    },
-    /** Takes queued follow-up `item` out of conversation `thread`'s queue. */
-    removeQueued(thread: number, item: number) {
-      const id = runId();
-      changeQueue(id, thread, (q) => (q.queued = q.queued.filter((i) => i.id !== item)));
-      saveQueue(id, thread);
-    },
-    /** Empties conversation `thread`'s queue. */
-    clearQueue(thread: number) {
-      const id = runId();
-      changeQueue(id, thread, (q) => {
-        q.queued = [];
-        q.refused = null;
-      });
-      saveQueue(id, thread);
-    },
-    /** Holds conversation `thread`'s queue while the user edits a follow-up in it, so the one they edit
-     * doesn't go meanwhile. Returns what lets it go, which sends the next if its turn came. */
-    holdQueue(thread: number): () => void {
-      const id = runId();
-      const key = `${id} ${thread}`;
-      editingQueue.add(key);
-      return () => {
-        editingQueue.delete(key);
-        advanceShown(id, state.shown?.run_id === id ? (state.shown.asks ?? []) : []);
-      };
-    },
-    /** Asks conversation `thread`'s next queued follow-up after a failure paused the queue. */
-    resumeQueue(thread: number) {
-      const id = runId();
-      changeQueue(id, thread, (q) => (q.refused = null));
-      advance(id, thread, shownAsks(id) ?? [], true);
-    },
-    /** Asks queued follow-up `item` next: first in its queue, then the answer that runs in conversation
-     * `thread` stopped, keeping its answer so far and steps as Stop does, or, with none running, at
-     * once. Rejects with why the stop failed. */
-    async sendQueuedNow(thread: number, item: number) {
-      const id = runId();
-      changeQueue(id, thread, (q) => {
-        const first = q.queued.find((i) => i.id === item);
-        if (first) q.queued = [first, ...q.queued.filter((i) => i.id !== item)];
-      });
-      saveQueue(id, thread);
-      const last = lastAsk(shownAsks(id) ?? [], thread);
-      // Its stop pauses the queue, as Stop does, so this one is asked as Resume asks it.
-      if (last && askStatus(last) === "asking") await stopAsk(last.id);
-      advance(id, thread, shownAsks(id) ?? [], true);
-    },
     /** Explains `name`, lines start to end of path, a changed function or hunk of the open review, with
      * whooper explain-code, which takes the agent a minute or so, so like Ask it holds no button while it
      * runs; a saved explanation returns at once. The review is read again as its record changes;

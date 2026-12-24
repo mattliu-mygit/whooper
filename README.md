@@ -1308,8 +1308,8 @@ the page shows it as text, never as HTML.
 and `lines`, its newest 300 (`at` and `line`), and `setup_tail`, while the review runs or once it
 failed; a review that ended with findings or with nothing to review leaves both out, for
 `whooper show <run-id> --activity`, which gives only those for any review. The page reads only them
-when the open review's `activity.jsonl` or `setup.log` changes, as it reads only the asks for an
-answer so far.
+when the open review's `activity.jsonl` or `setup.log` changes, as it reads only the review's chats
+when one of them changes.
 
 ## Park a review
 
@@ -2584,10 +2584,7 @@ labels, and reviewers; its CI checks, failed first, each with its state in words
 green for passed, a link that opens it on GitHub, and under a failed one how it failed; and its
 description as Markdown, or with Show raw as the exact text. A question you leave
 keeps running, and coming back to the review shows it: the Ask panel opens on the conversation whose
-newest question has no answer, with "Asking…" (and "still working" once it has run 10 seconds) until
-the answer comes, under the answer so far as a Claude ask writes it, or "Interrupted: the answer didn't
-finish." in red, or "Failed:" and why, under what the answer got to, with Retry, which asks the same
-question again in place. When the diff can't
+turn runs or waits on you ([Ask conversations](#ask-conversations)). When the diff can't
 show the saved patch, or part of it, it says `Couldn't show the diff:` and why, such as which file's
 lines it could not read, above the patch as Whooper saved it, in place of a blank diff. Above a
 TypeScript, JavaScript, or Go file's code, in the Diff, a layer of the walkthrough, or a place to look,

@@ -28,7 +28,7 @@ async function ask(text: string) {
 
 describe("an Ask conversation on eevee-chat", () => {
   it("starts with the question, shows the answer in AgentChat, and its follow-up goes to the chat", async () => {
-    const host = openReview(RUN, {}, { askChats: true, answer: (question) => `Answer to ${question}` });
+    const host = openReview(RUN, {}, { answer: (question) => `Answer to ${question}` });
     await ask("Who calls ValidateName?");
     await within(panel()!).findByText("Answer to Who calls ValidateName?", undefined, { timeout: 15_000 });
     expect(host.calls("ask")[0]).toEqual([RUN, "Who calls ValidateName?", "--json"]);
@@ -44,7 +44,7 @@ describe("an Ask conversation on eevee-chat", () => {
 
   it("stops the running turn and holds the queue", async () => {
     const asked = gate();
-    const host = openReview(RUN, {}, { askChats: true, wait: (action) => (action === "ask" ? asked.promise : undefined) });
+    const host = openReview(RUN, {}, { wait: (action) => (action === "ask" ? asked.promise : undefined) });
     await ask("A slow one");
     const stop = await within(panel()!).findByRole("button", { name: /Stop/ }, { timeout: 15_000 });
     fireEvent.click(stop);
@@ -55,7 +55,7 @@ describe("an Ask conversation on eevee-chat", () => {
 
   it("answers what the agent asks only through Prompting Time's confirmation, which names the review", async () => {
     const confirmApproval = vi.fn().mockResolvedValue(true);
-    const host = openReview(RUN, {}, { askChats: true, chatApproval: () => true, confirmApproval, answer: () => "Tests pass." });
+    const host = openReview(RUN, {}, { chatApproval: () => true, confirmApproval, answer: () => "Tests pass." });
     await ask("Run the tests");
     const allow = await within(panel()!).findByRole("button", { name: "Allow" }, { timeout: 15_000 });
     fireEvent.click(allow);
@@ -79,7 +79,7 @@ describe("an Ask conversation on eevee-chat", () => {
       context: "Whooper review: example-org/widgets#133",
       chat: { format: 1, id, status, items: [{ kind: "user", id: "u", text, at: 0 }], queue: [], queue_held: false, context: null },
     });
-    openReview(RUN, { chats: [chat("a".repeat(32), "An old question", "idle"), chat("b".repeat(32), "Still running", "running")] }, { askChats: true });
+    openReview(RUN, { chats: [chat("a".repeat(32), "An old question", "idle"), chat("b".repeat(32), "Still running", "running")] });
     await walkthrough();
     await waitFor(() => expect(panel()).toBeTruthy(), { timeout: 15_000 });
     expect(panel()).toHaveTextContent("Still running");

@@ -1,4 +1,4 @@
-import { createEffect, createSignal, Match, onCleanup, Show, snapshot, Switch, untrack } from "solid-js";
+import { createEffect, createSignal, Match, Show, snapshot, Switch, untrack } from "solid-js";
 import type { Overview, Review } from "../protocol";
 import { ReviewScreen, type DiffLines } from "../Review";
 import { StepsView } from "../ReviewSteps";
@@ -6,14 +6,13 @@ import type { SinceTarget } from "../SinceImpact";
 import type { PageStore } from "../store";
 import { ExplainScope } from "./CodeExplain";
 import { ConnectionsView } from "./Connections";
-import { diffReturn, setDiffReturn } from "./answerDrafts";
 import { CaptureView } from "./Capture";
 import { ExamplesView } from "./Examples";
 import type { LastLook, ReviewMemory } from "./memory";
 import { ReviewTop } from "./ReviewTop";
 import { TestGapsView } from "./TestGaps";
 import { viewHasData, type FullViewId, type ReviewViews } from "./views";
-import { Walkthrough, type WalkSpot } from "./Walkthrough";
+import { Walkthrough } from "./Walkthrough";
 
 /** What a review with an overview shows: its walkthrough, its diff, how it ran (its steps), or a view in full in the walkthrough's place, such as the map of how the changed code connects. */
 export type ReviewMode = "walkthrough" | "diff" | "steps" | FullViewId;
@@ -63,32 +62,6 @@ export function OverviewReview(props: {
     openAt = lines;
     props.onMode("diff");
   };
-  // Where the walkthrough was when a draft's Show in diff opened the Diff from it, which the walkthrough
-  // opens at when it shows again, by Back to walkthrough or the header; and the walkthrough's reader of it.
-  let spot: WalkSpot | null = null;
-  let readSpot: (() => WalkSpot) | null = null;
-  const takeSpot = () => {
-    const kept = spot;
-    spot = null;
-    return kept;
-  };
-  // PROTOTYPE (answerDrafts.tsx): Show in diff, under a draft from an Ask answer whose line no layer
-  // shows, opens the Diff at it, keeping where the walkthrough was for Back to walkthrough.
-  const draftInDiff = (lines: DiffLines) => {
-    spot = readSpot?.() ?? null;
-    setDiffReturn({ store, back });
-    openInDiff(lines);
-  };
-  const dropReturn = () => {
-    if (untrack(diffReturn)?.store === store) setDiffReturn(null);
-  };
-  createEffect(
-    () => props.mode,
-    (mode) => {
-      if (mode !== "diff") dropReturn();
-    },
-  );
-  onCleanup(dropReturn);
   const takeOpenAt = () => {
     const lines = openAt;
     openAt = null;
@@ -112,10 +85,7 @@ export function OverviewReview(props: {
               canDecide={!store.locked() && !removed() && !store.isLocal()}
               onShowDiff={() => props.onMode("diff")}
               onOpenInDiff={openInDiff}
-              onDraftInDiff={draftInDiff}
               onOpenView={(id) => props.onMode(id)}
-              resume={takeSpot()}
-              keepSpot={(read) => (readSpot = read)}
               jump={jump()}
               onJumped={() => setJump(null)}
             />

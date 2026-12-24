@@ -803,10 +803,6 @@ export interface Shown {
   /** The run directory's log of the step the review failed at, such as setup.log with everything the
    * repo's setup script printed, whose last lines end failure; null when it has none. */
   failure_log: string | null;
-  /** The saved asks of a Whooper before every conversation was a chat, and the follow-ups queued in
-   * them; this Whooper leaves both out. */
-  asks?: Ask[];
-  ask_queue?: Record<string, string[]>;
   /** The review's chats on eevee-chat (src/ask_chat.rs), oldest first: each Ask conversation the
    * user started and each job Whooper started as one, such as a swarm agent's; an older Whooper
    * leaves it out. */
@@ -1065,48 +1061,6 @@ export interface AskChat {
   capture?: number;
 }
 
-/** One of the saved asks of a Whooper before every conversation was a chat, asks/<id>.json. Whooper
- * no longer writes or lists them (Shown.asks), so the Ask panel's threads of them stay empty. */
-export interface Ask {
-  /** Its number, n of asks/<n>.json. */
-  id: number;
-  /** The number of the ask that started its conversation: its own for a new question, an earlier one's
-   * for a follow-up. */
-  thread: number;
-  question: string;
-  finding: string | null;
-  /** Text the user selected in the review, and where it sits, such as "Description" or
-   * "src/api.go:42"; absent or null for a question about nothing selected. A follow-up has none of its
-   * own: its conversation's first ask holds it. */
-  quote?: string | null;
-  from?: string | null;
-  /** asking while whooper ask runs, interrupted once its process is gone without an answer (as when
-   * Prompting Time quit), stopped when the user stopped it (Stop), answered, or failed with `error`; an
-   * older Whooper leaves it out of what is always an answer. */
-  status?: AskStatus;
-  /** The answer, once there is one. */
-  answer?: string | null;
-  /** The answer so far, asks/<id>.partial.md, while the agent writes it or after it was interrupted or
-   * failed partway; absent once answered, and for a Devin ask that fell back to `devin -p`, which
-   * writes its answer only at the end. */
-  partial?: string;
-  /** What the agent did so far, one line per tool it called, such as "Reading diff.patch", from
-   * asks/<id>.steps.txt, while it asks and after the user stopped it; absent otherwise, and for a
-   * Devin ask that fell back to `devin -p`. */
-  steps?: string[];
-  /** While it asks, what its watchdog says, such as that it stalled; absent otherwise. */
-  progress?: Progress;
-  /** Why it failed. */
-  error?: string | null;
-  /** When it started, in UTC; a retry starts it again. */
-  started_at?: string;
-  /** The AI that answers it, such as codex; left out by an older Whooper. */
-  agent?: string;
-  /** On the first ask of a conversation whooper swarm started: the angle its agent attacks the PR
-   * from, such as "inputs", and that angle's title, such as "Edge-case inputs". */
-  swarm?: SwarmAngle | null;
-}
-
 /** What stands in for the PR in a review of local work (whooper review-local-work). */
 export interface LocalWork {
   path: string;
@@ -1243,11 +1197,6 @@ export interface Capture {
  * an output's text, with the file's path. */
 export type CaptureSide = { data_url: string; path: string; text?: undefined } | { text: string; path: string; data_url?: undefined };
 
-export type AskStatus = "asking" | "answered" | "failed" | "interrupted" | "stopped";
-
-/** An ask's status, an older Whooper's saved ask counting as answered. */
-export const askStatus = (ask: Ask): AskStatus => ask.status ?? "answered";
-
 export type Verdict = "approve_once_ci_passes" | "look_first";
 
 /** A finding in findings.json (schemas/findings.json), with the fields the page and its fake host read. */
@@ -1353,12 +1302,11 @@ export interface AddedComment {
   line: number | null;
   side: "LEFT" | "RIGHT";
   text: string;
-  /** Who wrote it: the user, the review's agent in its answer to ask `ask`, or the review's agent as
+  /** Who wrote it: the user, the agent of an Ask conversation in its answer, or the review's agent as
    * the suggested comment of place to look `place`; submit marks the agent's "AI comment (vetted)".
    * Absent, from before comments had an origin, it is the user's. `finding` is a carried comment that
    * was a finding or left-out candidate of the previous review, which posts as that finding would. */
   origin?: "user" | "ask" | "place" | "finding";
-  ask?: number;
   /** For origin ask: the Ask conversation on eevee-chat whose answer it is (whooper draft --from-chat). */
   chat?: string;
   place?: string;
@@ -1710,11 +1658,11 @@ export interface CodeExplanation {
 }
 
 /** One whooper-draft change: include <id>, leave-out <id>, text <id> <text>, add <path> <side> <line>
- * <text> [--from-ask <ask>], remove <id>, approve, comment, or message <text>. */
+ * <text> [--from-chat <chat> | --from-place <place>], remove <id>, approve, comment, or message <text>. */
 export type DraftChange =
   | { op: "include" | "leave-out" | "include-fix" | "leave-out-fix"; finding: string }
   | { op: "text"; finding: string; text: string }
-  | { op: "add"; path: string; side: "LEFT" | "RIGHT"; line: number; text: string; fromAsk?: number; fromChat?: string; fromPlace?: string }
+  | { op: "add"; path: string; side: "LEFT" | "RIGHT"; line: number; text: string; fromChat?: string; fromPlace?: string }
   | { op: "remove"; finding: string }
   | { op: "dismiss"; place: string }
   | { op: "approve" | "comment" }

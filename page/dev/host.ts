@@ -1,6 +1,5 @@
 import { createFakeHost } from "../src/fakeHost";
-import type { Shown } from "../src/protocol";
-import { approvalReviews, localReviews, NAME_RUN, HUNKS_PATCH, longFlow, manyReviews, MEDIA_DESCRIPTION, MEDIA_DESCRIPTION_HTML, mediaDescriptionImages, ownStack, queuedReviews, REGIONS_PATCH, RETRY_RUN, retryExplainer, retryLeftOut, retryOverview, retryOverviewWithExtras, stackedReviews, widgetsStack, wrapFlow } from "../src/fixtures";
+import { approvalReviews, localReviews, HUNKS_PATCH, longFlow, manyReviews, MEDIA_DESCRIPTION, MEDIA_DESCRIPTION_HTML, mediaDescriptionImages, ownStack, queuedReviews, REGIONS_PATCH, RETRY_RUN, retryExplainer, retryLeftOut, retryOverview, retryOverviewWithExtras, stackedReviews, widgetsStack, wrapFlow } from "../src/fixtures";
 
 // Shows the page as Prompting Time will: in an iframe sandboxed to scripts only, so the page has an
 // opaque origin and talks to this window through postMessage alone, here with the fake host. As in
@@ -51,11 +50,6 @@ const query = new URLSearchParams(location.search);
 const frame = document.createElement("iframe");
 frame.title = "Whooper";
 frame.sandbox.add("allow-scripts");
-// PROTOTYPE: ?draft=on gives the retry review (PR 131, with a message) and the names review (PR 133,
-// without one) an answered question each, citing two files, whose Draft comments places drafts in a
-// few seconds (src/review/answerDrafts.tsx). ?drafting=fail makes drafting fail, to see the answer as
-// written offered instead.
-const DRAFT = query.get("draft");
 frame.src = "/index.html";
 document.body.append(frame);
 const flow = ({ long: longFlow, wrap: wrapFlow } as Record<string, (() => ReturnType<typeof longFlow>) | undefined>)[query.get("flow") ?? ""]?.();
@@ -70,65 +64,6 @@ const TABLE_ANSWER = [
   "",
   "Nothing else reads `slugify` after this PR.",
 ].join("\n");
-// The start of the follow-up that drafts comments (DRAFT_PREFIX in src/review/answerDrafts.tsx).
-const isDraftQuestion = (question: string) => question.startsWith("Draft my review comments from");
-const DRAFT_ASKS = {
-  [RETRY_RUN]: {
-    question: "Does anything cap the delay between retries?",
-    answer: [
-      "No. `RetryPolicy::delay` doubles the wait on every attempt and nothing caps it, so the client's fifth try waits 4 s and a policy with more attempts grows fast.",
-      "",
-      "- `src/retry.rs:7` computes `250 * 2u64.pow(n)` with no `min`.",
-      "- `src/client.rs:2` builds the policy with `attempts: 5` and no limit on the wait.",
-      "- I added a test with `attempts: 12`: the last try waited 8.5 minutes, past the upload's 5-minute timeout in `src/client.rs:40`, so the upload fails before its last try runs.",
-      "- `cargo test retry` passed, 4 tests; none checks a delay over 10 s.",
-    ].join("\n"),
-    // Three drafts: two on changed lines of two files, and one citing a line outside the diff, which
-    // the page moves to the review message with a note.
-    drafted: [
-      "### src/retry.rs:7",
-      "**issue:** Nothing caps this delay. With 12 attempts the last try waits 8.5 minutes, so the upload's 5-minute timeout fires first. Could `delay` take a max, say 60 s?",
-      "",
-      "### src/client.rs:2",
-      "**question:** Should the client pass that max here once `RetryPolicy` has one? Five attempts wait 7.75 s in total today, which is fine, but nothing stops a bigger number.",
-      "",
-      "### src/client.rs:40",
-      "A test that pins the longest wait would keep this from coming back. `cargo test retry` has none over 10 s.",
-    ].join("\n"),
-  },
-  [NAME_RUN]: {
-    question: "What happens to projects created before this change?",
-    answer: [
-      "They keep their buckets. `Create` checks the name only when a project is created, and nothing renames or re-checks existing projects.",
-      "",
-      "- `internal/projects/create.go:11` calls `ValidateName` before `newProject`; `Rename` doesn't call it.",
-      "- `internal/projects/name.go:6` allows `a--b`, which bucket names allow too.",
-      "- `go test ./internal/projects/...` passed, 12 tests, including `TestCreateKeepsOldSlug`.",
-    ].join("\n"),
-    drafted: [
-      "### internal/projects/create.go:11",
-      "**question:** Old projects skip this check, since only `Create` calls `ValidateName`. Is that on purpose? `TestCreateKeepsOldSlug` says yes, so a line in the description would help.",
-      "",
-      "### Review message",
-      "Approving. Projects created before this change keep their buckets, and the tests cover it.",
-    ].join("\n"),
-  },
-};
-const draftShown: Record<string, Partial<Shown>> = DRAFT
-  ? {
-      [RETRY_RUN]: {
-        asks: [{ id: 1, thread: 1, question: DRAFT_ASKS[RETRY_RUN].question, finding: null, status: "answered" as const, answer: DRAFT_ASKS[RETRY_RUN].answer, agent: "claude" }],
-        drafts: { event: "COMMENT" as const, message: "Thanks for moving this to a policy. It reads much better than the loop.", findings: { "1": { included: true } } },
-      },
-      [NAME_RUN]: {
-        asks: [{ id: 1, thread: 1, question: DRAFT_ASKS[NAME_RUN].question, finding: null, status: "answered" as const, answer: DRAFT_ASKS[NAME_RUN].answer, agent: "claude" }],
-      },
-    }
-  : {};
-// The run whose draft runs, which the fake's `answer` isn't told; `wait` sees it first.
-const DRAFT_RUN = { current: "" };
-const draftedFor = (run: string) =>
-  DRAFT_ASKS[run as keyof typeof DRAFT_ASKS]?.drafted ?? "Thanks. One question before I approve: what happens when the retry budget runs out?";
 const host = createFakeHost((message) => frame.contentWindow?.postMessage(message, "*"), {
   confirmSubmit: (text) => window.confirm(text),
   confirmEdit: (text) => window.confirm(text),
@@ -139,7 +74,6 @@ const host = createFakeHost((message) => frame.contentWindow?.postMessage(messag
   theme: query.get("theme") === "light" || query.get("theme") === "dark" ? (query.get("theme") as "light" | "dark") : undefined,
   openOnReady: query.get("route") ?? (query.has("review") ? `/reviews/${query.get("review")}` : "/"),
   shown: {
-    ...draftShown,
     ...(query.get("submitted") === "on"
       ? {
           "20310727T010246Z-101": { submitted: { status: "posted", request: { event: "APPROVE", body: "Looks good. The cache split reads well." }, response: { id: 7001, html_url: "https://github.com/example-org/widgets/pull/101#pullrequestreview-7001" } } },
@@ -171,18 +105,13 @@ const host = createFakeHost((message) => frame.contentWindow?.postMessage(messag
     query.get("lines") === "gone" && action === "show-review" && args.includes("--file")
       ? `whooper-show: can't load more lines: commit ${args[0] === "20310727T010246Z-101" ? "4012ccf3a9d1" : "5e8f1a2b3c4d"} is not in the local copy of example-org/widgets`
       : null,
-  answer: (question) => (isDraftQuestion(question) ? draftedFor(DRAFT_RUN.current) : query.get("answer") === "table" ? TABLE_ANSWER : undefined) as string,
-  askFails: (question) => (query.get("drafting") === "fail" && isDraftQuestion(question) ? "the agent's session ended: the API answered 529 Overloaded." : null),
+  answer: () => (query.get("answer") === "table" ? TABLE_ANSWER : undefined) as string,
   codeExplanation: (path, name) => (name === "parseLimit" ? PARSE_LIMIT_EXPLANATION : { ...PARSE_LIMIT_EXPLANATION, does: `Runs \`${name}\` in \`${path.split("/").at(-1)}\` for its caller.`, callers: [] }),
   // ?slow=post holds whooper-submit's post for a minute once the user confirmed, to see the list's
   // "Sending…" row while it posts.
   post: () => ((query.get("slow") ?? "").split(",").includes("post") ? new Promise((resolve) => setTimeout(resolve, 60_000)) : undefined),
-  wait: (action, args) => {
+  wait: (action) => {
     if ((query.get("slow") ?? "").split(",").includes(action)) return new Promise((resolve) => setTimeout(resolve, 60_000));
-    if (action === "ask" && args[1] && isDraftQuestion(args[1])) {
-      DRAFT_RUN.current = args[0];
-      return new Promise((resolve) => setTimeout(resolve, 5_000));
-    }
     return undefined;
   },
 });

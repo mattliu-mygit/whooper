@@ -1,6 +1,7 @@
 import { screen, waitFor, within } from "@testing-library/dom";
 import { afterEach, describe, expect, it } from "vitest";
 import { RETRY_RUN } from "./fixtures";
+import type { AskChat } from "./protocol";
 import { renderWithFakeHost } from "./test/connect";
 import { editor, noReads, pause, RUN, thread, typeWhileChanging, unshown } from "./test/typing";
 import { fireEvent, openReview, press, SLOW, walkthrough } from "./test/review";
@@ -54,11 +55,22 @@ describe("typing while running reviews change their files", () => {
   }, 30_000);
 
   it("keeps the Diff's draft editor and the Ask panel's follow-up as typed while an answer streams in, which shows at once", async () => {
-    const asking = { id: 1, thread: 1, question: "Why?", finding: null, status: "asking" as const, started_at: new Date().toISOString() };
-    const host = openReview(RUN, { asks: [asking] });
+    const id = "a".repeat(32);
+    const asking: AskChat = {
+      id,
+      run_id: RUN,
+      agent: "claude",
+      quote: null,
+      from: null,
+      finding: null,
+      started_at: new Date().toISOString(),
+      context: null,
+      chat: { format: 1, id, status: "running", items: [{ kind: "user", id: "u", text: "Why?", at: 0 }], queue: [], queue_held: false, context: null },
+    };
+    const host = openReview(RUN, { chats: [asking] });
     const card = await thread("config_test.go:18");
     const panel = await screen.findByRole("complementary", { name: "Ask about this PR" });
-    const follow = within(panel).getByRole("textbox", { name: "Question" }) as HTMLTextAreaElement;
+    const follow = within(panel).getByRole("textbox") as HTMLTextAreaElement;
     const texts = ["It reads", "It reads the", "It reads the config", "It reads the config and", "It reads the config and the env", "It reads the config and the env."];
     for (const [round, box] of [editor(card), follow].entries()) {
       box.focus();
@@ -68,7 +80,7 @@ describe("typing while running reviews change their files", () => {
         const typed = `a${"x".repeat(n + 1)}b`;
         fireEvent.input(box, { target: { value: typed } });
         box.setSelectionRange(n + 2, n + 2);
-        host.streamAsk(RUN, 1, so_far);
+        host.streamChat(RUN, id, so_far);
         await pause(500);
         expect(panel.querySelector(".sc-streaming")?.textContent).toBe(so_far);
         expect(document.activeElement).toBe(box);
@@ -76,7 +88,7 @@ describe("typing while running reviews change their files", () => {
         expect(box.value).toBe(typed);
         expect([box.selectionStart, box.selectionEnd]).toEqual([n + 2, n + 2]);
       }
-      // Only the asks were read: the review's read would wait for the focus to leave the box.
+      // Only the chats were read: the review's read would wait for the focus to leave the box.
       expect(host.calls("show-review").filter((args) => args.length === 1).length).toBe(before);
     }
   }, 30_000);
