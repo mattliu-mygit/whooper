@@ -87,7 +87,7 @@ Whooper reads GitHub for them, read-only.
 ## Quick start
 
 Whooper needs `gh` signed in, [slackdump](https://github.com/rusq/slackdump) signed in when it reads
-Slack, `git`, `docker`, the CLI of the AI you pick signed in, and Rust 1.88 or later to build it.
+Slack, `git`, `docker`, the CLI of the AI you pick signed in, and Rust 1.89 or later to build it.
 [Set it up](#set-it-up) has the details.
 
 ```sh
@@ -148,6 +148,22 @@ name search. A package's TypeScript 7, which has no JavaScript API, gets name se
    `repo-notes.example.md` next to the config and name them in the repo's table. Setup prepares
    what a review needs beyond the two checkouts, such as dependencies or a database; teardown
    removes it; the notes go into the review prompt.
+
+   The example files, each scrubbed and checked by the tests against what Whooper reads:
+
+   | File | What it configures |
+   | --- | --- |
+   | `examples/config.example.toml` | Whooper's config: you, GitHub, Slack, the AI each job runs on and each AI's models and levels, reviews, asks, swarms, fixes, the schedule, and one table per repo; every optional setting shown at its default |
+   | `examples/setup.example.sh` | A repo's setup script, which prepares a review's checkouts, such as starting a database |
+   | `examples/teardown.example.sh` | A repo's teardown script, which removes what setup started |
+   | `examples/repo-notes.example.md` | A repo's notes, which go into its review prompt |
+   | `examples/notify.example.sh` | The `[schedule] notify` script, which shows a macOS notification when a review finishes or fails |
+
+   Whooper keeps no secret of its own: GitHub is gh's login, Slack is slackdump's, and each AI its
+   CLI's sign-in. Reviews, asks, and swarms on a provider take eevee's config, `[whooper] review`,
+   `ask`, and `swarm` there, with the provider's key and each repo's environment file and its setup
+   secrets; eevee's [scrubbed examples](https://github.com/mattliu-mygit/rust-eevee/tree/main/examples)
+   show both.
 3. Make a partial clone of each repo, which fetches file contents only when a checkout needs them:
 
    ```sh

@@ -90,6 +90,65 @@ fn the_example_config_loads_with_every_value_whooper_reads() {
     assert!(config.exists());
 }
 
+/// The example scripts as bash reads them, and the notification script run as a round runs it, with
+/// a stand-in osascript: each parses, and notify.example.sh logs the review and shows it.
+#[test]
+fn the_example_scripts_parse_and_the_notification_script_runs() {
+    let examples = root().join("examples");
+    for name in [
+        "setup.example.sh",
+        "teardown.example.sh",
+        "notify.example.sh",
+    ] {
+        let parsed = std::process::Command::new("/bin/bash")
+            .arg("-n")
+            .arg(examples.join(name))
+            .output_locked()
+            .unwrap();
+        assert!(
+            parsed.status.success(),
+            "{name}: {}",
+            String::from_utf8_lossy(&parsed.stderr)
+        );
+    }
+    let dir = tempfile::tempdir().unwrap();
+    let bin = dir.path().join("bin");
+    fs::create_dir(&bin).unwrap();
+    let shown = dir.path().join("shown");
+    let osascript = bin.join("osascript");
+    fs::write(
+        &osascript,
+        format!(
+            "#!/bin/sh\ncat > /dev/null\necho \"$2: $3\" > '{}'\n",
+            shown.display()
+        ),
+    )
+    .unwrap();
+    fs::set_permissions(&osascript, fs::Permissions::from_mode(0o755)).unwrap();
+    let state = dir.path().join("state");
+    fs::create_dir_all(state.join("whooper")).unwrap();
+    let ran = std::process::Command::new(examples.join("notify.example.sh"))
+        .args(["Whooper: review done", "example-org/app#7 is ready"])
+        .env("PATH", format!("{}:/usr/bin:/bin", bin.display()))
+        .env("XDG_STATE_HOME", &state)
+        .output_locked()
+        .unwrap();
+    assert!(
+        ran.status.success(),
+        "{}",
+        String::from_utf8_lossy(&ran.stderr)
+    );
+    assert_eq!(
+        fs::read_to_string(&shown).unwrap(),
+        "Whooper: review done: example-org/app#7 is ready\n"
+    );
+    let log = fs::read_to_string(state.join("whooper/notifications.log")).unwrap();
+    assert!(
+        log.ends_with("Whooper: review done: example-org/app#7 is ready\n"),
+        "{log}"
+    );
+}
+
 #[test]
 fn settings_get_fills_in_whoopers_defaults() {
     let w = Whooper::new();
