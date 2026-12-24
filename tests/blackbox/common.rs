@@ -800,12 +800,13 @@ done"#
         path.exists().then(|| read_json(&path))
     }
 
-    /// Starts a process whose command line names command, standing in for a live copy of it. It is sleep
-    /// itself, under that name, so a kill ends it, where a script would leave its sleep running.
+    /// Starts a process whose command line names command, such as whooper-review, as `whooper review`,
+    /// standing in for a live copy of it. It is sleep itself, under that name, so a kill ends it, where
+    /// a script would leave its sleep running.
     pub fn holder(&self, command: &str) -> Holder {
         Holder(
             Command::new("sleep")
-                .arg0(command)
+                .arg0(command.replacen('-', " ", 1))
                 .arg("30")
                 .spawn_locked()
                 .unwrap(),

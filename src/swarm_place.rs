@@ -632,8 +632,7 @@ fn lock_until(run: &Path, deadline: Instant) -> Result<Flock> {
     }
 }
 
-/// Whether process pid still runs a whooper ask, a whooper review-local-work, or review-local, its
-/// name before, which a copy from before the rename still runs across an update, or a whooper run,
+/// Whether process pid still runs a whooper ask, a whooper review-local-work, or a whooper run,
 /// whose host holds the Ask chats on a provider (src/ask_chat.rs), as a user of the snapshot does; a
 /// process that exists counts too when ps couldn't say what it runs, so a failed ps never deletes a
 /// snapshot in use.
@@ -644,7 +643,6 @@ fn live(processes: &lock::Processes, pid: i64) -> bool {
         && (processes.is_empty()
             || processes.runs(pid, "whooper-ask")
             || processes.runs(pid, "whooper-review-local-work")
-            || processes.runs(pid, "whooper-review-local")
             || processes.runs(pid, "whooper-run"))
 }
 
@@ -817,11 +815,11 @@ mod tests {
     use super::*;
 
     #[test]
-    fn a_review_of_local_work_holds_the_snapshot_by_its_name_now_or_before_the_rename() {
+    fn a_review_of_local_work_holds_the_snapshot_by_its_name() {
         let me = std::process::id() as i64;
         let runs = |line: &str| live(&lock::Processes::listing(&[(me, line)]), me);
         assert!(runs("/x/bin/whooper review-local-work --wait"));
-        assert!(runs("/x/bin/whooper review-local --wait --swarm 2"));
+        assert!(!runs("/x/bin/whooper review-local --wait --swarm 2"));
         assert!(runs("/x/bin/whooper ask 20310727T010246Z-local q"));
         assert!(!runs("/x/bin/whooper reviews"));
     }

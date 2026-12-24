@@ -754,7 +754,7 @@ mod tests {
     #[test]
     fn a_running_record_a_live_review_holds_is_dropped() {
         let state = State::new();
-        let holder = state.path().join("bin/whooper-review");
+        let holder = state.path().join("bin/whooper");
         fs::create_dir_all(holder.parent().unwrap()).unwrap();
         fs::write(&holder, "#!/bin/sh\nsleep 30\n").unwrap();
         std::os::unix::fs::PermissionsExt::set_mode(
@@ -762,7 +762,10 @@ mod tests {
             0o755,
         );
         fs::set_permissions(&holder, std::os::unix::fs::PermissionsExt::from_mode(0o755)).unwrap();
-        let mut live = std::process::Command::new(&holder).spawn_locked().unwrap();
+        let mut live = std::process::Command::new(&holder)
+            .arg("review")
+            .spawn_locked()
+            .unwrap();
         let lock = state.path().join("locks/example-org-example-repo-12");
         fs::create_dir_all(&lock).unwrap();
         fs::write(lock.join("pid"), format!("{}\n", live.id())).unwrap();

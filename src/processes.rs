@@ -52,18 +52,16 @@ struct Row {
 }
 
 impl Row {
-    /// The Whooper command the process runs and its arguments, by its command line: whooper review
-    /// item.json, or whooper-review item.json from before commands became subcommands; None for
-    /// any other program.
+    /// The Whooper command the process runs and its arguments, by its command line, such as whooper
+    /// review item.json; None for any other program.
     fn whooper(&self) -> Option<(&str, Vec<&str>)> {
         let mut words = self.command.split_whitespace();
         let program = words.next()?;
-        let name = program.rsplit('/').next().unwrap_or(program);
-        if name == "whooper" {
-            let sub = words.next()?;
-            return Some((sub, words.collect()));
+        if program.rsplit('/').next() != Some("whooper") {
+            return None;
         }
-        Some((name.strip_prefix("whooper-")?, words.collect()))
+        let sub = words.next()?;
+        Some((sub, words.collect()))
     }
 }
 
@@ -903,7 +901,7 @@ mod tests {
     fn ps_lines_parse_into_rows_and_name_whoopers_commands() {
         let rows = parse_ps(
             "  101     1    1-02:03:04 /x/bin/whooper run\n\
-             202   101       05:06 /x/bin/whooper-round\n\
+             202   101       05:06 /x/bin/whooper round\n\
              303   202       00:07 /usr/bin/git fetch origin\n\
              garbage\n",
         );
@@ -911,7 +909,7 @@ mod tests {
             rows,
             [
                 row(101, 1, 93_784, "/x/bin/whooper run"),
-                row(202, 101, 306, "/x/bin/whooper-round"),
+                row(202, 101, 306, "/x/bin/whooper round"),
                 row(303, 202, 7, "/usr/bin/git fetch origin"),
             ]
         );

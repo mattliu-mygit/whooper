@@ -2315,7 +2315,7 @@ fn a_round_on_a_provider_runs_provider_parallel_reviews_at_once_whatever_the_mac
     // A fix agent a review started on its own runs on this Mac, which takes none of the provider's
     // slots: a review about to start one holds its marker while its process runs.
     let mut reviewer = std::process::Command::new("sh")
-        .args(["-c", "sleep 120; :", "whooper-review"])
+        .args(["-c", "sleep 120; :", "whooper", "review"])
         .spawn_locked()
         .unwrap();
     fs::create_dir_all(w.state.join("fixing")).unwrap();

@@ -268,8 +268,8 @@ fn stale_lock(seen: &lock::Processes, pid: i64) -> bool {
 /// Removes, or with remove false only lists, the PR locks under <state>/locks whose review no longer
 /// runs (stale_lock), each with its size, the work/ folder in it included. Only PR locks are folders
 /// with a pid file there (src/review.rs): run.lock and round.lock sit in <state>, and the slots
-/// (lock::wait_slot) are files. It removes them under the exclusive flock lock::take holds while it
-/// makes or takes over a lock, and keeps a lock with no pid yet, so it never removes one a command
+/// (lock::wait_slot) are files. It removes them under the exclusive flock eevee_os::run_lock::take holds
+/// while it makes or takes over a lock, and keeps a lock with no pid yet, so it never removes one a command
 /// is still making; a dry run reads under the shared flock, as live_runs does. It also keeps the lock
 /// of a run whose teardown script is still pending (cleanups::pending_runs), which runs, after the
 /// killed review, with the variables file in the lock's work/ (WHOOPER_SETUP_ENV).
@@ -1287,7 +1287,7 @@ mod tests {
         let locks = state.path().join("locks");
         // A process whose command line names whooper-review, as a review's does.
         let mut reviewer = std::process::Command::new("sh")
-            .args(["-c", "sleep 30; :", "whooper-review"])
+            .args(["-c", "sleep 30; :", "whooper", "review"])
             .spawn_locked()
             .unwrap();
         let pr_lock = |name: &str, pid: Option<u32>| {

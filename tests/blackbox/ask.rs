@@ -1853,7 +1853,7 @@ fn stop_refuses_an_ask_it_cannot_name_one_not_being_answered_and_a_process_that_
         &format!("process {} is not ask 3's whooper ask", other_run.id()),
     );
     let mut later = std::process::Command::new("/bin/sh")
-        .arg0("whooper-ask")
+        .arg0("whooper ask")
         .args(["-c", "sleep 30; :", RUN_ID])
         .spawn_locked()
         .unwrap();
@@ -1882,7 +1882,7 @@ fn stop_kills_an_ask_that_ignores_term_with_its_agents_tree_and_saves_the_record
     // A whooper ask about this run that ignores TERM, whose agent runs in a session of its own.
     let agent_pid = a.w.fakes.join("agent.pid");
     let mut ask = std::process::Command::new("/bin/bash")
-        .arg0("whooper-ask")
+        .arg0("whooper ask")
         .args([
             "-c",
             r#"trap '' TERM

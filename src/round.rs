@@ -80,6 +80,7 @@ use crate::config::{self, Whooper};
 use crate::fsx::{self, Object, Result, read_object, str_of};
 use crate::proc::{self, Ended};
 use crate::{clean, lock, status, sync, work};
+use eevee_os::run_lock;
 use eevee_os::spawn::Spawn;
 
 /// Runs whooper <args> in a session of its own with no input, and returns its exit code; a stop of
@@ -859,20 +860,21 @@ pub fn round(user: bool) -> Result<()> {
     let lock_dir = state.join("round.lock");
     let record_path = lock_dir.join("round.json");
     let started = jiff::Timestamp::now().as_second();
-    match lock::take(&state, &lock_dir, "whooper-round", |l| {
+    let held = match run_lock::take(&state, "round.lock", &lock::program("whooper-round"), |l| {
         save(
             &l.join("round.json"),
             &json!({"started_at": started, "step": if user { "start" } else { "sync" }, "selected": null,
                     "reviewing": [], "queued": [], "settling": [], "reviews": [], "user": user}),
         )
         .map_err(|e| std::io::Error::other(e.message))
-    })? {
-        lock::Taken::Mine => {}
-        lock::Taken::HeldBy(pid) => crate::fail!(
+    }) {
+        Ok(held) => held,
+        Err(run_lock::Taken::Held { pid }) => crate::fail!(
             "whooper-round: a round is already running, in process {pid}; see {}/pid",
             lock_dir.display()
         ),
-    }
+        Err(run_lock::Taken::Io(e)) => return Err(e.into()),
+    };
     let mut record: Object = read_object(&record_path).unwrap_or_default();
     let mut result = "interrupted";
     let mut reason: Option<String> = None;
@@ -1508,7 +1510,7 @@ pub fn round(user: bool) -> Result<()> {
                         "selected": if selected.is_null() { json!(0) } else { selected }, "reason": reason}),
             )?;
         }
-        let _ = fs::remove_dir_all(&lock_dir);
+        drop(held);
     }
     match outcome {
         Err(e) if e.code == 130 || proc::stopping() => Err(proc::stopped()),
@@ -1988,16 +1990,22 @@ pub fn run() -> Result<()> {
     let state = config::state_dir();
     proc::catch_signals();
     let lock_dir = state.join("run.lock");
-    let restarted = match lock::take(&state, &lock_dir, "whooper-run", |_| Ok(()))? {
-        lock::Taken::Mine => false,
-        // The lock this process took before it restarted in place, since no other live process can
-        // have this process ID.
-        lock::Taken::HeldBy(pid) if pid == std::process::id() as i64 => true,
-        lock::Taken::HeldBy(pid) => crate::fail!(
+    let held = match run_lock::take(
+        &state,
+        "run.lock",
+        &lock::program("whooper-run"),
+        |_| Ok(()),
+    ) {
+        Ok(held) => held,
+        Err(run_lock::Taken::Held { pid }) => crate::fail!(
             "whooper-run: process {pid} is already running Whooper; see {}/pid",
             lock_dir.display()
         ),
+        Err(run_lock::Taken::Io(e)) => return Err(e.into()),
     };
+    // The lock this process took before it restarted in place, since no other live process can have
+    // this process ID.
+    let restarted = held.resumed();
     let _ = fs::remove_file(state.join(RESTART));
     // whooper check deletes its ask when no whooper run takes it, so one left here is stale.
     let _ = fs::remove_file(state.join(CHECK_NOW));
@@ -2200,7 +2208,7 @@ pub fn run() -> Result<()> {
     backfills.stop();
     // Each Ask conversation's running turn ends with a note, its queue held (src/ask_chat.rs).
     crate::ask_chat::stop_host();
-    lock::release(&lock_dir);
+    drop(held);
     outcome
 }
 

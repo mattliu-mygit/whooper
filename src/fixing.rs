@@ -160,7 +160,7 @@ mod tests {
         let state = tempfile::tempdir().unwrap();
         // A process whose command line names whooper-ask, as an ask's does.
         let asker = std::process::Command::new("sh")
-            .args(["-c", "sleep 30; :", "whooper-ask"])
+            .args(["-c", "sleep 30; :", "whooper", "ask"])
             .spawn_locked()
             .unwrap();
         let ask = |run_id: &str, n: u64, record: Value| {
@@ -189,7 +189,7 @@ mod tests {
         mark(state.path(), "no-run", 1).unwrap();
         // A review about to start its fix agent, and one that ended before it did.
         let reviewer = std::process::Command::new("sh")
-            .args(["-c", "sleep 30; :", "whooper-review"])
+            .args(["-c", "sleep 30; :", "whooper", "review"])
             .spawn_locked()
             .unwrap();
         for (run_id, pid) in [("held", reviewer.id()), ("gone", 999_999_999)] {

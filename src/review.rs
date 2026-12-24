@@ -552,7 +552,10 @@ struct Review {
     repo: config::Repo,
     run_id: String,
     run: PathBuf,
+    /// The PR's lock folder, <state>/locks/<repo>-<pr>, and the lock itself while the review holds
+    /// it (eevee_os::run_lock), which goes as the review ends.
     lock: PathBuf,
+    held: Option<eevee_os::run_lock::RunLock>,
     /// The lock's work/ folder, which holds the files the review makes for itself.
     work: PathBuf,
     /// Whether the run directory exists, so a stop saves its reason there.
@@ -965,14 +968,21 @@ pub fn review(item_path: &Path, as_of: Option<&str>) -> Result<()> {
     // The work folder goes with the lock, so a review a SIGKILL cuts short leaves it for the next
     // review of the PR to delete, not in $TMPDIR for good.
     let work = lock_dir.join("work");
-    match lock::take(&state, &lock_dir, "whooper-review", |_| {
-        fs::create_dir(&work)
-    })? {
-        lock::Taken::Mine => {}
-        lock::Taken::HeldBy(pid) => {
+    let name = lock_dir
+        .strip_prefix(&state)
+        .expect("under the state folder");
+    let held = match eevee_os::run_lock::take(
+        &state,
+        &name.to_string_lossy(),
+        &lock::program("whooper-review"),
+        |_| fs::create_dir(&work),
+    ) {
+        Ok(held) => held,
+        Err(eevee_os::run_lock::Taken::Held { pid }) => {
             return Err(die(format!("process {pid} is already reviewing {named}")));
         }
-    }
+        Err(eevee_os::run_lock::Taken::Io(e)) => return Err(e.into()),
+    };
     // A head that only rebased keeps the PR's newest review, as when select finds it, also when the user
     // asked for this review (crate::rebase::carry_asked): no run folder is made, and the review prints
     // the run whose review still applies, which the round tells from a review's own run by its
@@ -986,7 +996,7 @@ pub fn review(item_path: &Path, as_of: Option<&str>) -> Result<()> {
                     crate::rebase::still_applies(&run)
                 );
                 println!("{}", run.display());
-                lock::release(&lock_dir);
+                drop(held);
                 return Ok(());
             }
             Ok(None) => {}
@@ -1005,6 +1015,7 @@ pub fn review(item_path: &Path, as_of: Option<&str>) -> Result<()> {
         run_id,
         run,
         lock: lock_dir,
+        held: Some(held),
         work,
         has_run: false,
         step: String::new(),
@@ -3855,7 +3866,7 @@ impl Review {
         self.act(|a| a.end("cleanup", None));
         // The watchdog stops before the lock goes, so no progress.json is written after.
         drop(self.watch.take());
-        lock::release(&self.lock);
+        drop(self.held.take());
     }
 }
 

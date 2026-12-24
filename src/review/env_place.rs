@@ -2134,10 +2134,8 @@ impl Place {
 /// Changes run's run.json place, for provider name, with change, holding a lock on run's folder so
 /// the review, its steps, and whooper clean --run never write it at once.
 pub fn update_place(run: &Path, name: &str, change: impl FnOnce(&mut Object)) -> Result<()> {
-    use std::os::fd::AsRawFd;
     let folder = fs::File::open(run)?;
-    // SAFETY: flock takes the folder's open descriptor, which lives until the end of this call.
-    unsafe { libc::flock(folder.as_raw_fd(), libc::LOCK_EX) };
+    folder.lock()?;
     let file = run.join("run.json");
     let mut ran = fsx::read_object(&file).unwrap_or_default();
     let mut place = ran

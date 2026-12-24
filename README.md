@@ -5069,8 +5069,10 @@ the recheck list while the commands above write to it.
   slot: `{"review": <pid>}` from right before the review began to finish until the agent's ask
   started, then `{"ask": <n>}` until that ask ends. The round deletes one whose review or ask no
   longer runs.
-- `run.lock/`: the running whooper-run's lock, with its process ID in `pid`. A lock whose process is
-  gone, or is now some other program, is stale, and the next whooper-run takes it over.
+- `run.lock/`: the running whooper-run's lock, with its process ID in `pid`: eevee-os's run lock
+  (`eevee_os::run_lock`), which Prompting Time reads too. A lock whose process is gone, or no longer
+  runs `whooper run`, is stale, and the next whooper-run takes it over. The PR locks and
+  `round.lock/` are the same kind of lock, held by `whooper review` and `whooper round`.
 - `sync/last.json`: what the last sync found ([Sync with GitHub](#sync-with-github)). The folder
   `sync/` is also the sync's lock.
 - `next-round`: the Unix time of the round whooper-run waits for, written before each wait and

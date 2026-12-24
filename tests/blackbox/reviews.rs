@@ -1458,7 +1458,7 @@ fn parking_a_review_still_running_stops_its_review() {
     let id = Reviews::name(&run);
     let root = r.w.root();
     let term = root.join("term");
-    let stand_in = root.join("review/whooper-review");
+    let stand_in = root.join("review/whooper");
     script(
         &stand_in,
         &format!(
@@ -1468,6 +1468,7 @@ fn parking_a_review_still_running_stops_its_review() {
         ),
     );
     let mut review = std::process::Command::new(&stand_in)
+        .arg("review")
         .spawn_locked()
         .unwrap();
     for _ in 0..200 {
