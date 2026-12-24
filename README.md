@@ -1552,8 +1552,9 @@ until you resume it.
 
 A Whooper from before every conversation was a chat saved each ask as `asks/<n>.json`. This Whooper
 no longer writes, lists, or resumes them, and `whooper show` leaves them out; the files stay in the
-run folder, and a one-time conversion of Whooper's state turns each conversation in them into a
-chat, which then lists as any other.
+run folder. Whooper has no code that converts them: until each is turned into a chat outside
+Whooper, its conversation doesn't show, and neither do the fixes an old fix agent made, so
+`submit --with-fixes` leaves them out and Generate fixes makes them again.
 
 
 ## Try to break a PR (swarm mode)
