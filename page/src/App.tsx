@@ -12,7 +12,7 @@ import { countIn, diffTexts, walkthroughTexts } from "./review/findText";
 import { createReviewMemory, type LastLook } from "./review/memory";
 import { OverviewReview, type ReviewMode } from "./review/OverviewReview";
 import { createReviewViews } from "./review/views";
-import { createNarrowFold } from "./narrowFold";
+import { createNarrowFold } from "solid-ditto";
 import { SettingsTab } from "./Settings";
 import { createStackPanel, StackPanel } from "./StackPanel";
 import { Sidebar, type Tab } from "./Sidebar";

@@ -297,7 +297,7 @@ describe("the sections, one per status", () => {
     // Past reviews' Removed restores them all from its link, which is its only action, so it has no ⋯ menu.
     click(link("done")!);
     click(within(await screen.findByRole("alertdialog", { name: "Remove 64 reviews from the list?" })).getByRole("button", { name: "Remove 64 reviews" }));
-    await said(/^Removed 64 reviews from the list\.Undo$/);
+    await said(/^Removed 64 reviews from the list\.$/);
     click(tab("Past reviews"));
     await list("Removed");
     expect(headings()).toEqual(["Removed · 64"]);
@@ -354,7 +354,7 @@ describe("the sections, one per status", () => {
     const remove = await screen.findByRole("alertdialog", { name: "Remove 120 reviews from the list?" });
     expect(remove).toHaveTextContent("They move to Past reviews, where Restore puts them back");
     click(within(remove).getByRole("button", { name: "Remove 120 reviews" }));
-    await said(/^Removed 120 reviews from the list\.Undo$/);
+    await said(/^Removed 120 reviews from the list\.$/);
     // Prompting Time passes at most 64 arguments to one call, so the 120 go in calls of 32, 32, 32, and 24.
     expect(host.calls("remove").slice(1).map((args) => args.length)).toEqual([64, 64, 64, 48]);
     expect(new Set(host.calls("remove").slice(1).flat()).size).toBe(121);
@@ -362,7 +362,7 @@ describe("the sections, one per status", () => {
     // The review selected before stays selected through every section's action.
     expect(bar()).toHaveTextContent("1 selected in Needs a look");
 
-    click(await enabled(() => within(screen.getByRole("status")).getByRole("button", { name: "Undo" })));
+    click(await enabled(() => within(screen.getByRole("status").parentElement!).getByRole("button", { name: "Undo" })));
     await waitFor(() => expect(headings()).toContain("Parked · 120"));
     // With --undo after each call's runs, 31 fit in a call.
     const undos = host.calls("remove").slice(5);
@@ -390,9 +390,9 @@ describe("the sections, one per status", () => {
     const skip = await screen.findByRole("alertdialog", { name: "Park 5 reviews?" });
     expect(skip).toHaveTextContent("They move to Parked with nothing posted to GitHub, a review that still runs stops");
     click(within(skip).getByRole("button", { name: "Park 5 reviews" }));
-    await said(/^Parked 5 reviews\.Undo$/);
+    await said(/^Parked 5 reviews\.$/);
     await waitFor(() => expect(headings()).toEqual(["Review failed · 1", "Parked · 6"]));
-    click(await enabled(() => within(screen.getByRole("status")).getByRole("button", { name: "Undo" })));
+    click(await enabled(() => within(screen.getByRole("status").parentElement!).getByRole("button", { name: "Undo" })));
     await waitFor(() => expect(headings()).toEqual(["Review failed · 1", "Reviewing · 5 queued", "Parked · 1"]));
     const queuedRuns = ["--item", expect.stringMatching(/Z-12$/), "--item", expect.stringMatching(/Z-11$/), "--item", expect.stringMatching(/Z-22$/), "--item", expect.stringMatching(/Z-21$/), "--item", expect.stringMatching(/Z-20$/)];
     expect(host.calls("park")).toEqual([queuedRuns, [...queuedRuns, "--undo"]]);
@@ -400,7 +400,7 @@ describe("the sections, one per status", () => {
     // A link on one review says its plain label, and runs without asking.
     expect(link("parked")).toHaveTextContent(/^Remove$/);
     click(await enabled(() => link("parked")!));
-    await said(/^Removed “Change number 30” from the list\.Undo$/);
+    await said(/^Removed “Change number 30” from the list\.$/);
     expect(screen.queryByRole("alertdialog")).not.toBeInTheDocument();
     expect(host.calls("remove")).toEqual([[expect.stringMatching(/Z-30$/)]]);
   });
@@ -508,14 +508,14 @@ describe("the sections, one per status", () => {
       await list("Review failed");
       click(screen.getByRole("checkbox", { name: "Select all 3 in Review failed" }));
       click(await enabled(() => within(bar()!).getByRole("button", { name: "Park all 3" })));
-      await said(/^Parked 2 reviews\.Undo$/);
+      await said(/^Parked 2 reviews\.$/);
       expect(screen.getByRole("alert")).toHaveTextContent("“Change number 11”: whooper-park: no run directory names this run");
       // One block sticks at the top of the tab's body: the line, which now holds the review that failed,
       // the notice with its Undo, and why it failed. The rows scroll under it.
       const stuck = stuckIn(screen.getByRole("status"));
       expect(stuckIn(bar()!)).toBe(stuck);
       expect(stuckIn(screen.getByRole("alert"))).toBe(stuck);
-      expect(stuck).toContainElement(within(screen.getByRole("status")).getByRole("button", { name: "Undo" }));
+      expect(stuck).toContainElement(within(screen.getByRole("status").parentElement!).getByRole("button", { name: "Undo" }));
       expect(stuck).not.toContainElement(document.querySelector<HTMLElement>(".w-sections"));
     } finally {
       removeCss();

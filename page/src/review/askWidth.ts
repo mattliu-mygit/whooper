@@ -1,4 +1,5 @@
 import { createSignal } from "solid-js";
+import { readStorage, writeStorage } from "solid-ditto";
 
 /** The Ask panel's widths in CSS pixels: its narrowest, the one it opens at, and the step of one
  * arrow key on its resize handle; at its widest it takes this share of the window. */
@@ -18,20 +19,15 @@ export type AskWidth = ReturnType<typeof createAskWidth>;
 
 /**
  * The Ask panel's width the user chose, kept in localStorage where the page has it and otherwise in
- * memory. Prompting Time sandboxes the page to scripts only, which gives it an opaque origin, and
- * there reading localStorage throws a SecurityError, so in Prompting Time the width lasts until the
- * page reloads, as the rest of the page's memory does (see memory.ts). `storage` stands in for
- * localStorage in tests.
+ * memory. Prompting Time sandboxes the page to scripts only, which gives it an opaque origin, where
+ * reading localStorage throws (readStorage then reads null), so in Prompting Time the width lasts
+ * until the page reloads, as the rest of the page's memory does (see memory.ts).
  */
-export function createAskWidth(storage: () => Storage | null = () => window.localStorage) {
+export function createAskWidth() {
   let kept: number | null = null;
   const stored = (): number | null => {
-    try {
-      const value = Number(storage()?.getItem(KEY) ?? NaN);
-      return Number.isFinite(value) && value > 0 ? value : null;
-    } catch {
-      return null;
-    }
+    const value = Number(readStorage(KEY) ?? NaN);
+    return Number.isFinite(value) && value > 0 ? value : null;
   };
   const [width, setWidth] = createSignal(stored() ?? ASK_WIDTH.initial);
   return {
@@ -43,11 +39,7 @@ export function createAskWidth(storage: () => Storage | null = () => window.loca
     save(value: number) {
       kept = Math.round(value);
       setWidth(kept);
-      try {
-        storage()?.setItem(KEY, String(kept));
-      } catch {
-        // An opaque origin has no localStorage; the width stays in memory.
-      }
+      writeStorage(KEY, String(kept));
     },
     /** The width kept last: localStorage's, or memory's where the page has no localStorage. */
     kept: () => stored() ?? kept,

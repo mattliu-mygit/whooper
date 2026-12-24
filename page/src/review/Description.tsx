@@ -1,8 +1,7 @@
 import { createMemo, createSignal, onSettled, Show } from "solid-js";
-import { CopyButton, Markdown } from "solid-ditto";
+import { CopyButton, Markdown, createFeedback, FeedbackLine } from "solid-ditto";
 import { Dynamic, type JSX } from "@solidjs/web";
 import manifest from "../../../prompting-time-plugin.json";
-import { createFeedback, FeedbackLine } from "../feedback";
 import type { DescriptionImage, SavedImage } from "../protocol";
 import type { PageStore } from "../store";
 import { ImageViewer, type ViewerImage } from "./ImageViewer";
@@ -380,7 +379,7 @@ export function Description(props: { store: PageStore; text: string }) {
           </>
         )}
       </Show>
-      <FeedbackLine feedback={opening} held={false} />
+      <FeedbackLine line={opening.line()} held={false} />
     </div>
   );
 }

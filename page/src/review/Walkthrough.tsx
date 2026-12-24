@@ -1,5 +1,5 @@
 import { createEffect, createMemo, createSignal, For, onSettled, Show, snapshot, untrack } from "solid-js";
-import { Button, CheckIcon, ChevronsLeftIcon, ChevronsRightIcon, CloseIcon, Diff, excerptFile, IconButton, Markdown, parsePatchFiles, type DiffLineAnnotation, type DiffMark, type DiffTarget, type FileDiffMetadata, type LineRange } from "solid-ditto";
+import { Button, CheckIcon, ChevronsLeftIcon, ChevronsRightIcon, CloseIcon, Diff, excerptFile, IconButton, Markdown, parsePatchFiles, type DiffLineAnnotation, type DiffMark, type DiffTarget, type FileDiffMetadata, type LineRange, createFeedback, FeedbackLine, createNarrowFold } from "solid-ditto";
 import type { JSX } from "@solidjs/web";
 import type { LineRange as CodeRange, Finding, Overview, Review } from "../protocol";
 import { draftFindings, leftOutByWhooper, type PageStore } from "../store";
@@ -9,11 +9,9 @@ import { createCodeRegions } from "../CodeRegions";
 import { ExplainRow } from "./CodeExplain";
 import { createMoreLines, MoreLinesBar } from "../MoreLines";
 import { excerptWindows } from "../lineWindows";
-import { createFeedback, FeedbackLine } from "../feedback";
 import { overlayOpen, typing } from "../keys";
 import { GlossaryProvider, Inline, plural, TITLE } from "../text";
 import { PostedMessage, postedReview } from "../PostedMessage";
-import { createNarrowFold } from "../narrowFold";
 import type { DiffLines } from "../Review";
 import { createSameMemo } from "../same";
 import { ConnectionsSummary } from "./Connections";
@@ -279,7 +277,7 @@ function CommentHere(props: { store: PageStore; place: Place; side: Finding["sid
           </Button>
           <Button onClick={cancel}>Cancel</Button>
         </div>
-        <FeedbackLine feedback={feedback} held={false} />
+        <FeedbackLine line={feedback.line()} held={false} />
       </div>
     </Show>
   );
@@ -339,7 +337,7 @@ function SuggestedComment(props: { store: PageStore; place: Place; side: Finding
       <div class="w-thread-body">
         <Markdown content={suggestion().body} />
       </div>
-      <FeedbackLine feedback={feedback} held={false} />
+      <FeedbackLine line={feedback.line()} held={false} />
     </section>
   );
 }

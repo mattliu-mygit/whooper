@@ -1,6 +1,5 @@
 import { createEffect, createSignal, onCleanup, Show } from "solid-js";
-import { Button } from "solid-ditto";
-import { createFeedback, FeedbackLine } from "./feedback";
+import { Button, createFeedback, FeedbackLine } from "solid-ditto";
 import type { RoundStep } from "./protocol";
 import { notRunning, type PageStore } from "./store";
 import { ago } from "./text";
@@ -112,8 +111,8 @@ export function TabHeader(props: { store: PageStore; title: string; words: strin
           {checking.pending() ? checkingWords() : (stepWords() ?? "Check now")}
         </Button>
       </div>
-      <FeedbackLine feedback={pausing} held={false} />
-      <FeedbackLine feedback={checking} held={false} />
+      <FeedbackLine line={pausing.line()} held={false} />
+      <FeedbackLine line={checking.line()} held={false} />
     </header>
   );
 }

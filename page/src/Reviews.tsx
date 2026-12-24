@@ -1,21 +1,10 @@
 import { createMemo, createSignal, flush, For, onCleanup, onSettled, Show, untrack } from "solid-js";
 import type { JSX } from "@solidjs/web";
-import {
-  Button,
-  ChevronDownIcon,
-  ChevronRightIcon,
-  ConfirmDialog,
-  EllipsisIcon,
-  Menu,
-  SearchIcon,
-  StatusDot,
-  type MenuItem,
-} from "solid-ditto";
+import { Button, ChevronDownIcon, ChevronRightIcon, ConfirmDialog, EllipsisIcon, Menu, SearchIcon, StatusDot, type MenuItem, createFeedback, FeedbackLine, type FeedbackState } from "solid-ditto";
 import manifest from "../../prompting-time-plugin.json";
 import { Details, providerName } from "./Details";
 import type { Dot, ListedReview, ListStack, Progress, QueuedRequest, QueuedReview, StatusItem, StatusReview } from "./protocol";
-import type { Outcome, PageStore, QueueTo, Span } from "./store";
-import { createFeedback, FeedbackLine, LineView, message, type Line } from "./feedback";
+import { message, type Outcome, type PageStore, type QueueTo, type Span } from "./store";
 import { overlayOpen, typing } from "./keys";
 import { RequestReview } from "./RequestReview";
 import { findKey } from "./review/find";
@@ -1380,7 +1369,7 @@ function RowList(props: {
     return { spots, at: base + own };
   };
   // Why the last move in the queue failed, under the list's line, until the next move.
-  const [moveLine, setMoveLine] = createSignal<Line | null>(null);
+  const [moveLine, setMoveLine] = createSignal<FeedbackState | null>(null);
   // Why Whooper kept the row of a later round out of the running round, on that row, until the next move.
   const [refused, setRefused] = createSignal<{ id: string; why: string } | null>(null);
   /** Moves row to spot: at once in the list, with the focus kept where it was and the row selected,
@@ -1733,9 +1722,9 @@ function RowList(props: {
             <Button onClick={clear}>Clear</Button>
           </div>
         </Show>
-        <LineView line={props.store.state.notice} held={busy()} />
-        <FeedbackLine feedback={feedback} held={busy()} />
-        <LineView line={moveLine()} held={busy()} />
+        <FeedbackLine line={props.store.state.notice} held={busy()} />
+        <FeedbackLine line={feedback.line()} held={busy()} />
+        <FeedbackLine line={moveLine()} held={busy()} />
       </div>
       <Show when={sections().length > 0} fallback={<p class="w-empty w-list-empty">{props.empty}</p>}>
         <div

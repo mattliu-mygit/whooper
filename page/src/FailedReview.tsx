@@ -1,7 +1,6 @@
 import { createSignal, For, Show, untrack } from "solid-js";
-import { Button, Markdown, StatusDot, Textarea } from "solid-ditto";
+import { Button, Markdown, StatusDot, Textarea, createFeedback, FeedbackLine } from "solid-ditto";
 import { newestAtCause } from "./Causes";
-import { createFeedback, FeedbackLine } from "./feedback";
 import { ReviewSteps } from "./ReviewSteps";
 import { AskChatView } from "./review/Ask";
 import { askStatus, type Shown, type StatusReview } from "./protocol";
@@ -250,7 +249,7 @@ export function NotReviewed(props: { store: PageStore; shown: Shown }) {
           </Button>
           <span class="w-hint">Starts a full review now, or as soon as a slot frees. Nothing posts.</span>
         </div>
-        <FeedbackLine feedback={feedback} held={busy()} />
+        <FeedbackLine line={feedback.line()} held={busy()} />
       </section>
     </section>
   );

@@ -1,8 +1,7 @@
 import { createSignal, For, onCleanup, Show } from "solid-js";
 import { StatusLine } from "solid-ditto/chat";
 import { Portal } from "@solidjs/web";
-import { Button, Textarea } from "solid-ditto";
-import { SLOW_MS } from "../feedback";
+import { Button, Textarea, FEEDBACK_SLOW_MS } from "solid-ditto";
 import { readPatch } from "../patch";
 import { askStatus, VETTED, type Ask } from "../protocol";
 import { askThreads, type PageStore } from "../store";
@@ -784,7 +783,7 @@ function Progress(props: { store: PageStore; session: Session }) {
         <div class="pd-actions">
           <StatusLine
             label="Drafting comments from the answer…"
-            slowAfter={SLOW_MS}
+            slowAfter={FEEDBACK_SLOW_MS}
           >
             <Button onClick={() => cancelDrafts(props.store)}>Cancel</Button>
           </StatusLine>

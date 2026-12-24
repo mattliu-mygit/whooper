@@ -1,6 +1,5 @@
 import { createEffect, createMemo, createSignal, For, onCleanup, onSettled, Show, untrack } from "solid-js";
-import { Button } from "solid-ditto";
-import { createFeedback, FeedbackLine } from "../feedback";
+import { Button, createFeedback, FeedbackLine } from "solid-ditto";
 import type { Capture, CaptureFrame, CaptureSide } from "../protocol";
 import type { PageStore } from "../store";
 import { plural } from "../text";
@@ -60,7 +59,7 @@ export function CaptureLine(props: { store: PageStore; captures: readonly Captur
         <Button onClick={(event) => props.onOpen(event.currentTarget)}>Play the change</Button>
       </Show>
       <Show when={last()?.status !== "capturing"}>{again(last() ? "Capture again" : "Capture the change")}</Show>
-      <FeedbackLine feedback={feedback} held={false} />
+      <FeedbackLine line={feedback.line()} held={false} />
     </div>
   );
 }

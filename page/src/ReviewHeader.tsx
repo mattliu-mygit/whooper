@@ -1,7 +1,6 @@
 import { createMemo, createSignal, For, onCleanup, Show } from "solid-js";
-import { ArrowLeftIcon, Button, Menu, type MenuItem } from "solid-ditto";
+import { ArrowLeftIcon, Button, Menu, type MenuItem, createFeedback, FeedbackLine, type FeedbackResult } from "solid-ditto";
 import { Details, providerName } from "./Details";
-import { createFeedback, FeedbackLine, type Said } from "./feedback";
 import { readPatch } from "./patch";
 import { CallError, type Approval, type Review, type StatusReview } from "./protocol";
 import type { ReviewMode } from "./review/OverviewReview";
@@ -236,7 +235,7 @@ export function ReviewHeader(props: {
   onCleanup(() => clearInterval(ticking));
 
   /** Says pending at once, runs task, then says what `said` makes of what it printed, or why it failed. */
-  function run(pending: string, task: () => Promise<string>, said: (printed: string) => Said) {
+  function run(pending: string, task: () => Promise<string>, said: (printed: string) => FeedbackResult) {
     if (store.heldNow()) return;
     void feedback.run(pending, async () => said(await task()));
   }
@@ -255,7 +254,7 @@ export function ReviewHeader(props: {
         <header class="w-review-header">
           <div class="w-review-header-bar">{back()}</div>
           <TitleRow store={store} entry={null} onOpen={openPullRequest} />
-          <FeedbackLine feedback={opening} held={false} />
+          <FeedbackLine line={opening.line()} held={false} />
         </header>
       }
     >
@@ -595,8 +594,8 @@ export function ReviewHeader(props: {
                 </div>
               )}
             </Show>
-            <FeedbackLine feedback={feedback} held={busy()} />
-            <FeedbackLine feedback={opening} held={false} />
+            <FeedbackLine line={feedback.line()} held={busy()} />
+            <FeedbackLine line={opening.line()} held={false} />
           </header>
         );
       }}

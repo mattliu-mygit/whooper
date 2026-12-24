@@ -1,6 +1,5 @@
 import { createMemo, createSignal, createUniqueId, Show } from "solid-js";
-import { Button, Markdown } from "solid-ditto";
-import { createFeedback, FeedbackLine, type Said } from "./feedback";
+import { Button, Markdown, createFeedback, FeedbackLine, type FeedbackResult } from "solid-ditto";
 import type { Carried } from "./protocol";
 import { addedComment, draftFindings, droppedComment, whyLeftOut, type PageStore } from "./store";
 import { ChangedTag, changedSince } from "./SinceImpact";
@@ -90,7 +89,7 @@ export function DraftThread(props: { store: PageStore; findingId: string }) {
   let editButton: HTMLButtonElement | undefined;
 
   /** Runs one change on the card's feedback line; resolves false when it failed or another ran. */
-  async function change(pending: string, work: () => Promise<Said>) {
+  async function change(pending: string, work: () => Promise<FeedbackResult>) {
     let ok = false;
     await feedback.run(pending, async () => {
       const said = await work();
@@ -343,7 +342,7 @@ export function DraftThread(props: { store: PageStore; findingId: string }) {
                 </Show>
               </div>
             </Show>
-            <FeedbackLine feedback={feedback} held />
+            <FeedbackLine line={feedback.line()} held />
           </section>
         );
       }}

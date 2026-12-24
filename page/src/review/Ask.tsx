@@ -1,7 +1,6 @@
 import { createEffect, createMemo, createSignal, For, Match, onCleanup, onSettled, Show, Switch, untrack } from "solid-js";
-import { Button, ChevronsLeftIcon, ChevronsRightIcon, IconButton, Markdown } from "solid-ditto";
+import { Button, ChevronsLeftIcon, ChevronsRightIcon, IconButton, Markdown, createFeedback, FeedbackLine, FEEDBACK_SLOW_MS } from "solid-ditto";
 import { AgentChat, Composer, EmptyState, ErrorNotice, Message, Queue, Quote, StatusLine, Step, Steps, StreamingText, Thread } from "solid-ditto/chat";
-import { createFeedback, FeedbackLine, SLOW_MS } from "../feedback";
 import { overlayOpen, typing } from "../keys";
 import { readPatch, showsLine } from "../patch";
 import { askStatus, type Ask, type AskChat, type Review, type SwarmAngle } from "../protocol";
@@ -443,7 +442,7 @@ export function SelectionBar(props: { ask: AskState; root: () => HTMLElement | u
               </Button>
               <Button onClick={closeBox}>Close</Button>
             </div>
-            <FeedbackLine feedback={feedback} held={false} />
+            <FeedbackLine line={feedback.line()} held={false} />
           </div>
         )}
       </Show>
@@ -570,7 +569,7 @@ function AskItem(props: { store: PageStore; ask: Ask; quote: string | null; from
         <Switch>
           {/* Until the retried ask's record says it asks again, which then shows its steps and Stop. */}
           <Match when={retry.pending() && (status() !== "asking" || props.ask.started_at === retried)}>
-            <FeedbackLine feedback={retry} held={false} />
+            <FeedbackLine line={retry.line()} held={false} />
           </Match>
           {/* The drafts under a drafting follow-up hold its text, to edit and place, in its place. */}
           <Match when={status() === "answered" && !(isDraft() && draftHere() && itemsOf(props.store, draftHere()!))}>
@@ -593,16 +592,16 @@ function AskItem(props: { store: PageStore; ask: Ask; quote: string | null; from
                 </div>
               )}
             </Show>
-            <FeedbackLine feedback={resuming} held={false} />
-            {/* Esc in the panel presses Stop (AskPanel). Asking… says still working once SLOW_MS passed
+            <FeedbackLine line={resuming.line()} held={false} />
+            {/* Esc in the panel presses Stop (AskPanel). Asking… says still working once FEEDBACK_SLOW_MS passed
                 since the ask started, as for an ask the user left and came back to. */}
-            <StatusLine label={isDraft() ? "Drafting comments…" : "Asking…"} since={props.ask.started_at} slowAfter={SLOW_MS}>
+            <StatusLine label={isDraft() ? "Drafting comments…" : "Asking…"} since={props.ask.started_at} slowAfter={FEEDBACK_SLOW_MS}>
               <Button data-ask-stop disabled={stopping.pending()} onClick={stop}>
                 {stopping.pending() ? "Stopping…" : "Stop"} <kbd>Esc</kbd>
               </Button>
             </StatusLine>
             <Show when={!stopping.pending()}>
-              <FeedbackLine feedback={stopping} held={false} />
+              <FeedbackLine line={stopping.line()} held={false} />
             </Show>
           </Match>
           <Match when={status() === "stopped"}>
@@ -626,12 +625,12 @@ function AskItem(props: { store: PageStore; ask: Ask; quote: string | null; from
           </Match>
         </Switch>
         <Show when={!retry.pending() && props.ask.started_at === retried && status() !== "answered"}>
-          <FeedbackLine feedback={retry} held={false} />
+          <FeedbackLine line={retry.line()} held={false} />
         </Show>
       </Message>
       {/* What Add as draft comment did, under its button. */}
       <Show when={status() === "answered"}>
-        <FeedbackLine feedback={feedback} held={false} />
+        <FeedbackLine line={feedback.line()} held={false} />
       </Show>
       <Show when={draftHere()}>{(session) => <DraftList store={props.store} session={session()} />}</Show>
     </div>
@@ -778,7 +777,7 @@ export function AskChatView(props: { store: PageStore; chat: AskChat; drafts?: b
           </div>
         )}
       </Show>
-      <FeedbackLine feedback={feedback} held={false} />
+      <FeedbackLine line={feedback.line()} held={false} />
       <Show when={refused()}>{(why) => <ErrorNotice title="Whooper refused that">{why()}</ErrorNotice>}</Show>
     </>
   );
@@ -1112,9 +1111,9 @@ export function AskPanel(props: { ask: AskState; width?: AskWidth }) {
                 </Message>
               )}
             </Show>
-            <FeedbackLine feedback={feedback} held={false} />
+            <FeedbackLine line={feedback.line()} held={false} />
           </Show>
-          <FeedbackLine feedback={swarming} held={false} />
+          <FeedbackLine line={swarming.line()} held={false} />
           <Show when={!thread() && !quote() && !asked()}>
             <EmptyState>
               <Show when={!store.isLocal()} fallback="Your agent reviewed this local work. Its swarm and capture agents' conversations show here; ask from the agent with whooper review-local-work.">
@@ -1124,8 +1123,10 @@ export function AskPanel(props: { ask: AskState; width?: AskWidth }) {
             </EmptyState>
           </Show>
         </Thread>
-        {/* ⌘↵ sends, as everywhere on the page. While an answer runs, the button says Queue. A review of
-            local work only shows its conversations: the agent that ran review-local-work asks. */}
+        {/* ⌘↵ sends, as everywhere on the page; plain Enter types a newline, so the footer names the key,
+            as the page's other buttons show theirs, since the box's send button is an icon. While an
+            answer runs, it queues. A review of local work only shows its conversations: the agent that
+            ran review-local-work asks. */}
         <Show when={!store.isLocal()}>
         <Composer
           class="ask-composer"
@@ -1139,6 +1140,11 @@ export function AskPanel(props: { ask: AskState; width?: AskWidth }) {
           onSubmit={() => void send()}
           submitLabel={thread() ? (queues() ? "Queue" : "Ask") : feedback.pending() ? "Asking…" : "Ask"}
           submitDisabled={(!thread() && feedback.pending()) || !question().trim()}
+          footer={
+            <p class="ask-composer-hint">
+              <kbd>⌘↵</kbd> {thread() && queues() ? "queues" : "asks"}
+            </p>
+          }
           textareaRef={(element) => (box = element)}
           onKeyDown={(event) => {
             // ↑ in an empty box edits the last queued follow-up, as a chat's ↑ edits the last message.
@@ -1212,7 +1218,7 @@ function AskQueueList(props: {
       onCancelEdit={props.done}
       footer={
         <>
-          <FeedbackLine feedback={sending} held={false} />
+          <FeedbackLine line={sending.line()} held={false} />
           <Show when={props.queue.saveFailed}>{(why) => <p class="w-hint ask-queue-note">Kept only until the page reloads: {why()}</p>}</Show>
         </>
       }

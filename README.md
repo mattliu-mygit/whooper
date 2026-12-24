@@ -2840,12 +2840,11 @@ model; `/dev/` opens the Reviews tab, `/dev/?review=<run id>` a review, and `/de
 any route, such as `/past`, `/settings`, or `/causes/docker_unavailable`. `/dev/?reviews=many` lists 92
 invented reviews instead of its own eight, today's in every section and 64 of them done, to see the
 lists full; none of them opens.
-The page installs `solid-ditto` 0.1.0 ([Ditto](https://github.com/mattliu-mygit/solid-ditto)) from
-npm, and `package-lock.json` pins its sha512 and its dependencies', so `npm ci` refuses a different
-build. Solid is a peer dependency, which the page supplies. Versions are exact and resolved as of
-`.npmrc`'s `before` date, and no install script runs. The date normally sits at least a week before
-a version is pinned; it was moved to just after `solid-ditto` 0.1.0 was published on 2026-12-10, so
-any package may be that new.
+The page installs `solid-ditto` ([Ditto](https://github.com/mattliu-mygit/solid-ditto)) from npm at
+the exact version `page/package.json` names, and `package-lock.json` pins its sha512 and its
+dependencies', so `npm ci` refuses a different build. Solid is a peer dependency, which the page
+supplies. Versions are exact and resolved as of `.npmrc`'s `before` date, and no install script runs;
+`.npmrc` says why `solid-ditto`, which is first-party, may be newer than that date.
 
 ### On Prompting Time's cloud instance
 

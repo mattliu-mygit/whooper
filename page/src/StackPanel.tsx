@@ -1,7 +1,6 @@
 import { createEffect, createMemo, createSignal, For, onSettled, Show, untrack } from "solid-js";
-import { Button, ChevronsRightIcon, IconButton, StatusDot } from "solid-ditto";
+import { Button, ChevronsRightIcon, IconButton, StatusDot, createFeedback, FeedbackLine } from "solid-ditto";
 import { PlaceMark, providerName } from "./Details";
-import { createFeedback, FeedbackLine } from "./feedback";
 import { typing } from "./keys";
 import type { Dot, ListedReview, QueuedRequest } from "./protocol";
 import { ACTIONS, failedWords, GROUPS, leftWords, whatOf, type ListFilters } from "./Reviews";
@@ -372,7 +371,7 @@ export function StackPanel(props: { store: PageStore; panel: StackPanelState; fi
           </div>
         </Show>
         <Show when={counts()}>{(words) => <p class="stack-panel-count">{words()}</p>}</Show>
-        <FeedbackLine feedback={feedback} held={busy()} />
+        <FeedbackLine line={feedback.line()} held={busy()} />
       </header>
       <div class="stack-panel-body">
         <Show

@@ -1,6 +1,5 @@
 import { createSignal, For, Show } from "solid-js";
-import { Button, Markdown } from "solid-ditto";
-import { createFeedback, FeedbackLine } from "../feedback";
+import { Button, Markdown, createFeedback, FeedbackLine } from "solid-ditto";
 import type { FollowUp, FollowUpItem, FollowUpStatus, Overview, ThreadReply } from "../protocol";
 import { isMessage, itemName, threadReplies, type PageStore } from "../store";
 import { Inline } from "../text";
@@ -324,7 +323,7 @@ function ThreadReplyDraft(props: { store: PageStore; reply: ThreadReply }) {
           <span class="w-hint">⌘↵ saves · Esc cancels</span>
         </div>
       </Show>
-      <FeedbackLine feedback={feedback} held />
+      <FeedbackLine line={feedback.line()} held />
     </section>
   );
 }

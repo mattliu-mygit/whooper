@@ -141,7 +141,7 @@ describe("an approval", () => {
     click(back()!);
     const failed = await screen.findByRole("alert", {}, SLOW);
     expect(failed).toHaveTextContent(/Failed: whooper-submit: posting failed; .*gh: HTTP 502$/s);
-    expect(failed.querySelector(".w-failed")).toHaveTextContent("Failed:");
+    expect(failed.closest("[data-failed]")?.querySelector("strong")).toHaveTextContent("Failed:");
     expect(rowOf(UPLOAD)).not.toHaveTextContent("Sending…");
   }, 30_000);
 

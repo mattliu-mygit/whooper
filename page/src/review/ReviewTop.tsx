@@ -1,8 +1,7 @@
 import { createSignal, For, Show, untrack } from "solid-js";
-import { Button, ChevronDownIcon, ChevronRightIcon, CloseIcon, IconButton, StatusDot, type Status } from "solid-ditto";
+import { Button, ChevronDownIcon, ChevronRightIcon, CloseIcon, IconButton, StatusDot, type Status, createFeedback, FeedbackLine } from "solid-ditto";
 import type { CommitSinceReview, Review, Shown, StatusReview } from "../protocol";
 import { carriedApply, countedDrafts, safeToApprove, type PageStore } from "../store";
-import { createFeedback, FeedbackLine } from "../feedback";
 import { rerunnable } from "../ReviewHeader";
 import { SinceImpactLine, type SinceTarget } from "../SinceImpact";
 import { commentsWords, plural, shortDate, shortSha, startedText, startOf, submittedText, unsafeReasons, verdictText, whenText } from "../text";
@@ -139,7 +138,7 @@ function SinceNotice(props: NoticeProps) {
           />
         )}
       </Show>
-      <FeedbackLine feedback={feedback} held={busy()} />
+      <FeedbackLine line={feedback.line()} held={busy()} />
       <Show when={open()}>
         <div class="since-notice-detail" id={`since-${props.entry.run_id}`}>
           <p>

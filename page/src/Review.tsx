@@ -1,12 +1,11 @@
 import { createMemo, createSignal, Errored, For, Show, untrack } from "solid-js";
-import { Button, ChevronsLeftIcon, ChevronsRightIcon, Diff, IconButton, type DiffLineAnnotation } from "solid-ditto";
+import { Button, ChevronsLeftIcon, ChevronsRightIcon, Diff, IconButton, type DiffLineAnnotation, createNarrowFold } from "solid-ditto";
 import type { JSX } from "@solidjs/web";
 import { DraftThread } from "./DraftThread";
 import { createCodeRegions } from "./CodeRegions";
 import { createMoreLines, MoreLinesBar } from "./MoreLines";
 import { hunkWindows } from "./lineWindows";
 import { highlighterProblem } from "./highlighter";
-import { createNarrowFold } from "./narrowFold";
 import { readPatch, showsLine, type PatchFile } from "./patch";
 import { createSameMemo } from "./same";
 import { createDecision, OWN_PR, SubmitRefusal } from "./decision";

@@ -136,8 +136,8 @@ describe("moving reviews between sections", () => {
     await waitFor(() => expect(within(screen.getByRole("list", { name: "Parked" })).getByText("fix(store): make writers honor version constraints")).toBeInTheDocument());
     // A parked PR's queued re-review waits for no round.
     expect(rowOf(`queued:${PR(107)}`)).toBeNull();
-    await waitFor(() => expect(within(screen.getByRole("status")).getByRole("button", { name: "Undo" })).toBeEnabled());
-    dom.click(within(screen.getByRole("status")).getByRole("button", { name: "Undo" }));
+    await waitFor(() => expect(within(screen.getByRole("status").parentElement!).getByRole("button", { name: "Undo" })).toBeEnabled());
+    dom.click(within(screen.getByRole("status").parentElement!).getByRole("button", { name: "Undo" }));
     await waitFor(() => expect(host.calls("park")).toEqual([[LOOK], [LOOK, "--undo"]]));
     await waitFor(() => expect(within(screen.getByRole("list", { name: "Needs a look" })).getByText("fix(store): make writers honor version constraints")).toBeInTheDocument());
 

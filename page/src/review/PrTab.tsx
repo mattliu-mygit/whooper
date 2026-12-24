@@ -1,6 +1,5 @@
 import { createSignal, For, Show } from "solid-js";
-import { Button } from "solid-ditto";
-import { createFeedback, FeedbackLine } from "../feedback";
+import { Button, createFeedback, FeedbackLine } from "solid-ditto";
 import type { PrCheck, PrDetails } from "../protocol";
 import type { PageStore } from "../store";
 import { shortDate, shortSha } from "../text";
@@ -158,8 +157,8 @@ export function PrTab(props: { store: PageStore }) {
           {feedback.pending() ? "Refreshing…" : "Refresh"}
         </Button>
       </p>
-      <FeedbackLine feedback={feedback} held={false} />
-      <FeedbackLine feedback={opening} held={false} />
+      <FeedbackLine line={feedback.line()} held={false} />
+      <FeedbackLine line={opening.line()} held={false} />
       <Show when={details()}>
         {(read) => (
           <>

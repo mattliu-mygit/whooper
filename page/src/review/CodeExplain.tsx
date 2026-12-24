@@ -6,7 +6,7 @@ import type { CodeExplainRecord } from "../protocol";
 import { changeSpans, lineTexts, type Region, type Scan } from "../regions";
 import type { DiffLines } from "../Review";
 import { readPatch } from "../patch";
-import type { PageStore } from "../store";
+import { message, type PageStore } from "../store";
 import { Inline, shortSha } from "../text";
 
 /**
@@ -125,7 +125,6 @@ function inPatch(patch: string, path: string, line: number) {
   return !!file && file.hunks.some((hunk) => line >= hunk.additionStart && line < hunk.additionStart + hunk.additionCount);
 }
 
-const message = (error: unknown) => (error instanceof Error ? error.message : String(error));
 const TAG = "whooper-explain-code: ";
 
 /** The row, and its card when open, for one unit: what a Diff's annotation draws. */

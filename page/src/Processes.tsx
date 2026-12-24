@@ -1,8 +1,7 @@
 import type { JSX } from "@solidjs/web";
 import { createSignal, For, onCleanup, Show } from "solid-js";
-import { Button, ConfirmDialog, StatusDot } from "solid-ditto";
+import { Button, ConfirmDialog, StatusDot, createFeedback, FeedbackLine } from "solid-ditto";
 import { Details, providerName } from "./Details";
-import { createFeedback, FeedbackLine } from "./feedback";
 import { CallError, type Dot, type LeftItem, type RunningItem, type StuckItem } from "./protocol";
 import type { PageStore } from "./store";
 import { TabHeader } from "./TabHeader";
@@ -248,7 +247,7 @@ function Stuck(props: { store: PageStore; item: StuckItem }) {
           </>
         )}
       </Show>
-      <FeedbackLine feedback={feedback} held={false} />
+      <FeedbackLine line={feedback.line()} held={false} />
     </section>
   );
 }
@@ -295,7 +294,7 @@ function Running(props: { store: PageStore; item: RunningItem; now: Date }) {
           </>
         )}
       </Show>
-      <FeedbackLine feedback={feedback} held={false} />
+      <FeedbackLine line={feedback.line()} held={false} />
     </li>
   );
 }
@@ -342,7 +341,7 @@ function LeftBehind(props: { store: PageStore; items: LeftItem[] }) {
           </For>
         </ul>
       </Show>
-      <FeedbackLine feedback={feedback} held={false} />
+      <FeedbackLine line={feedback.line()} held={false} />
       <AskFirst
         open={asking()}
         question={`Clear ${plural(props.items.length, "item")} left behind?`}

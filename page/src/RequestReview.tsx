@@ -1,8 +1,7 @@
 import { createSignal, For, Show } from "solid-js";
-import { Button } from "solid-ditto";
+import { Button, createFeedback, FeedbackLine } from "solid-ditto";
 import type { RequestedPr, RequestResult } from "./protocol";
 import type { PageStore } from "./store";
-import { createFeedback, FeedbackLine } from "./feedback";
 import { plural, startedText, type Started } from "./text";
 
 /** How whooper request names a PR, and how --pick takes it. */
@@ -163,7 +162,7 @@ export function RequestReview(props: { store: PageStore }) {
           </Show>
         </div>
       </Show>
-      <FeedbackLine feedback={feedback} held={false} />
+      <FeedbackLine line={feedback.line()} held={false} />
     </div>
   );
 }

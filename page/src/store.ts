@@ -36,7 +36,7 @@ import {
   type ThreadReply,
   type WhooperStatus,
 } from "./protocol";
-import type { Line } from "./feedback";
+import type { FeedbackState } from "solid-ditto";
 import { keepSame } from "./same";
 import { commentLabel, TITLE } from "./text";
 
@@ -143,7 +143,7 @@ export interface PageState {
    * example-org/widgets#4187…" or "Posting review for …" while it posts, then "Approved
    * example-org/widgets#4187." or "Posted review for …", or why it failed; null before one, and
    * once the user opens a review after it ended. */
-  notice: Line | null;
+  notice: FeedbackState | null;
 }
 
 export type PageStore = ReturnType<typeof createPageStore>;
@@ -432,7 +432,8 @@ export function keepStreamed(before: readonly Ask[] | undefined, next: Ask[]): A
  * in that time: long enough for Prompting Time to open the next item the action moved past. */
 export const HOLD_MS = 600;
 
-const message = (error: unknown) => (error instanceof Error ? error.message : String(error));
+/** What a thrown error says: its message, or the thrown value as text. */
+export const message = (error: unknown) => (error instanceof Error ? error.message : String(error));
 
 /** The most of the page's reads (status, reviews, show-review, and draft's read of the drafts) that run
  * at once; another waits for one to end. Prompting Time runs at most MAX_CALLS_IN_FLIGHT of a page's
@@ -1271,7 +1272,7 @@ export function createPageStore(link: HostLink) {
   let returnedFrom: string | null = null;
   // Which submit's word the notice holds, so a later one's is not overwritten by an earlier reply.
   let noticeOf: object | null = null;
-  function sayNotice(owner: object, line: Line) {
+  function sayNotice(owner: object, line: FeedbackState) {
     if (noticeOf !== owner) return;
     setState((s) => {
       s.notice = line;

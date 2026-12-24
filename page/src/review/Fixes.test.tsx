@@ -71,7 +71,7 @@ describe("fixes", () => {
     // One line says it runs and where to follow it, with no notice box beside it.
     await waitFor(async () => expect(await fixesLine()).toHaveTextContent("Fixing the included comments… Follow it as Fixes in the Ask panel."), SLOW);
     expect(host.calls("fixes")).toEqual([[RUN, "--json"]]);
-    await waitFor(async () => expect((await fixesLine()).querySelector(".w-notice")).toBeNull(), SLOW);
+    await waitFor(async () => expect((await fixesLine()).querySelector(".pt-feedback")).toBeNull(), SLOW);
     expect(within(await fixesLine()).queryByRole("button", { name: /Generate/ })).toBeNull();
   }, 30_000);
 
@@ -85,10 +85,10 @@ describe("fixes", () => {
     const line = await fixesLine();
     await waitFor(() => expect(within(line).getByRole("status")).toHaveTextContent("Starting a fix agent…"));
     expect(within(line).getByRole("status")).toHaveClass("w-hint");
-    expect(line.querySelector(".w-notice")).toBeNull();
+    expect(line.querySelector(".pt-feedback")).toBeNull();
     go();
     await waitFor(async () => expect(await fixesLine()).toHaveTextContent("Fixing the included comments…"), SLOW);
-    expect((await fixesLine()).querySelector(".w-notice")).toBeNull();
+    expect((await fixesLine()).querySelector(".pt-feedback")).toBeNull();
   }, 30_000);
 
   it("offers Generate fixes only when an included comment isn't a question", async () => {

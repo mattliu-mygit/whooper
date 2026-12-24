@@ -176,7 +176,7 @@ describe("Whooper's page with the fake host", () => {
     fireEvent.click(within(nit).getByRole("button", { name: "Leave out" }));
     const failed = await within(nit).findByRole("alert");
     expect(failed).toHaveTextContent("Failed: whooper-draft: the drafts are busy");
-    expect(within(failed).getByText("Failed:")).toHaveClass("w-failed");
+    expect(within(failed).getByText("Failed:").closest("[data-failed]")).not.toBeNull();
     await waitFor(() => expect(nit).toHaveTextContent("· included"));
     expect(within(screen.getByRole("region", { name: "Submit review" })).getByText("2 included · 0 left out")).toBeInTheDocument();
   }, 30_000);

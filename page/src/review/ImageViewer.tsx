@@ -1,7 +1,6 @@
 import { createEffect, createSignal, onCleanup, onSettled, Show, untrack } from "solid-js";
-import { Button } from "solid-ditto";
+import { Button, createFeedback, FeedbackLine } from "solid-ditto";
 import { Portal } from "@solidjs/web";
-import { createFeedback, FeedbackLine } from "../feedback";
 import type { SavedImage } from "../protocol";
 import { clampPan, fitScale, fitView, STEP, zoomAt, type Size, type View } from "./imageZoom";
 
@@ -273,7 +272,7 @@ export function ImageViewer(props: {
             </Show>
             <kbd>⌘+</kbd> <kbd>⌘−</kbd> or the wheel zoom · <kbd>⌘0</kbd> fits · drag or arrows move · <kbd>Esc</kbd> closes
           </p>
-          <FeedbackLine feedback={feedback} held={false} />
+          <FeedbackLine line={feedback.line()} held={false} />
         </div>
       </div>
     </Portal>

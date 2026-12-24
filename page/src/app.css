@@ -404,7 +404,7 @@ ul {
   gap: var(--s-space-8);
 }
 
-.w-thread .w-notice {
+.w-thread .pt-feedback {
   padding: var(--s-space-4) var(--s-space-8);
 }
 
@@ -970,15 +970,6 @@ ul {
   padding-inline-start: calc(var(--s-space-16) + var(--s-space-16));
 }
 
-.w-notice {
-  display: flex;
-  align-items: center;
-  gap: var(--s-space-12);
-  padding: var(--s-space-8) var(--s-space-12);
-  border: var(--s-border-thin) var(--s-border-style) var(--s-border);
-  border-radius: var(--s-radius-sm);
-}
-
 .w-link {
   padding: 0;
   border: 0;
@@ -1227,7 +1218,7 @@ ul {
   background: var(--s-background);
 }
 
-.w-list-top .w-error-lines {
+.w-list-top .pt-feedback[data-failed] > p {
   max-block-size: 7.5rem;
   overflow-y: auto;
 }
@@ -1287,10 +1278,6 @@ ul {
   text-align: end;
   text-overflow: ellipsis;
   white-space: nowrap;
-}
-
-.w-error-lines {
-  white-space: pre-line;
 }
 
 .w-row .pt-icon-button,
@@ -1362,8 +1349,7 @@ ul {
   margin-inline-end: var(--s-space-12);
 }
 
-.w-process-row > .w-notice,
-.w-process-row > .w-failed-line {
+.w-process-row > .pt-feedback {
   flex-basis: 100%;
   margin: 0 var(--s-space-12) var(--s-space-12);
 }
@@ -1673,19 +1659,6 @@ ul {
 .w-nav-fold:hover {
   background: var(--s-surface-elevated);
   color: var(--s-text);
-}
-
-/* An action's failure: "Failed:" in red, then the command's words in the text's color. */
-.w-failed-line {
-  margin: 0;
-  font-size: var(--s-size-sm);
-}
-
-/* Only the line's "Failed:": a review's failed, waiting, or running card shares the class for its
-   layout and keeps the text's color. */
-.w-failed-line > .w-failed {
-  color: var(--s-error);
-  font-weight: inherit;
 }
 
 /* The diff's message when it can't show the patch, with the patch as Whooper saved it. */

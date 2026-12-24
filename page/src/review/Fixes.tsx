@@ -1,8 +1,7 @@
 import { createMemo, createSignal, For, Show } from "solid-js";
-import { Button, Diff, parsePatchFiles } from "solid-ditto";
-import { createFeedback, LineView, message } from "../feedback";
+import { Button, Diff, parsePatchFiles, createFeedback, FeedbackLine } from "solid-ditto";
 import { fixIncluded, type Fix, type FixJob } from "../protocol";
-import { wantedFixes, type PageStore } from "../store";
+import { message, wantedFixes, type PageStore } from "../store";
 
 /** How the line under a comment names a fix's status. */
 const STATUS: Record<Fix["status"], string> = { fixed: "Fix", declined: "No fix", doesnt_hold: "Doesn't hold" };
@@ -74,7 +73,7 @@ export function FixesLine(props: { store: PageStore }) {
             </button>
           </Show>
         </Show>
-        <LineView line={failed()} held={false} />
+        <FeedbackLine line={failed()} held={false} />
       </div>
     </Show>
   );
@@ -145,7 +144,7 @@ export function FixUnder(props: { store: PageStore; findingId: string }) {
             </label>
             <For each={files()}>{(file) => <Diff file={file} layout="unified" />}</For>
           </Show>
-          <LineView line={failed() === null ? null : { failed: failed()! }} held />
+          <FeedbackLine line={failed() === null ? null : { failed: failed()! }} held />
         </div>
       )}
     </Show>

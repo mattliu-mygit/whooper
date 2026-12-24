@@ -1,5 +1,5 @@
 import { flush } from "solid-js";
-import { describe, expect, it } from "vitest";
+import { afterEach, describe, expect, it, vi } from "vitest";
 import { ASK_WIDTH, createAskWidth, fitAskWidth } from "./askWidth";
 
 /** A localStorage that keeps its items in a map. */
@@ -13,6 +13,8 @@ function memoryStorage() {
 }
 
 describe("the Ask panel's width", () => {
+  afterEach(() => vi.unstubAllGlobals());
+
   it("fits a width between 320 pixels and 70% of the window, or 320 in a window too narrow for both", () => {
     expect(fitAskWidth(420, 1440)).toBe(420);
     expect(fitAskWidth(100, 1440)).toBe(ASK_WIDTH.min);
@@ -23,20 +25,26 @@ describe("the Ask panel's width", () => {
 
   it("keeps the width in localStorage where the page has it, for the next page load", () => {
     const storage = memoryStorage();
-    const first = createAskWidth(() => storage);
+    vi.stubGlobal("localStorage", storage);
+    const first = createAskWidth();
     expect(first.width()).toBe(ASK_WIDTH.initial);
     first.save(512.4);
     flush();
     expect(first.width()).toBe(512);
     expect(storage.items.get("whooper.ask-width")).toBe("512");
-    expect(createAskWidth(() => storage).width()).toBe(512);
+    expect(createAskWidth().width()).toBe(512);
   });
 
   it("keeps the width in memory where localStorage throws, as in Prompting Time's opaque origin", () => {
-    const denied = () => {
-      throw new DOMException("The operation is insecure.", "SecurityError");
-    };
-    const width = createAskWidth(denied);
+    vi.stubGlobal("localStorage", {
+      getItem: () => {
+        throw new DOMException("The operation is insecure.", "SecurityError");
+      },
+      setItem: () => {
+        throw new DOMException("The operation is insecure.", "SecurityError");
+      },
+    });
+    const width = createAskWidth();
     expect(width.width()).toBe(ASK_WIDTH.initial);
     expect(width.kept()).toBeNull();
     width.save(600);
@@ -48,7 +56,8 @@ describe("the Ask panel's width", () => {
   it("shows a drag's width without keeping it, and starts at 420 for a stored width that is not a number", () => {
     const storage = memoryStorage();
     storage.setItem("whooper.ask-width", "wide");
-    const width = createAskWidth(() => storage);
+    vi.stubGlobal("localStorage", storage);
+    const width = createAskWidth();
     expect(width.width()).toBe(ASK_WIDTH.initial);
     width.preview(700);
     flush();

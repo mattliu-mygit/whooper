@@ -1,7 +1,7 @@
 import { fireEvent as dom, screen, waitFor, within } from "@testing-library/dom";
 import { flush } from "solid-js";
 import { afterEach, describe, expect, it, vi } from "vitest";
-import { createFeedback, FeedbackLine, SLOW_MS, type Feedback } from "./feedback";
+import { createFeedback, FeedbackLine, FEEDBACK_SLOW_MS } from "solid-ditto";
 import { HOLD_MS } from "./store";
 import { renderWithFakeHost } from "./test/connect";
 import { render } from "./test/render";
@@ -29,10 +29,10 @@ describe("instant feedback on actions", () => {
 
   it("replaces the pending words with how far a call got, keeping still working, and does nothing once it ended", async () => {
     vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout"] });
-    let feedback!: Feedback;
+    let feedback!: ReturnType<typeof createFeedback>;
     render(() => {
       feedback = createFeedback();
-      return <FeedbackLine feedback={feedback} held={false} />;
+      return <FeedbackLine line={feedback.line()} held={false} />;
     });
     let finish!: () => void;
     const ran = feedback.run("Removing 82 reviews…", () => new Promise((resolve) => (finish = () => resolve({ text: "Removed 82 reviews." }))));
@@ -43,7 +43,7 @@ describe("instant feedback on actions", () => {
     // One status, never marked busy, so screen readers announce "still working" as it comes.
     const pending = screen.getByRole("status");
     expect(pending).not.toHaveAttribute("aria-busy");
-    vi.advanceTimersByTime(SLOW_MS);
+    vi.advanceTimersByTime(FEEDBACK_SLOW_MS);
     flush();
     expect(screen.getByRole("status")).toHaveTextContent(/^Removing 82 reviews… 32 of 82 done still working$/);
     expect(screen.getByRole("status")).toBe(pending);
@@ -196,7 +196,7 @@ describe("instant feedback on actions", () => {
     held.open();
     const alert = await screen.findByRole("alert");
     expect(alert).toHaveTextContent("Failed: whooper-park: the review's state folder is read-only");
-    expect(alert.querySelector(".w-failed")).toHaveTextContent(/^Failed:$/);
+    expect(alert.closest("[data-failed]")?.querySelector("strong")).toHaveTextContent(/^Failed:$/);
     expect(screen.queryByText("Parking this pull request…")).not.toBeInTheDocument();
     expect(host.calls("park")).toEqual([[RUN]]);
   });
@@ -218,16 +218,16 @@ describe("instant feedback on actions", () => {
 
   it("adds still working once a call runs 10 seconds, and refuses a second call meanwhile", async () => {
     vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout"] });
-    let feedback!: Feedback;
+    let feedback!: ReturnType<typeof createFeedback>;
     render(() => {
       feedback = createFeedback();
-      return <FeedbackLine feedback={feedback} held={false} />;
+      return <FeedbackLine line={feedback.line()} held={false} />;
     });
     const held = gate();
     const first = feedback.run("Queuing 4 reruns…", async () => (await held.promise, { text: "Queued 4 reruns." }));
     flush();
     expect(screen.getByRole("status")).toHaveTextContent(/^Queuing 4 reruns…$/);
-    vi.advanceTimersByTime(SLOW_MS - 1);
+    vi.advanceTimersByTime(FEEDBACK_SLOW_MS - 1);
     flush();
     expect(screen.getByRole("status")).toHaveTextContent(/^Queuing 4 reruns…$/);
     vi.advanceTimersByTime(1);

@@ -150,13 +150,13 @@ export {
   MAX_CALL_ARGS_LENGTH,
   MAX_CALLS_IN_FLIGHT,
   PROTOCOL_VERSION,
+  readHostMessage,
   readPageMessage,
   type ActionFailure,
   type HostMessage,
   type HostUpdate,
   type PageMessage,
 } from "solid-ditto/plugin-page";
-import { PROTOCOL_VERSION, type HostMessage } from "solid-ditto/plugin-page";
 
 export type RoundStep = "sync" | "fetch" | "poll" | "start" | "reviews";
 
@@ -1733,46 +1733,3 @@ export type DraftChange =
   | { op: "dismiss"; place: string }
   | { op: "approve" | "comment" }
   | { op: "message"; text: string };
-
-// solid-ditto/plugin-page checks a host message (readHostMessage) but exports only connectHost, which
-// would replace this page's own message loop in store.ts; until then the page reads them itself.
-const isRecord = (value: unknown): value is Record<string, unknown> =>
-  typeof value === "object" && value !== null && !Array.isArray(value);
-
-/** Whether message has exactly the keys required, plus any of optional. */
-function hasKeys(message: Record<string, unknown>, required: string[], optional: string[] = []): boolean {
-  const keys = Object.keys(message);
-  return required.every((key) => keys.includes(key)) && keys.every((key) => required.includes(key) || optional.includes(key));
-}
-
-/** The host message in data, or null when data is not one: another version, an unknown type, or a
- * field missing, extra, or of the wrong kind. */
-export function readHostMessage(data: unknown): HostMessage | null {
-  if (!isRecord(data) || data.version !== PROTOCOL_VERSION) return null;
-  switch (data.type) {
-    case "result":
-      return hasKeys(data, ["version", "type", "reply_to", "json"]) && Number.isSafeInteger(data.reply_to) ? (data as HostMessage) : null;
-    case "error":
-      return hasKeys(data, ["version", "type", "message"], ["reply_to", "stage", "exit_code", "stderr"]) &&
-        typeof data.message === "string" &&
-        (data.reply_to === undefined || Number.isSafeInteger(data.reply_to)) &&
-        (data.stage === undefined || data.stage === "cancelled" || data.stage === "preview" || data.stage === "run") &&
-        (data.exit_code === undefined || data.exit_code === null || Number.isSafeInteger(data.exit_code)) &&
-        (data.stderr === undefined || typeof data.stderr === "string")
-        ? (data as HostMessage)
-        : null;
-    case "open":
-      return hasKeys(data, ["version", "type", "route"]) && typeof data.route === "string" && data.route.startsWith("/")
-        ? (data as HostMessage)
-        : null;
-    case "changed":
-      return hasKeys(data, ["version", "type", "files"]) &&
-        (data.files === null || (Array.isArray(data.files) && data.files.every((file) => typeof file === "string")))
-        ? (data as HostMessage)
-        : null;
-    case "theme":
-      return hasKeys(data, ["version", "type", "mode"]) && (data.mode === "light" || data.mode === "dark") ? (data as HostMessage) : null;
-    default:
-      return null;
-  }
-}

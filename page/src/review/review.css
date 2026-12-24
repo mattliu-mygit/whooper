@@ -2170,6 +2170,12 @@ body.ask-resizing {
   border-block-start: var(--s-border-thin) var(--s-border-style) var(--s-border);
 }
 
+.ask-composer-hint {
+  margin: var(--s-space-4) 0 0;
+  color: var(--s-text-muted);
+  font-size: var(--s-size-xs);
+}
+
 .ask-comment-head {
   margin: 0 0 var(--s-space-4);
   color: var(--s-text-muted);

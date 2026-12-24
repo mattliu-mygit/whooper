@@ -1,7 +1,7 @@
 import { fireEvent as dom, screen, waitFor, within } from "@testing-library/dom";
 import { flush } from "solid-js";
 import { afterEach, describe, expect, it, vi } from "vitest";
-import { SLOW_MS } from "../feedback";
+import { FEEDBACK_SLOW_MS } from "solid-ditto";
 import { NAME_RUN, reviewRecords } from "../fixtures";
 import type { Ask } from "../protocol";
 import { ASK_WIDTH, askWidth } from "./askWidth";
@@ -105,14 +105,14 @@ describe("selecting text in a review", () => {
     sendQuestion();
     expect(within(panel()!).getByRole("status")).toHaveTextContent(/^Asking…$/);
     expect(panel()).toHaveTextContent("Why not keep slugify?");
-    vi.advanceTimersByTime(SLOW_MS);
+    vi.advanceTimersByTime(FEEDBACK_SLOW_MS);
     flush();
     expect(within(panel()!).getByRole("status")).toHaveTextContent("Asking… still working");
     vi.useRealTimers();
     asked.open();
     const failed = await within(panel()!).findByRole("alert");
     expect(failed).toHaveTextContent("Failed: whooper-ask: the ask run exited 1 without an answer");
-    expect(failed.querySelector(".w-failed")).toHaveTextContent("Failed:");
+    expect(failed.closest("[data-failed]")?.querySelector("strong")).toHaveTextContent("Failed:");
     // The question goes back in the box, to send again.
     expect(askBox()).toHaveValue("Why not keep slugify?");
 
@@ -871,7 +871,9 @@ describe("an ask the user leaves", () => {
     box.dispatchEvent(enter);
     expect(enter.defaultPrevented).toBe(false);
     expect(host.calls("ask")).toEqual([]);
-    expect(within(panel()!).getByRole("button", { name: "Ask ⌘↵" })).toBeEnabled();
+    expect(within(panel()!).getByRole("button", { name: "Ask" })).toBeEnabled();
+    // The box's send button is an icon, so the line under the box names the key that sends.
+    expect(panel()!.querySelector(".ask-composer-hint")).toHaveTextContent("⌘↵ asks");
   }, 30_000);
 
   it("keeps the answer so far of an interrupted question over Interrupted and Retry", async () => {

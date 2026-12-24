@@ -192,7 +192,7 @@ describe("Request a review", () => {
     ask(box, "the frobnicator work");
     const failed = await screen.findByRole("alert");
     expect(failed).toHaveTextContent("Failed: whooper-request: the agent found no pull requests for “the frobnicator work”: none: no open pull request fits");
-    expect(failed.querySelector("strong.w-failed")).toHaveTextContent("Failed:");
+    expect(failed.closest("[data-failed]")?.querySelector("strong")).toHaveTextContent("Failed:");
 
     ask(box, "#302");
     await within(box).findByRole("list", { name: "Pull requests found" });

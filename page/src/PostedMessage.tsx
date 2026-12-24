@@ -1,6 +1,5 @@
 import { createSignal, For, Show } from "solid-js";
-import { Button, Markdown } from "solid-ditto";
-import { createFeedback, FeedbackLine } from "./feedback";
+import { Button, Markdown, createFeedback, FeedbackLine } from "solid-ditto";
 import { CallError, type Decision, type DecisionChange, type Submitted } from "./protocol";
 import type { PageStore } from "./store";
 import { shortSha, whenText } from "./text";
@@ -302,7 +301,7 @@ export function PostedMessage(props: { store: PageStore; submitted: Submitted })
           </div>
         )}
       </For>
-      <FeedbackLine feedback={opening} held={false} />
+      <FeedbackLine line={opening.line()} held={false} />
       <Show
         when={editing()}
         fallback={
@@ -374,7 +373,7 @@ export function PostedMessage(props: { store: PageStore; submitted: Submitted })
           );
         }}
       </Show>
-      <FeedbackLine feedback={feedback} held />
+      <FeedbackLine line={feedback.line()} held />
       <Show when={form()}>
         {(now) => {
           const approving = () => {
@@ -421,7 +420,7 @@ export function PostedMessage(props: { store: PageStore; submitted: Submitted })
           );
         }}
       </Show>
-      <FeedbackLine feedback={deciding} held />
+      <FeedbackLine line={deciding.line()} held />
     </section>
   );
 }
