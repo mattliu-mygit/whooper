@@ -7,7 +7,7 @@ Prompting Time runs Whooper in place from the worktree `~/whooper-public-contrac
 `~/Library/Application Support/com.promptingtime.desktop/plugins/whooper.json`. Keep that worktree
 clean and fast-forward it to `origin/master`; state lives in `~/.local/state/whooper`, not the folder.
 Install a Prompting Time signed as `com.promptingtime.desktop` by a trusted certificate first (its
-AGENTS.md's install steps): this Whooper refuses every confirmed action whose parent isn't.
+AGENTS.md's install steps): this Whooper refuses every confirmation (`--expect`) whose parent isn't.
 
 ```sh
 cd ~/whooper-public-contract
