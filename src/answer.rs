@@ -65,14 +65,23 @@ impl Place {
         if let Ok(folder) = Folder::new(&self.state, &self.run_id) {
             let _ = folder.remove();
         }
-        let shown = shown_file(&self.state, &self.run_id, None, "x");
-        let Some(shown) = shown.parent() else { return };
-        for entry in std::fs::read_dir(shown).into_iter().flatten().flatten() {
+        let shown = shown_folder(&self.state, &self.run_id);
+        for entry in std::fs::read_dir(&shown).into_iter().flatten().flatten() {
             if !entry.file_name().to_string_lossy().starts_with("chat-") {
                 let _ = std::fs::remove_file(entry.path());
             }
         }
-        let _ = std::fs::remove_dir(shown);
+        let _ = std::fs::remove_dir(&shown);
+    }
+
+    /// Removes the text --print saved for the confirmation of each request one session asked, once
+    /// that session ended, so a fix agent stopped with a dialog open leaves none behind; the other
+    /// sessions of the job keep theirs.
+    pub fn forget_shown(&self, requests: &[String]) {
+        for request in requests {
+            let _ = std::fs::remove_file(shown_file(&self.state, &self.run_id, None, request));
+        }
+        let _ = std::fs::remove_dir(shown_folder(&self.state, &self.run_id));
     }
 
     /// Removes the job's folder when nothing waits in it any more, such as once its last session
@@ -244,11 +253,12 @@ fn shown_file(state: &Path, run_id: &str, chat: Option<&str>, request: &str) -> 
         Some(chat) => format!("chat-{chat}-{request}.json"),
         None => format!("{request}.json"),
     };
-    state
-        .join("approvals")
-        .join(".shown")
-        .join(run_id)
-        .join(name)
+    shown_folder(state, run_id).join(name)
+}
+
+/// The folder of one review's saved confirmations.
+fn shown_folder(state: &Path, run_id: &str) -> PathBuf {
+    state.join("approvals").join(".shown").join(run_id)
 }
 
 #[cfg(test)]
@@ -275,5 +285,25 @@ mod tests {
         assert!(!own.exists());
         assert!(chat.exists());
         assert!(other.exists());
+    }
+
+    #[test]
+    fn a_sessions_end_forgets_only_the_confirmations_it_asked_for() {
+        let state = tempfile::tempdir().unwrap();
+        let place = Place::new(
+            state.path(),
+            "run-1",
+            "Whooper fix agent: o/r#1".into(),
+            "whooper-ask",
+        );
+        let mine = shown_file(state.path(), "run-1", None, "abc");
+        let another = shown_file(state.path(), "run-1", None, "def");
+        for file in [&mine, &another] {
+            std::fs::create_dir_all(file.parent().unwrap()).unwrap();
+            std::fs::write(file, "{}").unwrap();
+        }
+        place.forget_shown(&["abc".to_string()]);
+        assert!(!mine.exists());
+        assert!(another.exists());
     }
 }

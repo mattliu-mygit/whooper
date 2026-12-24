@@ -232,6 +232,7 @@ pub(super) fn run(
             deadline,
         );
     }
+    approvals.forget_shown(&asked.asked);
     drop(asked);
     approvals.tidy();
     // On a provider, finish brings back the step's files, through the redaction, as run_once's end.
@@ -419,6 +420,8 @@ struct Approvals<'a> {
     job: Option<Job>,
     /// How many requests the agent waits on.
     held: usize,
+    /// The id of each request the agent asked, whose saved confirmation the session's end forgets.
+    asked: Vec<String>,
 }
 
 impl<'a> Approvals<'a> {
@@ -427,6 +430,7 @@ impl<'a> Approvals<'a> {
             place,
             job: None,
             held: 0,
+            asked: Vec::new(),
         }
     }
 
@@ -449,7 +453,10 @@ impl<'a> Approvals<'a> {
         }
         let job = self.job.as_mut().expect("a job");
         match job.ask(turn, event) {
-            Ok(Some(_)) => self.held += 1,
+            Ok(Some(item)) => {
+                self.held += 1;
+                self.asked.push(item.id().to_string());
+            }
             Ok(None) => {}
             // The job denied it already.
             Err(e) => eprintln!(
