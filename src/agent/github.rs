@@ -37,8 +37,8 @@ use eevee_os::spawn::Spawn;
 const NO_LOGIN: &str = "whooper: Whooper gives its agents no GitHub login, so git cannot fetch from or push to GitHub here. Fetch the head of a PR with ask-read pr <owner/repo> <n>, and read history with ask-read git <owner/repo> <command>, which Whooper runs for you with its own login.";
 
 /// The environment variables that hand gh or git a credential, or that git reads extra config from,
-/// which no agent program inherits.
-const REMOVED: [&str; 9] = [
+/// and the Forge key, which no agent program inherits.
+const REMOVED: [&str; 10] = [
     "GH_TOKEN",
     "GITHUB_TOKEN",
     "GH_ENTERPRISE_TOKEN",
@@ -48,7 +48,12 @@ const REMOVED: [&str; 9] = [
     "SSH_ASKPASS",
     "GIT_CONFIG_PARAMETERS",
     "GIT_CONFIG_COUNT",
+    FORGE_KEY,
 ];
+
+/// The variable eevee's CoreWeave provider reads its Forge API key from, which Prompting Time's
+/// cloud instance sets for Whooper once the user allows it the forge_key need.
+pub const FORGE_KEY: &str = "WANDB_API_KEY";
 
 /// Sets command up to run with only the agents' GitHub access (see the module's comment): reads
 /// through broker, or none without one. Call it after every other change to command's environment,

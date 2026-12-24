@@ -4,6 +4,19 @@
   "type": "object",
   "additionalProperties": false,
   "properties": {
+    "user": {
+      "title": "You",
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "github_login": {
+          "title": "GitHub login",
+          "description": "Your GitHub username, whose review requests Whooper reads. Whooper polls only once it is set.",
+          "type": "string",
+          "pattern": "^[A-Za-z0-9-]{1,39}$"
+        }
+      }
+    },
     "ai": {
       "title": "AI",
       "description": "The AI command-line tool Whooper runs for every job. Claude Code needs the claude command, signed in. Devin needs the devin command, signed in. Codex CLI needs OpenAI's codex command, signed in with codex login.",

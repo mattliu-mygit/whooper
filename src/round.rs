@@ -1984,8 +1984,8 @@ fn user_work_waits(state: &Path) -> bool {
 
 /// whooper run.
 pub fn run() -> Result<()> {
-    let whooper = Whooper::load()?;
-    let state = whooper.state.clone();
+    config::load_checked()?;
+    let state = config::state_dir();
     proc::catch_signals();
     let lock_dir = state.join("run.lock");
     let restarted = match lock::take(&state, &lock_dir, "whooper-run", |_| Ok(()))? {
@@ -2069,9 +2069,25 @@ pub fn run() -> Result<()> {
                 }
             }
         }
+        let mut said_login = false;
         loop {
             // The schedule is read each time, so a change applies from the next round.
-            let schedule = config::read_schedule(&config::load()?.values)?;
+            let values = config::load()?.values;
+            // No round polls until the settings give a GitHub login; whooper status says so.
+            if config::github_login(&values).is_empty() {
+                if !said_login {
+                    println!(
+                        "=== {} waiting for your GitHub login in Settings",
+                        local_clock()
+                    );
+                    said_login = true;
+                }
+                proc::check()?;
+                restart_if_asked(&state, &mut backfills);
+                std::thread::sleep(Duration::from_secs(1));
+                continue;
+            }
+            let schedule = config::read_schedule(&values)?;
             let zone = jiff::tz::TimeZone::system();
             // The next whole round polls interval_minutes after the last poll started, or at once.
             let earliest = match polls.polled {

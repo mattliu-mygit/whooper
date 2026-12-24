@@ -70,7 +70,7 @@ function Cause(props: { store: PageStore; cause: string }) {
         {summary()}
       </h2>
       <p class="w-row-detail">
-        Stops every review{blocked()?.since ? ` · since ${shortDate(blocked()!.since)}` : ""} · {waitingText(reviews().length)}
+        Stops every review{blocked()?.since ? ` · since ${shortDate(blocked()!.since!)}` : ""} · {waitingText(reviews().length)}
       </p>
       <Show when={reviews().length > 0}>
         <ul class="w-cause-reviews" aria-label="Reviews it holds back">

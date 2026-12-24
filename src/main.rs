@@ -952,7 +952,11 @@ fn run(cli: Cli) -> Result<()> {
             let state = config::state_dir();
             match command {
                 Command::Status => {
-                    println!("{}", fsx::pretty(&status::read_status(&state, repos)?))
+                    let login = !config::github_login(&config.values).is_empty();
+                    println!(
+                        "{}",
+                        fsx::pretty(&status::read_status(&state, repos, login)?)
+                    )
                 }
                 Command::Show {
                     run_id,
@@ -1238,6 +1242,11 @@ fn run(cli: Cli) -> Result<()> {
                     let _ = std::fs::remove_file(state.join("paused"));
                 }
                 Command::Restart => round::restart(&state)?,
+                Command::Check { .. } if config::github_login(&config.values).is_empty() => {
+                    fail!(
+                        "whooper-check: no round polls until you set your GitHub login in Settings"
+                    )
+                }
                 Command::Check { .. } => check::check(&state)?,
                 _ => unreachable!(),
             }

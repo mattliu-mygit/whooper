@@ -68,6 +68,7 @@ fn sealed(w: &Whooper, env: &[String], reader: bool) {
         "GITHUB_TOKEN=",
         "SSH_AUTH_SOCK=",
         "GH_ENTERPRISE_TOKEN=",
+        "WANDB_API_KEY=",
     ] {
         assert!(
             !env.iter().any(|l| l.starts_with(gone)),
@@ -170,6 +171,7 @@ fn a_reviews_agent_reads_github_through_whooper_and_its_setup_script_gets_no_git
         .env("GH_TOKEN", USER_TOKEN)
         .env("GITHUB_TOKEN", USER_TOKEN)
         .env("GH_ENTERPRISE_TOKEN", USER_TOKEN)
+        .env("WANDB_API_KEY", USER_TOKEN)
         .env("SSH_AUTH_SOCK", root.join("user-agent.sock"))
         .output_locked()
         .unwrap();
@@ -465,6 +467,7 @@ pub(crate) fn no_credentials(file: &Path) {
         "GITHUB_TOKEN=",
         "GH_ENTERPRISE_TOKEN=",
         "SSH_AUTH_SOCK=",
+        "WANDB_API_KEY=",
     ] {
         assert!(
             !env.iter().any(|l| l.starts_with(gone)),
@@ -498,6 +501,7 @@ pub(crate) fn with_credentials(w: &Whooper, args: &[&str]) -> Output {
         .env("GH_TOKEN", USER_TOKEN)
         .env("GITHUB_TOKEN", USER_TOKEN)
         .env("GH_ENTERPRISE_TOKEN", USER_TOKEN)
+        .env("WANDB_API_KEY", USER_TOKEN)
         .env("SSH_AUTH_SOCK", w.root().join("user-agent.sock"))
         .output_locked()
         .unwrap()

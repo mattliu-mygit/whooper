@@ -173,8 +173,9 @@ fn running_of(held: Vec<(i64, String)>, live: &lock::Processes) -> HashMap<Strin
 
 /// What stops a review, by the cause's ID: a summary, and whether it stops every review ("all") or
 /// only its PR's ("pr"). provider_full is no failure: a review on a provider with no room for it
-/// waits for a later round, as does the rest of its round's queue (src/round.rs).
-const CAUSES: [(&str, &str, &str); 11] = [
+/// waits for a later round, as does the rest of its round's queue (src/round.rs). no_github_login
+/// stops no review that ran: whooper run polls only once the config has [user] github_login.
+const CAUSES: [(&str, &str, &str); 12] = [
     ("docker_unavailable", "Docker isn't running", "all"),
     ("setup_failed", "The repo's setup script failed", "all"),
     ("gh_signed_out", "gh isn't signed in to GitHub", "all"),
@@ -202,7 +203,18 @@ const CAUSES: [(&str, &str, &str); 11] = [
     ("stopped_by_user", "You stopped the review", "pr"),
     ("unknown", "The review stopped unexpectedly", "pr"),
     ("provider_full", "The provider has no room", "pr"),
+    (
+        "no_github_login",
+        "Set your GitHub login in Settings",
+        "all",
+    ),
 ];
+
+/// CAUSES' cause id as {id, summary, scope}.
+fn cause(id: &str) -> Value {
+    let (_, summary, scope) = CAUSES.iter().find(|(c, ..)| *c == id).unwrap();
+    json!({"id": id, "summary": summary, "scope": scope})
+}
 
 /// Why a review that waits on a provider with no room waits, as its row says: "held: the provider
 /// has no room", as a held queue's rows say why the round holds them.
@@ -239,8 +251,7 @@ pub fn failure_cause(step: &str, output: &str) -> Value {
         "quota" => "provider_full",
         _ => "unknown",
     };
-    let (_, summary, scope) = CAUSES.iter().find(|(c, ..)| *c == id).unwrap();
-    json!({"id": id, "summary": summary, "scope": scope})
+    cause(id)
 }
 
 /// The cause whooper-review saved in failure.json as it stopped a failed review, or the one in
@@ -2161,29 +2172,39 @@ fn github_review(
     json!({"state": state, "commit": commit, "head_moved": head_moved, "new_commits": new_commits})
 }
 
-/// What stops every review: while the newest review that ended or waits stopped at a cause whose
-/// scope is all, that cause; since, when the first of the reviews just before it at the same cause
-/// ended, or started for one that waits; and waiting, how many PRs' newest review waits, leaving out
-/// those the user removed or parked. None otherwise.
-fn read_blocked(reviews: &[Object]) -> Value {
+/// What stops every review: without login, [user] github_login, no_github_login, since null; else,
+/// while the newest review that ended or waits stopped at a cause whose scope is all, that cause,
+/// since when the first of the reviews just before it at the same cause ended, or started for one
+/// that waits; and waiting, how many PRs' newest review waits, leaving out those the user removed or
+/// parked. None otherwise.
+fn read_blocked(reviews: &[Object], login: bool) -> Value {
     let ended: Vec<&Object> = reviews
         .iter()
         .filter(|r| r["outcome"] != "running")
         .collect();
-    let Some(cause) = ended
+    let (stopped, since) = if !login {
+        (cause("no_github_login"), Value::Null)
+    } else if let Some(stopped) = ended
         .first()
         .map(|r| &r["cause"])
         .filter(|c| c["scope"] == "all")
-    else {
+    {
+        let mut first = ended[0];
+        for review in &ended {
+            if review["cause"].is_null() || review["cause"]["id"] != stopped["id"] {
+                break;
+            }
+            first = review;
+        }
+        let since = if first["ended_at"].is_null() {
+            &first["started_at"]
+        } else {
+            &first["ended_at"]
+        };
+        (stopped.clone(), since.clone())
+    } else {
         return Value::Null;
     };
-    let mut first = ended[0];
-    for review in &ended {
-        if review["cause"].is_null() || review["cause"]["id"] != cause["id"] {
-            break;
-        }
-        first = review;
-    }
     let (mut newest, mut waiting) = (HashSet::new(), 0);
     for review in reviews {
         let key = (review["repo"].to_string(), review["pr"].to_string());
@@ -2196,15 +2217,8 @@ fn read_blocked(reviews: &[Object]) -> Value {
         }
         newest.insert(key);
     }
-    let mut out = cause.as_object().cloned().unwrap_or_default();
-    out.insert(
-        "since".into(),
-        if first["ended_at"].is_null() {
-            first["started_at"].clone()
-        } else {
-            first["ended_at"].clone()
-        },
-    );
+    let mut out = stopped.as_object().cloned().unwrap_or_default();
+    out.insert("since".into(), since);
     out.insert("waiting".into(), json!(waiting));
     Value::Object(out)
 }
@@ -2757,7 +2771,15 @@ fn status_v2(status: &Object, now: &Zoned) -> Object {
     json!({
         "format": 2,
         "agent": agent,
-        "blockers": causes.iter().map(|(id, title)| json!({"id": id, "title": title, "dot": "error", "route": format!("/causes/{id}"), "action": "check"})).collect::<Vec<_>>(),
+        "blockers": causes.iter().map(|(id, title)| {
+            // Settings fixes a missing login, which check refuses to run without.
+            let (route, action) = if id == "no_github_login" {
+                ("/settings".to_string(), Value::Null)
+            } else {
+                (format!("/causes/{id}"), json!("check"))
+            };
+            json!({"id": id, "title": title, "dot": "error", "route": route, "action": action})
+        }).collect::<Vec<_>>(),
         "items": ordered,
         "truncated": truncated,
     })
@@ -2768,11 +2790,11 @@ fn status_v2(status: &Object, now: &Zoned) -> Object {
 
 /// Whooper's status for whooper-status: whether whooper-run's round runs and what it reviews, whether
 /// Whooper is paused, when the next scheduled round starts, the reviews that start soon (queued, see
-/// Reader::queue), how the last round ended, what blocks
-/// every review, the reviews of the last 30 days, the home folder, how many rounds started on each of
-/// the last 15 local days by result, and beside them the same status in Prompting Time's status
-/// format 2.
-pub fn read_status(state: &Path, repos: &crate::config::Reviewed) -> Result<Value> {
+/// Reader::queue), how the last round ended, what blocks every review (no_github_login unless login,
+/// whether the config has one), the reviews of the last 30 days, the home folder, how many rounds
+/// started on each of the last 15 local days by result, and beside them the same status in Prompting
+/// Time's status format 2.
+pub fn read_status(state: &Path, repos: &crate::config::Reviewed, login: bool) -> Result<Value> {
     let read = |name: &str| fsx::read_text(&state.join(name));
     let (runs, reader) = read_runs(state, repos)?;
     let (next_round, current, record) =
@@ -2840,7 +2862,7 @@ pub fn read_status(state: &Path, repos: &crate::config::Reviewed) -> Result<Valu
             "last": crate::sync::last(state).map(|mut l| { l.remove("prs"); l.remove("branches"); Value::Object(l) }),
             "to_ask": to_ask,
         },
-        "blocked": read_blocked(&reviews),
+        "blocked": read_blocked(&reviews, login),
         // Teardown scripts that failed or ran over their limit (src/cleanups.rs), which the page's
         // Processes tab lists with Clean up, from whooper processes.
         "cleanups": crate::cleanups::list(state),
@@ -3454,11 +3476,6 @@ mod tests {
         assert_eq!(held_locks(state.path()), [(123, "run-1".to_string())]);
     }
 
-    fn cause(id: &str) -> Value {
-        let (_, summary, scope) = CAUSES.iter().find(|(c, ..)| *c == id).unwrap();
-        json!({"id": id, "summary": summary, "scope": scope})
-    }
-
     #[test]
     fn a_setup_script_that_cannot_reach_docker_stops_every_review() {
         for output in [
@@ -3562,6 +3579,7 @@ mod tests {
                 {"id": "stopped_by_user", "summary": "You stopped the review", "scope": "pr"},
                 {"id": "unknown", "summary": "The review stopped unexpectedly", "scope": "pr"},
                 {"id": "provider_full", "summary": "The provider has no room", "scope": "pr"},
+                {"id": "no_github_login", "summary": "Set your GitHub login in Settings", "scope": "all"},
             ])
         );
     }

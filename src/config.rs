@@ -21,6 +21,8 @@ const SAME_AI: &str = "Same as above";
 pub const DAYS: [&str; 7] = ["mon", "tue", "wed", "thu", "fri", "sat", "sun"];
 /// whooper-poll's time limit when the config's [poll] leaves out timeout_minutes.
 pub const POLL_TIMEOUT_MINUTES: i64 = 10;
+/// whooper-review's time limit when the config's [review] leaves out timeout_minutes.
+pub const REVIEW_TIMEOUT_MINUTES: i64 = 45;
 /// The least and most [review] timeout_minutes may be: 3 seconds, and far past any review, about 69
 /// days, which a deadline (an Instant) can still add.
 const MIN_REVIEW_MINUTES: f64 = 0.05;
@@ -235,16 +237,20 @@ fn parse(text: &str, path: &Path) -> Result<Object> {
     }
 }
 
+/// The config file's text, or "" when there is none, so Whooper runs on its defaults until the first
+/// settings set writes the file.
+fn read_config(path: &Path) -> Result<String> {
+    match fs::read_to_string(path) {
+        Ok(text) => Ok(text),
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => Ok(String::new()),
+        Err(e) => fail!("whooper: can't read {}: {e}", path.display()),
+    }
+}
+
 /// Reads the config, without checking it.
 pub fn load() -> Result<Config> {
     let path = config_path();
-    let Some(text) = fs::read_to_string(&path).ok() else {
-        fail!(
-            "whooper: no config at {}; copy examples/config.example.toml there and fill it in",
-            path.display()
-        )
-    };
-    let values = parse(&text, &path)?;
+    let values = parse(&read_config(&path)?, &path)?;
     Ok(Config {
         values,
         dir: path.parent().map(Path::to_path_buf).unwrap_or_default(),
@@ -564,10 +570,11 @@ pub fn check(values: &Object) -> Result<Limits> {
         )
     };
     // Fractions of a minute let a test end a review at its limit in seconds.
-    let Some(review) = table(values, "review")
-        .get("timeout_minutes")
-        .and_then(Value::as_f64)
-        .filter(|&n| (MIN_REVIEW_MINUTES..=MAX_REVIEW_MINUTES).contains(&n))
+    let review = match table(values, "review").get("timeout_minutes") {
+        None => Some(REVIEW_TIMEOUT_MINUTES as f64),
+        given => given.and_then(Value::as_f64),
+    };
+    let Some(review) = review.filter(|&n| (MIN_REVIEW_MINUTES..=MAX_REVIEW_MINUTES).contains(&n))
     else {
         fail!(
             "whooper: [review] timeout_minutes takes a number of minutes from {MIN_REVIEW_MINUTES} to {MAX_REVIEW_MINUTES}; see {}",
@@ -1405,7 +1412,7 @@ pub fn read_settings(values: &Object) -> Result<Value> {
     );
     with(
         "review",
-        json!({"local_parallel": table(values, "review").get("parallel").cloned().unwrap_or(json!(REVIEW_PARALLEL)),
+        json!({"timeout_minutes": REVIEW_TIMEOUT_MINUTES, "local_parallel": table(values, "review").get("parallel").cloned().unwrap_or(json!(REVIEW_PARALLEL)),
                "provider_parallel": PROVIDER_PARALLEL, "sessions": REVIEW_SESSIONS,
                "sandbox_keep_minutes": SANDBOX_KEEP_MINUTES,
                "stall_minutes": REVIEW_STALL_MINUTES, "test_gaps_minutes": TEST_GAPS_MINUTES,
@@ -1489,10 +1496,11 @@ pub fn read_settings(values: &Object) -> Result<Value> {
 
 /// Saves values, part of the settings in the schema such as {"schedule": {"interval_minutes": 30}},
 /// in the config file. Only the lines of the keys whose value or type changes are rewritten, keeping
-/// comments, and a table the file lacks is added. Nothing is written unless the values fit the schema
-/// and the config as it would be saved passes the checks Whooper runs when it starts. Prompting
-/// Time's settings form and a terminal can each save at the same moment, so each save reads and
-/// rewrites the file under its folder's lock. A config that links into a dotfiles folder stays a link.
+/// comments, and a table the file lacks is added; the first save makes the file. Nothing is written
+/// unless the values fit the schema and the config as it would be saved passes the checks Whooper
+/// runs when it starts. Prompting Time's settings form and a terminal can each save at the same
+/// moment, so each save reads and rewrites the file under its folder's lock. A config that links
+/// into a dotfiles folder stays a link.
 /// The AI choices are saved in config.toml's own words (save_ai).
 pub fn write_settings(values: &Value) -> Result<()> {
     let schema = settings_schema()?;
@@ -1508,11 +1516,10 @@ pub fn write_settings(values: &Value) -> Result<()> {
         fail!("whooper-settings: {e}");
     }
     let path = fs::canonicalize(config_path()).unwrap_or_else(|_| config_path());
-    if !path.exists() {
-        fail!("whooper-settings: no config at {}", path.display());
-    }
-    let _lock = fsx::folder_lock(path.parent().unwrap_or(Path::new(".")))?;
-    let before = fs::read_to_string(&path)?;
+    let folder = path.parent().unwrap_or(Path::new("."));
+    fs::create_dir_all(folder)?;
+    let _lock = fsx::folder_lock(folder)?;
+    let before = read_config(&path)?;
     let mut document: DocumentMut = before.parse().map_err(|e| {
         fsx::Exit::new(
             1,
@@ -2548,7 +2555,7 @@ mod tests {
         }
         let mut no_review_limit = base();
         no_review_limit.remove("review");
-        assert!(check(&no_review_limit).is_err());
+        assert_eq!(check(&no_review_limit).unwrap().review, 45.0);
     }
 
     #[test]

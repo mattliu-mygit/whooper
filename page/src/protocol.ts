@@ -179,8 +179,8 @@ export interface WhooperStatus {
   /** The last sync, without its PRs, or null before the first, and how many PRs a sync would ask
    * GitHub about now. An older Whooper leaves it out. */
   sync?: { last: Omit<SyncResult, "prs"> | null; to_ask: number };
-  /** What stops every review now, or null. */
-  blocked: (Cause & { scope: "all"; since: string; waiting: number }) | null;
+  /** What stops every review now, or null; since is null for no_github_login, which no review hit. */
+  blocked: (Cause & { scope: "all"; since: string | null; waiting: number }) | null;
   /** The home folder, which local work's checkout path shows as ~, such as ~/code/widgets; null when
    * HOME is unset or empty. An older Whooper leaves it out. */
   home?: string | null;

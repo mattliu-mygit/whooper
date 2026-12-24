@@ -110,6 +110,12 @@
       }
     },
     "settings": { "description": "The path of the JSON Schema of the settings, from which Prompting Time draws its settings form.", "type": "string" },
+    "needs": {
+      "description": "The capabilities the plugin asks for. Prompting Time shows each as a risk when the plugin is installed, or when an update adds one, and gives it only once the user allows it; Settings → the plugin → Access lists what was allowed, takes it back, and allows it later. machine_storage: on the cloud instance, Prompting Time's storage helper measures, removes, and holds (for 7 days, then deletes) files under /data and /tmp for the plugin, except Prompting Time's secrets, database, and sockets (docs/plugin-contract.md, Storage helper). forge_key: on the cloud instance, Prompting Time sets WANDB_API_KEY in the plugin's environment to the instance's Forge key. Empty when left out.",
+      "type": "array",
+      "uniqueItems": true,
+      "items": { "enum": ["machine_storage", "forge_key"] }
+    },
     "execution": {
       "description": "Where the plugin reads, in eevee's config (~/.config/eevee/config.toml), which provider runs each of its jobs, so Prompting Time's Settings screen can list them under the plugin's title and write the plugin's table. Leave it out for a plugin that runs everything on this Mac.",
       "type": "object",
@@ -162,7 +168,7 @@
           "name": { "$ref": "#/$defs/id" },
           "title": { "type": "string" },
           "description": { "type": "string" },
-          "command": { "description": "A path and its fixed arguments; Prompting Time adds the rest, such as a run ID.", "$ref": "#/$defs/command" },
+          "command": { "description": "A path and its fixed arguments; Prompting Time adds the rest, such as a run ID. The command may report its current step by writing one line to the file PROMPTING_TIME_PROGRESS names, as docs/plugin-contract.md describes.", "$ref": "#/$defs/command" },
           "confirm": {
             "description": "Prompting Time runs the action only after the user confirms what it will do, as docs/plugin-contract.md describes; for an action that acts outside this Mac, such as posting to GitHub. An action name with a meaning of its own may not be marked confirm.",
             "type": "boolean"

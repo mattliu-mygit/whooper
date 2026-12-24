@@ -97,6 +97,7 @@ fn settings_get_fills_in_whoopers_defaults() {
     assert_eq!(
         settings(&w),
         json!({
+            "user": {"github_login": "sam-example"},
             "schedule": {"interval_minutes": 15, "start": "10:00", "end": "18:00", "days": ["mon", "tue", "wed", "thu", "fri"]},
             "poll": {"timeout_minutes": 10},
             "ai": {"use": "Claude Code", "advanced": {"review": "Claude Code", "ask": SAME, "poll": "Claude Code", "rewrite_places": SAME, "swarm": SAME}},
@@ -112,6 +113,46 @@ fn settings_get_fills_in_whoopers_defaults() {
             "programs": {"slack_poll": "slackdump", "slack_search": "sqlite3"},
         })
     );
+}
+
+#[test]
+fn without_a_config_file_whooper_runs_on_its_defaults_and_polls_once_a_save_gives_its_login() {
+    let w = Whooper::new();
+    fs::remove_file(&w.config).unwrap();
+    let got = settings(&w);
+    assert_eq!(
+        got["schedule"],
+        json!({"interval_minutes": 15, "start": "10:00", "end": "18:00", "days": ["mon", "tue", "wed", "thu", "fri"]})
+    );
+    assert_eq!(got["review"]["timeout_minutes"], 45);
+    assert_eq!(got.get("user"), None);
+    let blocker = json!({"id": "no_github_login", "title": "Set your GitHub login in Settings",
+                         "dot": "error", "route": "/settings", "action": null});
+    assert_eq!(w.status()["blockers"], json!([blocker]));
+    assert!(refused(&w, &["check"]).contains("set your GitHub login in Settings"));
+    let log = w.root().join("log");
+    let _run = w.start(&["run"], &log);
+    wait_for("whooper run to wait for the login", || {
+        fs::read_to_string(&log)
+            .unwrap_or_default()
+            .contains("waiting for your GitHub login in Settings")
+    });
+    assert!(!w.state.join("next-check").exists());
+    // The first save makes the file. Tomorrow alone, so whooper run sets its next round and starts none.
+    w.ok(&[
+        "settings",
+        "set",
+        r#"{"user": {"github_login": "sam-example"}}"#,
+    ]);
+    assert_eq!(config_text(&w), "[user]\ngithub_login = \"sam-example\"\n");
+    let tomorrow = (jiff::Zoned::now().weekday().to_monday_zero_offset() + 1) % 7;
+    let day = ["mon", "tue", "wed", "thu", "fri", "sat", "sun"][tomorrow as usize];
+    let days = json!({"schedule": {"days": [day]}});
+    w.ok(&["settings", "set", &days.to_string()]);
+    assert_eq!(w.status()["blockers"], json!([]));
+    wait_for("whooper run to set its next round", || {
+        w.state.join("next-check").exists()
+    });
 }
 
 #[test]
@@ -267,10 +308,7 @@ fn each_time_limit_whooper_cannot_keep_stops_every_command() {
             Some(review),
         ));
     }
-    cases.push((
-        CONFIG.replacen("timeout_minutes = 45\n", "", 1),
-        Some(review),
-    ));
+    cases.push((CONFIG.replacen("timeout_minutes = 45\n", "", 1), None));
     for value in ["1", "45.0", "1.5", "0.05", "2000", "100000"] {
         cases.push((
             CONFIG.replacen(
@@ -690,6 +728,14 @@ fn bad_values_are_rejected_and_leave_the_file_unchanged() {
             "an end after its start",
         ),
         (r#"{"schedule": {"start": "9:30am"}}"#, "24-hour time"),
+        (
+            r#"{"user": {"github_login": "sam example"}}"#,
+            "does not match",
+        ),
+        (
+            r#"{"user": {"github_login": "sam-example-sam-example-sam-example-same"}}"#,
+            "does not match",
+        ),
         (r#"{"schedule": {interval_minutes: 30}}"#, "not JSON"),
     ] {
         use_config(&w, &example());

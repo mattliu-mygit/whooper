@@ -1326,7 +1326,7 @@ impl Review {
     }
 
     /// Runs a program in a session of its own with env, a session's environment, and only the agents'
-    /// GitHub access, since the setup script and the steps run the PR's code (agent::github::seal), and
+    /// GitHub access, since the setup script and the steps run the PR's code (seal_step), and
     /// waits for it, up to limit; a stop stops it and the review, and limit stops it with why.
     fn run_script(
         &self,
@@ -1335,7 +1335,7 @@ impl Review {
         limit: Option<Duration>,
     ) -> Result<i32> {
         command.envs(env.iter().map(|(k, v)| (k, v)));
-        agent::github::seal(&mut command, &self.whooper, None);
+        self.seal_step(&mut command);
         command.stdin(Stdio::null());
         let mut child = proc::spawn(&mut command)?;
         if let Some(watch) = &self.watch {
@@ -1459,6 +1459,18 @@ impl Review {
         ])
     }
 
+    /// Gives a step only the agents' GitHub access (agent::github::seal), and the Forge key only on a
+    /// provider, where the step makes its environment with eevee's CoreWeave provider and runs the
+    /// PR's code there rather than here.
+    fn seal_step(&self, command: &mut Command) {
+        agent::github::seal(command, &self.whooper, None);
+        if self.place.is_some()
+            && let Some(key) = std::env::var_os(agent::github::FORGE_KEY)
+        {
+            command.env(agent::github::FORGE_KEY, key);
+        }
+    }
+
     /// Starts the connections step beside the review, in a thread of its own, as soon as the setup
     /// script has run: it reads only diff.patch and the worktrees, and reads the committed text of a file
     /// the run edits, so it can run while the test-gaps step and the run do, and the review waits for it
@@ -1473,7 +1485,7 @@ impl Review {
             .envs(self.env.iter().map(|(k, v)| (k, v)))
             .envs(self.step_place("connections", &self.run)?)
             .stdin(Stdio::null());
-        agent::github::seal(&mut command, &self.whooper, None);
+        self.seal_step(&mut command);
         let state = self.whooper.state.clone();
         let cancel = std::sync::Arc::new(std::sync::atomic::AtomicBool::new(false));
         let stop = cancel.clone();
@@ -1563,7 +1575,7 @@ impl Review {
         if self.place.is_some() {
             command.env(env_step::GO_LOCK_SAID, &said);
         }
-        agent::github::seal(&mut command, &self.whooper, None);
+        self.seal_step(&mut command);
         let cancel = std::sync::Arc::new(std::sync::atomic::AtomicBool::new(false));
         let agent_ended = std::sync::Arc::new(std::sync::atomic::AtomicBool::new(false));
         let (stop, ended_flag) = (cancel.clone(), agent_ended.clone());

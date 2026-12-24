@@ -601,15 +601,16 @@ tests run side by side instead of one file after another; a new file there needs
 ## Change settings
 
 `bin/whooper settings get` prints the settings `schemas/settings.json` describes as JSON, with
-Whooper's defaults for what the config leaves out. They are the ones a settings form may edit:
-the AI each job runs on, `[schedule]`, `[poll] timeout_minutes`, each AI's models, `[review]`
+Whooper's defaults for what the config leaves out, or for everything when there is no config file.
+They are the ones a settings form may edit: `[user] github_login`, a GitHub login of letters,
+digits, and `-`, at most 39 characters, the AI each job runs on, `[schedule]`, `[poll] timeout_minutes`, each AI's models, `[review]`
 `timeout_minutes`, `stall_minutes`, `test_gaps_minutes`, `local_parallel`, `provider_parallel`, `sessions`, `sandbox_keep_minutes`, `skip`, and `skills`, `[ask] timeout_minutes`,
 `stall_minutes`, `provider_snapshot_days`, and `provider_idle_minutes`, `[fixes] auto` and
 `timeout_minutes`, and `[sync]`.
 `bin/whooper settings set '{"schedule": {"interval_minutes": 30}}'` saves part of them. It checks
 the values against the schema, and the config as it would be saved with the checks Whooper runs
 when it starts, and only then rewrites the lines of those keys, keeping the file's comments. On a
-failure it prints why and leaves the file as it was. It reads and rewrites the file under a lock on
+failure it prints why and leaves the file as it was. The first save makes the file. It reads and rewrites the file under a lock on
 its folder, so of two saves at once neither drops the other's change. Nothing needs a restart:
 whooper-run reads `[schedule]` each time it sets the next round, so a round already set keeps its
 time, and whooper-round, whooper-poll, whooper-review, and whooper-ask read the config as each
@@ -2932,9 +2933,12 @@ Prompting Time's cloud instance, a Linux x86_64 machine, installs the `linux-x86
 `bin/whooper` as a Linux user of Whooper's own, with `HOME` a folder beside the install. It differs
 from a Mac in these ways:
 
-- **Config.** Whooper reads `~/.config/whooper/config.toml` in that `HOME`. A config without
-  `[slack]` lists only GitHub's review requests ([The Slack poll](#the-slack-poll)), and needs
-  neither slackdump nor sqlite3, which the instance doesn't have.
+- **Config.** Whooper reads `~/.config/whooper/config.toml` in that `HOME`. A fresh install has
+  none: Whooper runs on its defaults, and the first save in the Settings tab makes the file
+  ([Change settings](#change-settings)). Until the settings give your GitHub login, no round polls
+  and `status` says "Set your GitHub login in Settings". A config without `[slack]` lists only
+  GitHub's review requests ([The Slack poll](#the-slack-poll)), and needs neither slackdump nor
+  sqlite3, which the instance doesn't have.
 - **GitHub.** `gh` reads the login from `GH_TOKEN` in Whooper's environment. Whooper's agents never
   get it ([GitHub access of agents](#github-access-of-agents)).
 - **Folders.** What must survive stays in `$XDG_STATE_HOME/whooper`: run folders, approvals, chats,
@@ -2946,8 +2950,12 @@ from a Mac in these ways:
   "Docker isn't running"; no `go`, so a review links no changed Go code to its callers; and no
   Chrome, so change capture uses the repo's own browser.
 - **Reviews on a provider.** eevee's CoreWeave provider reads its Forge API key from
-  `WANDB_API_KEY`, else the macOS Keychain, which Linux has not; a setup secret `from` `keychain`
-  fails the same way, so use `env` or `file` there. eevee's dependency stores are in
+  `WANDB_API_KEY`, else the macOS Keychain, which Linux has not. The manifest asks for the
+  `forge_key` need: once you allow Whooper your Forge key in Prompting Time → Settings → Access,
+  Prompting Time sets `WANDB_API_KEY` to the instance's Forge key in Whooper's environment; no
+  agent, setup script, or step on the instance gets it ([GitHub access of
+  agents](#github-access-of-agents)). A setup secret `from` `keychain` fails the same way, so use
+  `env` or `file` there. eevee's dependency stores are in
   `$XDG_STATE_HOME/eevee`, which Whooper's user can't make, so each round's store sync says so and
   goes on.
 - **Hosts.** Whooper reaches `github.com` and `api.github.com`, and `camo.githubusercontent.com`
@@ -4733,6 +4741,9 @@ teardown scripts and its steps, since those run the PR's code. Whooper sets this
   runs, such as `gh auth git-credential` or `osxkeychain`. Whooper's clones fetch over HTTPS.
 - `SSH_AUTH_SOCK` is unset and `GIT_SSH_COMMAND=false`, so git over ssh fails, and
   `GIT_TERMINAL_PROMPT=0`.
+- `WANDB_API_KEY`, the Forge key Prompting Time's cloud instance gives Whooper, is removed too. A
+  review's step on a provider keeps it: the step makes its environment with eevee's CoreWeave
+  provider and runs the PR's code there, not here.
 - `gh` is Whooper's own, `~/.local/state/whooper/agent-github/bin/gh`, first on `PATH`, which runs
   `whooper ask-read github` with gh's arguments. An agent's shell is often your zsh, whose startup
   files can put the folder of the real gh, such as `/opt/homebrew/bin`, ahead of it, as Devin's shell
