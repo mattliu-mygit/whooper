@@ -41,7 +41,7 @@ fn judged_round_1(r: &Rebases, head: &str) -> PathBuf {
 }
 
 fn write_overview(run: &Path, entries: Vec<Value>) {
-    let overview = json!({"summary": "s", "verdict_reason": "r", "before_after": [], "places": [], "layers": [],
+    let overview = json!({"verdict_reason": "r", "places": [], "layers": [],
         "flow": null, "checked": [], "not_checked": [], "follow_up": {"summary": "s", "comments": entries}});
     fs::write(run.join("overview.json"), overview.to_string()).unwrap();
 }

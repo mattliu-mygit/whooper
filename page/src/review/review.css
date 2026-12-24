@@ -495,47 +495,6 @@
   overflow-wrap: anywhere;
 }
 
-/* The before-and-after table keeps each word whole and scrolls sideways in its own box when its
-   columns don't fit, as in a narrow column beside a wide Ask panel, rather than breaking "Before"
-   into letters; its column headers stay on one line. */
-.walk-table-box {
-  max-inline-size: 100%;
-  overflow-x: auto;
-}
-
-.walk-before-after {
-  inline-size: 100%;
-  border-collapse: collapse;
-  font-size: var(--s-size-sm);
-}
-
-.walk-before-after th,
-.walk-before-after td {
-  padding: var(--s-space-8);
-  overflow-wrap: break-word;
-  border-block-start: var(--s-border-thin) var(--s-border-style) var(--s-border-muted);
-  text-align: start;
-  vertical-align: top;
-}
-
-.walk-before-after .walk-code {
-  overflow-wrap: break-word;
-}
-
-.walk-before-after thead th {
-  border: 0;
-  white-space: nowrap;
-  color: var(--s-text-muted);
-  font-size: var(--s-size-xs);
-  font-weight: var(--s-weight-medium);
-}
-
-.walk-before-after tbody th {
-  inline-size: 22%;
-  color: var(--s-text-secondary);
-  font-weight: var(--s-weight-normal);
-}
-
 .agent-job-line {
   display: flex;
   flex-wrap: wrap;

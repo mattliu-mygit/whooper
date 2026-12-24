@@ -4324,7 +4324,7 @@ mod tests {
             n
         };
         assert_eq!(names(), ["diff.patch", "findings.json"]);
-        let kept = json!({"summary": "s", "verdict_reason": "v", "before_after": [], "places": [],
+        let kept = json!({"verdict_reason": "v", "places": [],
             "layers": [{"id": "l1", "title": "t", "intent": "i", "read_hint": "read",
                         "ranges": [{"path": "app.go", "start_line": 1, "end_line": 2}]}],
             "flow": null, "checked": [], "not_checked": []});

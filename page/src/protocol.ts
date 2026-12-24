@@ -1414,13 +1414,7 @@ export interface OverviewProblem {
 /** The overview a review wrote in overview.json (schemas/overview.json), as Whooper keeps it: without
  * the parts that broke a rule checked against diff.patch, which overview_problems lists. */
 export interface Overview {
-  /** An older review's summary, which About this PR shows as its point, or as How it works for a
-   * review with an explainer; reviews no longer write it. */
-  summary?: string;
   verdict_reason: string;
-  /** An older review's rows of what each caller saw before and after, under What it does; reviews
-   * no longer write them. */
-  before_after?: { label: string; before: string; after: string }[];
   /** At most 5, most important first. */
   places: (LineRange & {
     id: string;
@@ -1459,12 +1453,6 @@ export interface Overview {
   /** What the run could not check: each a gap with the step that would check it, or a review's one
    * line from before `how`. */
   not_checked: (string | { gap: string; how: string })[];
-  /** An older review's Before this PR … Now …, which About this PR shows where the explainer lacks
-   * its own, and the code that makes the change, shown with How it works; all three or none, or the
-   * two without code_line. */
-  before?: string;
-  now?: string;
-  code_line?: string;
   /** How hard the PR is to undo once merged, and why. */
   undo?: { level: "easy" | "moderate" | "hard"; reason: string };
   /** What the PR can break if it is wrong, in one short line. */

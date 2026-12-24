@@ -238,7 +238,6 @@ pub(super) fn command(s: &mut Start, job: &Job) -> Result<Command> {
             prompt,
             prefix,
             run,
-            ask_model,
             ..
         } => {
             // The run starts in an empty folder, with only the project settings of that folder, of which
@@ -265,14 +264,7 @@ pub(super) fn command(s: &mut Start, job: &Job) -> Result<Command> {
                 .env("CLAUDE_CODE_DISABLE_AUTO_MEMORY", "1")
                 .arg("-p")
                 .arg(fs::read_to_string(prompt)?)
-                .args([
-                    "--model",
-                    &if ask_model {
-                        whooper.ask_model("claude")?
-                    } else {
-                        model("review_model")?
-                    },
-                ])
+                .args(["--model", &whooper.ask_model("claude")?])
                 .args([
                     "--setting-sources",
                     "project",

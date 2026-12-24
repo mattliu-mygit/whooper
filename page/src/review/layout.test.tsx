@@ -157,22 +157,6 @@ describe("Markdown's tables and code", () => {
   });
 });
 
-// The before-and-after table once broke "Before" into letters in a narrow column beside a wide Ask
-// panel, its cells breaking anywhere.
-describe("the before-and-after table", () => {
-  it("keeps its words whole and scrolls sideways in its own box", async () => {
-    openReview(NAME_RUN);
-    await walkthrough();
-    const table = document.querySelector(".walk-before-after")!;
-    const box = getComputedStyle(table.parentElement!);
-    expect(table.parentElement).toHaveClass("walk-table-box");
-    expect(box.overflowX).toBe("auto");
-    for (const cell of table.querySelectorAll("th, td")) expect(getComputedStyle(cell).getPropertyValue("overflow-wrap"), cell.textContent!).toBe("break-word");
-    for (const header of table.querySelectorAll("thead th")) expect(getComputedStyle(header).whiteSpace).toBe("nowrap");
-    for (const code of table.querySelectorAll(".walk-code")) expect(getComputedStyle(code).getPropertyValue("overflow-wrap")).toBe("break-word");
-  }, 30_000);
-});
-
 // The folded Decide button once showed only "Decide…", smaller-looking than the header's buttons and
 // read as cut off. jsdom measures nothing, so this checks the rules: the header's button class with
 // no ellipsis, "Decide" kept whole, the counts free to wrap to a second line inside the button, the corner no wider than the column, and the column's end padded by the button's height.

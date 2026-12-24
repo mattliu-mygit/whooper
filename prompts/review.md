@@ -135,8 +135,8 @@ prints each problem it finds; fix each in `overview.json` and run it again until
 
 {{explainer_rules}}
 
-  Don't write the overview's top-level `summary`, `before_after`, `before`, `now`, or `code_line`.
-  Older runs wrote them, and the explainer says all of it now.
+  Write no top-level `summary`, `before`, or `now`: the explainer holds what the PR does, and
+  Whooper drops an overview with a top-level field it doesn't know.
 - `undo`: how hard the PR is to undo once merged. `level` is `easy` when a revert brings the old
   behavior back and leaves nothing behind, `moderate` when a revert needs another step, such as
   changing a config or redeploying a caller, and `hard` when the PR writes data, a database schema, a

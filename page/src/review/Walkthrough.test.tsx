@@ -3,6 +3,7 @@ import { describe, expect, it, vi, type Mock } from "vitest";
 import { NAME_RUN, RETRY_RUN, retryOverview, retryOverviewWithExtras } from "../fixtures";
 import type { Finding, FindingsResult, Review } from "../protocol";
 import { countedDrafts, safeToApprove } from "../store";
+import { NO_EXPLAINER } from "./Explainer";
 import { enabled, fireEvent, follows, openReview, press, sectionFold, SLOW, viewsButton, walkthrough } from "../test/review";
 
 const RUN = RETRY_RUN;
@@ -1456,13 +1457,12 @@ describe("the overview's parts beyond the places", () => {
     expect(sectionFold("checked")).toHaveTextContent("Checked 1 thing · 2 not checked");
   }, 30_000);
 
-  it("draws a review from before these parts as it did: no undo lines, no stack map, and the summary alone as About this PR's point", async () => {
+  it("draws a review without these parts with no undo lines, no stack map, and About this PR saying it has no explainer", async () => {
     renderReview();
     await walkthrough();
     expect(screen.queryByRole("region", { name: "Undo · Can break" })).toBeNull();
     expect(screen.queryByRole("region", { name: "Stack" })).toBeNull();
-    const about = screen.getByRole("region", { name: "About this PR" });
-    expect([...about.querySelectorAll(".walk-section-body > p")].map((p) => p.textContent)).toEqual(["Uploads retry with a RetryPolicy instead of a fixed loop."]);
+    expect(screen.getByRole("region", { name: "About this PR" })).toHaveTextContent(NO_EXPLAINER);
     expect(document.querySelector(".walk-how")).toBeNull();
   }, 30_000);
 });

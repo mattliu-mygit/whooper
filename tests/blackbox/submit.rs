@@ -1546,7 +1546,7 @@ fn write_overview_with_a_suggestion(s: &Submit) {
     };
     let mut p1 = place("p1");
     p1["suggested_comment"] = json!({"body": "**question:** Could this return 400?", "line": 41});
-    let overview = json!({"summary": "s", "verdict_reason": "v", "before_after": [], "places": [p1, place("p2")],
+    let overview = json!({"verdict_reason": "v", "places": [p1, place("p2")],
         "layers": [], "flow": null, "checked": [], "not_checked": []});
     fs::write(s.run.join("overview.json"), overview.to_string()).unwrap();
 }

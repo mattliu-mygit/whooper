@@ -39,7 +39,6 @@ describe("example inputs, before and after", () => {
     const what = screen.getByRole("region", { name: "About this PR" }).querySelector<HTMLElement>('[data-about="what"]')!;
     expect(what).toContainElement(found);
     expect(found).toBeVisible();
-    expect(follows(what.querySelector("table")!, found)).toBe(true);
     // ValidateName's "a--b" differs too, but only the head ran it, so nothing was compared.
     expect(found).toHaveTextContent(`${NAME}projects.Create gives a different result for "a b". Ran at base and head.`);
     expect(within(found).getByRole("button", { name: "Open all inputs" })).toBeInTheDocument();

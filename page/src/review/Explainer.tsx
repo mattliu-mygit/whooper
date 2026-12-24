@@ -17,8 +17,6 @@ export interface About {
   what?: string;
   /** Before this PR … Now …, as one paragraph, when the review wrote both. */
   beforeNow?: string;
-  /** An older review's rows of what each caller saw before and after. */
-  rows: NonNullable<Overview["before_after"]>;
   how?: string;
   code: CodeRef[];
   decisions: Decision[];
@@ -26,24 +24,15 @@ export interface About {
   glossary: NonNullable<Explainer["glossary"]>;
 }
 
-/**
- * About this PR from the overview's explainer, with an older review's parts mapped in where the
- * explainer lacks them, so nothing it wrote is dropped. A review from before the explainer wrote its
- * summary on what the PR is for, which shows as the point; one whose explainer predates point wrote
- * its summary on how the change is built, which shows as How it works with its code_line. Before
- * and now come from the explainer, or else from the overview's top level.
- */
+/** About this PR from the overview's explainer: each part it wrote. */
 export function aboutOf(overview: Overview): About {
   const e = overview.explainer;
-  const oldHow = [e ? overview.summary : undefined, overview.code_line].filter(Boolean).join(" ");
-  const pair = e?.before && e.now ? [e.before, e.now] : overview.before && overview.now ? [overview.before, overview.now] : null;
   return {
-    point: e?.point ?? (e ? undefined : overview.summary || undefined),
+    point: e?.point,
     why: e?.why,
     what: e?.what,
-    beforeNow: pair ? pair.join(" ") : undefined,
-    rows: overview.before_after ?? [],
-    how: e?.how ?? (oldHow || undefined),
+    beforeNow: e?.before && e.now ? `${e.before} ${e.now}` : undefined,
+    how: e?.how,
     code: e?.code ?? [],
     decisions: e?.decisions ?? [],
     fits: e?.how_it_fits,
@@ -52,7 +41,7 @@ export function aboutOf(overview: Overview): About {
 }
 
 /** Whether About this PR has anything to show. */
-export const aboutShows = (about: About) => Boolean(about.point || about.what || about.how || about.beforeNow || about.rows.length > 0);
+export const aboutShows = (about: About) => Boolean(about.point || about.what || about.how || about.beforeNow);
 
 /** The words a folded About this PR shows after its title. */
 export const aboutGist = (about: About) => about.point ?? about.what ?? null;
@@ -106,22 +95,10 @@ export function AboutBody(props: {
           </Part>
         )}
       </Show>
-      <Show when={props.about.what || props.about.beforeNow || props.about.rows.length > 0 || props.extra}>
+      <Show when={props.about.what || props.about.beforeNow || props.extra}>
         <Part name="what" label="What it does">
           <Show when={props.about.what}>{(what) => <p><Inline text={what()} /></p>}</Show>
           <Show when={props.about.beforeNow}>{(text) => <p><Inline text={text()} /></p>}</Show>
-          <Show when={props.about.rows.length > 0}>
-            <div class="walk-table-box">
-              <table class="walk-before-after">
-                <thead><tr><th scope="col"><span class="pt-visually-hidden">What</span></th><th scope="col">Before</th><th scope="col">After</th></tr></thead>
-                <tbody>
-                  <For each={props.about.rows}>
-                    {(row) => <tr><th scope="row">{row.label}</th><td><Inline text={row.before} /></td><td><Inline text={row.after} /></td></tr>}
-                  </For>
-                </tbody>
-              </table>
-            </div>
-          </Show>
           {props.extra}
         </Part>
       </Show>

@@ -391,7 +391,7 @@ esac"#,
 
     // The overview's follow_up: an entry for c1, and one naming no comment, which Whooper leaves out.
     let run_id = follow.file_name().unwrap().to_str().unwrap().to_string();
-    let overview = json!({"summary": "s", "verdict_reason": "r", "before_after": [], "places": [], "layers": [],
+    let overview = json!({"verdict_reason": "r", "places": [], "layers": [],
         "flow": null, "checked": [], "not_checked": [],
         "follow_up": {"summary": "Explained 15b.", "comments": [
             {"id": "r1-c1", "summary": "Why 15", "status": "fixed", "evidence": "`a.txt:21` explains it.", "path": "a.txt", "line": 21},
@@ -452,7 +452,7 @@ fn chained_pr() -> (Rebases, PathBuf, PathBuf, String, String, String) {
 #[test]
 fn a_reply_check_after_a_follow_up_the_user_did_not_post_keeps_its_findings_and_drafts() {
     let (r, _, follow, _, second, _) = chained_pr();
-    let walkthrough = json!({"summary": "Adds 15b.", "verdict_reason": "r", "before_after": [], "places": [],
+    let walkthrough = json!({"verdict_reason": "r", "places": [],
         "layers": [], "flow": null, "checked": [], "not_checked": []});
     fs::write(follow.join("overview.json"), walkthrough.to_string()).unwrap();
     fs::write(

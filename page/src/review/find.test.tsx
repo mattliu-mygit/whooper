@@ -1,7 +1,7 @@
 import { screen, waitFor, within } from "@testing-library/dom";
 import { flush } from "solid-js";
 import { describe, expect, it } from "vitest";
-import { RETRY_RUN, retryOverview } from "../fixtures";
+import { RETRY_RUN, retryExplainer, retryOverview } from "../fixtures";
 import { renderWithFakeHost } from "../test/connect";
 import { fireEvent, openReview, sectionFold, SLOW, walkthrough } from "../test/review";
 
@@ -146,13 +146,13 @@ describe("find in the review", () => {
   }, 30_000);
 
   it("finds About this PR's words while it is folded, and opens it", async () => {
-    openReview(RETRY_RUN);
+    openReview(RETRY_RUN, { overview: { ...retryOverview(), explainer: retryExplainer() } });
     await walkthrough();
     const fold = sectionFold("explainer");
     fireEvent.click(fold);
     expect(fold).toHaveAttribute("aria-expanded", "false");
     findKey();
-    search("waiting longer");
+    search("on a train");
     await waitFor(() => expect(fold).toHaveAttribute("aria-expanded", "true"));
     await waitFor(() => expect(current()?.closest('[data-part="explainer"]')).not.toBeNull());
     expect(count()).toBe("1 of 1");

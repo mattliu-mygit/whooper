@@ -334,7 +334,6 @@ pub(super) fn command(s: &mut Start, job: &Job) -> Result<Command> {
         Job::Read {
             prompt: text,
             prefix,
-            ask_model,
             ..
         } => {
             let text = format!(
@@ -343,14 +342,7 @@ pub(super) fn command(s: &mut Start, job: &Job) -> Result<Command> {
             );
             let folder = s.empty_folder()?;
             s.path = Some(tools_path(&folder, s.env, &["ask-read"])?);
-            command = codex(
-                s,
-                if ask_model {
-                    "ask_model"
-                } else {
-                    "review_model"
-                },
-            );
+            command = codex(s, "ask_model");
             command
                 .current_dir(&folder)
                 .args([

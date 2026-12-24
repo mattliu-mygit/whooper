@@ -132,7 +132,7 @@ fn a_review_saves_the_files_its_places_name_with_6_lines_around_each_change_as_p
             "path": path, "start_line": start, "end_line": end})
     };
     let range = |path: &str, start: i64, end: i64| json!({"path": path, "start_line": start, "end_line": end});
-    let overview = json!({"summary": "s", "verdict_reason": "v", "before_after": [], "flow": null,
+    let overview = json!({"verdict_reason": "v", "flow": null,
         "checked": [], "not_checked": [],
         "places": [place("p1", "a.txt", 12, 15)],
         "layers": [{"id": "l1", "title": "All", "intent": "i", "read_hint": "read",

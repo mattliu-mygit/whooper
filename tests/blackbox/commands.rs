@@ -472,7 +472,7 @@ fn check_overview_prints_each_part_whooper_would_change_and_fails_until_none_is_
         "diff --git a/app.go b/app.go\n--- a/app.go\n+++ b/app.go\n@@ -1,2 +1,3 @@\n a\n+b\n c\n@@ -9,2 +10,3 @@\n x\n+y\n z\n",
     )
     .unwrap();
-    let mut overview = json!({"summary": "s", "verdict_reason": "v", "before_after": [], "flow": null,
+    let mut overview = json!({"verdict_reason": "v", "flow": null,
         "checked": [], "not_checked": [],
         "places": [{"id": "p1", "title": "The new lines", "does": "d", "risk": "r", "check": "c",
                     "evidence": {"kind": "read", "detail": "Read app.go."}, "path": "app.go", "start_line": 2, "end_line": 11}],

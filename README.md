@@ -1922,12 +1922,6 @@ the customer use case is, 15 what a term means, and 29 challenged a design, ofte
 link to code shows its line in the walkthrough when a layer shows it, and else opens the line on
 GitHub at the reviewed head.
 
-About this PR replaced Whooper's summary, a second section that said much the same, on 2026-12-04.
-A review from before then shows in it from whatever it wrote: a review with no explainer shows its
-`summary` as the point; one whose explainer has no `point` shows its `summary` and `code_line` as
-How it works; either shows its top-level `before` and `now`, and its `before_after` rows, under What
-it does. Reviews no longer write those top-level fields.
-
 Whooper checks the explainer part by part (`check-overview`): it leaves out a part it does not know,
 each text part that breaks the schema, `before` without `now` and `now` without `before`, each code
 link, decision, or glossary term that breaks it or comes past its list's cap, and a glossary term an
@@ -3508,10 +3502,9 @@ the head, or for a deleted file at the merge base, and each file the diff shows 
 at least one layer, or several, even with the same lines in each; a file whose diff shows no lines,
 such as a binary file, is in none. A part that
 breaks a rule is left out and the rest kept, so one bad place costs only that place: a place, layer,
-layer range, before-and-after row, checked or not-checked line, the calls before and after, a place's
-suggested comment, which goes without its place, `before` without `now` or `now` without `before`,
-`code_line` without them, `undo`, `can_break`, or a stack label, of which a second for one PR goes
-too; when the labels name more than 3 areas, every label's area goes, and the stack map shows one
+layer range, checked or not-checked line, the calls before and after, a place's suggested comment,
+which goes without its place, `undo`, `can_break`, or a stack label, of which a second for one PR
+goes too; when the labels name more than 3 areas, every label's area goes, and the stack map shows one
 chain. Lines that reach
 past their hunk are trimmed: a place keeps the lines in the first hunk they reach, and a layer
 range splits into one range per hunk. Before it returns, the run checks its own overview with `bin/whooper check-overview <run

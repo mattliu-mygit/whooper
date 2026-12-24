@@ -334,7 +334,7 @@ fn write_explanation(
             callers: &callers,
         },
     )?;
-    let text = read_agent(whooper, agent, run, prefix, true, TAG, &prompt)?;
+    let text = read_agent(whooper, agent, run, prefix, TAG, &prompt)?;
     let answer = json_in(&text).map_err(die)?;
     check(&answer, tree.as_deref().ok()).map_err(die)
 }
@@ -530,7 +530,7 @@ fn stop_explaining(run: &Path, record: &Path) -> Result<String> {
     Ok("stopped the explanation; nothing was saved".into())
 }
 
-/// Runs agent on prompt_text with an ask's read-only tools, on its ask model with ask_model, and
+/// Runs agent on prompt_text with an ask's read-only tools, on its ask model, and
 /// returns its answer. Its files go beside prefix: <prefix>.prompt.md, the transcript, the error
 /// output, and while a Claude or Codex agent works, <prefix>.steps.txt, one line per tool it called.
 /// tag starts its errors, such as whooper-explain-code.
@@ -539,7 +539,6 @@ fn read_agent(
     agent: &str,
     run: &Path,
     prefix: &Path,
-    ask_model: bool,
     tag: &str,
     prompt_text: &str,
 ) -> Result<String> {
@@ -572,7 +571,6 @@ fn read_agent(
             answer: &answer,
             prefix,
             run,
-            ask_model,
         },
         Duration::from_secs_f64(minutes * 60.0),
         None,

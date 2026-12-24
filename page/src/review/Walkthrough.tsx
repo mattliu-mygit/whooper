@@ -775,7 +775,7 @@ function WalkthroughView(props: Props) {
   });
   /** Narrower than the list beside a place's code, the list stacks above the selected place. */
   const stack = createNarrowFold(NARROW_PLACES_REM);
-  /** About this PR, from the explainer and whatever an older review wrote instead. */
+  /** About this PR, from the overview's explainer. */
   const about = createMemo(() => aboutOf(overview()));
   /** Where a link to code in About this PR goes on GitHub: the line at the reviewed head. */
   const codeHref = (path: string, line: number) => {

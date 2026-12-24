@@ -99,14 +99,13 @@ export function walkthroughTexts(review: Review): string[] {
   const placesFiles = files(review.places_patch);
   const fileAt = (list: FileDiffMetadata[], path: string) => list.find((file) => file.name === path || file.prevName === path) ?? null;
   const about = aboutOf(overview);
-  const hasWhat = Boolean(about.what || about.beforeNow || about.rows.length > 0);
+  const hasWhat = Boolean(about.what || about.beforeNow);
   return [
     ...(about.point ? [plain(about.point)] : []),
     ...(about.why ? ["Why", plain(about.why)] : []),
     ...(hasWhat ? ["What it does"] : []),
     ...(about.what ? [plain(about.what)] : []),
     ...(about.beforeNow ? [plain(about.beforeNow)] : []),
-    ...about.rows.flatMap((row) => [row.label, plain(row.before), plain(row.after)]),
     ...(about.how ? ["How it works", plain(about.how)] : []),
     ...about.code.map((link) => link.name),
     ...(about.decisions.length > 0 ? ["Design decisions"] : []),

@@ -542,12 +542,7 @@ pub(super) fn command(s: &mut Start, job: &Job) -> Result<Command> {
         Job::Review { .. } | Job::Judge { .. } | Job::Ask { .. } => {
             unreachable!("eevee runs these (once)")
         }
-        Job::Read {
-            prompt,
-            prefix,
-            ask_model,
-            ..
-        } => {
+        Job::Read { prompt, prefix, .. } => {
             // None of the user's allow rules, any of which could approve a command or a write outside
             // its folder; only gh's PR read commands, whooper ask-read, and web fetches allowed; and git,
             // as for Claude, and every Slack tool denied. git is denied through eevee's reject hook,
@@ -576,14 +571,7 @@ pub(super) fn command(s: &mut Start, job: &Job) -> Result<Command> {
                 .current_dir(&folder)
                 .args(["-p", "--prompt-file", "prompt.md", "--config"])
                 .arg(&config_file)
-                .args([
-                    "--model",
-                    &if ask_model {
-                        s.whooper.ask_model("devin")?
-                    } else {
-                        model("review_model")?
-                    },
-                ]);
+                .args(["--model", &s.whooper.ask_model("devin")?]);
             mode(
                 &mut command,
                 "accept-edits",

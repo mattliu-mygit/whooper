@@ -17,11 +17,8 @@ function explained(): Overview {
   return { ...retryOverview(), explainer: retryExplainer() };
 }
 
-/** An overview with nothing About this PR can show: no explainer, summary, or before and after. */
-function bare(): Overview {
-  const { summary: _, before_after: __, ...rest } = retryOverview();
-  return rest;
-}
+/** An overview with nothing About this PR can show: no explainer. */
+const bare = (): Overview => retryOverview();
 
 /** The small headings of About this PR's parts, in order. */
 const partNames = () => [...section("explainer").querySelectorAll(".walk-about-part > h4")].map((h) => h.textContent);
@@ -43,8 +40,6 @@ describe("About this PR, which opens the walkthrough", () => {
     expect(part("why")).toHaveTextContent("Someone on a train uploads a 2 GB file");
     expect(part("what")).toHaveTextContent("A failed upload, one file sent to the server, now retries up to five times");
     expect(part("what")).toHaveTextContent("Before this PR, a server that answered 503 for 2 seconds lost the upload. Now the same outage only delays it");
-    // The older review's rows still show under What it does.
-    expect(within(part("what")).getByRole("table")).toHaveTextContent("A failed upload");
     expect(part("how")).toHaveTextContent("send in src/client.rs asks RetryPolicy");
     const code = within(part("how")).getByRole("list", { name: "Key code" });
     expect([...code.querySelectorAll("a")].map((a) => [a.textContent, a.getAttribute("title")])).toEqual([
@@ -83,32 +78,6 @@ describe("About this PR, which opens the walkthrough", () => {
     fireEvent.click(config);
     await waitFor(() => expect(host.opened).toEqual([config.getAttribute("href")]));
     expect(host.opened[0]).toMatch(/\/src\/config\.rs#L40$/);
-  }, 30_000);
-
-  it("shows an older review's summary, before and now, code line, and explainer in place of the parts it lacks", async () => {
-    // A review from before the explainer: its summary said what the PR is for.
-    openReview(RUN, { overview: retryOverviewWithExtras() });
-    await walkthrough();
-    const about = await waitFor(() => section("explainer"), SLOW);
-    expect(about.querySelector(".walk-about-point")).toHaveTextContent("Uploads retry with a RetryPolicy instead of a fixed loop.");
-    expect(partNames()).toEqual(["What it does", "How it works"]);
-    expect(part("what")).toHaveTextContent("Before this PR, an upload that failed tried twice more at once");
-    expect(within(part("what")).getByRole("table")).toHaveTextContent("tries 5 times, waiting longer each time");
-    expect(part("how")).toHaveTextContent("RetryPolicy in src/retry.rs says how long send in src/client.rs waits before each try.");
-  }, 30_000);
-
-  it("shows a review whose explainer predates the point with its what first and its summary as How it works", async () => {
-    const { point: _, how: __, code: ___, decisions: ____, before: _____, now: ______, ...old } = retryExplainer();
-    openReview(RUN, { overview: { ...retryOverviewWithExtras(), explainer: old } });
-    await walkthrough();
-    const about = await waitFor(() => section("explainer"), SLOW);
-    expect(about.querySelector(".walk-about-point")).toBeNull();
-    expect(partNames()).toEqual(["Why", "What it does", "How it works", "Where it fits", "Terms"]);
-    expect(part("what")).toHaveTextContent(/^What it doesA failed upload, one file sent to the server/);
-    expect(part("what")).toHaveTextContent("Before this PR, an upload that failed tried twice more at once");
-    expect(part("how")).toHaveTextContent("Uploads retry with a RetryPolicy instead of a fixed loop. RetryPolicy in src/retry.rs says how long");
-    fireEvent.click(sectionFold("explainer"));
-    expect(sectionFold("explainer")).toHaveTextContent(/^About this PR A failed upload, one file/);
   }, 30_000);
 
   it("marks a term where a paragraph elsewhere first uses it, and a click or Enter shows and hides its definition", async () => {

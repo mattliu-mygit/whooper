@@ -631,48 +631,20 @@ fn check_layers(
 const STACK_AREAS: usize = 3;
 
 /// Checks the overview's optional parts that runs before them lack, leaving out each that breaks a
-/// rule with a problem, as check_overview does a place: before and now, which About this PR shows
-/// together for a run from before the explainer had them, and code_line, which goes with them; undo
-/// and can_break; and each stack label, of which
+/// rule with a problem, as check_overview does a place: undo and can_break; and each stack label, of
+/// which
 /// a second for the same PR goes, and whose areas all go when they name more than STACK_AREAS.
 fn check_extras(overview: &mut Value, schema: &Value, problems: &mut Vec<Value>) {
     let Some(fields) = overview.as_object_mut() else {
         return;
     };
-    for (key, item) in [
-        ("before", "before paragraph"),
-        ("now", "now paragraph"),
-        ("code_line", "In the code line"),
-        ("undo", "undo line"),
-        ("can_break", "can-break line"),
-    ] {
+    for (key, item) in [("undo", "undo line"), ("can_break", "can-break line")] {
         if let Some(value) = fields.get(key)
             && let Err(reason) = crate::schema::check(value, &schema["properties"][key], key)
         {
             problems.push(problem("left out", item, key, None, reason));
             fields.remove(key);
         }
-    }
-    for (key, other, item) in [
-        ("before", "now", "before paragraph"),
-        ("now", "before", "now paragraph"),
-    ] {
-        if fields.contains_key(key) && !fields.contains_key(other) {
-            let reason = format!("it needs {other} too, as the page shows the two together");
-            problems.push(problem("left out", item, key, None, reason));
-            fields.remove(key);
-        }
-    }
-    if fields.contains_key("code_line") && !fields.contains_key("before") {
-        let reason = "it goes under before and now, which the overview lacks".to_string();
-        problems.push(problem(
-            "left out",
-            "In the code line",
-            "code_line",
-            None,
-            reason,
-        ));
-        fields.remove("code_line");
     }
     let Some(labels) = fields.get_mut("stack_labels") else {
         return;
@@ -976,7 +948,6 @@ pub fn check_overview(
     let mut problems = Vec::new();
 
     for (key, item, title) in [
-        ("before_after", "before-and-after row", "label"),
         ("checked", "checked line", ""),
         ("not_checked", "not-checked line", ""),
     ] {
@@ -1312,10 +1283,7 @@ mod tests {
     /// An overview of PATCH that keeps every rule of prompts/review.md's overview.
     fn overview() -> Value {
         json!({
-            "summary": "Pages GET /v1/runs by a cursor, so exports of large projects finish.",
             "verdict_reason": "The cursor skips runs created in the same millisecond.",
-            "before_after": [{"label": "API callers", "before": "GET /v1/runs returns at most 100 runs.",
-                              "after": "It returns up to 500 runs and a next_cursor."}],
             "places": [{"id": "p1", "title": "Runs with equal timestamps",
                         "context": "GET /v1/runs lists a project's runs for the export button.",
                         "does": "Pages an export of runs by a cursor.",
@@ -1622,13 +1590,6 @@ mod tests {
                 |_| {},
                 vec![left_out("checked line", "checked[0]", None, "checked[0] is not of type string")],
             ),
-            (
-                |o| {
-                    o["before_after"][0].as_object_mut().unwrap().remove("after");
-                },
-                |o| o["before_after"] = json!([]),
-                vec![left_out("before-and-after row", "before_after[0]", Some("API callers"), "before_after[0] lacks after")],
-            ),
         ];
         for (n, (change, keep, problems)) in cases.into_iter().enumerate() {
             let (mut written, mut kept) = (overview(), overview());
@@ -1642,13 +1603,9 @@ mod tests {
         }
     }
 
-    /// overview() with every optional part that runs before them lack: before and now with the code
-    /// line, undo and can_break, gaps with how to check them, and stack labels in two areas.
+    /// overview() with every optional part that runs before them lack: undo and can_break, gaps with how to check them, and stack labels in two areas.
     fn with_extras() -> Value {
         let mut o = overview();
-        o["before"] = json!("Before this PR, an export of 40,000 runs stopped at the first 100.");
-        o["now"] = json!("Now it pages through all 40,000, 500 at a time.");
-        o["code_line"] = json!("`Page` in `api/runs.go` takes a cursor.");
         o["undo"] = json!({"level": "easy", "reason": "A revert restores List; no data changes."});
         o["can_break"] = json!("Callers of `GET /v1/runs` only.");
         o["not_checked"] = json!([
@@ -1672,51 +1629,6 @@ mod tests {
         type Change = fn(&mut Value);
         // Each case: what the run wrote differently from with_extras(), what Whooper keeps instead, and why.
         let cases: Vec<(Change, Change, Vec<Value>)> = vec![
-            (
-                |o| o["now"] = json!(""),
-                |o| {
-                    for key in ["before", "now", "code_line"] {
-                        o.as_object_mut().unwrap().remove(key);
-                    }
-                },
-                vec![
-                    left_out(
-                        "now paragraph",
-                        "now",
-                        None,
-                        "now is shorter than 1 characters",
-                    ),
-                    left_out(
-                        "before paragraph",
-                        "before",
-                        None,
-                        "it needs now too, as the page shows the two together",
-                    ),
-                    left_out(
-                        "In the code line",
-                        "code_line",
-                        None,
-                        "it goes under before and now, which the overview lacks",
-                    ),
-                ],
-            ),
-            (
-                |o| {
-                    o.as_object_mut().unwrap().remove("before");
-                    o.as_object_mut().unwrap().remove("code_line");
-                },
-                |o| {
-                    for key in ["before", "now", "code_line"] {
-                        o.as_object_mut().unwrap().remove(key);
-                    }
-                },
-                vec![left_out(
-                    "now paragraph",
-                    "now",
-                    None,
-                    "it needs before too, as the page shows the two together",
-                )],
-            ),
             (
                 |o| o["undo"]["level"] = json!("trivial"),
                 |o| {
@@ -2119,8 +2031,8 @@ mod tests {
                 "overview lacks not_checked",
             ),
             (
-                |o| o["summary"] = json!(3),
-                "overview.summary is not of type string",
+                |o| o["verdict_reason"] = json!(3),
+                "overview.verdict_reason is not of type string",
             ),
             (
                 |o| o["places"] = json!({}),

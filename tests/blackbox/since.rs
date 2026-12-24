@@ -36,8 +36,7 @@ fn reviewed_pr() -> (Rebases, PathBuf, String) {
         json!({"id": id, "title": id, "intent": "i", "read_hint": "read",
                "ranges": [{"path": path, "start_line": 1, "end_line": end}]})
     };
-    let overview = json!({"summary": "s", "verdict_reason": "r", "before_after": [],
-        "places": [place("p1", "a.txt", 12, 13), place("p2", "a.txt", 15, 16), place("p3", "b.txt", 1, 2)],
+    let overview = json!({"verdict_reason": "r", "places": [place("p1", "a.txt", 12, 13), place("p2", "a.txt", 15, 16), place("p3", "b.txt", 1, 2)],
         "layers": [layer("l1", "a.txt", 19), layer("l2", "b.txt", 2)],
         "flow": null, "checked": [], "not_checked": []});
     fs::write(run.join("overview.json"), overview.to_string()).unwrap();

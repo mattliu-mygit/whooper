@@ -1160,8 +1160,8 @@ fn show_prints_a_review_that_failed_stopped_early_or_still_runs() {
 #[test]
 fn show_gives_the_overview_connections_test_gaps_examples_and_places_patch_once_the_review_ended() {
     let r = Reviews::new();
-    let kept = json!({"summary": "Renames the --fast flag to --quick in the README.", "verdict_reason": "Only a word changes.",
-        "before_after": [], "places": [], "flow": null, "checked": ["Read the diff."], "not_checked": [],
+    let kept = json!({"verdict_reason": "Only a word changes.",
+        "places": [], "flow": null, "checked": ["Read the diff."], "not_checked": [],
         "layers": [{"id": "l1", "title": "README", "intent": "The flag's new name.", "read_hint": "read",
                     "ranges": [{"path": "README.md", "start_line": 3, "end_line": 3}]}]});
     let graph = json!({"nodes": [], "edges": [], "limits": ["one level"]});
@@ -1296,8 +1296,8 @@ fn status_gives_the_verdict_reason_the_review_page_shows() {
     // Without an overview, findings.json's approval reason.
     assert_eq!(reason(), json!("Ran the orders tests."));
     // A kept overview's reason comes first, as the verdict banner shows it.
-    let mut kept = json!({"summary": "Renames the --fast flag to --quick in the README.", "verdict_reason": "Only a word changes.",
-        "before_after": [], "places": [], "flow": null, "checked": ["Read the diff."], "not_checked": [],
+    let mut kept = json!({"verdict_reason": "Only a word changes.",
+        "places": [], "flow": null, "checked": ["Read the diff."], "not_checked": [],
         "layers": [{"id": "l1", "title": "README", "intent": "The flag's new name.", "read_hint": "read",
                     "ranges": [{"path": "README.md", "start_line": 3, "end_line": 3}]}]});
     r.write(&run, "overview.json", &kept.to_string(), 21);

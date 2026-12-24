@@ -4,22 +4,7 @@
   "required": ["verdict_reason", "places", "layers", "flow", "checked", "not_checked"],
   "additionalProperties": false,
   "properties": {
-    "summary": { "type": "string", "description": "Written only by runs before explainer.point. Do not write it: explainer.how says how the change is built. The page shows an old summary as How it works, or as the point of a run without an explainer." },
     "verdict_reason": { "type": "string", "description": "Why the approval verdict is what it is." },
-    "before_after": {
-      "type": "array",
-      "description": "Written only by runs before explainer.point. Do not write it: explainer.before and explainer.now give the example. The page shows old rows under What it does.",
-      "items": {
-        "type": "object",
-        "required": ["label", "before", "after"],
-        "additionalProperties": false,
-        "properties": {
-          "label": { "type": "string", "description": "Who sees the change." },
-          "before": { "type": "string" },
-          "after": { "type": "string" }
-        }
-      }
-    },
     "places": {
       "type": "array",
       "maxItems": 5,
@@ -130,9 +115,6 @@
         }
       }
     },
-    "before": { "type": "string", "minLength": 1, "maxLength": 1000, "description": "Written only by runs before explainer.point. Do not write it: write explainer.before. Whooper leaves out before without now, and now without before." },
-    "now": { "type": "string", "minLength": 1, "maxLength": 1000, "description": "Written only by runs before explainer.point. Do not write it: write explainer.now." },
-    "code_line": { "type": "string", "minLength": 1, "maxLength": 500, "description": "Written only by runs before explainer.point. Do not write it: explainer.how names the code. Left out without before and now." },
     "undo": {
       "type": "object",
       "description": "How hard the PR is to undo once merged.",

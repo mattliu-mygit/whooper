@@ -261,9 +261,7 @@ export function retryLeftOut(): { findings: FindingsResult; drafts: Drafts } {
  */
 export function retryOverview(): Overview {
   return {
-    summary: "Uploads retry with a `RetryPolicy` instead of a fixed loop.",
     verdict_reason: "The policy is small and its tests pass.",
-    before_after: [{ label: "A failed upload", before: "tries 3 times at once", after: "tries 5 times, waiting longer each time" }],
     places: [
       {
         id: "p1",
@@ -363,9 +361,6 @@ export function retryOverviewWithExtras(areas = true): Overview {
   const label = (pr: number, words: string, area: string) => ({ pr, label: words, ...(areas ? { area } : {}) });
   return {
     ...retryOverview(),
-    before: "Before this PR, an upload that failed tried twice more at once and then gave up, so a server that answered 503 for 2 seconds lost the upload.",
-    now: "Now it tries up to 5 times, waiting longer each time, so the same 2-second outage only delays it.",
-    code_line: "`RetryPolicy` in `src/retry.rs` says how long `send` in `src/client.rs` waits before each try.",
     undo: { level: "easy", reason: "a revert puts the fixed loop back; nothing is stored." },
     can_break: "Uploads from `src/client.rs` only; downloads keep their own loop.",
     not_checked: [
@@ -587,9 +582,7 @@ const NAME_FINDINGS: FindingsResult = {
 /** The overview of the name review: two layers and two places to look, and no calls before and after. */
 export function nameOverview(): Overview {
   return {
-    summary: "Projects check their names before they get a bucket, instead of `slugify` turning any name into one.",
     verdict_reason: "Small and tested.",
-    before_after: [{ label: "A name with a space", before: "gets a bucket with a dash", after: "fails with a message" }],
     places: [
       { id: "p1", title: "Names with spaces now fail", reason: "`slugify` used to fix them.", evidence: { kind: "read", detail: "read `Create`" }, path: "internal/projects/create.go", start_line: 11, end_line: 13 },
       { id: "p2", title: "Two dashes pass", reason: "`namePattern` lets `a--b` through.", evidence: { kind: "ran", detail: "ran `TestValidateName`" }, path: "internal/projects/name.go", start_line: 6, end_line: 6 },

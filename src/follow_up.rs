@@ -1662,7 +1662,7 @@ mod tests {
             let entry = |id: &str, status: &str| json!({"id": id, "summary": "s", "status": status, "evidence": "e"});
             fs::write(
                 run.join("overview.json"),
-                json!({"summary": "s", "verdict_reason": "r", "before_after": [], "places": [],
+                json!({"verdict_reason": "r", "places": [],
                        "layers": [], "flow": null, "checked": [], "not_checked": [],
                        "follow_up": {"summary": "s", "comments": [entry("r1-m", first), entry("r2-m", "no_ask")]}})
                 .to_string(),
@@ -1711,7 +1711,7 @@ mod tests {
                 ),
                 (
                     "overview.json",
-                    json!({"summary": "s", "verdict_reason": "r", "before_after": [], "places": [],
+                    json!({"verdict_reason": "r", "places": [],
                 "layers": [], "flow": null, "checked": [], "not_checked": [],
                 "follow_up": {"summary": "s", "comments": [entry("c1", "open"), entry("c2", "fixed")]}}),
                 ),
@@ -1801,7 +1801,7 @@ mod tests {
         saved_items(dir.path(), &follow, &changed(&[]));
         let entry = |id: &str, status: &str| json!({"id": id, "summary": "s", "status": status, "evidence": "e", "problem": "p"});
         let overview = |entries: Vec<Value>| {
-            json!({"summary": "s", "verdict_reason": "r", "before_after": [], "places": [], "layers": [],
+            json!({"verdict_reason": "r", "places": [], "layers": [],
                    "flow": null, "checked": [], "not_checked": [], "follow_up": {"summary": "s", "comments": entries}})
         };
         fs::write(

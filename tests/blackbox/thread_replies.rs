@@ -213,7 +213,7 @@ fn a_code_change_and_new_replies_at_once_queue_one_follow_up() {
 fn a_reply_with_no_code_change_gets_a_reply_check_that_keeps_the_earlier_walkthrough() {
     let (r, earlier, _) = quiet_pr();
     // The earlier review's walkthrough, with the follow_up it had.
-    let walkthrough = json!({"summary": "Adds 15b.", "verdict_reason": "r", "before_after": [], "places": [],
+    let walkthrough = json!({"verdict_reason": "r", "places": [],
         "layers": [], "flow": null, "checked": ["Read the diff."], "not_checked": [],
         "follow_up": {"summary": "old", "comments": []}});
     fs::write(earlier.join("overview.json"), walkthrough.to_string()).unwrap();
@@ -266,7 +266,7 @@ esac"#,
     assert!(!marker.exists(), "the setup script ran");
     // The walkthrough the agent started from is the earlier one, without its follow_up.
     let overview = read_json(&run.join("overview.json"));
-    assert_eq!(overview["summary"], "Adds 15b.");
+    assert_eq!(overview["verdict_reason"], "r");
     assert!(overview.get("follow_up").is_none(), "{overview}");
     // The earlier review was posted, so its findings are threads now, and the agent's aren't kept.
     assert_eq!(read_json(&run.join("findings.json"))["findings"], json!([]));
@@ -637,7 +637,7 @@ esac"#,
     let run_id = follow.file_name().unwrap().to_str().unwrap().to_string();
     let entry = |id: &str, status: &str| json!({"id": id, "summary": "s", "status": status, "evidence": "e"});
     let overview = |m: &str| {
-        json!({"summary": "s", "verdict_reason": "r", "before_after": [], "places": [], "layers": [],
+        json!({"verdict_reason": "r", "places": [], "layers": [],
                "flow": null, "checked": [], "not_checked": [],
                "follow_up": {"summary": "Fixed c1.", "comments": [entry("r1-m", m), entry("r1-c1", "fixed")]}})
     };
@@ -720,7 +720,7 @@ fn follow_up_with_retraction(r: &Rebases, head: &str) -> PathBuf {
     let mut saved = read_json(&run.join("follow-up.json"));
     saved["comments"][0]["thread_id"] = json!("PRRT_70");
     fs::write(run.join("follow-up.json"), saved.to_string()).unwrap();
-    let overview = json!({"summary": "s", "verdict_reason": "r", "before_after": [], "places": [], "layers": [],
+    let overview = json!({"verdict_reason": "r", "places": [], "layers": [],
         "flow": null, "checked": [], "not_checked": [], "follow_up": {"summary": "c1 was wrong.", "comments": [
             {"id": "c1", "summary": "Why 15?", "status": "doesnt_hold", "evidence": EVIDENCE}]}});
     fs::write(run.join("overview.json"), overview.to_string()).unwrap();
