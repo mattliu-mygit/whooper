@@ -597,6 +597,31 @@ fn expect_posts_only_the_request_print_showed() {
 }
 
 #[test]
+fn expect_from_a_shell_posts_nothing() {
+    let s = Submit::new();
+    s.draft(&["include", "2"]);
+    let confirmed = s.shown(&[]);
+    // An agent the user started in a terminal carries no marker, so it could print the request and
+    // pass its fingerprint back itself; this test, not Prompting Time, is the parent here.
+    let shell =
+        s.w.command(&["submit", RUN_ID, "--expect", &confirmed])
+            .env_remove(prompting_time_plugin::confirm::TEST_CONFIRM_VAR)
+            .output_locked()
+            .unwrap();
+    assert_eq!(code(&shell), Some(1), "{}", err(&shell));
+    assert!(
+        err(&shell).contains("only Prompting Time's confirmation runs this; nothing ran"),
+        "{}",
+        err(&shell)
+    );
+    assert!(s.posted().is_empty());
+    assert!(!s.run.join("submit.json").exists());
+    // The request it refused is still the one Prompting Time's confirmation posts.
+    assert_eq!(code(&s.submit(&["--expect", &confirmed])), Some(0));
+    assert_eq!(s.posted().len(), 1);
+}
+
+#[test]
 fn a_review_posts_once() {
     let s = Submit::new();
     s.draft(&["include", "1"]);

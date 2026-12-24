@@ -489,6 +489,9 @@ impl Whooper {
             // Any agent Whooper started that runs these tests has it, which the confirmed actions
             // refuse.
             .env_remove("EEVEE_CHAT_AGENT")
+            // The confirmed actions run --expect only when Prompting Time is their parent; a debug
+            // build lets the tests stand in for it.
+            .env(prompting_time_plugin::confirm::TEST_CONFIRM_VAR, "1")
             .env_remove("DEVIN_SESSIONS_DIR")
             .env_remove("XDG_DATA_HOME");
         command

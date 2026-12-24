@@ -188,9 +188,10 @@ pub(crate) fn text_of(message: &Message, command: &str, empty: &str) -> Result<S
 }
 
 /// Writes request to file in the run folder, as submit does: with --print, prints its fingerprint
-/// (the SHA-256 of these exact bytes) and returns false, so nothing posts; with an --expect that
-/// isn't the fingerprint, refuses with CHANGED_EXIT; else returns true, as the request Prompting
-/// Time's confirmation showed is the one about to post.
+/// (the SHA-256 of these exact bytes) and returns false, so nothing posts; refuses an --expect that
+/// Prompting Time didn't run, and with CHANGED_EXIT one that isn't the fingerprint
+/// (submit::expected); else returns true, as the request Prompting Time's confirmation showed is
+/// the one about to post.
 pub(crate) fn confirmed(
     run: &Path,
     file: &str,
@@ -200,15 +201,12 @@ pub(crate) fn confirmed(
 ) -> Result<bool> {
     let printed = fsx::pretty(request);
     let fingerprint = confirm::fingerprint(&printed);
-    if let Some(expect) = &message.expect
-        && *expect != fingerprint
-    {
-        return Err(Exit::new(
-            CHANGED_EXIT,
+    if let Some(expect) = &message.expect {
+        crate::submit::expected(run, file, &printed, expect, command, || {
             format!(
                 "{command}: nothing posted: the request changed since --print showed it, as the text or what Whooper read from GitHub changed, so its fingerprint is now {fingerprint}, not {expect}. Run with --print to show it again."
-            ),
-        ));
+            )
+        })?;
     }
     let request_file = run.join(file);
     eevee_os::fs::write_atomic(&request_file, printed.as_bytes(), 0o600)?;

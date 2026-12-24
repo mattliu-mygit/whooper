@@ -71,8 +71,10 @@ sends nothing. An approval is the very decision these levels ask the user for, a
 message to an agent that runs tools, so a page alone, such as one a compromised npm package took
 over, must never be able to send either. Keep it confirmed. For the same reason, every confirmed action
 refuses to act when any agent Whooper starts runs it from its shell (`src/main.rs` `confirmed_action`):
-only `--print` runs there. Every agent's environment holds `eevee_os::agent::AGENT_VAR`, set by eevee-chat
-for a chat, an Ask conversation's and the fix agent's at `full` among them, and by `agent::marker`
+only `--print` runs there. And every one refuses `--expect` unless Prompting Time runs it, as its
+parent process (`submit::expected`, through `prompting_time_plugin::confirm`), so an agent the user
+started in a terminal, which carries no marker, can't pass back the fingerprint `--print` showed it.
+Every agent's environment holds `eevee_os::agent::AGENT_VAR`, set by eevee-chat for a chat, an Ask conversation's and the fix agent's at `full` among them, and by `agent::marker`
 for every other job, a review's among them; a new way of starting an agent must set it too.
 
 The approval files live in Whooper's state (`<state>/approvals/<run-id>/`), never in the run folder

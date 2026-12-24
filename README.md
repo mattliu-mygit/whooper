@@ -1093,7 +1093,8 @@ confirmation, which shows the exact request that `whooper-submit <run-id> --prin
 `submit-request.json` without posting. `--print` also prints the request's fingerprint, the
 SHA-256 of that file, as its last line, `fingerprint: <hex>`, and the submit after the
 confirmation passes it back as `--expect <hex>`, so drafts changed after the confirmation post
-nothing the user did not see.
+nothing the user did not see. Only Prompting Time runs `--expect`: every confirmed command refuses
+it, running nothing, when its parent process isn't Prompting Time, such as a shell.
 
 whooper-submit first runs the checks that need nothing from GitHub, then re-reads the PR's head,
 and reads the handles of exit 12 beside it, since each gh read takes most of a second.

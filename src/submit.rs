@@ -24,6 +24,8 @@ pub const NOT_SAFE_EXIT: i32 = 11;
 pub const MENTIONS_EXIT: i32 = 12;
 pub use prompting_time_plugin::confirm::CHANGED_EXIT;
 pub const OUTSIDE_DIFF_EXIT: i32 = 14;
+/// The file in the run folder that holds the review a submit's --print showed.
+const REQUEST_FILE: &str = "submit-request.json";
 /// Each comment whooper-submit posts from a finding, from an answer in an Ask conversation (added
 /// with whooper draft add --from-chat), or from a place to look's suggested comment (--from-place), starts with this
 /// line and a blank line: an AI wrote the comment, and the user read it and chose to post it, edited or
@@ -1020,6 +1022,28 @@ fn refuse(code: i32, message: String) -> Exit {
     Exit::new(code, message)
 }
 
+/// Runs --expect through prompting_time_plugin's confirm, so every confirmed command refuses it as
+/// the crate does: in a process an agent started, in one whose parent isn't Prompting Time (an
+/// agent or a person running it from a shell), and, with CHANGED_EXIT and `changed` as the
+/// message, when `text`, the request built again now, isn't the one whose fingerprint is `expect`.
+/// The request file `name` in `folder` holds what --print showed; the crate removes it on a match,
+/// and a caller that keeps a copy writes it again.
+pub(crate) fn expected(
+    folder: &Path,
+    name: &str,
+    text: &str,
+    expect: &str,
+    command: &str,
+    changed: impl FnOnce() -> String,
+) -> Result<()> {
+    let mode = confirm::Mode::Expect(expect.to_string());
+    match confirm::confirm(&mode, text, folder, Path::new(name), &mut std::io::sink()) {
+        Ok(_) => Ok(()),
+        Err(confirm::Refusal::Changed) => Err(refuse(CHANGED_EXIT, changed())),
+        Err(refusal) => Err(refuse(1, format!("{command}: {refusal}"))),
+    }
+}
+
 /// The review whooper-submit would post from run, after the checks that need nothing from GitHub. It
 /// refuses a review a live whooper-review still runs, a run whose review was submitted or is posting,
 /// a review that did not finish, and, with OUTSIDE_DIFF_EXIT, one that includes a comment on a line
@@ -1423,17 +1447,14 @@ pub fn submit(state: &Path, run_id: &str, login: &str, flags: &SubmitFlags) -> R
     // confirmation, with --expect, posts nothing the user did not see.
     let text = fsx::pretty(&request);
     let fingerprint = confirm::fingerprint(&text);
-    if let Some(expect) = &flags.expect
-        && *expect != fingerprint
-    {
-        return Err(refuse(
-            CHANGED_EXIT,
+    if let Some(expect) = &flags.expect {
+        expected(&run, REQUEST_FILE, &text, expect, "whooper-submit", || {
             format!(
                 "whooper-submit: nothing posted: the drafts changed since --print showed the review, so its fingerprint is now {fingerprint}, not {expect}. Run with --print to show it again."
-            ),
-        ));
+            )
+        })?;
     }
-    let request_file = run.join("submit-request.json");
+    let request_file = run.join(REQUEST_FILE);
     eevee_os::fs::write_atomic(&request_file, text.as_bytes(), 0o600)?;
     if flags.print {
         println!(
@@ -1953,17 +1974,14 @@ pub fn post_only(
     // As for a submit, the fingerprint names these exact bytes.
     let text = fsx::pretty(&shown);
     let fingerprint = confirm::fingerprint(&text);
-    if let Some(expect) = expect
-        && expect != fingerprint
-    {
-        return Err(refuse(
-            CHANGED_EXIT,
+    if let Some(expect) = expect {
+        expected(&run, REQUEST_FILE, &text, expect, "whooper-submit", || {
             format!(
                 "whooper-submit: nothing posted: the review changed since --print showed it, so its fingerprint is now {fingerprint}, not {expect}. Run with --print to show it again."
-            ),
-        ));
+            )
+        })?;
     }
-    let request_file = run.join("submit-request.json");
+    let request_file = run.join(REQUEST_FILE);
     eevee_os::fs::write_atomic(&request_file, text.as_bytes(), 0o600)?;
     if print {
         println!(

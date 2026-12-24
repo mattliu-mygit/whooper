@@ -169,10 +169,11 @@ enum Asker {
 /// lets the agent run the call: --print writes the text the confirmation shows (eevee-chat's: the
 /// chat or the review's run, its context, what the agent asks, the answer, and the guidance) to
 /// `<state>/approvals/.shown/`, prints its fingerprint, and answers nothing; --expect answers only
-/// with that fingerprint, exiting CHANGED_EXIT when the text made now has another, and the process
-/// running the agent checks it again against the request it holds. An answer without --expect
-/// answers nothing. Refuses a request nothing waits on, an option it doesn't offer, empty guidance,
-/// and guidance with an option that doesn't reject the call once.
+/// when Prompting Time runs it, and only with that fingerprint, exiting CHANGED_EXIT when the text
+/// made now has another (submit::expected), and the process running the agent checks it again
+/// against the request it holds. An answer without --expect answers nothing. Refuses a request
+/// nothing waits on, an option it doesn't offer, empty guidance, and guidance with an option that
+/// doesn't reject the call once.
 #[allow(clippy::too_many_arguments)]
 pub fn command(
     state: &Path,
@@ -219,15 +220,22 @@ pub fn command(
     }
     .map_err(refused)?;
     let fingerprint = actions::fingerprint(&text);
-    if let Some(expect) = expect.filter(|e| *e != fingerprint) {
-        return Err(Exit::new(
-            crate::submit::CHANGED_EXIT,
-            format!(
-                "{COMMAND}: nothing answered: the request changed since --print showed it, so its fingerprint is now {fingerprint}, not {expect}. Run with --print to show it again."
-            ),
-        ));
-    }
     let shown = shown_file(state, run_id, chat, request);
+    if let Some(expect) = expect {
+        let name = shown_name(chat, request);
+        crate::submit::expected(
+            &shown_folder(state, run_id),
+            &name,
+            &text,
+            expect,
+            COMMAND,
+            || {
+                format!(
+                    "{COMMAND}: nothing answered: the request changed since --print showed it, so its fingerprint is now {fingerprint}, not {expect}. Run with --print to show it again."
+                )
+            },
+        )?;
+    }
     if print {
         crate::fsx::write_private(&shown, &text)?;
         println!(
@@ -268,11 +276,15 @@ pub fn command(
 /// every agent is refused, beside the jobs' folders, under a name no job's id takes (eevee-chat
 /// refuses one starting with `.`), one folder per review.
 fn shown_file(state: &Path, run_id: &str, chat: Option<&str>, request: &str) -> PathBuf {
-    let name = match chat {
+    shown_folder(state, run_id).join(shown_name(chat, request))
+}
+
+/// The name of that file in its review's folder of saved confirmations.
+fn shown_name(chat: Option<&str>, request: &str) -> String {
+    match chat {
         Some(chat) => format!("chat-{chat}-{request}.json"),
         None => format!("{request}.json"),
-    };
-    shown_folder(state, run_id).join(name)
+    }
 }
 
 /// The folder of one review's saved confirmations.

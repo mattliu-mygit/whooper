@@ -21,7 +21,8 @@ To review your own work before a PR, and to review it again after fixing what th
   `review-decision approve` and `withdraw` post to GitHub, push, or let an agent run what it asked
   to. Run them only with `--print`, which writes the request and prints `fingerprint: <hex>` as
   its last line and changes nothing; then tell the user what it showed and that they confirm it on
-  Whooper's page in Prompting Time. Never pass `--expect`. Never run `submit` without `--print`:
+  Whooper's page in Prompting Time. Never pass `--expect`: it is refused unless Prompting Time
+  runs it, and runs nothing. Never run `submit` without `--print`:
   from a terminal it posts at once, as the user. Inside an agent Whooper started, every one of
   these refuses unless it has `--print`.
 - **Agent runs cost money and start without a dialog.** `ask`, `swarm`, `capture`, `fixes`,

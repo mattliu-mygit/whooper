@@ -742,7 +742,8 @@ fn run(cli: Cli) -> Result<()> {
     // at full), so one that ran these could answer its own approval or post as the user. A run that
     // acts is refused whether or not it has --expect, since submit and the review-message and
     // review-decision commands act without it; --print only shows the request. The marker is no
-    // boundary: an agent can unset it.
+    // boundary: an agent can unset it. --expect is also refused unless Prompting Time is this
+    // process's parent (submit::expected, through prompting_time_plugin's confirm).
     if let Some((command, false)) = confirmed_action(&cli.command)
         && let Some(agent) = std::env::var_os(eevee_os::agent::AGENT_VAR)
     {
