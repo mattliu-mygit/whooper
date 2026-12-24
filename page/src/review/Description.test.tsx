@@ -6,7 +6,6 @@ import { setPanelTab } from "./Ask";
 import { resolveHref } from "./Description";
 import { fireEvent, openReview, SLOW, walkthrough } from "../test/review";
 import { FAKE_STATE, type FakeHostOptions } from "../fakeHost";
-import { OPEN_FILE_WAIT_MS } from "../store";
 
 const rail = () => screen.findByRole("button", { name: "Ask · PR · A" }, SLOW);
 const prPanel = () => screen.getByRole("complementary", { name: "PR details" });
@@ -274,16 +273,6 @@ describe("the image viewer", () => {
     await waitFor(() => expect(viewer().querySelector(".feedback, .w-feedback")).toBeNull());
     fireEvent.click(button("Open on GitHub"));
     await waitFor(() => expect(host.opened).toEqual(["https://github.com/example-org/widgets/pull/131"]));
-  });
-
-  it("says so when Prompting Time doesn't answer Open in Preview, as one from before open_file", async () => {
-    await openViewer({ openFile: "unanswered" });
-    vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout"] });
-    fireEvent.click(button("Open in Preview"));
-    expect(viewer()).toHaveTextContent("Opening it in Preview…");
-    await vi.advanceTimersByTimeAsync(OPEN_FILE_WAIT_MS);
-    flush();
-    expect(viewer()).toHaveTextContent("Prompting Time didn't answer. It may be older than Whooper's page");
   });
 
   it("keeps Tab among its buttons", async () => {

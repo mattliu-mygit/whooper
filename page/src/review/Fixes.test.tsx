@@ -262,7 +262,7 @@ describe("fixes", () => {
     expect(host.calls("submit")).toEqual([]);
     fireEvent.click(await enabled(() => within(bar()).getByRole("button", { name: "Approve anyway" })));
     await waitFor(() => expect(host.calls("submit")).toEqual([[RUN, "--with-fixes", "--approve-anyway"]]), SLOW);
-    expect(shown).toHaveLength(1);
+    await waitFor(() => expect(shown).toHaveLength(1));
   }, 30_000);
 
   it("Include fix checks the box and counts the fix the moment the draft is saved, with no success text", async () => {

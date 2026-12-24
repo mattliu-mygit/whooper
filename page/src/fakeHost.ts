@@ -3,13 +3,9 @@ import settingsSchema from "../../schemas/settings.json";
 import * as fixtures from "./fixtures";
 import type { FileDiffMetadata } from "solid-ditto";
 import { readPatch, showsLine } from "./patch";
+import { CallError, createFakeHost } from "solid-ditto/plugin-page";
 import {
-  CallError,
-  callArgsRefusal,
   fixIncluded,
-  MAX_CALLS_IN_FLIGHT,
-  PROTOCOL_VERSION,
-  readPageMessage,
   type AskChat,
   type BatchResults,
   type Drafts,
@@ -23,13 +19,10 @@ import {
   type Fixes,
   type FixesStarted,
   type FindingsResult,
-  type HostMessage,
-  type HostUpdate,
   type ListedReview,
   type Overview,
   type CodeExplainRecord,
   type CodeExplanation,
-  type PageMessage,
   type PrDetails,
   type Processes,
   type QueuedRequest,
@@ -51,21 +44,18 @@ import {
 } from "./protocol";
 import { commentLabel, startWords } from "./text";
 
-// A stand-in for Prompting Time, for development (dev/index.html) and the page's tests. It runs the
-// page's calls of the manifest's actions on the invented reviews in fixtures.ts the way Whooper's
-// commands would: drafts change by whooper-draft's rules and refusals, a submit builds
-// whooper-submit's request and asks confirmSubmit first, or is refused as whooper-submit refuses a
-// comment outside the diff, an unsafe approval, or an @-mention, an ask answers at once, settings
-// save by whooper-settings set's checks and refusals, and park, remove, retry, pause, and resume
-// change what status, reviews, and show-review print, after which it says which files changed;
-// given --item for several reviews, they act on each and print each one's result, as Whooper does.
-// It refuses an action the manifest does not declare, as Prompting Time does, answers a call past
-// Prompting Time's limits (MAX_CALL_ARGS, MAX_CALL_ARGS_LENGTH, MAX_CALLS_IN_FLIGHT, which Prompting
-// Time since c64fd8c queues past instead) with Prompting Time's error, recording it in `limited`, and
-// opens a URL only
-// as Prompting Time would: https, of an origin the manifest's page.open_urls lists, and a file only
-// under FAKE_STATE's folders that page.open_files lists, of an image or PDF type. It reaches no
-// Whooper, GitHub, or model.
+// A stand-in for Whooper behind Ditto's fake Prompting Time (createFakeHost), for development
+// (dev/index.html) and the page's tests. It runs the page's calls of the manifest's actions on the
+// invented reviews in fixtures.ts the way Whooper's commands would: drafts change by whooper-draft's
+// rules and refusals, a submit builds whooper-submit's request, which Prompting Time's confirmation
+// shows, or is refused as whooper-submit refuses a comment outside the diff, an unsafe approval, or
+// an @-mention, an ask answers at once, settings save by whooper-settings set's checks and refusals,
+// and park, remove, rerun, pause, and resume change what status, reviews, and show-review print,
+// after which it says which files changed; given --item for several reviews, they act on each and
+// print each one's result, as Whooper does. Ditto's host does what Prompting Time does: it refuses
+// an action the manifest does not declare, a call past the argument limits, and a URL or file the
+// manifest's page.open_urls or page.open_files doesn't allow, and runs a confirm action's --print
+// before the confirmation. It reaches no Whooper, GitHub, or model.
 
 export interface FakeHostOptions {
   /** Prompting Time's confirmation: gets the text it would show for the request whooper-submit
@@ -134,7 +124,7 @@ export interface FakeHostOptions {
    * earlier review. Without it, every check reads no PR. */
   checkHead?: (runId: string) => Partial<Shown> | null;
   /** The error a call of action with args fails with instead of running, as whooper-rerun's when gh
-   * can't reach GitHub; null runs it. For park, remove, and retry it is asked for each run, with the
+   * can't reach GitHub; null runs it. For park, remove, and rerun it is asked for each run, with the
    * run ID first, as for a call that names one run. */
   refuse?: (action: string, args: string[]) => string | null;
   /** What a call of action with args waits for before it runs, as a slow command keeps the page
@@ -154,8 +144,6 @@ export interface FakeHostOptions {
   /** Opens a URL the page may open, as Prompting Time hands it to the user's browser; without it the
    * fake host only records it in `opened`. */
   openUrl?: (url: string) => void;
-  /** "unanswered" drops each open_file, as a Prompting Time from before open_file does. */
-  openFile?: "unanswered";
   /** What Prompting Time answers when the page asks it to start whooper-run: null once it runs, else
    * why it did not start it, such as a missing program. Without it, null. */
   start?: () => string | null;
@@ -178,41 +166,8 @@ const SWARM_ANGLES: SwarmAngle[] = [
   { angle: "tests", title: "The PR's own tests" },
 ];
 
-/** The actions prompting-time-plugin.json declares. */
-const DECLARED = new Set(manifest.actions.map((action) => action.name));
-
-/** The origins prompting-time-plugin.json lets the page open, such as https://github.com. */
-const OPEN_URLS: readonly string[] = manifest.page.open_urls;
-
-/** Prompting Time's check of an open_url: the URL when it is https and its origin is one the manifest
- * lists exactly, else the refusal in Prompting Time's words. */
-function allowedUrl(text: string): string {
-  let url: URL;
-  try {
-    url = new URL(text);
-  } catch {
-    throw new Error(`Prompting Time opens only a full https URL, and ${JSON.stringify(text.slice(0, 200))} is not a URL.`);
-  }
-  if (url.protocol !== "https:") throw new Error(`Prompting Time opens only https URLs, not ${url.protocol} ones.`);
-  if (!OPEN_URLS.includes(url.origin))
-    throw new Error(`${manifest.title}'s manifest does not list ${url.origin} in page.open_urls, so Prompting Time did not open it.`);
-  return url.href;
-}
-
 /** The state folder whose files the fake whooper show names, as ~/.local/state/whooper. */
 export const FAKE_STATE = "/fake-home/.local/state/whooper";
-
-/** The folders of FAKE_STATE whose files prompting-time-plugin.json lets the page open. */
-const OPEN_FILES: readonly string[] = manifest.page.open_files.map((folder) => `${FAKE_STATE}/${folder}/`);
-
-/** Prompting Time's check of an open_file, without the symlinks the fake has none of: path when it is
- * under a folder page.open_files lists and of an image or PDF type, else the refusal in its words. */
-function allowedFile(path: string): string {
-  if (path.split("/").includes("..") || !OPEN_FILES.some((folder) => path.startsWith(folder)))
-    throw new Error(`${path} is outside the folders ${manifest.title}'s manifest lists in page.open_files, so Prompting Time did not open it.`);
-  if (!/\.(png|jpe?g|gif|webp|avif|heic|tiff?|bmp|pdf)$/i.test(path)) throw new Error(`Prompting Time opens only images and PDFs, and ${path} is not one.`);
-  return path;
-}
 
 /** The extension Whooper saves an image type with, as src/description.rs names its files. */
 const EXTENSIONS: Record<string, string> = { "image/png": "png", "image/jpeg": "jpg", "image/gif": "gif", "image/webp": "webp", "image/avif": "avif", "image/svg+xml": "svg" };
@@ -347,7 +302,18 @@ function saveSettings(current: Record<string, unknown>, json: string): Record<st
   return merged;
 }
 
-export function createFakeHost(send: (message: HostMessage) => void, options: FakeHostOptions = {}) {
+/** Prompting Time's confirmation of each confirm action, from the options, given what its --print printed. */
+const CONFIRMS: Record<string, "confirmSubmit" | "confirmEdit" | "confirmComment" | "confirmDecision" | "confirmApproval"> = {
+  submit: "confirmSubmit",
+  "post-review": "confirmSubmit",
+  "edit-review-message": "confirmEdit",
+  "comment-on-pr": "confirmComment",
+  "approve-review": "confirmDecision",
+  "withdraw-approval": "confirmDecision",
+  "answer-approval": "confirmApproval",
+};
+
+export function createFakeWhooper(options: FakeHostOptions = {}) {
   // A test's findings and drafts stand for the run's own, which drafts and submits read too.
   const records = new Map(
     fixtures.reviewRecords().map((record) => {
@@ -508,11 +474,7 @@ export function createFakeHost(send: (message: HostMessage) => void, options: Fa
   let settings = options.settings ?? fixtures.settings();
   /** The exit code of each submit whooper-submit --print refused, in order. */
   const refusals: number[] = [];
-  /** Every message the page sent that fits the protocol, in order. */
-  const received: PageMessage[] = [];
-  /** Why Prompting Time's limits refused each call that passed them, in order, which a test expects none of. */
-  const limited: string[] = [];
-  /** How many of the page's calls run now, of MAX_CALLS_IN_FLIGHT, and the most that ran at once. */
+  /** How many of the page's calls run now, and the most that ran at once. */
   let inFlight = 0;
   let mostInFlight = 0;
   /** Every URL the host opened for the page, in order. */
@@ -520,7 +482,39 @@ export function createFakeHost(send: (message: HostMessage) => void, options: Fa
   /** Every file the host opened for the page, in order. */
   const openedFiles: string[] = [];
 
-  const post = (update: HostUpdate) => send({ ...update, version: PROTOCOL_VERSION });
+  const link = createFakeHost({
+    title: manifest.title,
+    actions: Object.fromEntries(
+      manifest.actions.map(({ name }) => [
+        name,
+        async (args: string[]) => {
+          mostInFlight = Math.max(mostInFlight, ++inFlight);
+          try {
+            return await run(name, args);
+          } finally {
+            inFlight -= 1;
+          }
+        },
+      ]),
+    ),
+    confirmActions: manifest.actions.filter((action) => action.confirm).map((action) => action.name),
+    preview: (action, args) => run(action, args, true),
+    confirm: (action, _args, printed) => options[CONFIRMS[action]]?.(printed as string) ?? false,
+    theme: options.theme,
+    openOnReady: options.openOnReady,
+    openUrls: manifest.page.open_urls,
+    openFiles: manifest.page.open_files.map((folder) => `${FAKE_STATE}/${folder}`),
+    openUrl: (url) => {
+      opened.push(url);
+      options.openUrl?.(url);
+    },
+    openFile: (path) => void openedFiles.push(path),
+    start: () => {
+      const refusal = options.start?.() ?? null;
+      if (refusal !== null) throw new Error(refusal);
+    },
+  });
+  const post = link.send;
 
   function record(runId: string, command = "whooper-show") {
     const found = records.get(runId);
@@ -528,7 +522,7 @@ export function createFakeHost(send: (message: HostMessage) => void, options: Fa
     return found;
   }
 
-  /** What park, remove, and retry read of a run: its record, or for a review a test's status lists
+  /** What park, remove, and rerun read of a run: its record, or for a review a test's status lists
    * without one, what the status says of it. */
   function runOf(runId: string, command: string): { repo: string; pr: number; head_sha: string; outcome: Shown["outcome"] } {
     const found = records.get(runId);
@@ -1058,7 +1052,7 @@ export function createFakeHost(send: (message: HostMessage) => void, options: Fa
     });
   }
 
-  /** park, remove, or retry on one run, as a call that names it alone. */
+  /** park, remove, or rerun on one run, as a call that names it alone. */
   function actOnRun(action: string, runId: string, flags: string[]): string {
     const refusal = options.refuse?.(action, [runId, ...flags]);
     if (refusal) throw new Error(refusal);
@@ -1105,7 +1099,7 @@ export function createFakeHost(send: (message: HostMessage) => void, options: Fa
           const what = `another review of ${runId} at ${request.head_sha}`;
           return `${was ? `unparked ${runId}, and ` : ""}${how.word === "started" ? `started ${what}` : `queued ${what}${how.tail}`}`;
         }
-        // retry, and review-anyway, which is whooper rerun --full.
+        // rerun, and review-anyway, which is whooper rerun --full.
         const r = runOf(runId, "whooper-rerun");
         const forced = action === "review-anyway";
         removed.delete(runId);
@@ -1120,7 +1114,7 @@ export function createFakeHost(send: (message: HostMessage) => void, options: Fa
     }
   }
 
-  /** park, remove, or retry as Whooper runs them: on the one run ID, printing its line, or on each
+  /** park, remove, or rerun as Whooper runs them: on the one run ID, printing its line, or on each
    * --item, printing each run's line or refusal. */
   function actOnRuns(action: string, args: string[]): string | BatchResults {
     const items = args.flatMap((arg, i) => (args[i - 1] === "--item" ? [arg] : []));
@@ -1264,17 +1258,17 @@ export function createFakeHost(send: (message: HostMessage) => void, options: Fa
   }
 
   /** whooper approval <run-id> <request> <option> --chat <id>: answers what a chat's agent asks, once
-   * Prompting Time's confirmation showed the chat, its review, and the answer; the turn then goes on
-   * to its answer. */
-  async function answerChat(runId: string, request: string, option: string, id: string): Promise<string> {
+   * Prompting Time's confirmation showed the chat, its review, and the answer, which print returns;
+   * the turn then goes on to its answer. */
+  async function answerChat(runId: string, request: string, option: string, id: string, print: boolean): Promise<string> {
     const chat = chatsOf(runId).find((c) => c.id === id);
     const item = chat?.chat.items.find((i) => i.id === request);
     if (!chat || item?.kind !== "approval" || item.status !== "waiting")
-      throw new CallError(`whooper approval: chat ${id} of review ${runId} waits on no request ${request}`, { stage: "preview", exit_code: 1 });
+      throw new CallError(`whooper approval: chat ${id} of review ${runId} waits on no request ${request}`, { exit_code: 1 });
     const chosen = item.options.find((o) => o.option_id === option);
-    if (!chosen) throw new CallError(`whooper approval: request ${request} has no option ${option}`, { stage: "preview", exit_code: 1 });
+    if (!chosen) throw new CallError(`whooper approval: request ${request} has no option ${option}`, { exit_code: 1 });
     const shown = { chat: chat.context, agent_asks: item.title, answer: chosen.label };
-    if (!(await options.confirmApproval?.(JSON.stringify(shown, null, 2)))) throw new CallError("Nothing ran: the confirmation was cancelled.", { stage: "cancelled" });
+    if (print) return JSON.stringify(shown, null, 2);
     item.status = "answered";
     item.answer = option;
     chat.chat.status = "running";
@@ -1425,8 +1419,9 @@ export function createFakeHost(send: (message: HostMessage) => void, options: Fa
     changed(["sync/last.json"]);
   }
 
-  async function run(action: string, args: string[]): Promise<unknown> {
-    if (!DECLARED.has(action)) throw new Error(`Whooper declares no ${action} action.`);
+  /** Runs action as Whooper's command does; with print, a confirm action runs as its --print does,
+   * up to the request Prompting Time's confirmation shows, which it returns. */
+  async function run(action: string, args: string[], print = false): Promise<unknown> {
     if (action === "ask") return ask(args);
     if (action === "swarm") return swarm(args);
     if (action === "capture") return capture(args);
@@ -1496,16 +1491,14 @@ export function createFakeHost(send: (message: HostMessage) => void, options: Fa
       case "draft":
         return draft(runId, ...rest);
       case "submit": {
-        if (args.some((arg) => arg.startsWith("--print") || arg.startsWith("--expect")))
-          throw new Error("submit asks to confirm first, so Prompting Time adds --print and --expect itself.");
         const preview = submitRequest(runId, rest);
         // Prompting Time shows a refusal in its confirmation, which the user can only close, and then
         // tells the page the preview's exit code and stderr.
         if ("refused" in preview) {
           refusals.push(preview.refused);
-          throw new CallError(preview.stderr.trim(), { stage: "preview", exit_code: preview.refused, stderr: preview.stderr });
+          throw new CallError(preview.stderr.trim(), { exit_code: preview.refused, stderr: preview.stderr });
         }
-        if (!(await options.confirmSubmit?.(preview.text))) throw new CallError("Nothing ran: the confirmation was cancelled.", { stage: "cancelled" });
+        if (print) return preview.text;
         const { repo, pr } = record(runId);
         // whooper-submit claims submit.json before it posts, which Prompting Time's watch reports
         // while it posts.
@@ -1530,15 +1523,13 @@ export function createFakeHost(send: (message: HostMessage) => void, options: Fa
       }
       case "post-review":
       case "mark-posted": {
-        if (args.some((arg) => arg.startsWith("--print") || arg.startsWith("--expect")))
-          throw new Error(`${action} asks to confirm first when it posts, so Prompting Time adds --print and --expect itself.`);
         // As whooper submit --post-only and --posted-by-hand: each acts only on a submit.json saying
         // posting that holds the pushed fixes, which whooper show gives as unposted.
         const stuck = show(runId).unposted;
         const flag = action === "post-review" ? "--post-only" : "--posted-by-hand";
         if (!stuck)
           throw new CallError(`whooper-submit: ${flag} acts on a submit that did not finish, and ${runId} has none`, {
-            stage: action === "post-review" ? "preview" : "run",
+            stage: "run",
             exit_code: 1,
           });
         const head = (stuck.fixes as { head?: string } | null)?.head ?? "";
@@ -1548,7 +1539,7 @@ export function createFakeHost(send: (message: HostMessage) => void, options: Fa
         const event = drafted.event === "APPROVE" && show(runId).own_pr ? "COMMENT" : drafted.event;
         const request = { commit_id: head, event, body: drafted.message };
         if (action === "post-review") {
-          if (!(await options.confirmSubmit?.(JSON.stringify(request, null, 2)))) throw new CallError("Nothing ran: the confirmation was cancelled.", { stage: "cancelled" });
+          if (print) return JSON.stringify(request, null, 2);
           const url = `https://github.com/${repo}/pull/${pr}#pullrequestreview-1`;
           unpostedEnded.set(runId, { status: "posted", request, response: { id: 1, html_url: url } });
           changed([`runs/${runId}/submit.json`]);
@@ -1561,42 +1552,37 @@ export function createFakeHost(send: (message: HostMessage) => void, options: Fa
       case "review-message":
         return postedMessage(runId);
       case "edit-review-message": {
-        if (args.some((arg) => arg.startsWith("--print") || arg.startsWith("--expect")))
-          throw new Error("edit-review-message asks to confirm first, so Prompting Time adds --print and --expect itself.");
         // [run-id, --was, <sha>, <text>], as the page sends them.
         const [, was, text] = rest;
         if (!text.trim())
-          throw new CallError("whooper review-message: nothing posted: the new message is empty, and GitHub can't add a message back to a review left without one", { stage: "preview", exit_code: 1 });
+          throw new CallError("whooper review-message: nothing posted: the new message is empty, and GitHub can't add a message back to a review left without one", { exit_code: 1 });
         const now = postedMessage(runId);
         if (was !== now.was)
           throw new CallError(`whooper review-message: nothing posted: the review's message changed on GitHub since you opened it, so saving would overwrite that change. It now says:\n${now.body}`, {
-            stage: "preview",
             exit_code: 13,
             stderr: "",
           });
         if (!now.body.trim())
           throw new CallError(
             `whooper review-message: nothing posted: GitHub can't add a message to a review that was submitted without one. Post the text as a comment on the PR instead: whooper review-message comment ${runId} <text>`,
-            { stage: "preview", exit_code: 1 },
+            { exit_code: 1 },
           );
         const request = { review_id: now.review_id, url: now.url, body: text.trimEnd(), replaces: now.body };
-        if (!(await options.confirmEdit?.(JSON.stringify(request, null, 2)))) throw new CallError("Nothing ran: the confirmation was cancelled.", { stage: "cancelled" });
+        if (print) return JSON.stringify(request, null, 2);
         github.set(runId, request.body);
         messageEdits.set(runId, [...(messageEdits.get(runId) ?? []), { at: new Date().toISOString(), old: now.body, new: request.body }]);
         changed([`runs/${runId}/submit.json`]);
         return `saved the review's message on GitHub: ${now.url}\n`;
       }
       case "comment-on-pr": {
-        if (args.some((arg) => arg.startsWith("--print") || arg.startsWith("--expect")))
-          throw new Error("comment-on-pr asks to confirm first, so Prompting Time adds --print and --expect itself.");
         // [run-id, <text>], as the page sends them.
         const [text] = rest;
-        if (!text.trim()) throw new CallError("whooper review-message comment: nothing posted: the comment is empty", { stage: "preview", exit_code: 1 });
+        if (!text.trim()) throw new CallError("whooper review-message comment: nothing posted: the comment is empty", { exit_code: 1 });
         // Refuses, as whooper does, a run with no posted review.
         postedMessage(runId);
         const { repo, pr } = record(runId);
         const request = { repo, pr: String(pr), body: text.trimEnd() };
-        if (!(await options.confirmComment?.(JSON.stringify(request, null, 2)))) throw new CallError("Nothing ran: the confirmation was cancelled.", { stage: "cancelled" });
+        if (print) return JSON.stringify(request, null, 2);
         const comments = addedComments.get(runId) ?? [];
         const url = `https://github.com/${request.repo}/pull/${request.pr}#issuecomment-${8800 + comments.length}`;
         addedComments.set(runId, [...comments, { at: new Date().toISOString(), body: request.body, url }]);
@@ -1607,8 +1593,6 @@ export function createFakeHost(send: (message: HostMessage) => void, options: Fa
         return reviewDecision(runId);
       case "approve-review":
       case "withdraw-approval": {
-        if (args.some((arg) => arg.startsWith("--print") || arg.startsWith("--expect")))
-          throw new Error(`${action} asks to confirm first, so Prompting Time adds --print and --expect itself.`);
         const now = reviewDecision(runId);
         const flag = (name: string) => (rest.includes(name) ? rest[rest.indexOf(name) + 1] : undefined);
         const text = (flag("--message") ?? "").trimEnd();
@@ -1619,28 +1603,25 @@ export function createFakeHost(send: (message: HostMessage) => void, options: Fa
         const postedUrl = `https://github.com/${repo}/pull/${pr}#pullrequestreview-${posted}`;
         if (action === "approve-review") {
           if (now.decision === "APPROVE")
-            throw new CallError("whooper review-decision approve: nothing posted: your review already approves the PR; withdraw takes the approval back", { stage: "preview", exit_code: 1 });
+            throw new CallError("whooper review-decision approve: nothing posted: your review already approves the PR; withdraw takes the approval back", { exit_code: 1 });
           const head = flag("--head");
           if (head && head !== now.pr_head)
-            throw new CallError(`whooper review-decision approve: nothing posted: the PR's head moved since you opened it: it is now ${now.pr_head}, not ${head}. Look again at what you approve.`, {
-              stage: "preview",
-              exit_code: 13,
-            });
+            throw new CallError(`whooper review-decision approve: nothing posted: the PR's head moved since you opened it: it is now ${now.pr_head}, not ${head}. Look again at what you approve.`, { exit_code: 13 });
           const request = { repo, pr: String(pr), replaces: now.decision, reviewed_commit: now.reviewed_commit, review: { commit_id: now.pr_head, event: "APPROVE", ...(text ? { body: text } : {}) } };
-          if (!(await options.confirmDecision?.(JSON.stringify(request, null, 2)))) throw new CallError("Nothing ran: the confirmation was cancelled.", { stage: "cancelled" });
+          if (print) return JSON.stringify(request, null, 2);
           decisionChanges.set(runId, [...changes, { at, from: now.decision, to: "APPROVE", method: "approve", review_id: posted, url: postedUrl, commit_id: now.pr_head, message: text }]);
           changed([`runs/${runId}/submit.json`]);
           return `Approved the PR on GitHub at ${now.pr_head.slice(0, 12)}: ${postedUrl}\n`;
         }
         if (now.decision !== "APPROVE")
-          throw new CallError("whooper review-decision withdraw: nothing posted: your review does not approve the PR now, so there is no approval to withdraw", { stage: "preview", exit_code: 1 });
+          throw new CallError("whooper review-decision withdraw: nothing posted: your review does not approve the PR now, so there is no approval to withdraw", { exit_code: 1 });
         if (!text.trim())
-          throw new CallError("whooper review-decision withdraw: nothing posted: GitHub requires a message to dismiss an approval or to request changes", { stage: "preview", exit_code: 1 });
+          throw new CallError("whooper review-decision withdraw: nothing posted: GitHub requires a message to dismiss an approval or to request changes", { exit_code: 1 });
         const approval = [...(show(runId).submitted?.decision_changes ?? [])].reverse().find((c) => c.method === "approve");
         const reviewId = approval?.review_id ?? now.review_id;
         const url = approval?.url ?? now.url;
         const request = { repo, pr: String(pr), dismiss: { review_id: reviewId, url, message: text }, if_github_refuses: { commit_id: now.pr_head, event: "REQUEST_CHANGES", body: text } };
-        if (!(await options.confirmDecision?.(JSON.stringify(request, null, 2)))) throw new CallError("Nothing ran: the confirmation was cancelled.", { stage: "cancelled" });
+        if (print) return JSON.stringify(request, null, 2);
         const refused = options.dismissRefused;
         if (!refused) {
           decisionChanges.set(runId, [...changes, { at, from: "APPROVE", to: "DISMISSED", method: "dismiss", review_id: reviewId, url, commit_id: approval?.commit_id ?? now.reviewed_commit, message: text }]);
@@ -1696,9 +1677,7 @@ export function createFakeHost(send: (message: HostMessage) => void, options: Fa
         return { pr: runId, queued: options.status.queued!.map(name), pulled: joins };
       }
       case "answer-approval": {
-        if (args.some((arg) => arg.startsWith("--print") || arg.startsWith("--expect")))
-          throw new Error("answer-approval asks to confirm first, so Prompting Time adds --print and --expect itself.");
-        if (rest.includes("--chat")) return answerChat(runId, rest[0], rest[1], rest[rest.indexOf("--chat") + 1]);
+        if (rest.includes("--chat")) return answerChat(runId, rest[0], rest[1], rest[rest.indexOf("--chat") + 1], print);
         // As whooper approval: Prompting Time confirms the request --print wrote, and then the review's
         // agent goes on, so the approval leaves its progress.
         const [id, option] = rest;
@@ -1706,13 +1685,13 @@ export function createFakeHost(send: (message: HostMessage) => void, options: Fa
         const guidance = guideAt >= 0 ? rest[guideAt + 1] : undefined;
         const review = { ...fixtures.status(), ...options.status }.reviews.find((r) => r.run_id === runId);
         const approval = review?.progress?.approvals?.find((a) => a.id === id);
-        if (!approval) throw new CallError(`whooper approval: nothing answered: no request ${id} waits`, { stage: "preview", exit_code: 1 });
+        if (!approval) throw new CallError(`whooper approval: nothing answered: no request ${id} waits`, { exit_code: 1 });
         const chosen = approval.options.find((o) => o.option_id === option);
-        if (!chosen) throw new CallError(`whooper approval: nothing answered: ${option} isn't one of ${approval.options.map((o) => o.option_id).join(", ")}`, { stage: "preview", exit_code: 1 });
+        if (!chosen) throw new CallError(`whooper approval: nothing answered: ${option} isn't one of ${approval.options.map((o) => o.option_id).join(", ")}`, { exit_code: 1 });
         if (guidance !== undefined && !guidance.trim())
-          throw new CallError("whooper approval: nothing answered: guidance needs the text the agent gets", { stage: "preview", exit_code: 1 });
+          throw new CallError("whooper approval: nothing answered: guidance needs the text the agent gets", { exit_code: 1 });
         if (guidance !== undefined && chosen.kind !== "reject_once")
-          throw new CallError(`whooper approval: nothing answered: guidance goes with the option that rejects the call once, and ${option} doesn't`, { stage: "preview", exit_code: 1 });
+          throw new CallError(`whooper approval: nothing answered: guidance goes with the option that rejects the call once, and ${option} doesn't`, { exit_code: 1 });
         // eevee-chat's text for a job's answer: the review's run, its context, the request, and the answer.
         const request = {
           job: runId,
@@ -1725,7 +1704,7 @@ export function createFakeHost(send: (message: HostMessage) => void, options: Fa
           kind: chosen.kind,
           ...(guidance === undefined ? {} : { guidance }),
         };
-        if (!(await options.confirmApproval?.(JSON.stringify(request, null, 2)))) throw new CallError("Nothing ran: the confirmation was cancelled.", { stage: "cancelled" });
+        if (print) return JSON.stringify(request, null, 2);
         const answered = { ...review!, progress: { ...review!.progress!, approvals: review!.progress!.approvals!.filter((a) => a.id !== id) } };
         options.status = { ...options.status, reviews: options.status!.reviews!.map((r) => (r.run_id === runId ? answered : r)) };
         changed([`runs/${runId}/approvals`]);
@@ -1789,14 +1768,16 @@ export function createFakeHost(send: (message: HostMessage) => void, options: Fa
   }
 
   return {
-    received,
+    /** The page's link to Ditto's fake Prompting Time, for connectHost. */
+    link,
+    /** Every message the page sent that fits the protocol, in order. */
+    received: link.calls,
     refusals,
     /** Changes the message of run runId's posted review on the fake GitHub, as the user would on
      * github.com, which says nothing to the page. */
     editOnGithub(runId: string, body: string) {
       github.set(runId, body);
     },
-    limited,
     opened,
     openedFiles,
     /** Writes the answer so far of chat `chatId`'s turn in run `runId`, as the chat's host rewrites
@@ -1820,70 +1801,9 @@ export function createFakeHost(send: (message: HostMessage) => void, options: Fa
       changed([`runs/${runId}/activity.jsonl`]);
     },
     /** How many times the page asked Prompting Time to start whooper-run. */
-    starts: () => received.filter((m) => m.type === "start").length,
+    starts: () => link.calls.filter((m) => m.type === "start").length,
     /** The calls of action the page made, each with its arguments. */
-    calls: (action: string) => received.flatMap((m) => (m.type === "call" && m.action === action ? [m.args] : [])),
-    /** Takes one message from the page. One that does not fit the protocol is dropped, as Prompting Time drops it. */
-    receive(data: unknown) {
-      const message = readPageMessage(data);
-      if (!message) return;
-      received.push(message);
-      if (message.type === "ready") {
-        if (options.theme) post({ type: "theme", mode: options.theme });
-        if (options.openOnReady) post({ type: "open", route: options.openOnReady });
-        return;
-      }
-      if (message.type === "open_url") {
-        try {
-          const url = allowedUrl(message.url);
-          opened.push(url);
-          options.openUrl?.(url);
-          post({ type: "result", reply_to: message.id, json: null });
-        } catch (error) {
-          post({ type: "error", reply_to: message.id, message: (error as Error).message });
-        }
-        return;
-      }
-      if (message.type === "start") {
-        const refusal = options.start?.() ?? null;
-        post(refusal === null ? { type: "result", reply_to: message.id, json: null } : { type: "error", reply_to: message.id, message: refusal });
-        return;
-      }
-      if (message.type === "open_file") {
-        if (options.openFile === "unanswered") return;
-        try {
-          openedFiles.push(allowedFile(message.path));
-          post({ type: "result", reply_to: message.id, json: null });
-        } catch (error) {
-          post({ type: "error", reply_to: message.id, message: (error as Error).message });
-        }
-        return;
-      }
-      // Prompting Time's limits on a call, in its words: so many arguments, so long, or so many calls at once.
-      const refusal = callArgsRefusal(message.args);
-      if (refusal) {
-        limited.push(refusal);
-        post({ type: "error", reply_to: message.id, message: refusal });
-        return;
-      }
-      if (inFlight >= MAX_CALLS_IN_FLIGHT) {
-        const busy = `Prompting Time runs at most ${MAX_CALLS_IN_FLIGHT} of a page's calls at once; call again when one ends.`;
-        limited.push(busy);
-        post({ type: "error", reply_to: message.id, message: busy });
-        return;
-      }
-      inFlight += 1;
-      mostInFlight = Math.max(mostInFlight, inFlight);
-      run(message.action, message.args)
-        .then(
-          (json) => post({ type: "result", reply_to: message.id, json }),
-          (error: Error) =>
-            post({ type: "error", reply_to: message.id, message: error.message, ...(error instanceof CallError ? error.failure : {}) }),
-        )
-        .finally(() => {
-          inFlight -= 1;
-        });
-    },
+    calls: (action: string) => link.calls.flatMap((m) => (m.type === "call" && m.action === action ? [m.args] : [])),
     /** Opens a route, as when the user opens a row or Command-J in Prompting Time. */
     open: (route: string) => post({ type: "open", route }),
     /** Says files changed, as Prompting Time's watch does, such as after a whooper-show's files changed. */

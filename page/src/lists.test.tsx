@@ -369,7 +369,6 @@ describe("the sections, one per status", () => {
     const undos = host.calls("remove").slice(5);
     expect(undos.map((args) => args.length)).toEqual([63, 63, 63, 55]);
     expect(undos.every((args) => args.at(-1) === "--undo")).toBe(true);
-    expect(host.limited).toEqual([]);
   });
 
   it("says in a link's question which reviews it leaves alone, keeps Undo for a park from a link, and runs a link on one review at once", async () => {

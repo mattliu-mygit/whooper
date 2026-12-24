@@ -1,6 +1,6 @@
 import { createRoot, flush } from "solid-js";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import { CallError, type PageMessage } from "./protocol";
+import { CallError, type PageMessage } from "solid-ditto/plugin-page";
 import { createPageStore, HOLD_MS, ACTIVITY, CHAT_CHANGED, UNREAD } from "./store";
 
 /** A store wired to a host the test answers by hand. */
@@ -55,24 +55,6 @@ describe("the page store", () => {
     send({ type: "result", reply_to: lastCall("show-review"), json: shown });
     await asked;
     expect(rejected!.message).toBe("whooper-ask: the review is still running");
-  });
-
-  it("numbers its calls above those of the page it reloads, so a reply to the old page's Ask is not taken for its own call", async () => {
-    vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout", "Date"] });
-    vi.setSystemTime(new Date("2031-07-27T10:00:00Z"));
-    const before = storeWithHost();
-    before.send({ type: "open", route: "/reviews/r1" });
-    void before.store.askInPanel("Why?", null).catch(() => {});
-    const old = before.lastCall("ask");
-    // The reloaded page, a moment later, reads the review.
-    vi.setSystemTime(Date.now() + 1);
-    const after = storeWithHost();
-    after.send({ type: "open", route: "/reviews/r1" });
-    const read = after.lastCall("show-review");
-    expect(read).toBeGreaterThan(old);
-    after.send({ type: "result", reply_to: old, json: { chat: "0a".repeat(16) } });
-    flush();
-    expect(after.store.state.shown).toBeNull();
   });
 
   it("holds the action buttons while an action runs, for HOLD_MS after its reply, and HOLD_MS after an open in that time", async () => {

@@ -28,6 +28,7 @@ import { tmpdir } from "node:os";
 import { extname, join } from "node:path";
 import solid from "@solidjs/vite-plugin";
 import { webkit } from "playwright";
+import { PROTOCOL_VERSION } from "solid-ditto/plugin-page";
 import { build } from "vite";
 
 const page = new URL("..", import.meta.url).pathname;
@@ -40,7 +41,6 @@ const REVIEW = { run: "20310727T010246Z-101", title: "refactor(cache): separate 
 const WALKTHROUGH_RUN = "20310727T020000Z-131";
 // The fake host's names review, which ?reviews=approval runs with its agent waiting on an approval.
 const NAME_RUN = "20310727T021000Z-133";
-const PROTOCOL_VERSION = Number(readFileSync(new URL("../src/protocol.ts", import.meta.url), "utf8").match(/PROTOCOL_VERSION = (\d+)/)[1]);
 const TYPES = { ".html": "text/html", ".js": "text/javascript", ".css": "text/css", ".woff2": "font/woff2" };
 
 const scratch = mkdtempSync(join(tmpdir(), "whooper-webkit-"));

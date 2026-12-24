@@ -1,25 +1,27 @@
 import { onSettled } from "solid-js";
+import type { HostLink } from "solid-ditto/plugin-page";
 import { App } from "../App";
-import { createFakeHost, type FakeHostOptions } from "../fakeHost";
-import { createPageStore, type HostLink } from "../store";
+import { createFakeWhooper, type FakeHostOptions } from "../fakeHost";
+import { createPageStore } from "../store";
 import { render } from "./render";
 
-/**
- * Renders the page wired to the fake host. Messages go both ways through structuredClone in a
- * microtask, as postMessage delivers them, so a message that would not survive postMessage fails here.
- */
-export function renderWithFakeHost(options: FakeHostOptions = {}) {
-  let toPage: ((data: unknown) => void) | undefined;
-  const host = createFakeHost((message) => queueMicrotask(() => toPage?.(structuredClone(message))), options);
-  const link: HostLink = {
-    post: (message) => queueMicrotask(() => host.receive(structuredClone(message))),
-    listen: (receive) => {
-      toPage = receive;
-      return () => (toPage = undefined);
+/** link with messages going both ways a microtask later, as postMessage delivers them after the
+ * sender goes on. Messages are copied as they are sent, as postMessage copies them. */
+export function inMicrotasks(link: HostLink): HostLink {
+  return {
+    post: (message) => {
+      const copy = structuredClone(message);
+      queueMicrotask(() => link.post(copy));
     },
+    listen: (receive) => link.listen((data) => queueMicrotask(() => receive(data))),
   };
+}
+
+/** Renders the page wired to the fake host, with messages going both ways in a microtask. */
+export function renderWithFakeHost(options: FakeHostOptions = {}) {
+  const host = createFakeWhooper(options);
   render(() => {
-    const store = createPageStore(link);
+    const store = createPageStore(inMicrotasks(host.link));
     onSettled(() => {
       void store.ready();
       return store.dispose;

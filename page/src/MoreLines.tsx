@@ -1,6 +1,6 @@
 import { createMemo, createSignal, flush, For, Show, untrack } from "solid-js";
 import type { FileDiffMetadata, LineRange } from "solid-ditto";
-import { CallError } from "./protocol";
+import { CallError } from "solid-ditto/plugin-page";
 import type { PageStore } from "./store";
 import { canShowMore, drawnFile, gapsOf, merged, MORE_LINES, NOTHING_LOADED, unread, withLines, type Gap, type Loaded } from "./lineWindows";
 import { plural } from "./text";

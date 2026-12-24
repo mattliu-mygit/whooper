@@ -1,8 +1,8 @@
 import { createRoot, flush } from "solid-js";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import { createFakeHost, type FakeHostOptions } from "./fakeHost";
+import { createFakeWhooper, type FakeHostOptions } from "./fakeHost";
+import { inMicrotasks } from "./test/connect";
 import { NAME_RUN } from "./fixtures";
-import { MAX_CALLS_IN_FLIGHT } from "./protocol";
 import { createPageStore, READ_RETRY_MS, READS_AT_ONCE } from "./store";
 
 /** How long each read takes while reviews run, about what review 22 measured on a copy of a Mac's
@@ -15,24 +15,15 @@ const SKIPPED = "20310727T010246Z-101";
 /** The store wired to the fake host, whose reads take as long as SLOW says, with messages going both
  * ways in a microtask, as postMessage delivers them. */
 function slowPage(options: FakeHostOptions = {}) {
-  let toPage: ((data: unknown) => void) | undefined;
-  const host = createFakeHost((message) => queueMicrotask(() => toPage?.(structuredClone(message))), {
+  const host = createFakeWhooper({
     wait: (action) => (SLOW[action] ? new Promise((done) => setTimeout(done, SLOW[action])) : undefined),
     ...options,
   });
-  const store = createRoot(() =>
-    createPageStore({
-      post: (message) => queueMicrotask(() => host.receive(structuredClone(message))),
-      listen: (receive) => {
-        toPage = receive;
-        return () => (toPage = undefined);
-      },
-    }),
-  );
+  const store = createRoot(() => createPageStore(inMicrotasks(host.link)));
   return { host, store };
 }
 
-const reads = (host: ReturnType<typeof createFakeHost>) =>
+const reads = (host: ReturnType<typeof createFakeWhooper>) =>
   ["status", "reviews", "show-review", "draft"].map((action) => host.calls(action).length);
 
 describe("the page's reads", () => {
@@ -58,7 +49,6 @@ describe("the page's reads", () => {
     await vi.advanceTimersByTimeAsync(20_000);
     flush();
 
-    expect(host.limited).toEqual([]);
     expect(host.mostInFlight()).toBeLessThanOrEqual(4);
     // One status read runs at a time, each 4 s, so 10 s of changes and the tail read status 5 times
     // more at most. Only the 4 events that say null bear on the open review, whose drafts.json
@@ -82,7 +72,6 @@ describe("the page's reads", () => {
       await vi.advanceTimersByTimeAsync(250);
     }
     await vi.advanceTimersByTimeAsync(20_000);
-    expect(host.limited).toEqual([]);
     expect(host.mostInFlight()).toBeLessThanOrEqual(3);
     const [status, reviews, shown] = reads(host);
     expect(status).toBeLessThanOrEqual(1 + 5);
@@ -108,7 +97,6 @@ describe("the page's reads", () => {
     await skipped;
     await vi.advanceTimersByTimeAsync(20_000);
     flush();
-    expect(host.limited).toEqual([]);
     expect(store.state.review?.run_id).toBe(NAME_RUN);
   });
 
@@ -130,11 +118,5 @@ describe("the page's reads", () => {
     await vi.advanceTimersByTimeAsync(3 * SLOW.status + 2 * READ_RETRY_MS);
     flush();
     expect(store.state.loadError).toBe("whooper status: a review rewrote run.json");
-  });
-
-  it("get refused past MAX_CALLS_IN_FLIGHT by the fake host, as Prompting Time refused them, which the tests above would catch", async () => {
-    const { host } = slowPage();
-    for (let id = 1; id <= MAX_CALLS_IN_FLIGHT + 1; id++) host.receive({ version: 2, type: "call", id, action: "status", args: [] });
-    expect(host.limited).toEqual([`Prompting Time runs at most ${MAX_CALLS_IN_FLIGHT} of a page's calls at once; call again when one ends.`]);
   });
 });

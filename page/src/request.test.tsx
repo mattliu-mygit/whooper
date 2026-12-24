@@ -159,7 +159,6 @@ describe("Request a review", () => {
     // The references, --queue, --rereview, and 30 picks make 63 arguments; the other 10 picks go in a second call.
     expect(host.calls("request").slice(1).map((args) => args.length)).toEqual([63, 23]);
     expect(host.calls("request")[2].slice(1, 5)).toEqual(["--queue", "--rereview", "--pick", "example-org/widgets#31"]);
-    expect(host.limited).toEqual([]);
   });
 
   it("says the reviews it queued started, and the rows say they start", async () => {

@@ -85,8 +85,8 @@ describe("the Processes tab", () => {
     expect(screen.queryByRole("list", { name: "Left behind" })).toBeNull();
   });
 
-  it("is always in the sidebar, counting what is stuck, and /cleanups opens it", async () => {
-    renderWithFakeHost({ openOnReady: "/cleanups", status: { stuck: 2 } });
+  it("is always in the sidebar, counting what is stuck, and /processes opens it", async () => {
+    renderWithFakeHost({ openOnReady: "/processes", status: { stuck: 2 } });
     expect(await screen.findByRole("heading", { name: "Processes" })).toBeInTheDocument();
     await waitFor(() => expect(tab("Processes")).toHaveTextContent("Processes2"));
     expect(tab("Processes")).toHaveAttribute("aria-current", "page");

@@ -1,12 +1,8 @@
 import { createSignal, createStore, snapshot } from "solid-js";
 import { withSession } from "./sessions";
-import { applyTheme } from "solid-ditto";
+import { connectHost, MAX_CALL_ARGS, type HostLink } from "solid-ditto/plugin-page";
 import {
-  CallError,
   fixIncluded,
-  MAX_CALL_ARGS,
-  PROTOCOL_VERSION,
-  readHostMessage,
   type AddedComment,
   type AskChat,
   type BatchResults,
@@ -38,28 +34,6 @@ import type { FeedbackState } from "solid-ditto";
 import { keepSame } from "./same";
 import { commentLabel, TITLE } from "./text";
 
-/** How the page reaches its host: in Prompting Time, the parent window; in tests, the fake host. */
-export interface HostLink {
-  post(message: unknown): void;
-  /** Calls receive with each message the host sends, until the returned function is called. */
-  listen(receive: (data: unknown) => void): () => void;
-}
-
-/** The parent window. Only messages from it count, and the page posts only to it. The page's
- * sandbox gives it an opaque origin and no say over its parent, so it posts to any origin. */
-export function parentLink(): HostLink {
-  return {
-    post: (message) => window.parent.postMessage(message, "*"),
-    listen: (receive) => {
-      const onMessage = (event: MessageEvent) => {
-        if (event.source === window.parent) receive(event.data);
-      };
-      window.addEventListener("message", onMessage);
-      return () => window.removeEventListener("message", onMessage);
-    },
-  };
-}
-
 /** What a route shows: the list of reviews, the past reviews, the causes that stop every review, the
  * processes, the settings, one review, or one cause. */
 export type Place =
@@ -74,13 +48,12 @@ export type Place =
 
 /** The place a route names: / for the reviews, which Prompting Time opens from Whooper's name, /past,
  * /causes, /processes, and /settings for the page's other tabs, and the routes of whooper-status's
- * items and blockers; null for any other route. /cleanups, the Processes tab's route before it
- * replaced the Cleanups tab, opens the processes. */
+ * items and blockers; null for any other route. */
 export function placeOf(route: string | null): Place {
   if (route === "/") return { kind: "home" };
   if (route === "/past") return { kind: "past" };
   if (route === "/causes") return { kind: "causes" };
-  if (route === "/processes" || route === "/cleanups") return { kind: "processes" };
+  if (route === "/processes") return { kind: "processes" };
   if (route === "/settings") return { kind: "settings" };
   const match = route ? /^\/(reviews|causes)\/([^/]+)$/.exec(route) : null;
   if (!match) return null;
@@ -376,12 +349,6 @@ export const message = (error: unknown) => (error instanceof Error ? error.messa
  * calls at once, and the user's actions go at once beside the reads. */
 export const READS_AT_ONCE = 6;
 
-/** How long the page waits for Prompting Time to answer an open_file: a Prompting Time from before
- * open_file drops the message and never answers. One that knows it answers in well under a second. */
-export const OPEN_FILE_WAIT_MS = 5_000;
-/** How long the page waits for Prompting Time to answer a start: a Prompting Time from before start
- * drops the message and never answers. One that knows it answers once whooper-run starts. */
-export const START_WAIT_MS = 5_000;
 /** How long Start keeps running whooper check after Prompting Time started whooper-run, every
  * START_RETRY_MS, while whooper check says whooper run is not running: whooper-run takes run.lock
  * within moments of starting, and one that stops at once, as on a bad config, never does. */
@@ -458,38 +425,8 @@ export function createPageStore(link: HostLink) {
     submitFailure: null,
     notice: null,
   });
-  const waiting = new Map<number, { resolve: (json: unknown) => void; reject: (error: Error) => void }>();
-  // A reload of the page while a call runs, such as a long Ask, leaves Prompting Time to reply to it
-  // later in the new page, so each load numbers its calls from its own start time, above any number
-  // the page before it used (unless it made over 1,000 calls a millisecond), and the new page drops
-  // that reply rather than take it for one of its own calls.
-  let lastId = Date.now() * 1000;
-
-  /** Posts a message that the host answers, with the next id, and settles with the answer; given
-   * `wait`, rejects with its `message` once its `ms` pass with no answer, and drops a later one. */
-  function request(
-    message: { type: "call"; action: string; args: string[] } | { type: "open_url"; url: string } | { type: "open_file"; path: string } | { type: "start" },
-    wait?: { ms: number; message: string },
-  ): Promise<unknown> {
-    const id = ++lastId;
-    return new Promise((resolve, reject) => {
-      const timer =
-        wait &&
-        setTimeout(() => {
-          waiting.delete(id);
-          reject(new Error(wait.message));
-        }, wait.ms);
-      waiting.set(id, {
-        resolve: (json) => (clearTimeout(timer), resolve(json)),
-        reject: (error) => (clearTimeout(timer), reject(error)),
-      });
-      link.post({ version: PROTOCOL_VERSION, ...message, id });
-    });
-  }
-
-  function call(action: string, args: string[] = []): Promise<unknown> {
-    return request({ type: "call", action, args });
-  }
+  const host = connectHost(link, { open, changed: filesChanged });
+  const call = (action: string, args: string[] = []) => host.call(action, args);
 
   let disposed = false;
   let reading = 0;
@@ -1108,31 +1045,6 @@ export function createPageStore(link: HostLink) {
     else if (gathered !== null) gathered = new Set([...(gathered ?? []), ...read]);
   }
 
-  const stop = link.listen((data) => {
-    const host = readHostMessage(data);
-    if (!host) return;
-    switch (host.type) {
-      case "open":
-        open(host.route);
-        break;
-      case "changed":
-        filesChanged(host.files);
-        break;
-      case "theme":
-        applyTheme(host.mode);
-        break;
-      case "result":
-      case "error": {
-        const request = host.reply_to === undefined ? undefined : waiting.get(host.reply_to);
-        if (!request) return;
-        waiting.delete(host.reply_to!);
-        if (host.type === "error") request.reject(new CallError(host.message, { stage: host.stage, exit_code: host.exit_code, stderr: host.stderr }));
-        else request.resolve(host.json);
-        break;
-      }
-    }
-  });
-
   /** The open review as whooper-status lists it, or null before the status arrives or once the review
    * is older than the reviews it lists. */
   const entry = (): StatusReview | null => state.status?.reviews.find((review) => review.run_id === shownRun()) ?? null;
@@ -1240,13 +1152,8 @@ export function createPageStore(link: HostLink) {
 
   /** Asks Prompting Time to start whooper-run, as its Start does, which does nothing while it runs.
    * Rejects with Prompting Time's refusal, such as "Prompting Time did not start Whooper: Missing gh.",
-   * or after START_WAIT_MS without an answer. */
-  async function start(): Promise<void> {
-    await request(
-      { type: "start" },
-      { ms: START_WAIT_MS, message: "Prompting Time didn't answer. It may be older than Whooper's page: quit and reopen Prompting Time after updating it." },
-    );
-  }
+   * or after ANSWER_TIMEOUT_MS without an answer. */
+  const start = () => host.start();
 
   /** check, once whooper-run, which Prompting Time just started, holds run.lock, which whooper check
    * needs. Rejects when whooper-run still isn't running after START_UP_MS. */
@@ -1301,7 +1208,7 @@ export function createPageStore(link: HostLink) {
      * posted, which whooper-submit won't submit again, or superseded by a newer run. */
     // A review of local work only shows here: the agent that ran whooper review-local-work acts on it.
     locked: () => isLocal() || state.shown?.submitted != null || state.shown?.unposted != null || earlier(),
-    ready: () => link.post({ version: PROTOCOL_VERSION, type: "ready" }),
+    ready: () => host.ready(),
     /** Shows another route, as a link inside the page does. */
     open,
     listOf,
@@ -1509,22 +1416,15 @@ export function createPageStore(link: HostLink) {
     },
     /** Asks Prompting Time to open url in the user's browser, which it does only for an origin the
      * manifest's page.open_urls lists; rejects with its refusal. */
-    openUrl: async (url: string) => {
-      await request({ type: "open_url", url });
-    },
+    openUrl: (url: string) => host.openUrl(url),
     /** Asks Prompting Time to open path, an image Whooper saved under runs/, in the Mac's default app
      * for it, such as Preview, which it does only for a folder the manifest's page.open_files lists;
-     * rejects with its refusal, or after OPEN_FILE_WAIT_MS without an answer. */
-    openFile: async (path: string) => {
-      await request(
-        { type: "open_file", path },
-        { ms: OPEN_FILE_WAIT_MS, message: "Prompting Time didn't answer. It may be older than Whooper's page: quit and reopen Prompting Time after updating it." },
-      );
-    },
-    /** Park, Remove, and Rerun review, whose action keeps its old name, retry, act on the open review. */
+     * rejects with its refusal, or after ANSWER_TIMEOUT_MS without an answer. */
+    openFile: (path: string) => host.openFile(path),
+    /** Park, Remove, and Rerun review act on the open review. */
     park: (undo = false) => act("park", [runId(), ...(undo ? ["--undo"] : [])]),
     remove: (undo = false) => act("remove", [runId(), ...(undo ? ["--undo"] : [])]),
-    retry: () => act("rerun", [runId()]),
+    rerun: () => act("rerun", [runId()]),
     /** Review again as a follow-up: starts a review of the open review's checkout, local work's, that
      * follows up on it (whooper review-local-work --from-page), judging its findings and reviewing what
      * changed since. */
@@ -1676,7 +1576,7 @@ export function createPageStore(link: HostLink) {
     dispose: () => {
       disposed = true;
       window.removeEventListener("focus", onFocus);
-      stop();
+      host.close();
       stopWatchingTyping();
       clearTimeout(release);
       clearTimeout(gathering);

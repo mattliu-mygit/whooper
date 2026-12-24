@@ -21,16 +21,14 @@
 //                              as Preview, for Open in Preview on an image of a PR's description.
 //                              Prompting Time opens only an image or PDF inside a folder of Whooper's
 //                              state folder that prompting-time-plugin.json lists in page.open_files
-//                              (runs), and answers as for open_url. A Prompting Time from before
-//                              open_file drops it unanswered, so the page stops waiting after
-//                              OPEN_FILE_WAIT_MS.
+//                              (runs), and answers as for open_url. solid-ditto's connectHost stops
+//                              waiting for the answer after its ANSWER_TIMEOUT_MS.
 //   start {id}                 Asks Prompting Time to start bin/whooper-run, Whooper's start command, as
 //                              its Start does, for Check now's Start while whooper-run isn't running.
 //                              Prompting Time starts only the page's own plugin's start command, does
 //                              nothing while it runs, and answers with result (json null) once it
-//                              runs, or error with why it did not start, such as a missing program.
-//                              A Prompting Time from before start drops it unanswered, so the page
-//                              stops waiting after START_WAIT_MS.
+//                              runs, or error with why it did not start, such as a missing program,
+//                              and connectHost stops waiting after ANSWER_TIMEOUT_MS, as for open_file.
 // Host -> page:
 //   result {reply_to, json}    What the action printed: JSON when it printed JSON, else the text.
 //   error {reply_to?, message, stage?, exit_code?, stderr?}
@@ -101,9 +99,8 @@
 //                              message for a review submitted without one
 //   stop <run-id>              bin/whooper stop: stops a stalled review; the next round retries
 //                              it, as any failed review, until 3 reviews failed at its head
-//   park <run-id> [--undo], remove <run-id> [--undo], retry <run-id>
-//                              bin/whooper park, bin/whooper-remove, bin/whooper-rerun (retry is
-//                              Rerun's action, under its name from before the rename), which queue a
+//   park <run-id> [--undo], remove <run-id> [--undo], rerun <run-id>
+//                              bin/whooper park, bin/whooper-remove, bin/whooper rerun, which queue a
 //                              review and ask whooper run to start it now, and print how it starts:
 //                              "started …", or "queued …; it starts when a review finishes (2 ahead)",
 //                              "…; Whooper is paused, …", and the like; for several
@@ -120,7 +117,7 @@
 //                              them, "Checked while a round runs: …"; status's round.step says how
 //                              far the round, or its check, got meanwhile
 //   start-now <run-id>         bin/whooper start: starts the re-review or follow-up queued for the
-//                              review's PR now, and prints how it starts, as retry's line does
+//                              review's PR now, and prints how it starts, as rerun's line does
 //   sync --run <run-id>        bin/whooper sync --run: reads only that review's PR's head now, as the
 //                              page does when the review opens, and saves it as a sync would; prints a
 //                              HeadCheck
@@ -129,23 +126,6 @@
 //   save-settings <json>       bin/whooper-settings set: saves the changed settings, or refuses why
 
 import type { ChatState } from "solid-ditto/chat";
-
-// Page protocol 2 itself, its messages, limits, and checks, is solid-ditto's, which Prompting Time's
-// host and every plugin page share.
-export {
-  callArgsRefusal,
-  CallError,
-  MAX_CALL_ARGS,
-  MAX_CALL_ARGS_LENGTH,
-  MAX_CALLS_IN_FLIGHT,
-  PROTOCOL_VERSION,
-  readHostMessage,
-  readPageMessage,
-  type ActionFailure,
-  type HostMessage,
-  type HostUpdate,
-  type PageMessage,
-} from "solid-ditto/plugin-page";
 
 export type RoundStep = "sync" | "fetch" | "poll" | "start" | "reviews";
 
@@ -525,7 +505,7 @@ export interface QueuedRequest {
   /** Its section: reviewing, or parked while the user parked its PR, which shows no other row then.
    * An older Whooper leaves it out, and lists no parked request. */
   group?: "reviewing" | "parked";
-  /** What its row offers, as status format 2 names them: park and unqueue in Reviewing, retry in
+  /** What its row offers, as status format 2 names them: park and unqueue in Reviewing, rerun in
    * Parked, where park --undo unparks it. An older Whooper leaves them out. */
   actions?: string[];
 }
@@ -644,7 +624,7 @@ export interface SyncResult {
   start?: { words: string | null };
 }
 
-/** What park, remove, and retry print given --item for several reviews: each one's line, or why it refused. */
+/** What park, remove, and rerun print given --item for several reviews: each one's line, or why it refused. */
 export interface BatchResults {
   format: 1;
   results: ({ item: string; result: string } | { item: string; error: string })[];
