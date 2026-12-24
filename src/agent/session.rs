@@ -6,9 +6,8 @@
 //! would show none of its tool calls as it runs. It runs as an eevee Session: Devin's ACP server
 //! (`devin acp`) or Codex's app-server, at the same level and with the same profile and options its
 //! one-shot run would have: at full Devin's bypass mode, with the same deny rules and reject hook in
-//! its config. At auto Devin's smart mode still runs on its own what it judges safe.
-//! A fix agent's ask at [agents.<agent>] fixes_level ask or full (Devin's and Claude's default) runs
-//! the same way, on Claude's session too, and its answer is the last message of its last turn.
+//! its config. At auto Devin's smart mode still runs on its own what it judges safe. An ask, the fix
+//! agent's too, is a chat's session, which eevee-chat's host runs (src/ask_chat.rs).
 //!
 //! Each approval the agent asks for waits in Whooper's state, <state>/approvals/<run-id>/, as
 //! eevee_chat::approvals keeps a job's (src/answer.rs), which whooper status shows on the review's

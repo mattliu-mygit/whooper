@@ -25,6 +25,11 @@ use crate::proc::{self, Ended};
 
 const TAG: &str = "whooper-explain-code";
 const USAGE: &str = "usage: whooper explain-code <run-id> --file <path> --name <name> --lines <first>-<last>, or whooper explain-code <run-id> --file <path> --name <name> --stop";
+
+/// How long a stop waits for the explanation it signalled to save its record before it kills it:
+/// the run stops its agent's process tree within 6 seconds (proc::stop_tree), then writes the record.
+/// proc::give_up_after scales it in the tests.
+const STOP_WAIT: Duration = Duration::from_secs(8);
 /// The folder of a run's explanations.
 pub(crate) const FOLDER: &str = "code-explain";
 /// The longest name the page sends, such as `(*Store).Get`, `lines 40–58`, or a test's title,
@@ -504,13 +509,13 @@ fn stop_explaining(run: &Path, record: &Path) -> Result<String> {
     };
     unsafe { libc::kill(pid as i32, libc::SIGTERM) };
     let working = || fsx::read_json(record).is_some_and(|r| r["status"] == "explaining");
-    let deadline = std::time::Instant::now() + proc::give_up_after(crate::ask::STOP_WAIT);
+    let deadline = std::time::Instant::now() + proc::give_up_after(STOP_WAIT);
     while working() && crate::lock::runs(pid, TAG) && std::time::Instant::now() < deadline {
         std::thread::sleep(Duration::from_millis(50));
     }
     if working() {
         if crate::lock::runs(pid, TAG) {
-            let groups = crate::ask::child_groups(pid);
+            let groups = proc::child_groups(pid);
             unsafe { libc::kill(pid as i32, libc::SIGKILL) };
             for group in groups {
                 proc::stop_tree(group);
@@ -551,7 +556,7 @@ fn read_agent(
     // Claude's and Codex's transcripts name each tool the agent calls as it calls it; Devin's has
     // them only at the end.
     let streaming = crate::agent::streams(agent, false).then(|| {
-        crate::ask::Streaming::start(
+        crate::streaming::Streaming::start(
             agent,
             with(".transcript.jsonl"),
             work.path().join("partial.md"),

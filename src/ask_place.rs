@@ -3,16 +3,15 @@
 //! An Ask conversation the user starts about a review whose agent ran on a provider (run.json's
 //! place.ran.agent) is a chat that runs there too (src/ask_chat.rs): its settings name the provider
 //! as it starts (review_provider), and each time its session opens `on` says whether it still can.
-//! A swarm agent's own run goes where `[whooper] swarm` says (src/swarm_place.rs), and its
-//! follow-ups follow it, as its first ask's record names as `place`. The fix conversation and a
-//! capture's run on this Mac: the fix agent pushes with the user's git login, which never goes into
-//! a provider's environment, and a capture's frames are read from the Mac's checkout.
+//! A swarm agent's chat runs where `[whooper] swarm` says (src/swarm_place.rs), its follow-ups too.
+//! The fix agent's and a capture's chats run on this Mac: the fix agent's commits are pushed with
+//! the user's git login, which never goes into a provider's environment, and a capture's frames are
+//! read from the Mac's checkout.
 //!
 //! On a provider a conversation is one eevee Session in an environment from the review's setup
 //! snapshot, which the review keeps for its asks (src/review/env_place.rs), at level full, the
-//! environment being the boundary: a chat's, which a host holds between messages
-//! (src/ask_chat.rs), or a swarm agent's, which a host process of its conversation's own holds
-//! (src/ask_host.rs). Its follow-ups go to the live session; after [ask] provider_idle_minutes
+//! environment being the boundary (a swarm agent's at its AI's review_level), which the chats' host
+//! holds between messages (src/ask_chat.rs). Its follow-ups go to the live session; after [ask] provider_idle_minutes
 //! without a message the session closes, its environment deleted, and the next message resumes it,
 //! with the agent's edits to the checkouts, in a new one. Builds and services don't carry across:
 //! the repo's start command runs again.
@@ -26,8 +25,6 @@
 
 use std::path::Path;
 
-use serde_json::Value;
-
 use crate::config::{ReviewPlace, Whooper};
 use crate::fsx::{self, Result};
 
@@ -36,41 +33,6 @@ use crate::fsx::{self, Result};
 pub struct Where {
     pub provider: Option<ReviewPlace>,
     pub why_here: Option<String>,
-}
-
-impl Where {
-    fn here() -> Where {
-        Where {
-            provider: None,
-            why_here: None,
-        }
-    }
-}
-
-/// Where an ask whose record is record, of the conversation whose first ask's record is first,
-/// about the review whose run directory is run, runs on agent: a swarm agent's own run where
-/// `[whooper] swarm` says, a follow-up of it where it ran, and a capture's and a fix agent's on
-/// this Mac. Every other conversation is a chat (src/ask_chat.rs).
-pub fn place(
-    whooper: &Whooper,
-    run: &Path,
-    agent: &str,
-    record: &Value,
-    first: &Value,
-) -> Result<Where> {
-    if record["fixes"].is_u64() || first["fixes"].is_u64() || first["capture"].is_u64() {
-        return Ok(Where::here());
-    }
-    if crate::swarm_place::is_agent(record) {
-        return Ok(Where {
-            provider: crate::swarm_place::place(whooper, run, agent)?,
-            why_here: None,
-        });
-    }
-    match first["place"].as_str() {
-        Some(name) if crate::swarm_place::is_agent(first) => on(whooper, run, name, true),
-        _ => Ok(Where::here()),
-    }
 }
 
 /// The provider the agent of the review in run ran on, where a conversation about it runs; None

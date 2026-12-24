@@ -527,6 +527,23 @@ impl Whooper {
         script(&self.fakes.join(name), &stand_in(name, body));
     }
 
+    /// Fakes name, claude, devin, or codex, as eevee's stand-in for its sessions (eevee::fake), which
+    /// a chat's turns run on, after prelude: shell lines that run in the session's working folder each
+    /// time the CLI starts, such as a capture's agent saving its frames there.
+    pub fn session_stand_in(&self, name: &str, prelude: &str) {
+        let stand_ins = eevee::fake::stand_ins(&self.root().join("stand-ins")).unwrap();
+        let script = match name {
+            "claude" => stand_ins.claude_session,
+            "devin" => stand_ins.acp_agent,
+            "codex" => stand_ins.codex_app_server,
+            _ => panic!("eevee has no stand-in for {name}"),
+        };
+        self.fake(
+            name,
+            &format!("{prelude}\nexec python3 '{}' \"$@\"", script.display()),
+        );
+    }
+
     /// Fakes a go that is Go local, such as 1.99.1, and finds the toolchains cached, such as go1.21.5,
     /// as the real go finds the toolchains in its module cache, and returns the file where it writes the
     /// GOTOOLCHAIN and arguments of each call. It answers which Go it is and runs everything else with

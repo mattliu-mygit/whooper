@@ -201,27 +201,26 @@ pub(crate) fn agent_may_write(w: &Whooper) -> String {
     )
 }
 
-/// Stops the hosts of run's conversations on the provider, which save their sessions and delete
-/// their environments, and waits for them to end.
+/// Stops the hosts commands started for the chats of run's state, `whooper chat-host`, whose chats
+/// on the provider save their sessions and delete their environments as it stops, and waits for
+/// them to end.
 pub(crate) fn stop_hosts(run: &Path) {
-    for file in fs::read_dir(run.join("asks")).into_iter().flatten() {
-        let path = file.unwrap().path();
-        if !path.to_string_lossy().ends_with(".host.json") {
-            continue;
-        }
-        let Some(pid) = fs::read_to_string(&path)
-            .ok()
-            .and_then(|t| serde_json::from_str::<Value>(&t).ok())
-            .and_then(|v| v["pid"].as_i64())
-        else {
-            continue;
-        };
-        let pid = pid as i32;
+    let state = run.parent().and_then(Path::parent).unwrap();
+    for pid in chat_hosts(state) {
         if alive(pid) {
             unsafe { libc::kill(pid, libc::SIGTERM) };
             assert!(ends_within(pid, 30), "host {pid} ended");
         }
     }
+}
+
+/// The processes of `whooper chat-host` that run for state.
+pub(crate) fn chat_hosts(state: &Path) -> Vec<i32> {
+    fs::read_dir(state.join("chat-hosts"))
+        .into_iter()
+        .flatten()
+        .filter_map(|e| e.ok()?.file_name().to_str()?.parse().ok())
+        .collect()
 }
 
 /// A Whooper whose reviews run on the fake provider, with PR 12 to review.
@@ -2481,18 +2480,43 @@ impl OnProvider {
         .unwrap();
     }
 
-    /// The saved record of ask n of run, once it is no longer being answered, waiting at most 60 s.
-    pub(crate) fn ended_ask(&self, run: &Path, n: u64) -> Value {
-        let path = run.join(format!("asks/{n}.json"));
-        let mut record = Value::Null;
-        wait_for(&format!("ask {n} to end"), || {
-            record = fs::read_to_string(&path)
-                .ok()
-                .and_then(|t| serde_json::from_str(&t).ok())
-                .unwrap_or(Value::Null);
-            record["status"].as_str().is_some_and(|s| s != "asking")
+    /// How chat id of run ended its turn, once it did: its status, answered, failed, or stopped, its
+    /// answer, and its error.
+    pub(crate) fn ended_chat(&self, run: &Path, id: &str) -> Value {
+        let run_id = run.file_name().unwrap().to_str().unwrap();
+        let mut ended = Value::Null;
+        wait_for(&format!("chat {id} to end its turn"), || {
+            let out = self
+                .whooper(&["show", run_id, "--asks"])
+                .output_locked()
+                .unwrap();
+            let shown: Value = serde_json::from_slice(&out.stdout).unwrap_or_default();
+            let Some(chat) = shown["chats"]
+                .as_array()
+                .and_then(|all| all.iter().find(|c| c["id"] == id))
+            else {
+                return false;
+            };
+            let items = chat["chat"]["items"]
+                .as_array()
+                .cloned()
+                .unwrap_or_default();
+            let Some(end) = items.iter().rfind(|i| i["kind"] == "ended") else {
+                return false;
+            };
+            let answer = items
+                .iter()
+                .rfind(|i| i["kind"] == "assistant")
+                .map_or(Value::Null, |i| i["text"].clone());
+            let status = match end["reason"].as_str() {
+                Some("completed") => "answered",
+                Some("interrupted") => "stopped",
+                _ => "failed",
+            };
+            ended = json!({"status": status, "answer": answer, "error": end["error"]});
+            chat["chat"]["status"] == "idle"
         });
-        record
+        ended
     }
 
     /// The created environments whose labels say job swarm.
@@ -2528,8 +2552,8 @@ fn swarm_seen(w: &Whooper) -> Vec<(String, String, String)> {
         .unwrap_or_default()
 }
 
-/// The ask numbers whooper swarm --json printed.
-fn swarm_asks(out: &Output) -> Vec<u64> {
+/// The chats whooper swarm --json printed.
+fn swarm_asks(out: &Output) -> Vec<String> {
     assert!(
         out.status.success(),
         "{}",
@@ -2540,7 +2564,7 @@ fn swarm_asks(out: &Output) -> Vec<u64> {
         .as_array()
         .unwrap()
         .iter()
-        .map(|a| a["id"].as_u64().unwrap())
+        .map(|a| a["chat"].as_str().unwrap().to_string())
         .collect()
 }
 
@@ -2563,7 +2587,7 @@ fn a_swarm_on_a_provider_runs_each_agent_from_one_snapshot_that_stays_for_their_
     );
     assert_eq!(asks.len(), 2);
     for n in &asks {
-        let record = p.ended_ask(&run, *n);
+        let record = p.ended_chat(&run, n);
         assert_eq!(record["status"], "answered", "{record}");
         assert_eq!(record["answer"], "Nothing broke.", "{record}");
     }
@@ -2597,17 +2621,28 @@ fn a_swarm_on_a_provider_runs_each_agent_from_one_snapshot_that_stays_for_their_
     angles.sort();
     assert_eq!(angles, ["failures", "inputs"]);
 
-    // Each agent started in the head's checkout there, after the setup, and its prompt names the
-    // environment's paths.
+    // Each agent started in the head's checkout there, after the setup, with its brief, and the
+    // instructions its session opened with name the environment's paths.
     let seen = swarm_seen(&p.w);
     assert_eq!(seen.len(), 2);
     for (cwd, prompt, workspace) in &seen {
         assert!(cwd.trim_end().ends_with("/workspace/head"), "{cwd}");
         assert!(workspace.contains("deps.txt"), "{workspace}");
         assert!(prompt.contains("Swarm mode"), "{prompt}");
-        assert!(prompt.contains("/workspace/head"), "{prompt}");
-        assert!(prompt.contains("/whooper/run/findings.json"), "{prompt}");
-        assert!(!prompt.contains(&run.display().to_string()), "{prompt}");
+    }
+    for id in &asks {
+        let instructions =
+            fs::read_to_string(p.w.state.join(format!("chats/{id}/files/instructions.md")))
+                .unwrap();
+        assert!(instructions.contains("/workspace/head"), "{instructions}");
+        assert!(
+            instructions.contains("/whooper/run/findings.json"),
+            "{instructions}"
+        );
+        assert!(
+            !instructions.contains(&run.display().to_string()),
+            "{instructions}"
+        );
     }
 
     // The snapshot stays for the agents' follow-ups once both ended, and run.json says where the
@@ -2755,7 +2790,7 @@ fn a_swarm_at_ask_on_a_provider_is_refused_and_devin_at_full_warns_of_the_model_
         .unwrap();
     let err = String::from_utf8_lossy(&out.stderr).into_owned();
     for n in swarm_asks(&out) {
-        p.ended_ask(&run, n);
+        p.ended_chat(&run, &n);
     }
     stop_hosts(&run);
     assert_eq!(err.matches(warning).count(), 1, "{err}");
@@ -2779,9 +2814,8 @@ fn stopping_a_swarm_agent_deletes_its_environment_within_30_seconds() {
     });
     assert_eq!(p.left().1.len(), 1);
     let stopped = Instant::now();
-    let n = asks[0].to_string();
     let out = p
-        .whooper(&["ask", run_id, "--stop", &n])
+        .whooper(&["ask", run_id, "--chat", &asks[0], "--stop"])
         .output_locked()
         .unwrap();
     assert!(
@@ -2792,7 +2826,7 @@ fn stopping_a_swarm_agent_deletes_its_environment_within_30_seconds() {
     while !p.left().0.is_empty() && stopped.elapsed() < Duration::from_secs(30) {
         std::thread::sleep(Duration::from_millis(100));
     }
-    assert_eq!(p.ended_ask(&run, asks[0])["status"], "stopped");
+    assert_eq!(p.ended_chat(&run, &asks[0])["status"], "stopped");
     kept_only_the_snapshot(&p, &run);
     let agent: i32 = fs::read_to_string(&pid).unwrap().trim().parse().unwrap();
     assert!(ends_within(agent, 30));
@@ -2843,14 +2877,11 @@ fn whooper_clean_leaves_a_running_swarm_alone_and_deletes_what_a_killed_one_left
         "{listed}"
     );
     assert_eq!(p.left().0.len(), 1);
-    // A SIGKILL of the ask and its conversation's host leaves it.
-    let ask = read_json(&run.join(format!("asks/{}.json", asks[0])));
-    let ask_pid = ask["pid"].as_i64().unwrap() as i32;
-    let host = read_json(&run.join(format!("asks/{}.host.json", asks[0])));
-    let host_pid = host["pid"].as_i64().unwrap() as i32;
-    for pid in [ask_pid, host_pid] {
-        unsafe { libc::kill(pid, libc::SIGKILL) };
-        assert!(ends_within(pid, 30));
+    // A SIGKILL of the chats' host leaves it.
+    let _ = &asks;
+    for host_pid in chat_hosts(&p.w.state) {
+        unsafe { libc::kill(host_pid, libc::SIGKILL) };
+        assert!(ends_within(host_pid, 30));
     }
     let listed = clean(false);
     assert!(
@@ -2894,7 +2925,7 @@ fn a_swarm_agents_that_waited_for_a_setup_that_failed_fail_with_its_error_withou
             .unwrap(),
     );
     for n in &asks {
-        let record = p.ended_ask(&run, *n);
+        let record = p.ended_chat(&run, n);
         assert_eq!(record["status"], "failed", "{record}");
         assert!(
             record["error"]
@@ -2919,7 +2950,7 @@ fn a_swarm_agents_that_waited_for_a_setup_that_failed_fail_with_its_error_withou
             .output_locked()
             .unwrap(),
     );
-    p.ended_ask(&run, asks[0]);
+    p.ended_chat(&run, &asks[0]);
     assert_eq!(
         fs::read_to_string(root.join("setups"))
             .unwrap()
@@ -2949,7 +2980,7 @@ fn a_snapshot_a_review_left_without_its_path_is_deleted_and_the_swarm_makes_its_
             .output_locked()
             .unwrap(),
     );
-    let record = p.ended_ask(&run, asks[0]);
+    let record = p.ended_chat(&run, &asks[0]);
     assert_eq!(record["status"], "answered", "{record}");
     let deleted: Vec<Value> = p
         .sent("delete_snapshot")
@@ -2966,6 +2997,9 @@ fn a_snapshot_a_review_left_without_its_path_is_deleted_and_the_swarm_makes_its_
 /// agents and asks that used it then deletes it as it ends.
 pub(crate) fn left_nothing(p: &OnProvider, run: &Path) {
     stop_hosts(run);
+    wait_for("the stopped chats' environments to go", || {
+        p.left().0.is_empty()
+    });
     let (environments, snapshots) = p.left();
     assert_eq!(environments, Vec::<String>::new());
     assert_eq!(snapshots, Vec::<String>::new());
@@ -2978,6 +3012,9 @@ pub(crate) fn left_nothing(p: &OnProvider, run: &Path) {
 /// for its asks, with no environment, once the hosts of run's conversations stopped.
 fn kept_only_the_snapshot(p: &OnProvider, run: &Path) {
     stop_hosts(run);
+    wait_for("the stopped chats' environments to go", || {
+        p.left().0.is_empty()
+    });
     let (environments, snapshots) = p.left();
     assert_eq!(environments, Vec::<String>::new());
     let place = read_json(&run.join("run.json"))["place"].clone();

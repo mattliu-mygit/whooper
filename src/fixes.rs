@@ -1,30 +1,35 @@
 //! whooper fixes: makes a fix for each comment of a review the user included, so the comments with
-//! one clear answer can carry it. An agent, an ask in a swarm checkout of its own
-//! (ask_workspace::Pool::Swarm) on the swarm's AI and its fixes_model (Whooper::fixes_model), first
-//! confirms each comment holds, then fixes only nits, bug fixes, and redundant code whose fix changes
-//! only the code the comment is about and its tests, one commit per comment, and lists what it did in
-//! .whooper-fixes/fixes.json (schemas/fixes.json). When its ask ends, Whooper saves each commit as a
-//! patch in fixes/<n>/ in the run folder, with whether it applies alone on the review's head. Running
-//! it again asks the same conversation about the comments that have no fix yet. A re-review that
+//! one clear answer can carry it. An agent, the review's fix agent chat (src/ask_chat.rs) in a swarm
+//! checkout of its own (ask_workspace::Pool::Swarm) on the swarm's AI and its fixes_model
+//! (Whooper::fixes_model), first confirms each comment holds, then fixes only nits, bug fixes, and
+//! redundant code whose fix changes only the code the comment is about and its tests, one commit per
+//! comment, and lists what it did in .whooper-fixes/fixes.json (schemas/fixes.json). As its session
+//! closes once each turn ends, Whooper saves each commit as a patch in fixes/<n>/ in the run folder,
+//! with whether it applies alone on the review's head. Running it again asks the same chat about the
+//! comments that have no fix yet. A re-review that
 //! carries drafts in from the PR's earlier review carries their fixes that still apply on its head too
 //! (carry).
 //!
 //! The agent runs at [agents.<agent>] fixes_level: by default full on Devin and Claude Code, which
 //! runs every command, such as installing dependencies, running tests, or committing, without asking
 //! but those Whooper's deny list names (src/agent/deny.rs), and auto on Codex, whose sandbox runs
-//! them in the fix's checkout; at ask each command its mode wouldn't run on its own waits on the
-//! review's page for the user's answer, as a review's does at review_level ask (src/answer.rs);
-//! auto on Devin and Claude, the mode every other ask runs in, refuses those.
+//! them in the fix's checkout; at ask each command its mode wouldn't run on its own waits in the
+//! chat for the user's confirmed answer (whooper approval ... --chat <id>, src/answer.rs); auto on
+//! Devin and Claude, the mode every other ask runs in, refuses those.
 
 use std::collections::BTreeMap;
+
+use eevee::events::EndReason;
 use std::fs;
 use std::path::{Path, PathBuf};
 use std::process::{Command, Stdio};
 
 use serde_json::{Value, json};
 
+use crate::ask_chat::Kind;
 use crate::config::Whooper;
 use crate::fsx::{self, Exit, Object, Result};
+use eevee_chat::ChatId;
 use eevee_os::spawn::Spawn;
 
 /// The folder of a run's fix generations, each in a numbered folder of its own.
@@ -124,8 +129,8 @@ The comments:
 }
 
 /// whooper fixes <run-id> [--json]: starts a fix agent on the review's included comments that have no
-/// fix yet, an ask (`whooper ask <run-id> --fixes <n>`) in a session of its own, which goes on after
-/// this command ends, and returns once the ask wrote its record, saying which ask and generation it is.
+/// fix yet, a message in the review's fix agent chat, which a host serves after this command ends
+/// (ask_chat::start_job), saying which chat and generation it is.
 pub fn fixes(args: &[String]) -> Result<()> {
     let usage = || die("usage: whooper fixes <run-id> [--json]");
     let (mut run_id, mut as_json) = (None, false);
@@ -139,26 +144,24 @@ pub fn fixes(args: &[String]) -> Result<()> {
     let run_id = run_id.ok_or_else(usage)?;
     let whooper = Whooper::load()?;
     let run = crate::status::run_dir(&whooper.state, &run_id, "whooper-fixes")?;
-    let (n, ask, count) = start(&run, &run_id)?;
+    // Refused before a generation is reserved, as launch would refuse it.
+    crate::config::fixes_local()?;
+    let (n, count) = reserve(&run, wanted(&run))?;
+    let chat = launch(&whooper, &run, &run_id, n)?;
     if as_json {
         println!(
             "{}",
-            fsx::pretty(&json!({"run_id": run_id, "fixes": n, "ask": ask, "comments": count}))
+            fsx::pretty(
+                &json!({"run_id": run_id, "fixes": n, "chat": chat.as_str(), "comments": count})
+            )
         );
     } else {
         println!(
-            "Started fixing {} as ask {ask}; the fixes show under their comments once it is done.",
+            "Started fixing {} in chat {chat}; the fixes show under their comments once it is done.",
             fsx::plural(count, "comment", "comments")
         );
     }
     Ok(())
-}
-
-/// Starts fix generation n of run (reserve, then launch). Returns the generation's number, the ask's,
-/// and how many comments it fixes.
-fn start(run: &Path, run_id: &str) -> Result<(u64, u64, usize)> {
-    let (n, count) = reserve(run, wanted(run))?;
-    Ok((n, launch(run, run_id, n)?, count))
 }
 
 /// Reserves run's next fix generation: refuses a submitted review, one whose fix agent still runs, and
@@ -186,6 +189,15 @@ pub fn reserve(run: &Path, comments: Vec<Value>) -> Result<(u64, usize)> {
         0o600,
     )?;
     Ok((n, comments.len()))
+}
+
+/// The newest generation of run that asked the fix agent for fixes (reserve wrote its comments),
+/// which the fix agent's chat collects into as each of its sessions closes, a follow-up the user
+/// asked in it too.
+pub fn newest(run: &Path) -> Option<u64> {
+    generations(run)
+        .into_iter()
+        .rfind(|&n| folder(run, n).join(SENT).is_file())
 }
 
 /// Makes run's next generation's folder, under the next free number, and returns that number.
@@ -313,22 +325,30 @@ fn has_carried(run: &Path) -> bool {
     })
 }
 
-/// Starts the ask of generation n of run, which reserve wrote; removes the generation when it fails to
-/// start. Returns the ask's number.
-pub fn launch(run: &Path, run_id: &str, n: u64) -> Result<u64> {
-    crate::swarm::start_ask(
-        run,
-        run_id,
-        &["--fixes".to_string(), n.to_string()],
-        &crate::swarm::Options::default(),
-        "fix",
-        |ask| ask["fixes"] == json!(n),
-    )
-    .map_err(|e| {
+/// Asks the fix agent for generation n of run, which reserve wrote: its brief as a message in the
+/// review's fix agent chat, which the first generation starts on the swarm's AI, its fixes_model, and
+/// [fixes] timeout_minutes (ask_chat::start_job). Refuses when eevee's config runs asks on a provider,
+/// since the fix conversation runs on this Mac only (config::fixes_local), and removes the generation
+/// when it fails to start. Returns the chat's id.
+pub fn launch(whooper: &Whooper, run: &Path, run_id: &str, n: u64) -> Result<ChatId> {
+    let started = crate::config::fixes_local().and_then(|()| {
+        let brief = question(whooper, run, n)?;
+        let agent = whooper.agent("swarm");
+        let job = crate::ask_chat::Job {
+            kind: Kind::Fixes,
+            model: whooper.fixes_model(&agent),
+            minutes: Some(whooper.limits.fixes_timeout),
+            agent,
+        };
+        crate::ask_chat::start_job(&whooper.state, run, run_id, job, &brief)
+    });
+    started.map_err(|e| {
         let _ = fs::remove_dir_all(folder(run, n));
         Exit::new(
             e.code,
-            e.message.replacen("whooper-swarm:", "whooper-fixes:", 1),
+            e.message
+                .replacen("whooper-ask:", "whooper-fixes:", 1)
+                .replacen("whooper:", "whooper-fixes:", 1),
         )
     })
 }
@@ -353,34 +373,27 @@ pub fn wanted(run: &Path) -> Vec<Value> {
         .collect()
 }
 
-/// The question of `whooper ask <run-id> --fixes <n>`, and the conversation it asks in: the first fix
-/// generation's ask, for a later generation, so the agent keeps its checkout and commits.
-pub fn question(run: &Path, n: u64) -> Result<(String, Option<String>)> {
+/// The message that asks the fix agent for generation n: the brief, for a later generation one that
+/// says it goes on in the same chat, so the agent keeps its checkout and commits.
+fn question(whooper: &Whooper, run: &Path, n: u64) -> Result<String> {
     let comments = fsx::read_json(&folder(run, n).join(SENT))
         .and_then(|v| v.as_array().cloned())
         .ok_or_else(|| die(format!("no fix generation {n} in {}", run.display())))?;
-    let thread = crate::ask::ask_files(run)
-        .iter()
-        .filter_map(|p| crate::ask::read_ask(p))
-        .find(|a| a["fixes"].is_u64() && a["id"] == a["thread"])
-        .and_then(|a| a["id"].as_u64())
-        .map(|id| id.to_string());
-    let carried = thread.is_none() && has_carried(run);
-    let mut question = brief(&comments, thread.is_some(), carried);
+    let again = fixer(&whooper.state, run).is_some();
+    let carried = !again && has_carried(run);
+    let mut question = brief(&comments, again, carried);
     // Builds and tests run in the review's sandbox, not on this Mac (src/sandbox_check.rs).
     if let Some(note) = crate::sandbox_check::fix_note(run) {
         question = format!("{question}\n\n{note}");
     }
-    Ok((question, thread))
+    Ok(question)
 }
 
-/// The generation an ask of run collects into when it ends: its own, for a generation's ask, or else,
-/// for a follow-up the user asked in the fix conversation, the newest generation.
-pub fn collects_into(run: &Path, record: &Value, root: Option<&Value>) -> Option<u64> {
-    record["fixes"].as_u64().or_else(|| {
-        root.filter(|r| r["fixes"].is_u64())?;
-        generations(run).last().copied()
-    })
+/// The review's fix agent chat, once its first generation started it.
+fn fixer(state: &Path, run: &Path) -> Option<crate::ask_chat::JobChat> {
+    crate::ask_chat::jobs(state, run)
+        .into_iter()
+        .find(|job| job.settings.kind == Kind::Fixes)
 }
 
 /// git in folder, with no external diff tool from the environment; what it printed, or its error
@@ -605,64 +618,59 @@ fn applies(folder: &Path, head: &str, patches: &[&Path]) -> bool {
         })
 }
 
-/// The run's fixes for whooper show: `jobs`, each generation oldest first, with its number, the ask
-/// that makes it, and its status: fixing while the newest ask that collects into it asks (its own, or
-/// a follow-up in its conversation), then done once Whooper read its fixes.json, or failed with why
-/// when that ask ended without one it could read, and the approvals a fixing agent waits on; and
+/// The run's fixes for whooper show: `jobs`, each generation oldest first, with its number, the fix
+/// agent's chat, and its status: fixing while that chat is busy (ask_chat::jobs) and the generation
+/// is the newest, which its turns collect into, then done once Whooper read its fixes.json, or failed
+/// with why when the turn ended without one it could read, and needs_you while what the agent asks
+/// waits in the chat for the user's answer; and
 /// `comments`, by comment ID, the
 /// newest fix of each, with its status, reason, commit, tests_run, patch (the patch's text), whether
 /// it applies alone and what it depends on, whether it is stale, made for a text the comment no longer
 /// has, and whether it is included (fix_included).
 pub fn read_all(run: &Path) -> Value {
-    let all: Vec<Value> = crate::ask::ask_files(run)
-        .iter()
-        .filter_map(|p| crate::ask::read_ask(p))
-        .collect();
+    let fixer = run
+        .parent()
+        .and_then(Path::parent)
+        .and_then(|state| fixer(state, run));
     let drafts = crate::submit::read_drafts(run).unwrap_or_default();
     let now = crate::prompt::draft_comments(run).unwrap_or_default();
     let lost = unrestored(run);
+    let newest = newest(run);
     let (mut jobs, mut comments) = (Vec::new(), Object::new());
     for n in generations(run) {
         let into = folder(run, n);
         let result = fsx::read_json(&into.join(RESULT));
-        let Some(ask) = all.iter().find(|a| a["fixes"] == json!(n)) else {
-            // A generation carry made from an earlier review's fixes has no ask, and no job to show.
+        let (Some(fixer), true) = (&fixer, into.join(SENT).is_file()) else {
+            // A generation carry made from an earlier review's fixes asked no agent, and has no
+            // job to show.
             if let Some(r) = result.as_ref().filter(|r| r["carried_from"].is_string()) {
                 add_fixes(r, n, &into, &now, &lost, &mut comments);
             }
             continue;
         };
-        // The newest ask that collects into this generation: a follow-up in the fix conversation
-        // collects into the newest one, so its status is the generation's while it asks.
-        let latest = all
-            .iter()
-            .rfind(|a| {
-                let root = all.iter().find(|r| r["id"] == a["thread"]);
-                collects_into(run, a, root) == Some(n)
-            })
-            .unwrap_or(ask);
-        let (status, problem) = match (&result, latest["status"].as_str()) {
-            (_, Some("asking")) => ("fixing", Value::Null),
-            // Whooper reads fixes.json just before the ask's record says it ended.
+        // The fix agent's chat collects into the newest generation, a follow-up the user asked in
+        // it too, so its turn is that generation's.
+        let (status, problem) = match (&result, &fixer.ended) {
+            _ if Some(n) == newest && fixer.busy => ("fixing", Value::Null),
+            // Whooper reads fixes.json as the session closes, before the chat reads as ended.
             (Some(r), _) if r["problem"].is_null() => ("done", Value::Null),
             (Some(r), _) => ("failed", r["problem"].clone()),
-            (None, Some("stopped")) => ("failed", json!("the fix agent was stopped")),
-            (None, _) => (
+            (None, Some((EndReason::Interrupted, _))) => {
+                ("failed", json!("the fix agent was stopped"))
+            }
+            (None, ended) => (
                 "failed",
                 json!(
-                    latest["error"]
-                        .as_str()
+                    ended
+                        .as_ref()
+                        .and_then(|(_, error)| error.as_deref())
                         .unwrap_or("the fix agent ended without its fixes")
                 ),
             ),
         };
-        // The approvals a fixing agent waits on at fixes_level ask (src/answer.rs), in the
-        // review's folder of them, since the review has ended.
-        let approvals = match (status, run.parent().and_then(Path::parent)) {
-            ("fixing", Some(state)) => crate::answer::waiting(state, &fsx::name_of(run)),
-            _ => Vec::new(),
-        };
-        jobs.push(json!({"id": n, "ask": ask["id"], "status": status, "problem": problem, "dropped": result.as_ref().map(|r| r["dropped"].clone()), "approvals": approvals}));
+        // At fixes_level ask, what the agent asks waits in its chat for the user's answer.
+        let needs_you = status == "fixing" && fixer.status == eevee_chat::format::Status::NeedsYou;
+        jobs.push(json!({"id": n, "chat": fixer.id.as_str(), "status": status, "problem": problem, "dropped": result.as_ref().map(|r| r["dropped"].clone()), "needs_you": needs_you}));
         if let Some(r) = &result {
             add_fixes(r, n, &into, &now, &lost, &mut comments);
         }

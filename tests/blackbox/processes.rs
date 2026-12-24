@@ -1,8 +1,8 @@
 //! Black-box tests of whooper processes (src/processes.rs), which the page's Processes tab reads: a
-//! running review and ask list under running, joined to their lock and ask records; a failed
+//! running review and the chats' host list under running, joined to their lock and pid file; a failed
 //! teardown and a submit that pushed its fixes but didn't post list under stuck, which whooper
 //! status counts; and a dead review's PR lock lists under left_behind. Then the tab's buttons:
-//! --stop ends a review, an ask, a sync, and a whooper sandbox run, and deletes a keeper's sandbox
+//! --stop ends a review, a sync, and a whooper sandbox run, and deletes a keeper's sandbox
 //! once no process uses it, and refuses whooper run, its round, and the helpers that end on their
 //! own; --clear removes a dead lock and leaves a live one.
 
@@ -49,9 +49,10 @@ fn asked_run(w: &Whooper) -> PathBuf {
     )
 }
 
-/// Starts a review that waits in its setup script and a swarm agent's ask whose agent never answers,
-/// and gives them with what whooper processes lists once both run.
-fn review_and_ask(w: &Whooper) -> (Started, Started, Value) {
+/// Starts a review that waits in its setup script and stands in for a command's host of the chats,
+/// which this state's chat-hosts folder names, and gives them with what whooper processes lists once
+/// both run.
+fn review_and_host(w: &Whooper) -> (Started, Started, Value) {
     let (work, _) = w.pull_request(&[("a.txt", "1\n")], &[("a.txt", "2\n")]);
     w.set_config(
         "[repos.\"sample-org/plain-repo\"]\n",
@@ -65,25 +66,23 @@ fn review_and_ask(w: &Whooper) -> (Started, Started, Value) {
         &["review", work.to_str().unwrap()],
         &root.join("review.log"),
     );
-    let ask = w.start(
-        // A swarm agent's ask, which runs as a whooper ask of its own; a question the user asks
-        // is a chat that whooper run's host runs (src/ask_chat.rs).
-        &["ask", ASKED_RUN, "--swarm", "inputs"],
-        &root.join("ask.log"),
-    );
+    let host = posing_as("whooper chat-host");
+    fs::create_dir_all(w.state.join("chat-hosts")).unwrap();
+    fs::write(w.state.join("chat-hosts").join(host.id().to_string()), "").unwrap();
+    let host_id = format!("chat-host:{}", host.id());
     let mut listed = Value::Null;
-    wait_for("the review and the ask to run", || {
+    wait_for("the review and the host to run", || {
         listed = processes(w);
         let ids = ids(&listed, "running");
-        ids.iter().any(|i| i.starts_with("review:")) && ids.contains(&format!("ask:{ASKED_RUN}/1"))
+        ids.iter().any(|i| i.starts_with("review:")) && ids.contains(&host_id)
     });
-    (review, ask, listed)
+    (review, host, listed)
 }
 
 #[test]
-fn a_running_review_and_ask_list_under_running_by_their_run() {
+fn a_running_review_and_the_chats_host_list_under_running() {
     let w = Whooper::new();
-    let (_review, _ask, listed) = review_and_ask(&w);
+    let (_review, host, listed) = review_and_host(&w);
     let review = listed["running"]
         .as_array()
         .unwrap()
@@ -95,12 +94,10 @@ fn a_running_review_and_ask_list_under_running_by_their_run() {
     assert!(w.state.join("runs").join(run_id).is_dir(), "{review}");
     assert_eq!(review["title"], "Review · plain-repo#12", "{review}");
     assert!(review["pid"].as_i64().is_some() && review["started_at"].is_string());
-    let ask = item(&listed, "running", &format!("ask:{ASKED_RUN}/1"));
-    assert_eq!(ask["kind"], "ask");
-    assert_eq!(ask["title"], "Swarm agent · example-repo#12");
-    let record = read_json(&w.state.join("runs").join(ASKED_RUN).join("asks/1.json"));
-    assert_eq!(ask["detail"], record["swarm"]["title"], "{record}");
-    assert!(ask["detail"].as_str().is_some_and(|t| !t.is_empty()));
+    let chats = item(&listed, "running", &format!("chat-host:{}", host.id()));
+    assert_eq!(chats["kind"], "chat_host");
+    assert_eq!(chats["title"], "Chat host");
+    assert_eq!(chats["ends"], "once no chat has a turn to run");
     // Neither is stuck, and nothing was left behind.
     assert_eq!(listed["stuck"], json!([]));
     assert_eq!(listed["left_behind"], json!([]));
@@ -216,13 +213,13 @@ fn alive(pid: u32) -> bool {
 }
 
 #[test]
-fn stop_ends_a_review_and_an_ask_as_their_own_stops_do_and_clear_keeps_the_live_reviews_lock() {
+fn stop_ends_a_review_as_whooper_stop_does_and_clear_keeps_the_live_reviews_lock() {
     let w = Whooper::new();
     // A lock a killed review left.
     let dead = w.state.join("locks/example-org-example-repo-99");
     fs::create_dir_all(dead.join("work")).unwrap();
     fs::write(dead.join("pid"), "999999999\n").unwrap();
-    let (mut review, mut ask, listed) = review_and_ask(&w);
+    let (mut review, _host, listed) = review_and_host(&w);
     let review_item = listed["running"]
         .as_array()
         .unwrap()
@@ -254,18 +251,9 @@ fn stop_ends_a_review_and_an_ask_as_their_own_stops_do_and_clear_keeps_the_live_
     // Once it ended, there is nothing to stop.
     let why = refused(&w, &["--stop", &format!("review:{run_id}")]);
     assert!(why.contains("is not running now"), "{why}");
-
-    let out = acted(&w, &["--stop", &format!("ask:{ASKED_RUN}/1")]);
-    assert_eq!(out, "stopped ask 1\n");
-    assert!(ends(&mut ask, 30).is_some());
-    let saved = read_json(&w.state.join("runs").join(ASKED_RUN).join("asks/1.json"));
-    assert_eq!(saved["status"], "stopped");
-    // Neither runs now. (Another test's provider cleanup of a run with the same ID may list.)
     let running = ids(&processes(&w), "running");
     assert!(
-        !running
-            .iter()
-            .any(|i| i.starts_with("review:") || i.starts_with("ask:")),
+        !running.iter().any(|i| i.starts_with("review:")),
         "{running:?}"
     );
 }
@@ -279,17 +267,12 @@ fn stop_refuses_whooper_run_its_round_the_helpers_and_a_process_it_does_not_list
     let round = posing_as("whooper round");
     w.hold(&w.state.join("round.lock"), round.id());
     let reaper = posing_as(&format!("whooper clean --run {ASKED_RUN}"));
-    let host = posing_as(&format!("whooper ask {ASKED_RUN} --host 1"));
-    let asks = w.state.join("runs").join(ASKED_RUN).join("asks");
-    fs::create_dir_all(&asks).unwrap();
-    fs::write(
-        asks.join("1.host.json"),
-        json!({"pid": host.id(), "socket": "/s"}).to_string(),
-    )
-    .unwrap();
+    let host = posing_as("whooper chat-host");
+    fs::create_dir_all(w.state.join("chat-hosts")).unwrap();
+    fs::write(w.state.join("chat-hosts").join(host.id().to_string()), "").unwrap();
     let bystander = posing_as("sleep");
     let reaper_id = format!("pid:{}", reaper.id());
-    let host_id = format!("host:{ASKED_RUN}/1");
+    let host_id = format!("chat-host:{}", host.id());
     wait_for("the stand-ins to list", || {
         let ids = ids(&processes(&w), "running");
         ["run", "round", &reaper_id, &host_id]
@@ -307,7 +290,10 @@ fn stop_refuses_whooper_run_its_round_the_helpers_and_a_process_it_does_not_list
         "{why}"
     );
     let why = refused(&w, &["--stop", &host_id]);
-    assert!(why.contains("ends on its own, after "), "{why}");
+    assert!(
+        why.contains("Chat host ends on its own, once no chat has a turn to run"),
+        "{why}"
+    );
     // A process Whooper doesn't list, and whooper run's by its process ID, are no sync.
     for id in [
         format!("pid:{}", bystander.id()),

@@ -401,11 +401,6 @@ impl Watch {
             }
         }
     }
-
-    /// The recoveries so far, as the progress file lists them.
-    pub fn recoveries(&self) -> usize {
-        self.inner.lock().recoveries.len()
-    }
 }
 
 impl Drop for Watch {

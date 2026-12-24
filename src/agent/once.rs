@@ -177,8 +177,6 @@ pub(super) fn on_provider(mut once: Once, s: &mut Start, step: &Step) -> Result<
     once.allow_full_locally = false;
     // A conversation's session resumes through eevee's Session (src/ask_host.rs).
     once.resume = None;
-    // A Devin ask's ACP server runs on this Mac only.
-    s.acp = None;
     once.workdir = s.empty_folder()?;
     s.path = None;
     match &mut once.agent {

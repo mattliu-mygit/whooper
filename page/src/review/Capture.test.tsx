@@ -12,7 +12,7 @@ const PNG = "data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJA
 
 const captured: Capture = {
   id: 1,
-  ask: 7,
+  chat: "07",
   status: "captured",
   summary: "The badge turns red and the count goes up.",
   problem: null,

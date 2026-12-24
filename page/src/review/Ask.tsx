@@ -704,6 +704,17 @@ const OWN_AGENTS: Record<string, { heading: string; thread: string }> = {
   fixes: { heading: "Fix agent: fix each included comment that has one clear answer", thread: "Fixes" },
 };
 
+/** The titles of the swarm's angles (src/swarm.rs ANGLES), by angle, for a swarm agent's chat, whose
+ * settings name only its angle. */
+const ANGLE_TITLES: Record<string, string> = {
+  inputs: "Edge-case inputs",
+  failures: "Failure paths",
+  concurrency: "Concurrency and ordering",
+  callers: "Callers and stored data",
+  trust: "Trust boundaries",
+  tests: "The PR's own tests",
+};
+
 const agentHeading = (swarm: SwarmAngle) =>
   OWN_AGENTS[swarm.angle]?.heading ?? `Swarm agent · ${swarm.title}: try to break this PR`;
 
@@ -783,8 +794,12 @@ export function AskChatView(props: { store: PageStore; chat: AskChat; drafts?: b
   );
 }
 
-/** A chat's name in Other conversations: its first message, cut to a line. */
-function chatName(chat: AskChat): string {
+/** A chat's name in Other conversations: a job's by what it does, as a swarm agent's by its angle's
+ * title, and a question's by its first message, cut to a line. */
+export function chatName(chat: AskChat): string {
+  if (chat.kind === "capture") return OWN_AGENTS.capture.thread;
+  if (chat.kind === "fixes") return OWN_AGENTS.fixes.thread;
+  if (chat.kind === "swarm") return `Swarm · ${ANGLE_TITLES[chat.angle ?? ""] ?? chat.angle ?? "agent"}`;
   const first = chat.chat.items.find((i) => i.kind === "user");
   return first && "text" in first ? first.text.split("\n")[0] : "A conversation";
 }
@@ -832,7 +847,7 @@ export function AskPanel(props: { ask: AskState; width?: AskWidth }) {
     void swarming.run("Starting the swarm…", async () => {
       const started = await store.startSwarm();
       const first = started.asks[0];
-      if (first) props.ask.setCurrent({ kind: "thread", id: first.id });
+      if (first) props.ask.setCurrent({ kind: "chat", id: first.chat });
       return { text: `Started ${started.asks.length} agents trying to break this PR.` };
     });
   }

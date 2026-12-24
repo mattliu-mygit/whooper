@@ -8,8 +8,8 @@ const STATUS: Record<Fix["status"], string> = { fixed: "Fix", declined: "No fix"
 
 /** What the newest fix job says: that it runs, what it made, or why it failed. */
 function jobText(job: FixJob, fixes: Fix[]): string {
-  if (job.status === "fixing" && job.approvals?.length) return "The fix agent waits on your approval, at the top of the review.";
-  // The panel lists the conversation as "Fixes" (OWN_AGENTS in Ask.tsx), not by its number.
+  if (job.status === "fixing" && job.needs_you) return "The fix agent waits on your answer in its chat, Fixes in the Ask panel.";
+  // The panel lists the chat as "Fixes" (OWN_AGENTS in Ask.tsx).
   if (job.status === "fixing") return "Fixing the included comments… Follow it as Fixes in the Ask panel.";
   if (job.status === "failed") return `The fix agent failed: ${job.problem ?? "it stopped."}`;
   const counts = Object.entries({ fixed: "fixed", declined: "declined", doesnt_hold: "don't hold" })

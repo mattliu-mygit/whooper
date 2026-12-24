@@ -1,4 +1,4 @@
-//! whooper capture: shows what a review's change does by running it. An agent, an ask in a swarm
+//! whooper capture: shows what a review's change does by running it. An agent, a chat in a swarm
 //! checkout of its own (ask_workspace::Pool::Swarm) on the swarm's AI and model, runs the same
 //! scenarios at the merge base and at the head, saves each pair of screenshots or outputs as a frame
 //! in captures/<n>/ in the run folder, and lists them in captures/<n>/capture.json
@@ -10,6 +10,7 @@
 use std::fs;
 use std::path::{Path, PathBuf};
 
+use eevee::events::EndReason;
 use serde_json::{Value, json};
 
 use crate::config::Whooper;
@@ -20,8 +21,8 @@ pub const DIR: &str = "captures";
 /// What a capture's agent writes last in the capture's folder.
 pub const FILE: &str = "capture.json";
 /// Where a capture's agent saves its frames: a folder in its working directory, the head checkout of
-/// its workspace, the only place its mode lets it write. When each of its asks ends, collect moves
-/// what it saved there into the capture's folder in the run.
+/// its workspace, the only place its mode lets it write. As its chat's session closes after each
+/// turn, collect moves what it saved there into the capture's folder in the run.
 pub const OUT: &str = ".whooper-capture";
 /// The most a capture's agent may save, so a runaway one cannot fill the disk with the run.
 const MAX_SAVED_BYTES: u64 = 200 * 1024 * 1024;
@@ -79,10 +80,9 @@ Your answer: the summary, and for each frame what it shows and how you made it. 
 }
 
 /// whooper capture <run-id> [--ai AI] [--model M] [--timeout MIN] [--json]: starts a capture agent
-/// on the review, an ask (`whooper ask <run-id> --capture <n>`) in a session of its own, which goes on
-/// after this command ends, and returns once the ask wrote its record, saying which ask and capture it
-/// is. --ai, --model, and --timeout reach it as the swarm's settings over the config, as whooper
-/// swarm's do.
+/// on the review, a chat whose brief a host runs after this command ends (ask_chat::start_job),
+/// saying which chat and capture it is. --ai, --model, and --timeout replace the swarm's, which it
+/// runs on otherwise (swarm::Options::job).
 pub fn capture(args: &[String]) -> Result<()> {
     let usage =
         || die("usage: whooper capture <run-id> [--ai AI] [--model M] [--timeout MIN] [--json]");
@@ -100,23 +100,28 @@ pub fn capture(args: &[String]) -> Result<()> {
     let run_id = run_id.ok_or_else(usage)?;
     let whooper = Whooper::load()?;
     let run = crate::status::run_dir(&whooper.state, &run_id, "whooper-capture")?;
-    let (n, ask) = start(&run, &run_id, &options)?;
+    let (n, chat) = start(&whooper, &run, &run_id, &options)?;
     if as_json {
         println!(
             "{}",
-            fsx::pretty(&json!({"run_id": run_id, "capture": n, "ask": ask}))
+            fsx::pretty(&json!({"run_id": run_id, "capture": n, "chat": chat.as_str()}))
         );
     } else {
         println!(
-            "Started capturing the change as ask {ask}; its frames show on the review page once it is done."
+            "Started capturing the change in chat {chat}; its frames show on the review page once it is done."
         );
     }
     Ok(())
 }
 
 /// Starts a capture of run's change (whooper capture): makes the capture's folder, under the next free
-/// number, and starts its ask with options' settings; returns the capture's number and the ask's.
-pub fn start(run: &Path, run_id: &str, options: &crate::swarm::Options) -> Result<(u64, u64)> {
+/// number, and starts its chat with options' settings; returns the capture's number and the chat's id.
+pub fn start(
+    whooper: &Whooper,
+    run: &Path,
+    run_id: &str,
+    options: &crate::swarm::Options,
+) -> Result<(u64, eevee_chat::ChatId)> {
     // Two captures started at once each take their own number.
     fs::create_dir_all(run.join(DIR))?;
     let mut n: u64 = 1;
@@ -126,21 +131,14 @@ pub fn start(run: &Path, run_id: &str, options: &crate::swarm::Options) -> Resul
         }
         n += 1;
     }
-    let started = crate::swarm::start_ask(
-        run,
-        run_id,
-        &["--capture".to_string(), n.to_string()],
-        options,
-        "capture",
-        |ask| ask["capture"] == json!(n),
-    );
-    match started {
-        Ok(ask) => Ok((n, ask)),
+    let job = options.job(whooper, crate::ask_chat::Kind::Capture { n });
+    match crate::ask_chat::start_job(&whooper.state, run, run_id, job, &brief()) {
+        Ok(chat) => Ok((n, chat)),
         Err(e) => {
             let _ = fs::remove_dir_all(folder(run, n));
             Err(Exit::new(
                 e.code,
-                e.message.replacen("whooper-swarm:", "whooper-capture:", 1),
+                e.message.replacen("whooper-ask:", "whooper-capture:", 1),
             ))
         }
     }
@@ -485,16 +483,17 @@ fn compared(folder: &Path, frames: &[Value]) -> Vec<Value> {
     list
 }
 
-/// The run's captures for whooper show, oldest first: each one's number, the ask that makes it, and
-/// its status: capturing while the ask runs; captured or not_showable once its capture.json fits
-/// schemas/capture.json, with its summary and frames, each frame with Whooper's boxes or changed
-/// lines (compare); failed, with why, when the ask ended without a capture.json that fits.
+/// The run's captures for whooper show, oldest first: each one's number, the chat that makes it, and
+/// its status: capturing while the chat is busy (ask_chat::jobs); captured or not_showable once its
+/// capture.json fits schemas/capture.json, with its summary and frames, each frame with Whooper's
+/// boxes or changed lines (compare); failed, with why, when the chat's turn ended without a
+/// capture.json that fits; and its agent's last answer.
 pub fn read_all(run: &Path) -> Value {
-    let asks: Vec<Value> = crate::ask::ask_files(run)
-        .iter()
-        .filter_map(|p| crate::ask::read_ask(p))
-        .filter(|a| a["capture"].is_u64())
-        .collect();
+    let jobs: Vec<crate::ask_chat::JobChat> = run
+        .parent()
+        .and_then(Path::parent)
+        .map(|state| crate::ask_chat::jobs(state, run))
+        .unwrap_or_default();
     let mut numbers: Vec<u64> = fsx::entries(&run.join(DIR))
         .iter()
         .filter(|p| p.is_dir())
@@ -505,9 +504,11 @@ pub fn read_all(run: &Path) -> Value {
     let captures: Vec<Value> = numbers
         .into_iter()
         .filter_map(|n| {
-            let ask = asks.iter().find(|a| a["capture"] == json!(n))?;
+            let job = jobs
+                .iter()
+                .find(|j| j.settings.kind == crate::ask_chat::Kind::Capture { n })?;
             let folder = folder(run, n);
-            let mut entry = json!({"id": n, "ask": ask["id"], "status": "capturing", "summary": null, "frames": [], "problem": null});
+            let mut entry = json!({"id": n, "chat": job.id.as_str(), "status": "capturing", "summary": null, "frames": [], "problem": null, "answer": job.answer});
             let written = folder.join(FILE);
             if written.is_file() {
                 let checked = fsx::read_json(&written)
@@ -547,12 +548,15 @@ pub fn read_all(run: &Path) -> Value {
                         entry["problem"] = json!(why);
                     }
                 }
-            } else if ask["status"] != "asking" {
+            } else if !job.busy {
                 entry["status"] = json!("failed");
-                entry["problem"] = json!(match ask["status"].as_str() {
-                    Some("answered") => "the agent ended without writing capture.json".to_string(),
-                    Some("stopped") => "the capture was stopped".to_string(),
-                    _ => ask["error"].as_str().unwrap_or("the capture's agent failed").to_string(),
+                entry["problem"] = json!(match &job.ended {
+                    Some((EndReason::Completed, _)) => {
+                        "the agent ended without writing capture.json".to_string()
+                    }
+                    Some((EndReason::Interrupted, _)) => "the capture was stopped".to_string(),
+                    Some((_, Some(error))) => error.clone(),
+                    _ => "the capture's agent failed".to_string(),
                 });
             }
             Some(entry)

@@ -21,7 +21,7 @@ use std::os::unix::net::{UnixListener, UnixStream};
 use std::path::{Path, PathBuf};
 use std::process::{Command, Stdio};
 use std::sync::atomic::{AtomicBool, Ordering};
-use std::sync::mpsc::RecvTimeoutError;
+use std::sync::mpsc::{self, Receiver, RecvTimeoutError};
 use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
@@ -29,9 +29,35 @@ use eevee_os::spawn::Spawn;
 use serde_json::{Value, json};
 
 use crate::agent::github::FORGE_KEY;
-use crate::ask_host::{lines, send};
 use crate::fsx::{self, Exit, Result};
 use crate::proc;
+
+/// The JSON lines a stream sends, as a channel that closes when the stream does.
+fn lines(stream: &UnixStream) -> Result<Receiver<Value>> {
+    let reader = BufReader::new(stream.try_clone()?);
+    let (send, lines) = mpsc::channel();
+    std::thread::spawn(move || {
+        for line in reader.lines() {
+            let Ok(line) = line else {
+                return;
+            };
+            let Ok(value) = serde_json::from_str::<Value>(&line) else {
+                continue;
+            };
+            if send.send(value).is_err() {
+                return;
+            }
+        }
+    });
+    Ok(lines)
+}
+
+/// Sends value on stream as one JSON line.
+fn send(stream: &mut UnixStream, value: &Value) -> std::io::Result<()> {
+    let mut line = value.to_string();
+    line.push('\n');
+    stream.write_all(line.as_bytes())
+}
 
 /// The file in Whooper's state naming the socket whooper run serves.
 const SOCKET_FILE: &str = "sandbox-host.json";

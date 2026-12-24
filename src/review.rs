@@ -3180,12 +3180,12 @@ impl Review {
         Some(comments)
     }
 
-    /// Starts the fix generation of comments wants_fixes asks for, and marks the fix agent's ask, which
+    /// Starts the fix generation of comments wants_fixes asks for, and marks the fix agent's chat, which
     /// holds the review slot fixing::hold held, or lets the slot go when none starts. On this Mac, the
     /// fix conversation gets the review's checkout, with what the setup script installed and left
     /// running (ask_workspace::hand_over), so the agent starts warm; without it, as on a provider, the
-    /// ask prepares a swarm folder of its own. A failure only says why: the review is done. A checkout
-    /// handed over for an ask that failed to start is let go at once, its services stopped
+    /// chat prepares a swarm folder of its own. A failure only says why: the review is done. A checkout
+    /// handed over for a chat that failed to start is let go at once, its services stopped
     /// (ask_workspace::release), rather than once idle.
     fn start_fixes(&mut self, comments: Vec<Value>) {
         let state = self.whooper.state.clone();
@@ -3254,16 +3254,16 @@ impl Review {
                 ),
             }
         }
-        match crate::fixes::launch(&self.run, &self.run_id, n) {
-            Ok(ask) => {
+        match crate::fixes::launch(&self.whooper, &self.run, &self.run_id, n) {
+            Ok(chat) => {
                 // Without its mark, the hold stays, and counts the fixer while this review runs.
-                if let Err(e) = crate::fixing::mark(&state, &self.run_id, ask) {
+                if let Err(e) = crate::fixing::mark(&state, &self.run_id, &chat) {
                     eprintln!(
-                        "whooper-review: couldn't mark the fix agent's ask {ask}: {}",
+                        "whooper-review: couldn't mark the fix agent's chat {chat}: {}",
                         why(e)
                     );
                 }
-                eprintln!("whooper-review: started fixing as ask {ask}");
+                eprintln!("whooper-review: started fixing in chat {chat}");
             }
             Err(e) => {
                 crate::fixing::clear(&state, &self.run_id);

@@ -180,17 +180,6 @@ pub fn keep(state: &Path, mut record: Object) -> Result<()> {
     Ok(())
 }
 
-/// Marks record id active now.
-pub fn touch(state: &Path, id: &str) {
-    let Ok(_held) = hold(state) else {
-        return;
-    };
-    if let Some(mut record) = read(state, id) {
-        record.insert("active_at".into(), json!(now_ms()));
-        let _ = write(state, &record);
-    }
-}
-
 /// Changes record id under the folder's flock; false when there is none.
 pub fn change(state: &Path, id: &str, change: impl FnOnce(&mut Object)) -> bool {
     let Ok(_held) = hold(state) else {

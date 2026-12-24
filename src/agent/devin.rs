@@ -21,11 +21,8 @@
 //! the sessions Whooper left in the user's store (devin_clean.rs).
 
 use std::fs;
-use std::io::{BufRead, Write};
 use std::path::{Path, PathBuf};
 use std::process::{Command, Stdio};
-use std::sync::mpsc;
-use std::time::Duration;
 
 use serde_json::{Value, json};
 
@@ -38,7 +35,7 @@ use super::{
 };
 use crate::config::Whooper;
 use crate::fsx::{self, Result};
-use crate::proc::{self, Ended};
+use crate::proc::Ended;
 use eevee_os::spawn::Spawn;
 
 /// What `devin -p` prints on its error output as it exits 1 once it gave up reaching the model, as
@@ -392,30 +389,22 @@ pub(super) fn once(s: &mut Start, job: &Job, folder: Option<&Path>) -> Result<On
             place,
             ..
         } => {
-            // Like the user's own session, but in smart mode on the ACP server and for `devin -p`:
-            // workspace edits run, a fast model runs any other call it judges safe, and the rest is
-            // refused, since no one answers a prompt; the user's config is as it is. It starts in
-            // its workspace (src/ask_workspace.rs). The ask runs on Devin's ACP server (converse,
-            // with s.acp), which says what it does as it goes, its config beside the ask's record
-            // because the CLI rewrites the file it is given. The `devin -p` run returned here, which
-            // eevee runs, and which writes its answer as a file in its own folder, outside the PR's
-            // code, runs only when the server does not start. Either keeps its session, for the
-            // conversation's next ask, as Claude's does. A fix agent runs at [agents.devin]
-            // fixes_level instead: at full, the default, or ask, as an eevee session on the ACP
-            // server (session.rs), in bypass mode, or in accept-edits mode, whose permission requests
-            // wait on the user, and answers with its last message, as on Whooper's own ACP client;
-            // at every level it is denied every Slack tool and the deny rules (super::deny), which
-            // its prompt names, the command and path rules by eevee's reject hook, also in the
-            // config Whooper's own ACP client starts Devin with. On a provider a swarm agent runs at review_level and any other ask
-            // at full, as `devin -p` with --resume rather than on the ACP server, denied what a
-            // review is there (once::ask_level).
+            // Like the user's own session, in smart mode: workspace edits run, a fast model runs
+            // any other call it judges safe, and the rest waits in the chat for the user's answer;
+            // the user's config is as it is. It starts in its workspace (src/ask_workspace.rs), and
+            // eevee-chat keeps its session between messages. The fix agent runs at [agents.devin]
+            // fixes_level instead: at full, the default, in bypass mode, or at ask, in accept-edits
+            // mode, whose permission requests wait on the user; at every level it is denied every
+            // Slack tool and the deny rules (super::deny), which its prompt names, the command and
+            // path rules by eevee's reject hook. On a provider a swarm agent runs at review_level and
+            // any other ask at full, denied what a review is there (once::ask_level).
             let (level, allow_full_locally) =
-                super::once::ask_level(s.whooper, "devin", fix.is_some(), place);
+                super::once::ask_level(s.whooper, "devin", fix, place);
             let on_provider = place.is_some();
             let denied_as = match (fix, place) {
-                (Some(_), _) => Some("fixes"),
-                (None, Some(_)) => Some("review"),
-                (None, None) => None,
+                (true, _) => Some("fixes"),
+                (false, Some(_)) => Some("review"),
+                (false, None) => None,
             };
             let rules = denied_as.map_or_else(Default::default, |job| {
                 super::deny::devin(s.whooper, job, on_provider)
@@ -429,14 +418,6 @@ pub(super) fn once(s: &mut Start, job: &Job, folder: Option<&Path>) -> Result<On
                 None => Vec::new(),
             };
             let reject = rules.reject;
-            let config_file = with_suffix(prefix, ".devin-config.json");
-            let denied: Vec<&str> = deny.iter().map(String::as_str).collect();
-            let mut settings = config(false, &denied);
-            // The hook's script beside the config, kept with the ask's record, so Devin's notice
-            // of a rejected call names this file rather than holding the script.
-            let script = with_suffix(prefix, ".devin-reject.pl");
-            eevee::once::add_devin_reject(&mut settings, &reject, &script)?;
-            eevee_os::fs::write_atomic(&config_file, fsx::pretty(&settings).as_bytes(), 0o600)?;
             let folder = s.empty_folder()?;
             let note = denied_as.map_or_else(String::new, |job| {
                 super::deny::note(s.whooper, "devin", job, on_provider)
@@ -445,30 +426,15 @@ pub(super) fn once(s: &mut Start, job: &Job, folder: Option<&Path>) -> Result<On
             s.path = Some(tools_path(&folder, s.env, &ASK_TOOLS)?);
             let cwd = workspace.map_or(folder.clone(), |w| w.join("head"));
             let model = s.whooper.ask_model("devin")?;
-            let answer = folder.join("answer.md");
-            // A session an earlier ask ran with `devin -p` wrote its answers to a file.
             let in_text = format!(
                 "{asked}\nGive your answer as the text of your last message, and write it to no file.\n"
             );
-            let session = level != Level::Auto;
-            if !session {
-                s.acp = Some(Acp {
-                    config: config_file,
-                    model: model.clone(),
-                    prompt: in_text.clone(),
-                    resume: resume.map(str::to_string),
-                    cwd: cwd.clone(),
-                    transcript: with_suffix(prefix, ".transcript.jsonl"),
-                    stderr: with_suffix(prefix, ".stderr.log"),
-                    answer: answer.clone(),
-                });
-            }
             Ok(Once {
                 // With --resume, --model switches the resumed session to this model.
                 agent: eevee::spec::Agent::Devin {
                     model: Some(model),
                     options: DevinOptions {
-                        answer_file: (!session).then(|| answer.clone()),
+                        answer_file: None,
                         deny,
                         reject,
                         sessions_dir,
@@ -488,17 +454,9 @@ pub(super) fn once(s: &mut Start, job: &Job, folder: Option<&Path>) -> Result<On
                 answer_schema: None,
                 resume: resume.map(str::to_string),
                 allow_full_locally,
-                prompt: if session {
-                    in_text
-                } else {
-                    format!(
-                        "{asked}\nWrite your answer to {} with your file-writing tool.\n",
-                        answer.display()
-                    )
-                },
-                // A session's stream, which says what the agent does as it goes, as the ACP
-                // server's transcript does.
-                raw: session.then(|| with_suffix(prefix, ".transcript.jsonl")),
+                prompt: in_text,
+                // The session's stream, which says what the agent does as it goes.
+                raw: Some(with_suffix(prefix, ".transcript.jsonl")),
                 stderr: Some(with_suffix(prefix, ".stderr.log")),
                 export: Some(with_suffix(prefix, ".transcript.json")),
             })
@@ -682,15 +640,6 @@ pub(super) fn finish(s: &Start, job: &Job, status: i32) -> Result<Ended> {
     }
 }
 
-/// The session an ask ran in: the one its prompt went to on the ACP server, or the session_id of the
-/// transcript `devin -p` exported. None when the session to resume could not be loaded, as when Devin
-/// no longer has it: the ask then sends no prompt, and `devin -p` exits before it exports anything
-/// (seen on 2026-12-01).
-pub(super) fn session(prefix: &Path) -> Option<String> {
-    acp_session(&with_suffix(prefix, ".transcript.jsonl"))
-        .or_else(|| transcript_session(&with_suffix(prefix, ".transcript.json")))
-}
-
 /// The session an ACP transcript's prompt went to (converse).
 pub(super) fn acp_session(transcript: &Path) -> Option<String> {
     fsx::read_text(transcript).and_then(|text| {
@@ -770,383 +719,6 @@ pub(super) fn events(line: &Value) -> Vec<Event> {
         }
         _ => Vec::new(),
     }
-}
-
-/// An ask's turn on Devin's ACP server: its config file, its model (`devin acp --model`, a name
-/// `devin models` lists, such as claude-opus-5-5-high-fast), the prompt, which asks for the answer as
-/// the last message's text, the session it resumes, the folder it works in, and its files: the
-/// transcript, every message to and from the server but the history a loaded session replays, one
-/// JSON object a line; its error output; and the answer file, the last message's text, which finish
-/// moves to the ask's answer as it does `devin -p`'s.
-pub(super) struct Acp {
-    config: PathBuf,
-    model: String,
-    prompt: String,
-    resume: Option<String>,
-    cwd: PathBuf,
-    pub(super) transcript: PathBuf,
-    stderr: PathBuf,
-    pub(super) answer: PathBuf,
-}
-
-/// How long the server may take to start and to create or load the session: it connects the user's
-/// MCP servers first, which can take a while.
-const ACP_SETUP: Duration = Duration::from_secs(60);
-/// How long the server may take to exit once the turn ended and its stdin closed, after which it is
-/// stopped.
-const ACP_EXIT: Duration = Duration::from_secs(10);
-
-impl Acp {
-    pub(super) fn command(&self, whooper: &Whooper) -> Command {
-        let mut command = devin(whooper);
-        command
-            .arg("--config")
-            .arg(&self.config)
-            .args(["acp", "--model", &self.model])
-            .current_dir(&self.cwd);
-        command
-    }
-}
-
-/// How an ask's turn on the ACP server went.
-enum Turn {
-    /// The server did not start, or created no session, so the ask runs `devin -p` instead.
-    NotStarted,
-    /// The session to resume could not be loaded, so no prompt was sent (session).
-    NotLoaded,
-    /// The turn ended, with the answer file written when its last message has text.
-    Ended { answered: bool },
-    /// The server gave up reaching the model and ended the turn with an error it says a new prompt
-    /// retries: "Connection error, send a message to continue retrying", which Devin 3000.11.234
-    /// sends after 3 tries of about 3 minutes each with no connection.
-    Dropped,
-    /// The server exited, or was stopped, mid-turn.
-    Cut,
-}
-
-/// Runs an ask's turn on Devin's ACP server, started by command, within limit, and returns how it
-/// ended, or None when the server did not start, or created no session, so the caller runs `devin -p`
-/// instead. A run in which the turn ended with an answer exited 0, and any other 1. Stop and the
-/// limit stop the server's whole process tree, as for any run, which leaves the transcript as it was.
-///
-/// The turn: initialize; a new session that Devin keeps before its first prompt
-/// (`cognition.ai/persistOnCreate`), or the session to resume, loaded, its model then switched to
-/// ask_model as `devin -p --resume --model` would (ACP's --model is only new sessions' default); the
-/// smart mode, which runs workspace edits and any other call a fast model judges safe; the prompt;
-/// and the prompt's response once the turn ends. Each permission request the server makes, for a call
-/// smart mode would not run or an organization's policy makes it ask about, is rejected, as no one is
-/// there to answer it; any other request of the server's is refused, as the client offers no files or
-/// terminals of its own.
-pub(super) fn converse(
-    acp: &Acp,
-    mut command: Command,
-    limit: Duration,
-    started: &dyn Fn(u32),
-) -> Option<Ended> {
-    let stderr = fs::OpenOptions::new()
-        .create(true)
-        .append(true)
-        .open(&acp.stderr)
-        .ok()?;
-    let transcript = fs::File::create(&acp.transcript).ok()?;
-    command
-        .stdin(Stdio::piped())
-        .stdout(Stdio::piped())
-        .stderr(stderr);
-    let mut child = proc::spawn(&mut command).ok()?;
-    started(child.id());
-    let stdout = child.stdout.take().expect("stdout is piped");
-    let (lines, received) = mpsc::channel();
-    let reader = std::thread::spawn(move || {
-        for line in std::io::BufReader::new(stdout)
-            .lines()
-            .map_while(|l| l.ok())
-        {
-            if lines.send(line).is_err() {
-                break;
-            }
-        }
-    });
-    let talk = Talk {
-        prompt: acp.prompt.clone(),
-        resume: acp.resume.clone(),
-        cwd: acp.cwd.display().to_string(),
-        answer: acp.answer.clone(),
-        stdin: child.stdin.take().expect("stdin is piped"),
-        received,
-        transcript,
-        group: child.id() as i32,
-    };
-    let talk = std::thread::spawn(move || talk.turn());
-    let ended = proc::wait(&mut child, Some(limit));
-    let turn = talk.join().unwrap_or(Turn::Cut);
-    let _ = reader.join();
-    match (ended, turn) {
-        (Ended::Exited(_), Turn::NotStarted) if !proc::stopping() => None,
-        (Ended::Exited(_), Turn::Ended { answered: true }) => Some(Ended::Exited(0)),
-        (Ended::Exited(_), Turn::Dropped) => Some(Ended::Exited(super::DROPPED)),
-        (Ended::Exited(_), _) => Some(Ended::Exited(1)),
-        (ended, _) => Some(ended),
-    }
-}
-
-/// The thread that talks to the ACP server (converse): what it sends and where it writes, and the
-/// server's lines as the reader thread receives them.
-struct Talk {
-    prompt: String,
-    resume: Option<String>,
-    cwd: String,
-    answer: PathBuf,
-    stdin: std::process::ChildStdin,
-    received: mpsc::Receiver<String>,
-    transcript: fs::File,
-    /// The server's process group, which the thread stops if the server does not exit once the
-    /// turn ended.
-    group: i32,
-}
-
-/// The IDs of the requests the client makes; a request's response names its ID.
-const INITIALIZE: u64 = 1;
-const NEW: u64 = 2;
-const LOAD: u64 = 3;
-const MODE: u64 = 4;
-const PROMPT: u64 = 5;
-/// The first of the IDs of the requests that switch a loaded session's model, one per setting.
-const CONFIG: u64 = 10;
-
-impl Talk {
-    fn turn(mut self) -> Turn {
-        let turn = self.converse();
-        // The server exits once its stdin closes; one that does not is stopped.
-        drop(self.stdin);
-        let deadline = std::time::Instant::now() + ACP_EXIT;
-        loop {
-            let left = deadline.saturating_duration_since(std::time::Instant::now());
-            match self.received.recv_timeout(left) {
-                Ok(_) => {}
-                Err(mpsc::RecvTimeoutError::Disconnected) => break,
-                Err(mpsc::RecvTimeoutError::Timeout) => {
-                    proc::stop_tree(self.group);
-                    break;
-                }
-            }
-        }
-        turn
-    }
-
-    fn converse(&mut self) -> Turn {
-        let setup = std::time::Instant::now() + ACP_SETUP;
-        let initialized = self.call(
-            INITIALIZE,
-            "initialize",
-            json!({"protocolVersion": 1,
-                   "clientCapabilities": {"fs": {"readTextFile": false, "writeTextFile": false}, "terminal": false},
-                   "clientInfo": {"name": "whooper", "version": env!("CARGO_PKG_VERSION")}}),
-            setup,
-        );
-        if !matches!(initialized, Some(Ok(_))) {
-            return Turn::NotStarted;
-        }
-        let session = match self.resume.clone() {
-            None => {
-                let created = self.call(
-                    NEW,
-                    "session/new",
-                    json!({"cwd": self.cwd, "mcpServers": [],
-                           "_meta": {"cognition.ai/persistOnCreate": true}}),
-                    setup,
-                );
-                match created
-                    .and_then(|r| r.ok())
-                    .and_then(|r| r["sessionId"].as_str().map(str::to_string))
-                {
-                    Some(id) => id,
-                    None => return Turn::NotStarted,
-                }
-            }
-            Some(id) => {
-                // A session that is not kept, as none without a prompt is, says which model, thought
-                // level, and speed --model names.
-                let wanted = self
-                    .call(
-                        NEW,
-                        "session/new",
-                        json!({"cwd": self.cwd, "mcpServers": []}),
-                        setup,
-                    )
-                    .and_then(|r| r.ok())
-                    .unwrap_or_default();
-                let loaded = match self.call(
-                    LOAD,
-                    "session/load",
-                    json!({"sessionId": id, "cwd": self.cwd, "mcpServers": []}),
-                    setup,
-                ) {
-                    Some(Ok(loaded)) => loaded,
-                    Some(Err(_)) => return Turn::NotLoaded,
-                    None => return Turn::Cut,
-                };
-                let mut current = loaded;
-                for (n, key) in ["model", "thought_level", "speed"].into_iter().enumerate() {
-                    let Some(value) = config_value(&wanted, key) else {
-                        continue;
-                    };
-                    // Switching the model can drop or reset the others, so each is checked against
-                    // the configuration the last switch returned.
-                    let has = current["configOptions"].as_array().is_some_and(|options| {
-                        options.iter().any(|o| {
-                            o["id"] == key
-                                && o["options"]
-                                    .as_array()
-                                    .is_some_and(|v| v.iter().any(|v| v["value"] == value))
-                        })
-                    });
-                    if !has || config_value(&current, key).as_deref() == Some(&value) {
-                        continue;
-                    }
-                    if let Some(Ok(changed)) = self.call(
-                        CONFIG + n as u64,
-                        "session/set_config_option",
-                        json!({"sessionId": id, "configId": key, "value": value}),
-                        setup,
-                    ) {
-                        current = changed;
-                    }
-                }
-                id
-            }
-        };
-        // An organization's policy can refuse the mode; the session then stays in Devin's default
-        // mode, where every call but a read asks, and is rejected.
-        if self
-            .call(
-                MODE,
-                "session/set_mode",
-                json!({"sessionId": session, "modeId": "smart"}),
-                setup,
-            )
-            .is_none()
-        {
-            return Turn::Cut;
-        }
-        if !self.send(
-            &json!({"jsonrpc": "2.0", "id": PROMPT, "method": "session/prompt",
-            "params": {"sessionId": session, "prompt": [{"type": "text", "text": self.prompt}]}}),
-        ) {
-            return Turn::Cut;
-        }
-        // The text of the newest message: a tool call starts the next.
-        let mut text = String::new();
-        loop {
-            let Ok(line) = self.received.recv() else {
-                return Turn::Cut;
-            };
-            let Some(message) = self.take(&line, true) else {
-                continue;
-            };
-            if message["id"] == PROMPT && message.get("method").is_none() {
-                if message["error"]["data"]["cognition.ai/retryable"] == true {
-                    return Turn::Dropped;
-                }
-                if message["result"]["stopReason"] != "end_turn" {
-                    return Turn::Ended { answered: false };
-                }
-                let answered = !text.trim().is_empty() && fs::write(&self.answer, &text).is_ok();
-                return Turn::Ended { answered };
-            }
-            for event in events(&message) {
-                match event {
-                    Event::Text(more) => text.push_str(&more),
-                    // A retried stream writes the message again from its start.
-                    Event::Message | Event::Retry => text.clear(),
-                    Event::Tool { .. } => {}
-                }
-            }
-        }
-    }
-
-    /// Sends a request and returns its response's result, or Err with its error, or None when the
-    /// server exited or passed deadline first.
-    fn call(
-        &mut self,
-        id: u64,
-        method: &str,
-        params: Value,
-        deadline: std::time::Instant,
-    ) -> Option<std::result::Result<Value, Value>> {
-        if !self.send(&json!({"jsonrpc": "2.0", "id": id, "method": method, "params": params})) {
-            return None;
-        }
-        loop {
-            let left = deadline.saturating_duration_since(std::time::Instant::now());
-            let line = self.received.recv_timeout(left).ok()?;
-            // The history a loaded session replays before the load's response stays out of the
-            // transcript, which shows only this turn.
-            let Some(message) = self.take(&line, method != "session/load") else {
-                continue;
-            };
-            if message["id"] == id && message.get("method").is_none() {
-                return Some(match message.get("error") {
-                    Some(error) => Err(error.clone()),
-                    None => Ok(message["result"].clone()),
-                });
-            }
-        }
-    }
-
-    /// Takes in a line the server sent: writes it to the transcript, unless it is a notification and
-    /// keep is false, answers the server's request, and returns the message, or None for a line that
-    /// is not a JSON object.
-    fn take(&mut self, line: &str, keep: bool) -> Option<Value> {
-        let message: Value = serde_json::from_str(line).ok().filter(Value::is_object)?;
-        let request = message.get("method").is_some() && message.get("id").is_some();
-        if keep || message.get("method").is_none() || request {
-            let _ = writeln!(self.transcript, "{line}");
-        }
-        if request {
-            let reply = if message["method"] == "session/request_permission" {
-                let options = message["params"]["options"]
-                    .as_array()
-                    .cloned()
-                    .unwrap_or_default();
-                // reject_once, not reject_always, which Devin could save as a rule in the user's config.
-                let option = options
-                    .iter()
-                    .find(|o| o["kind"] == "reject_once")
-                    .and_then(|o| o["optionId"].as_str());
-                match option {
-                    Some(option) => json!({"jsonrpc": "2.0", "id": message["id"],
-                        "result": {"outcome": {"outcome": "selected", "optionId": option}}}),
-                    None => json!({"jsonrpc": "2.0", "id": message["id"],
-                        "result": {"outcome": {"outcome": "cancelled"}}}),
-                }
-            } else {
-                json!({"jsonrpc": "2.0", "id": message["id"],
-                       "error": {"code": -32601, "message": "Whooper offers no such method"}})
-            };
-            self.send(&reply);
-        }
-        Some(message)
-    }
-
-    /// Writes a message to the server and to the transcript, and says whether the server took it.
-    fn send(&mut self, message: &Value) -> bool {
-        let line = message.to_string();
-        let _ = writeln!(self.transcript, "{line}");
-        writeln!(self.stdin, "{line}").is_ok() && self.stdin.flush().is_ok()
-    }
-}
-
-/// A config option's current value in a session's configuration, such as `model` or `speed`: Devin
-/// splits --model claude-opus-5-5-high-fast into the model claude-opus-5-5-medium, the thought level
-/// high, and the speed fast.
-fn config_value(configuration: &Value, id: &str) -> Option<String> {
-    configuration["configOptions"]
-        .as_array()?
-        .iter()
-        .find(|option| option["id"] == id)?["currentValue"]
-        .as_str()
-        .map(str::to_string)
 }
 
 /// How the prompts name Devin's tools, limits, and way of returning the findings.

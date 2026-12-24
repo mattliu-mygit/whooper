@@ -294,11 +294,10 @@ export function ReviewHeader(props: {
         };
         // The review whooper show printed, for what the new commits change of it.
         const shownReview = () => (store.state.review?.run_id === review().run_id ? (store.state.review as Review) : null);
-        // The approvals the review's agent waits on while it runs, and those its fix agent waits on
-        // (src/fixes.rs), which runs once the review ended; each as the store holds it, so a banner
-        // keeps the guidance being written while the store's other data changes.
-        const fixApprovals = () => (shownReview()?.fixes?.jobs ?? []).flatMap((job) => (job.status === "fixing" ? (job.approvals ?? []) : []));
-        const approvals = () => (earlier() ? [] : [...(running() ? (review().progress?.approvals ?? []) : []), ...fixApprovals()]);
+        // The approvals the review's agent waits on while it runs, each as the store holds it, so a
+        // banner keeps the guidance being written while the store's other data changes. What the fix
+        // agent asks waits in its chat (src/fixes.rs), which the Ask panel shows.
+        const approvals = () => (earlier() ? [] : running() ? (review().progress?.approvals ?? []) : []);
         const rerun = () =>
           run("Starting a rerun…", store.retry, (printed) => ({ text: startedText([startOf(printed)], "rerun") }));
         // A merged or closed PR takes no review, so its unposted banner offers only I posted it.
@@ -448,13 +447,13 @@ export function ReviewHeader(props: {
                 </div>
               )}
             </Show>
-            {/* Each approval the review's agent waits on, or its fix agent at fixes_level ask
-                (src/answer.rs): Approve, Reject, or Guide answers it, and the agent goes on. */}
+            {/* Each approval the review's agent waits on (src/answer.rs): Approve, Reject, or Guide
+                answers it, and the agent goes on. */}
             <For each={approvals()}>
               {(approval) => (
                 <ApprovalBanner
                   approval={approval}
-                  who={fixApprovals().includes(approval) ? "The fix agent" : "The agent"}
+                  who="The agent"
                   busy={busy()}
                   answer={(pending, done, option, guidance) => {
                     if (store.heldNow()) return;

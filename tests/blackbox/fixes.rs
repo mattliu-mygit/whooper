@@ -60,10 +60,10 @@ pub fn review() -> (Whooper, PathBuf) {
     for name in ["log.md", "github.json", "diff.patch", "prompt.md"] {
         fs::write(run.join(name), "").unwrap();
     }
-    // On its first ask: fixes 1 on line 1, 2 on line 8, and 3 on line 2, beside 1's fix, so 3's patch
-    // needs 1's; declines 5; lists a comment it was not asked about and an entry that breaks the
-    // schema. Later asks change nothing.
-    w.fake(
+    // As its first session starts: fixes 1 on line 1, 2 on line 8, and 3 on line 2, beside 1's fix,
+    // so 3's patch needs 1's; declines 5; lists a comment it was not asked about and an entry that
+    // breaks the schema. Later sessions change nothing.
+    w.session_stand_in(
         "claude",
         r#"fakes="${0%/*}"
 pwd >> "$fakes/cwds"
@@ -79,38 +79,69 @@ if [ ! -f .whooper-fixes/fixes.json ]; then
  {"comment": "9", "status": "declined", "reason": "not asked"},
  {"comment": "1", "status": "fixed", "reason": "no commit"}]
 EOF
-fi
-printf '{"type": "result", "subtype": "success", "result": "%s"}\n' "Fixed 3.""#,
+fi"#,
     );
     (w, run)
 }
 
-/// Ask n's record once it has its answer.
-pub fn answered(run: &std::path::Path, n: u64) -> Value {
-    let path = run.join(format!("asks/{n}.json"));
-    let mut record = Value::Null;
-    wait_for(&format!("ask {n}'s answer"), || {
-        record = fs::read_to_string(&path)
-            .ok()
-            .and_then(|t| serde_json::from_str(&t).ok())
-            .unwrap_or(Value::Null);
-        record["status"] == "answered"
+/// The review's fix agent chat, as whooper show --asks lists it.
+pub fn fixer(w: &Whooper) -> Value {
+    fixer_in(w, RUN_ID)
+}
+
+/// Run run_id's fix agent chat, as fixer finds it.
+pub fn fixer_in(w: &Whooper, run_id: &str) -> Value {
+    let shown: Value = serde_json::from_str(&w.ok(&["show", run_id, "--asks"])).unwrap();
+    shown["chats"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|c| c["kind"] == "fixes")
+        .cloned()
+        .unwrap_or_else(|| panic!("no fix agent chat in {shown}"))
+}
+
+/// The messages sent in chat, oldest first.
+pub fn sent(chat: &Value) -> Vec<String> {
+    chat["chat"]["items"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .filter(|i| i["kind"] == "user")
+        .map(|i| i["text"].as_str().unwrap().to_string())
+        .collect()
+}
+
+/// The review's fixes, as whooper show lists them, once a generation is listed and none is fixing.
+pub fn fixed(w: &Whooper) -> Value {
+    fixed_in(w, RUN_ID)
+}
+
+/// Run run_id's fixes, as fixed waits for them.
+pub fn fixed_in(w: &Whooper, run_id: &str) -> Value {
+    let mut fixes = Value::Null;
+    wait_for("the fix agent to end its turn", || {
+        let shown: Value = serde_json::from_str(&w.ok(&["show", run_id])).unwrap();
+        fixes = shown["fixes"].clone();
+        fixes["jobs"]
+            .as_array()
+            .is_some_and(|jobs| !jobs.is_empty() && jobs.iter().all(|j| j["status"] != "fixing"))
     });
-    record
+    fixes
 }
 
 #[test]
 fn fixes_are_saved_as_patches_under_their_comments() {
-    let (w, run) = review();
+    let (w, _run) = review();
     let started: Value = serde_json::from_str(&w.ok(&["fixes", RUN_ID, "--json"])).unwrap();
     assert_eq!(started["fixes"], 1);
     // The question has no fix to make.
     assert_eq!(started["comments"], 4);
-    let record = answered(&run, started["ask"].as_u64().unwrap());
-    assert_eq!(record["fixes"], 1);
-    assert_eq!(record["swarm"]["title"], "Fixes");
-    assert_eq!(record["swarm"]["timeout_minutes"], 30.0);
-    let question = record["question"].as_str().unwrap();
+    fixed(&w);
+    let chat = fixer(&w);
+    assert_eq!(chat["id"], started["chat"]);
+    assert_eq!(chat["timeout_minutes"], 30.0);
+    let question = &sent(&chat)[0];
     assert!(question.starts_with("Fixes: make the fix"), "{question}");
     assert!(
         question.contains("- 2 at a.txt:8 (issue):\n  Line 8 is wrong."),
@@ -121,6 +152,7 @@ fn fixes_are_saved_as_patches_under_their_comments() {
     let shown: Value = serde_json::from_str(&w.ok(&["show", RUN_ID])).unwrap();
     let fixes = &shown["fixes"];
     assert_eq!(fixes["jobs"][0]["status"], "done", "{fixes}");
+    assert_eq!(fixes["jobs"][0]["chat"], started["chat"], "{fixes}");
     assert_eq!(
         fixes["jobs"][0]["dropped"].as_array().unwrap().len(),
         2,
@@ -161,21 +193,17 @@ fn fixes_are_saved_as_patches_under_their_comments() {
 
 #[test]
 fn a_fix_agent_and_its_follow_ups_run_on_fixes_model() {
-    let (w, run) = review();
+    let (w, _run) = review();
     w.set_config(
         "fixes_level = \"auto\"\n",
         "fixes_level = \"auto\"\nswarm_model = \"swarm-model\"\nfixes_model = \"fix-model\"\n",
     );
-    w.fake(
-        "claude",
-        r#"printf '%s\n' "$@" >> "${0%/*}/args"
-printf '{"type": "result", "subtype": "success", "result": "%s"}\n' "Fixed none.""#,
-    );
+    w.session_stand_in("claude", r#"printf '%s\n' "$@" >> "${0%/*}/args""#);
     let started: Value = serde_json::from_str(&w.ok(&["fixes", RUN_ID, "--json"])).unwrap();
-    let n = started["ask"].as_u64().unwrap();
-    let record = answered(&run, n);
-    assert_eq!(record["swarm"]["model"], "fix-model");
-    w.ok(&["ask", RUN_ID, "Try again.", "--thread", &n.to_string()]);
+    fixed(&w);
+    assert_eq!(fixer(&w)["model"], "fix-model");
+    let chat = started["chat"].as_str().unwrap();
+    w.ok(&["ask", RUN_ID, "--chat", chat, "Try again.", "--wait"]);
     let args = fs::read_to_string(w.fakes.join("args")).unwrap();
     assert_eq!(args.matches("--model=fix-model\n").count(), 2, "{args}");
     assert!(!args.contains("swarm-model"), "{args}");
@@ -183,10 +211,9 @@ printf '{"type": "result", "subtype": "success", "result": "%s"}\n' "Fixed none.
 
 #[test]
 fn generating_again_asks_the_same_conversation_about_comments_without_a_fix() {
-    let (w, run) = review();
+    let (w, _run) = review();
     let first: Value = serde_json::from_str(&w.ok(&["fixes", RUN_ID, "--json"])).unwrap();
-    let n = first["ask"].as_u64().unwrap();
-    answered(&run, n);
+    fixed(&w);
     // The user changes 1's text, so its fix no longer matches it.
     w.ok(&["draft", RUN_ID, "text", "1", "Line 1 should shout."]);
     let shown: Value = serde_json::from_str(&w.ok(&["show", RUN_ID])).unwrap();
@@ -195,9 +222,11 @@ fn generating_again_asks_the_same_conversation_about_comments_without_a_fix() {
 
     let again: Value = serde_json::from_str(&w.ok(&["fixes", RUN_ID, "--json"])).unwrap();
     assert_eq!(again["fixes"], 2);
-    let record = answered(&run, again["ask"].as_u64().unwrap());
-    assert_eq!(record["thread"], n);
-    let question = record["question"].as_str().unwrap();
+    // The second generation is a message in the same chat.
+    assert_eq!(again["chat"], first["chat"]);
+    let shown = fixed(&w);
+    assert_eq!(shown["jobs"].as_array().unwrap().len(), 2, "{shown}");
+    let question = &sent(&fixer(&w))[1];
     assert!(question.starts_with("Fixes again:"), "{question}");
     assert!(
         question.contains("- 1 at a.txt:1 (nit):\n  Line 1 should shout."),
@@ -208,7 +237,7 @@ fn generating_again_asks_the_same_conversation_about_comments_without_a_fix() {
         !question.contains("- 2 at") && !question.contains("- 3 at"),
         "{question}"
     );
-    // Both asks worked in the conversation's one folder, whose commits the second still has.
+    // Both turns worked in the chat's one folder, whose commits the second still has.
     let cwds = fs::read_to_string(w.fakes.join("cwds")).unwrap();
     let cwds: Vec<&str> = cwds.lines().collect();
     assert_eq!(cwds.len(), 2);
@@ -244,8 +273,8 @@ fn fixes_refuses_a_review_with_nothing_to_fix_and_one_submitted() {
 /// bare repository, and the PR's head.
 fn generated() -> (Whooper, PathBuf, PathBuf, String) {
     let (w, run) = review();
-    let started: Value = serde_json::from_str(&w.ok(&["fixes", RUN_ID, "--json"])).unwrap();
-    answered(&run, started["ask"].as_u64().unwrap());
+    w.ok(&["fixes", RUN_ID, "--json"]);
+    fixed(&w);
     let origin = w.root().join("origin");
     let ran = read_json(&run.join("run.json"));
     let (base, head) = (
@@ -1103,10 +1132,11 @@ fn submit_with_fixes_refuses_a_fix_whose_dependency_stays_out() {
 
 #[test]
 fn a_follow_up_in_the_fix_conversation_shows_its_generation_fixing_until_it_ends() {
-    let (w, run) = review();
+    let (w, _run) = review();
     let gate = w.root().join("gate");
-    // The first ask ends without fixes.json; the follow-up waits on the gate, then fixes 1.
-    w.fake(
+    // The first turn ends without fixes.json; the follow-up's session waits on the gate as it
+    // starts, then fixes 1.
+    w.session_stand_in(
         "claude",
         &format!(
             r#"fakes="${{0%/*}}"
@@ -1116,14 +1146,12 @@ if [ -f "$fakes/asked-once" ]; then
   mkdir -p .whooper-fixes
   printf '[{{"comment": "1", "status": "fixed", "reason": "Capitalized it.", "commit": "%s"}}]' "$(git rev-parse HEAD)" > .whooper-fixes/fixes.json
 fi
-touch "$fakes/asked-once"
-printf '{{"type": "result", "subtype": "success", "result": "%s"}}\n' "Done.""#,
+touch "$fakes/asked-once""#,
             gate = gate.display()
         ),
     );
     let first: Value = serde_json::from_str(&w.ok(&["fixes", RUN_ID, "--json"])).unwrap();
-    let n = first["ask"].as_u64().unwrap();
-    answered(&run, n);
+    fixed(&w);
     let job = |w: &Whooper| {
         let shown: Value = serde_json::from_str(&w.ok(&["show", RUN_ID])).unwrap();
         shown["fixes"]["jobs"][0].clone()
@@ -1132,8 +1160,9 @@ printf '{{"type": "result", "subtype": "success", "result": "%s"}}\n' "Done.""#,
 
     fs::write(&gate, "").unwrap();
     let log = w.root().join("log");
+    let chat = first["chat"].as_str().unwrap();
     let mut follow_up = w.start(
-        &["ask", RUN_ID, "Try again.", "--thread", &n.to_string()],
+        &["ask", RUN_ID, "--chat", chat, "Try again.", "--wait"],
         &log,
     );
     wait_for("the follow-up to ask", || job(&w)["status"] == "fixing");
@@ -1143,7 +1172,8 @@ printf '{{"type": "result", "subtype": "success", "result": "%s"}}\n' "Done.""#,
         "{}",
         fs::read_to_string(&log).unwrap()
     );
-    let job = job(&w);
+    // The generation reads as fixing until the session collected its fixes, just after the turn.
+    let job = fixed(&w)["jobs"][0].clone();
     assert_eq!(job["status"], "done", "{job}");
     assert_eq!(job["problem"], Value::Null);
 }
@@ -1289,8 +1319,8 @@ fn age(folder: &std::path::Path) {
 }
 
 #[test]
-fn hand_over_moves_the_worktrees_and_the_fix_ask_claims_them() {
-    let (w, run) = review();
+fn hand_over_moves_the_worktrees_and_the_fix_agents_chat_claims_them() {
+    let (w, _run) = review();
     let folder = handed_over(&w, &[]);
     let name = folder.file_name().unwrap().to_string_lossy();
     assert!(name.starts_with("swarm-"), "{name}");
@@ -1311,13 +1341,15 @@ fn hand_over_moves_the_worktrees_and_the_fix_ask_claims_them() {
     );
 
     let started: Value = serde_json::from_str(&w.ok(&["fixes", RUN_ID, "--json"])).unwrap();
-    let n = started["ask"].as_u64().unwrap();
-    answered(&run, n);
+    fixed(&w);
     let cwds = fs::read_to_string(w.fakes.join("cwds")).unwrap();
     assert_eq!(cwds, format!("{}\n", folder.join("head").display()));
     assert!(folder.join("head/node_modules/marker").is_file());
     let record = read_json(&folder.join("ask.json"));
-    assert_eq!(record["conversation"], format!("{RUN_ID}/{n}"));
+    assert_eq!(
+        record["conversation"],
+        format!("{RUN_ID}/chat-{}", started["chat"].as_str().unwrap())
+    );
     assert!(record.get("reserved").is_none(), "{record}");
     let shown: Value = serde_json::from_str(&w.ok(&["show", RUN_ID])).unwrap();
     assert_eq!(shown["fixes"]["comments"]["1"]["status"], "fixed");
@@ -1325,7 +1357,7 @@ fn hand_over_moves_the_worktrees_and_the_fix_ask_claims_them() {
 
 #[test]
 fn a_handed_over_folder_runs_teardown_when_let_go() {
-    let (w, run) = review();
+    let (w, _run) = review();
     let log = with_teardown(&w);
     let folder = handed_over(
         &w,
@@ -1342,14 +1374,13 @@ fn a_handed_over_folder_runs_teardown_when_let_go() {
             .contains("DB_URL='postgres://x'")
     );
     // The agent's ask-setup finds the review's setup ran, its head now the folder's.
-    w.fake(
+    w.session_stand_in(
         "claude",
         r#"fakes="${0%/*}"
-ask-setup > "$fakes/setup" 2>&1
-printf '{"type": "result", "subtype": "success", "result": "%s"}\n' "Checked.""#,
+ask-setup > "$fakes/setup" 2>&1"#,
     );
-    let started: Value = serde_json::from_str(&w.ok(&["fixes", RUN_ID, "--json"])).unwrap();
-    answered(&run, started["ask"].as_u64().unwrap());
+    w.ok(&["fixes", RUN_ID, "--json"]);
+    fixed(&w);
     let setup = fs::read_to_string(w.fakes.join("setup")).unwrap();
     assert!(
         setup.starts_with("The setup script already ran in this workspace")
@@ -1400,14 +1431,14 @@ fn an_unclaimed_reservation_is_let_go_once_idle() {
 
 #[test]
 fn a_folder_reserved_for_another_run_is_not_claimed() {
-    let (w, run) = review();
+    let (w, _run) = review();
     let folder = handed_over(&w, &[]);
     let path = folder.join("ask.json");
     let mut record = read_json(&path);
     record["reserved"]["run_id"] = json!("20310727T010246Z-13");
     fs::write(&path, record.to_string()).unwrap();
-    let started: Value = serde_json::from_str(&w.ok(&["fixes", RUN_ID, "--json"])).unwrap();
-    answered(&run, started["ask"].as_u64().unwrap());
+    w.ok(&["fixes", RUN_ID, "--json"]);
+    fixed(&w);
     let cwd = fs::read_to_string(w.fakes.join("cwds")).unwrap();
     assert_ne!(cwd.trim(), folder.join("head").display().to_string());
     assert_eq!(
@@ -1420,22 +1451,21 @@ fn a_folder_reserved_for_another_run_is_not_claimed() {
 fn a_follow_up_after_the_folder_was_let_go_sees_the_fixes() {
     let (w, run) = review();
     let started: Value = serde_json::from_str(&w.ok(&["fixes", RUN_ID, "--json"])).unwrap();
-    let n = started["ask"].as_u64().unwrap().to_string();
-    answered(&run, n.parse().unwrap());
+    let n = started["chat"].as_str().unwrap().to_string();
+    fixed(&w);
     let head = w.git(&w.root().join("origin"), &["rev-parse", "pr-12"]);
     // A user who signs commits: the restore makes its commits unsigned rather than failing.
     let clone = w.root().join("cache/whooper/repos/sample-org-plain-repo");
     w.git(&clone, &["config", "commit.gpgsign", "true"]);
     w.git(&clone, &["config", "gpg.program", "false"]);
     // Each follow-up's agent records the commits on top of the review's head in its checkout.
-    w.fake(
+    w.session_stand_in(
         "claude",
         &format!(
             r#"fakes="${{0%/*}}"
 pwd >> "$fakes/cwds"
 git log --format=%s {head}..HEAD >> "$fakes/log"
-echo -- >> "$fakes/log"
-printf '{{"type": "result", "subtype": "success", "result": "%s"}}\n' "Checked.""#
+echo -- >> "$fakes/log""#
         ),
     );
     let folder = |w: &Whooper| {
@@ -1447,7 +1477,8 @@ printf '{{"type": "result", "subtype": "success", "result": "%s"}}\n' "Checked."
     };
     // The conversation goes idle, so the follow-up's ask lets its folder go and checks out a new one.
     age(&folder(&w));
-    w.ok(&["ask", RUN_ID, "Check them.", "--thread", &n]);
+    w.ok(&["ask", RUN_ID, "--chat", &n, "Check them.", "--wait"]);
+    fixed(&w);
     let log = fs::read_to_string(w.fakes.join("log")).unwrap();
     assert_eq!(log, "Fix: two\nFix: eight\nFix: one\n--\n");
     // Its fixes.json came back too, so the follow-up kept the generation's fixes.
@@ -1464,22 +1495,13 @@ printf '{{"type": "result", "subtype": "success", "result": "%s"}}\n' "Checked."
         .replace("-eight", "-nine");
     fs::write(&second, text).unwrap();
     age(&folder(&w));
-    w.ok(&["ask", RUN_ID, "Check again.", "--thread", &n]);
+    w.ok(&["ask", RUN_ID, "--chat", &n, "Check again.", "--wait"]);
+    fixed(&w);
     let log = fs::read_to_string(w.fakes.join("log")).unwrap();
     assert!(log.ends_with("--\nFix: one\n--\n"), "{log}");
-    let asks: Vec<u64> = fs::read_dir(run.join("asks"))
-        .unwrap()
-        .filter_map(|e| {
-            e.unwrap()
-                .file_name()
-                .to_str()?
-                .strip_suffix(".json")?
-                .parse()
-                .ok()
-        })
-        .collect();
-    let last = asks.into_iter().max().unwrap();
-    let prompt = fs::read_to_string(run.join(format!("asks/{last}.prompt.md"))).unwrap();
+    // The instructions its session opened with.
+    let prompt =
+        fs::read_to_string(w.state.join(format!("chats/{n}/files/instructions.md"))).unwrap();
     assert!(
         prompt.contains("Fix: eight") && prompt.contains("Fix: two"),
         "{prompt}"
@@ -1498,50 +1520,49 @@ printf '{{"type": "result", "subtype": "success", "result": "%s"}}\n' "Checked."
 }
 
 /// Two fix generations of the review() fixture: the first fixes 1, 2, and 3, the second declines 5.
-/// Returns the first generation's ask, the fix conversation's thread.
-fn two_generations(w: &Whooper, run: &std::path::Path) -> String {
+/// Returns the fix agent's chat.
+fn two_generations(w: &Whooper) -> String {
     let first: Value = serde_json::from_str(&w.ok(&["fixes", RUN_ID, "--json"])).unwrap();
-    let n = first["ask"].as_u64().unwrap().to_string();
-    answered(run, n.parse().unwrap());
+    let n = first["chat"].as_str().unwrap().to_string();
+    fixed(w);
     // The second generation's agent lists only the comment it was asked about again.
-    w.fake(
+    w.session_stand_in(
         "claude",
         r#"fakes="${0%/*}"
 pwd >> "$fakes/cwds"
-echo $PPID > "$fakes/ask.pid"
-echo '[{"comment": "5", "status": "declined", "reason": "still a schema change"}]' > .whooper-fixes/fixes.json
-printf '{"type": "result", "subtype": "success", "result": "%s"}\n' "Declined 5.""#,
+echo '[{"comment": "5", "status": "declined", "reason": "still a schema change"}]' > .whooper-fixes/fixes.json"#,
     );
     let again: Value = serde_json::from_str(&w.ok(&["fixes", RUN_ID, "--json"])).unwrap();
     assert_eq!(again["fixes"], 2);
-    answered(run, again["ask"].as_u64().unwrap());
-    // Its ask marks the folder used as it ends, after its answer.
-    assert!(ends_within(pid_in(&w.fakes.join("ask.pid")), 30));
+    // Its session marks the folder used as it closes, before the generation reads as done.
+    wait_for("the second generation", || {
+        fixed(w)["jobs"].as_array().unwrap().len() == 2
+    });
     n
 }
 
 /// Has the fix conversation's folder let go once idle and asks a follow-up, whose agent copies the
 /// fixes.json its new checkout came with to the fakes' restored.json; returns that list's comments.
 fn follow_up_after_let_go(w: &Whooper, n: &str) -> Value {
-    w.fake(
+    w.session_stand_in(
         "claude",
         r#"fakes="${0%/*}"
 pwd >> "$fakes/cwds"
-cp .whooper-fixes/fixes.json "$fakes/restored.json"
-printf '{"type": "result", "subtype": "success", "result": "%s"}\n' "Checked.""#,
+cp .whooper-fixes/fixes.json "$fakes/restored.json""#,
     );
     let cwds = fs::read_to_string(w.fakes.join("cwds")).unwrap();
     age(PathBuf::from(cwds.lines().last().unwrap())
         .parent()
         .unwrap());
-    w.ok(&["ask", RUN_ID, "Check them.", "--thread", n]);
+    w.ok(&["ask", RUN_ID, "--chat", n, "Check them.", "--wait"]);
+    fixed(w);
     read_json(&w.fakes.join("restored.json"))
 }
 
 #[test]
 fn a_follow_up_after_the_folder_was_let_go_sees_every_generations_fixes() {
-    let (w, run) = review();
-    let n = two_generations(&w, &run);
+    let (w, _run) = review();
+    let n = two_generations(&w);
     // The follow-up's agent keeps the fixes.json its new checkout came with.
     let list = follow_up_after_let_go(&w, &n);
     let status = |id: &str| {
@@ -1562,7 +1583,7 @@ fn a_follow_up_after_the_folder_was_let_go_sees_every_generations_fixes() {
 #[test]
 fn an_older_generations_fix_that_did_not_restore_no_longer_counts() {
     let (w, run) = review();
-    let n = two_generations(&w, &run);
+    let n = two_generations(&w);
     // Generation 1's second patch no longer applies, so the new checkout restores only its first. The
     // follow-up collects into generation 2, which leaves generation 1's result.json as it was.
     let second = run.join("fixes/1/1.patch");

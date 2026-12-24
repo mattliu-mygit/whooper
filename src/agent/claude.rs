@@ -162,15 +162,14 @@ pub(super) fn once(s: &mut Start, job: &Job, folder: Option<&Path>) -> Result<On
             // workspace, the folder an ask holds (src/ask_workspace.rs), and the run directory, the
             // tools folder (tools_path), and the asks' read-only checkouts are added folders so it
             // knows of them. Auto memory stays off, as for every run, so an ask writes no notes for
-            // its checkout's path. A fix agent runs at [agents.claude] fixes_level instead, as a
-            // session (session.rs): at full, the default, Claude's bypassPermissions mode; at ask,
+            // its checkout's path. A fix agent runs at [agents.claude] fixes_level instead, in its
+            // chat: at full, the default, Claude's bypassPermissions mode; at ask,
             // its default mode, whose prompts wait on the user. At every level it is denied every
             // Slack tool and the deny rules (super::deny), which hold in bypassPermissions mode too
             // and which its prompt names. On a provider a swarm agent runs at review_level and any
             // other ask at full, denied what a fix agent is there (once::ask_level).
-            let (level, allow_full_locally) =
-                super::once::ask_level(whooper, "claude", fix.is_some(), place);
-            let (denied, on_provider) = (fix.is_some() || place.is_some(), place.is_some());
+            let (level, allow_full_locally) = super::once::ask_level(whooper, "claude", fix, place);
+            let (denied, on_provider) = (fix || place.is_some(), place.is_some());
             let folder = s.empty_folder()?;
             s.path = Some(tools_path(&folder, s.env, &ASK_TOOLS)?);
             let trees = crate::ask_trees::dir();
@@ -404,15 +403,6 @@ pub(super) fn log_cost(run: &Path) {
             jq_number(&l["num_turns"])
         );
     }
-}
-
-/// The session_id of the init line of an ask's transcript. None when --resume named a session the
-/// CLI no longer has: Claude then prints only an error result (seen on 2026-12-01).
-pub(super) fn session(prefix: &Path) -> Option<String> {
-    stream(&with_suffix(prefix, ".transcript.jsonl"))
-        .into_iter()
-        .find(|l| l["type"] == "system" && l["subtype"] == "init")
-        .and_then(|l| l["session_id"].as_str().map(str::to_string))
 }
 
 /// Claude Code has no command that deletes a session, and deletes its sessions itself once they are

@@ -49,6 +49,9 @@ pub struct ChatAsk<'a> {
     pub limit: Duration,
     pub transcripts: &'a Path,
     pub reads: PathBuf,
+    /// Whether it is the fix agent's (src/fixes.rs), which runs at [agents.<agent>] fixes_level,
+    /// denied Whooper's deny list, as every CLI's adapter says.
+    pub fix: bool,
 }
 
 /// The spec of ask's session on agent_name, and what it needs while it lives, with its instructions
@@ -66,7 +69,7 @@ pub fn spec(whooper: &Whooper, agent_name: &str, ask: &ChatAsk) -> Result<(RunSp
         run: ask.run,
         workspace: ask.workspace,
         resume: None,
-        fix: None,
+        fix: ask.fix,
         place: None,
     };
     let mut s = Start {
@@ -77,7 +80,6 @@ pub fn spec(whooper: &Whooper, agent_name: &str, ask: &ChatAsk) -> Result<(RunSp
         schemas: config::root().join("schemas"),
         work: None,
         path: None,
-        acp: None,
         started: Instant::now(),
     };
     let once = match cli {
@@ -85,8 +87,6 @@ pub fn spec(whooper: &Whooper, agent_name: &str, ask: &ChatAsk) -> Result<(RunSp
         Agent::Devin => devin::once(&mut s, &job, None)?,
         Agent::Codex => codex::once(&mut s, &job, None)?,
     };
-    // Whooper's own ACP client is for an ask that runs once; a chat's Devin runs as eevee's session.
-    s.acp = None;
     let broker = match Broker::start(ask.reads.clone()) {
         Ok(broker) => Some(broker),
         Err(e) => {
@@ -145,7 +145,7 @@ pub fn provider_spec(
         run: ask.run,
         workspace: None,
         resume: None,
-        fix: None,
+        fix: false,
         place: Some(ask.step),
     };
     let (once, work) = super::provider_once(whooper, agent_name, &job)?;

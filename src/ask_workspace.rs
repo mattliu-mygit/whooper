@@ -129,49 +129,6 @@ impl Workspace {
         }
     }
 
-    /// The session the conversation's asks run in when agent ran them, as keep_session saved it.
-    pub fn session(&self, agent: &str) -> Option<Session> {
-        let record = fsx::read_json(&self.folder.join(RECORD))?;
-        let session = &record["session"];
-        if session["agent"] != agent {
-            return None;
-        }
-        Some(Session {
-            id: session["id"].as_str()?.to_string(),
-            asked_at: session["asked_at"].as_i64().unwrap_or(0),
-            drafts: session.get("drafts").cloned(),
-        })
-    }
-
-    /// Saves id as the session of the conversation's asks, which agent ran from asked_at, a Unix time in
-    /// milliseconds, on, with the review's draft comments then (prompt::draft_comments); a session it
-    /// replaces is deleted (agent::forget_session).
-    pub fn keep_session(
-        &self,
-        whooper: &Whooper,
-        agent: &str,
-        id: &str,
-        asked_at: i64,
-        drafts: Option<&Value>,
-    ) {
-        let path = self.folder.join(RECORD);
-        let Some(mut record) = fsx::read_json(&path) else {
-            return;
-        };
-        if let Some(old) = record["session"]["id"].as_str()
-            && old != id
-        {
-            crate::agent::forget_session(
-                whooper,
-                record["session"]["agent"].as_str().unwrap_or(""),
-                old,
-            );
-        }
-        record["session"] =
-            json!({"agent": agent, "id": id, "asked_at": asked_at, "drafts": drafts});
-        let _ = eevee_os::fs::write_atomic(&path, fsx::pretty(&record).as_bytes(), 0o600);
-    }
-
     /// Commits the fixes of run's fix conversation again on the head of a folder take checked out
     /// afresh, as git am does, in the order they apply (fixes::patches_in_order), so a follow-up after
     /// the conversation let its folder go, or another conversation took it, finds its commits on top of
@@ -263,15 +220,6 @@ pub fn kept_sessions(agent: &str) -> Vec<String> {
         .filter(|record| record["session"]["agent"] == agent)
         .filter_map(|record| record["session"]["id"].as_str().map(str::to_string))
         .collect()
-}
-
-/// A conversation's agent session: its ID, and when the ask that last ran in it started, as a Unix
-/// time in milliseconds, with the review's draft comments then, from which its next ask tells it what
-/// changed in the review's record and drafts. A session saved before Whooper kept the drafts has none.
-pub struct Session {
-    pub id: String,
-    pub asked_at: i64,
-    pub drafts: Option<Value>,
 }
 
 /// The checkout folders of repo in pool, such as ask-0 to ask-<SLOTS - 1>.

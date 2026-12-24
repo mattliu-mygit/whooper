@@ -333,9 +333,7 @@ fn a_follow_up_reuses_the_live_environment() {
 #[test]
 fn asks_on_a_provider_run_devin_in_bypass_mode() {
     let a = Asking::new();
-    let (id, _) = a.ask("Devin, at full?");
-    let config = a.folder(&id).join("files/turn.devin-config.json");
-    assert!(config.is_file(), "the ask's Devin config is kept");
+    a.ask("Devin, at full?");
     let modes = fs::read_to_string(a.p.w.fakes.join("devin-modes")).unwrap();
     assert_eq!(modes, "bypass\n");
 }
@@ -519,7 +517,7 @@ fn fixes_on_a_provider_is_refused() {
     let (p, run) = provider_review();
     p.place("review = \"fake\"\nask = \"fake\"\n");
     let out = p
-        .whooper(&["ask", &run_id(&run), "--fixes", "1"])
+        .whooper(&["fixes", &run_id(&run)])
         .output_locked()
         .unwrap();
     assert!(!out.status.success());

@@ -254,30 +254,9 @@ fn running_item(kind: &str, id: String, title: String, detail: String, row: &Row
     })
 }
 
-/// The asks of run, each record by its number, read once for all of its processes.
-fn asks_of(state: &Path, run_id: &str) -> HashMap<u64, Value> {
-    fsx::entries(&state.join("runs").join(run_id).join("asks"))
-        .into_iter()
-        .filter_map(|path| {
-            let n = fsx::name_of(&path).strip_suffix(".json")?.parse().ok()?;
-            Some((n, fsx::read_json(&path)?))
-        })
-        .collect()
-}
-
-/// A question's first line, cut to 80 characters, as an ask's row shows it.
-fn first_line(text: &str) -> String {
-    let line = text.lines().next().unwrap_or_default().trim();
-    match line.char_indices().nth(80) {
-        Some((at, _)) => format!("{}…", &line[..at]),
-        None => line.to_string(),
-    }
-}
-
 /// The running items, whooper run first, then its round, then the rest oldest first: each process in
-/// rows that a record in state names (see the module's doc). provider_idle is [ask]
-/// provider_idle_minutes, after which an ask's host on a provider exits.
-fn running(state: &Path, rows: &[Row], provider_idle: f64) -> Vec<Value> {
+/// rows that a record in state names (see the module's doc).
+fn running(state: &Path, rows: &[Row]) -> Vec<Value> {
     let now = fsx::now();
     let now_ms = kept::now_ms();
     let run_pid = lock::pid_in(&state.join("run.lock"));
@@ -294,7 +273,6 @@ fn running(state: &Path, rows: &[Row], provider_idle: f64) -> Vec<Value> {
         .into_iter()
         .map(|(_, e)| e)
         .collect();
-    let mut asks: HashMap<String, HashMap<u64, Value>> = HashMap::new();
     let mut found: Vec<(u8, i64, Value)> = vec![];
     for row in rows {
         let Some((sub, args)) = row.whooper() else {
@@ -361,72 +339,26 @@ fn running(state: &Path, rows: &[Row], provider_idle: f64) -> Vec<Value> {
                 }
                 item
             }
-            "ask" => {
-                let Some(run_id) = args.first().filter(|r| status::is_run_id(r)) else {
+            // The host a command started for the Ask conversations, the swarm's agents, the
+            // captures, and the fix agents, each a chat (src/ask_chat.rs), whose turns are the
+            // chats' to stop.
+            "chat-host" => {
+                if !state
+                    .join(crate::ask_chat::HOSTS)
+                    .join(pid.to_string())
+                    .exists()
+                {
                     continue;
-                };
-                let records = asks
-                    .entry(run_id.to_string())
-                    .or_insert_with(|| asks_of(state, run_id));
-                let host = args.iter().position(|a| *a == "--host");
-                if let Some(thread) = host.and_then(|at| args.get(at + 1)) {
-                    let asks = state.join("runs").join(run_id).join("asks");
-                    let info = fsx::read_json(&asks.join(format!("{thread}.host.json")));
-                    if info.is_none_or(|i| i["pid"].as_i64() != Some(pid)) {
-                        continue;
-                    }
-                    let mut item = running_item(
-                        "host",
-                        format!("host:{run_id}/{thread}"),
-                        format!("Ask host · {}", run_name(state, run_id)),
-                        "Holds the conversation's session on its provider".into(),
-                        row,
-                    );
-                    item["run_id"] = json!(run_id);
-                    item["ends"] = json!(format!("after {} idle min", fsx::number(provider_idle)));
-                    item
-                } else {
-                    let Some((n, record)) = records
-                        .iter()
-                        .find(|(_, r)| r["status"] == "asking" && r["pid"].as_i64() == Some(pid))
-                    else {
-                        continue;
-                    };
-                    let thread = record["thread"].as_u64().unwrap_or(*n);
-                    let root = records.get(&thread).unwrap_or(record);
-                    let angle = |r: &Value| r["swarm"]["angle"].as_str().map(str::to_string);
-                    let angle = angle(record).or_else(|| angle(root));
-                    let fix = angle.as_deref() == Some("fixes");
-                    let (kind, title, detail) = match &angle {
-                        _ if fix => (
-                            "fix",
-                            "Fix agent",
-                            "Fixes the review's comments".to_string(),
-                        ),
-                        Some(_) => (
-                            "ask",
-                            "Swarm agent",
-                            root["swarm"]["title"]
-                                .as_str()
-                                .unwrap_or_default()
-                                .to_string(),
-                        ),
-                        None => (
-                            "ask",
-                            "Ask",
-                            first_line(record["question"].as_str().unwrap_or_default()),
-                        ),
-                    };
-                    let mut item = running_item(
-                        kind,
-                        format!("ask:{run_id}/{n}"),
-                        format!("{title} · {}", run_name(state, run_id)),
-                        detail,
-                        row,
-                    );
-                    item["run_id"] = json!(run_id);
-                    item
                 }
+                let mut item = running_item(
+                    "chat_host",
+                    format!("chat-host:{pid}"),
+                    "Chat host".into(),
+                    "Runs the chats' turns while whooper run doesn't".into(),
+                    row,
+                );
+                item["ends"] = json!("once no chat has a turn to run");
+                item
             }
             "sandbox-keeper" => {
                 let Some(id) = args.first().filter(|a| !a.starts_with("--")) else {
@@ -629,7 +561,7 @@ pub fn list(whooper: &crate::config::Whooper) -> Result<Value> {
     let reviews = status::recent_reviews(state, &repos)?;
     Ok(json!({
         "stuck": stuck(state, &reviews),
-        "running": running(state, &rows, whooper.limits.provider_idle),
+        "running": running(state, &rows),
         "left_behind": left_behind(state, &rows),
     }))
 }
@@ -639,8 +571,6 @@ pub fn list(whooper: &crate::config::Whooper) -> Result<Value> {
 enum Stopping {
     /// Stops the review of the run, as whooper stop does.
     Review(String),
-    /// Stops ask n of the run, as whooper ask <run-id> --stop <n> does.
-    Ask(String, String),
     /// Stops the process tree of pid while ps says it runs command, such as whooper-sync; what names
     /// it in the line printed.
     Process {
@@ -664,13 +594,6 @@ fn stopping(id: &str, item: Option<&Value>) -> std::result::Result<Stopping, Str
         "review" => Ok(Stopping::Review(
             item["run_id"].as_str().unwrap_or_default().to_string(),
         )),
-        "ask" | "fix" => {
-            let (run_id, n) = id
-                .strip_prefix("ask:")
-                .and_then(|rest| rest.rsplit_once('/'))
-                .ok_or_else(|| format!("{id} names no ask"))?;
-            Ok(Stopping::Ask(run_id.to_string(), n.to_string()))
-        }
         "sync" => Ok(Stopping::Process {
             pid,
             command: "whooper-sync",
@@ -706,7 +629,7 @@ fn stopping(id: &str, item: Option<&Value>) -> std::result::Result<Stopping, Str
 /// prints what it did on one line.
 fn stop(whooper: &crate::config::Whooper, id: &str) -> Result<()> {
     let state = &whooper.state;
-    let listed = running(state, &ps(), whooper.limits.provider_idle);
+    let listed = running(state, &ps());
     let item = listed.iter().find(|i| i["id"] == id);
     let stopping = match stopping(id, item) {
         Ok(stopping) => stopping,
@@ -714,10 +637,6 @@ fn stop(whooper: &crate::config::Whooper, id: &str) -> Result<()> {
     };
     match stopping {
         Stopping::Review(run_id) => println!("{}", crate::work::stop(state, &run_id)?),
-        Stopping::Ask(run_id, n) => {
-            let run = status::run_dir(state, &run_id, "whooper-processes")?;
-            crate::ask::stop_ask(&run, &run_id, &n, false)?;
-        }
         Stopping::Process { pid, command, what } => {
             // Once more just before the signal, so a process ID the system gave another process
             // since is never signalled.
@@ -916,8 +835,8 @@ mod tests {
         assert_eq!(rows[0].whooper(), Some(("run", vec![])));
         assert_eq!(rows[1].whooper(), Some(("round", vec![])));
         assert_eq!(rows[2].whooper(), None);
-        let ask = row(1, 1, 0, "/x/whooper ask R --host 2");
-        assert_eq!(ask.whooper(), Some(("ask", vec!["R", "--host", "2"])));
+        let host = row(1, 1, 0, "/x/whooper chat-host");
+        assert_eq!(host.whooper(), Some(("chat-host", vec![])));
     }
 
     /// A state folder with a run of example-org/widgets#12, and the run's ID.
@@ -952,29 +871,8 @@ mod tests {
         fs::create_dir_all(&lock).unwrap();
         fs::write(lock.join("pid"), "12\n").unwrap();
         fs::write(lock.join("run_id"), format!("{run}\n")).unwrap();
-        let asks = state.join("runs").join(run).join("asks");
-        fs::write(
-            asks.join("1.json"),
-            json!({"status": "asking", "pid": 13, "question": "Why?\nMore."}).to_string(),
-        )
-        .unwrap();
-        fs::write(
-            asks.join("2.json"),
-            json!({"status": "asking", "pid": 14, "swarm": {"angle": "fixes", "title": "Fixes"}})
-                .to_string(),
-        )
-        .unwrap();
-        // A follow-up in the fix conversation: the root's angle says it is the fix agent.
-        fs::write(
-            asks.join("3.json"),
-            json!({"status": "asking", "pid": 15, "thread": 2}).to_string(),
-        )
-        .unwrap();
-        fs::write(
-            asks.join("1.host.json"),
-            json!({"pid": 20, "socket": "/s"}).to_string(),
-        )
-        .unwrap();
+        fs::create_dir_all(state.join(crate::ask_chat::HOSTS)).unwrap();
+        fs::write(state.join(crate::ask_chat::HOSTS).join("20"), "").unwrap();
         fs::create_dir_all(state.join(kept::DIR)).unwrap();
         let far = kept::now_ms() + 3_600_000;
         fs::write(
@@ -985,21 +883,8 @@ mod tests {
         )
         .unwrap();
         let rows = [
-            row(20, 1, 50, "/x/whooper ask 20310727T010246Z-12 --host 1"),
+            row(20, 1, 50, "/x/whooper chat-host"),
             row(16, 1, 600, "/x/whooper sandbox-keeper box"),
-            row(13, 1, 120, "/x/whooper ask 20310727T010246Z-12 Why?"),
-            row(
-                14,
-                1,
-                300,
-                "/x/whooper ask 20310727T010246Z-12 --swarm fixes",
-            ),
-            row(
-                15,
-                1,
-                30,
-                "/x/whooper ask 20310727T010246Z-12 --thread 2 again",
-            ),
             row(12, 11, 200, "/x/whooper review /s/item.json"),
             row(11, 10, 400, "/x/whooper round"),
             row(10, 1, 9_000, "/x/whooper run"),
@@ -1009,7 +894,7 @@ mod tests {
             // Another state's: no record here names them.
             row(30, 1, 9_000, "/x/whooper run"),
             row(31, 1, 10, "/x/whooper review /t/item.json"),
-            row(32, 1, 10, "/x/whooper ask 20310727T010246Z-99 Hi"),
+            row(32, 1, 10, "/x/whooper chat-host"),
             row(33, 1, 10, "/x/whooper sandbox-keeper other"),
             row(34, 1, 10, "/x/whooper status"),
             // While this state's sync holds its lock.
@@ -1020,7 +905,7 @@ mod tests {
         let _held = lock::try_exclusive(&crate::sync::folder(state))
             .unwrap()
             .unwrap();
-        let listed = running(state, &rows, 30.0);
+        let listed = running(state, &rows);
         let ids: Vec<&str> = listed.iter().map(|i| i["id"].as_str().unwrap()).collect();
         assert_eq!(
             ids,
@@ -1028,11 +913,8 @@ mod tests {
                 "run",
                 "round",
                 "keeper:box",
-                "ask:20310727T010246Z-12/2",
                 "review:20310727T010246Z-12",
-                "ask:20310727T010246Z-12/1",
-                "host:20310727T010246Z-12/1",
-                "ask:20310727T010246Z-12/3",
+                "chat-host:20",
                 "pid:17",
                 "pid:18",
             ]
@@ -1044,10 +926,6 @@ mod tests {
         assert_eq!(review["title"], "Review · widgets#12");
         assert_eq!(review["place"], "cloud");
         assert_eq!(review["pid"], 12);
-        assert_eq!(by("ask:20310727T010246Z-12/1")["kind"], "ask");
-        assert_eq!(by("ask:20310727T010246Z-12/1")["detail"], "Why?");
-        assert_eq!(by("ask:20310727T010246Z-12/2")["kind"], "fix");
-        assert_eq!(by("ask:20310727T010246Z-12/3")["kind"], "fix");
         let keeper = by("keeper:box");
         assert_eq!(
             keeper["title"],
@@ -1058,9 +936,9 @@ mod tests {
             "{keeper}"
         );
         assert_eq!(by("pid:17")["kind"], "sync");
-        let host = by("host:20310727T010246Z-12/1");
-        assert_eq!(host["kind"], "host");
-        assert_eq!(host["ends"], "after 30 idle min");
+        let host = by("chat-host:20");
+        assert_eq!(host["kind"], "chat_host");
+        assert_eq!(host["ends"], "once no chat has a turn to run");
     }
 
     #[test]
@@ -1173,12 +1051,6 @@ mod tests {
             stopping("review:R", Some(&item("review", json!({"run_id": run})))),
             Ok(Stopping::Review(run.into()))
         );
-        for kind in ["ask", "fix"] {
-            assert_eq!(
-                stopping(&format!("ask:{run}/3"), Some(&item(kind, json!({})))),
-                Ok(Stopping::Ask(run.into(), "3".into()))
-            );
-        }
         assert_eq!(
             stopping("pid:7", Some(&item("sync", json!({})))),
             Ok(Stopping::Process {

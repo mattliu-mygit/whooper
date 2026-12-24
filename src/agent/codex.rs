@@ -249,7 +249,7 @@ pub(super) fn once(s: &mut Start, job: &Job, folder: Option<&Path>) -> Result<On
             // instead: at ask, the same sandbox on the app-server, which asks before anything but the
             // reads it trusts, the user answering (session.rs).
             let (level, allow_full_locally) =
-                super::once::ask_level(s.whooper, "codex", fix.is_some(), place);
+                super::once::ask_level(s.whooper, "codex", fix, place);
             let folder = s.empty_folder()?;
             s.path = Some(tools_path(&folder, s.env, &ASK_TOOLS)?);
             let trees = crate::ask_trees::dir();
@@ -440,23 +440,6 @@ fn item(line: &Value) -> Option<(&'static str, Value)> {
     };
     item["type"] = json!(exec);
     Some((kind, item))
-}
-
-/// The thread_id of thread.started in an ask's transcript, or the thread the app-server's answer to
-/// thread/start or thread/resume names in a fix agent's session (session.rs). None when the run was
-/// asked to resume a session Codex no longer has: it then exits 1 before it prints any event (seen on
-/// 2026-12-03).
-pub(super) fn session(prefix: &Path) -> Option<String> {
-    stream(&with_suffix(prefix, ".transcript.jsonl"))
-        .into_iter()
-        .find_map(|l| {
-            let id = if l["type"] == "thread.started" {
-                &l["thread_id"]
-            } else {
-                &l["result"]["thread"]["id"]
-            };
-            id.as_str().map(str::to_string)
-        })
 }
 
 pub(super) fn forget(whooper: &Whooper, id: &str) {

@@ -12,7 +12,10 @@ use std::path::{Path, PathBuf};
 use std::process::{Command, Stdio};
 use std::time::Duration;
 
+use eevee::events::EndReason;
 use serde_json::{Value, json};
+
+use crate::ask_chat::Kind;
 
 use crate::config::{self, Whooper};
 use crate::fsx::{self, Exit, Result};
@@ -445,34 +448,37 @@ pub fn review_local(args: &[String]) -> Result<()> {
     }
     // Once the review ends, the swarm's agents and the capture's run at once. One that can't start
     // goes in the result beside the review's findings, which the agent needs either way.
-    let mut started = Vec::new();
     let mut swarm_error = None;
     let mut capture = None;
-    if reviewed && agents > 0 {
-        match crate::swarm::start(&whooper, &run, &run_id, &options) {
-            Ok(asks) => started = asks,
-            Err(e) => swarm_error = Some(e.message),
-        }
+    if reviewed
+        && agents > 0
+        && let Err(e) = crate::swarm::start(&whooper, &run, &run_id, &options)
+    {
+        swarm_error = Some(e.message);
     }
     if reviewed && o.capture {
-        capture = Some(
-            crate::capture::start(&run, &run_id, &options).map(|(n, ask)| {
-                started.push(json!({"id": ask}));
-                n
-            }),
-        );
+        capture = Some(crate::capture::start(&whooper, &run, &run_id, &options).map(|(n, _)| n));
     }
-    let asks = wait_for_asks(&run, &started)?;
-    let swarm = asks
+    let jobs = wait_for_jobs(&whooper.state, &run)?;
+    let swarm = jobs
         .iter()
-        .filter(|a| a["capture"].is_null())
-        .map(|a| {
-            json!({"id": a["id"], "angle": a["swarm"]["angle"], "title": a["swarm"]["title"],
-                   "status": a["status"], "answer": a["answer"], "error": a["error"]})
+        .filter_map(|job| {
+            let Kind::Swarm { angle } = &job.settings.kind else {
+                return None;
+            };
+            let (status, error) = match &job.ended {
+                Some((EndReason::Completed, _)) => ("answered", None),
+                Some((EndReason::Interrupted, _)) => ("stopped", None),
+                Some((_, error)) => ("failed", error.clone()),
+                None => ("failed", None),
+            };
+            Some(json!({"chat": job.id.as_str(), "angle": angle,
+                        "title": crate::swarm::angle(angle).map(|a| a.title),
+                        "status": status, "answer": job.answer, "error": error}))
         })
         .collect();
     let capture = capture.map(|started| match started {
-        Ok(n) => captured(&run, n, &asks),
+        Ok(n) => captured(&run, n),
         Err(e) => json!({"id": null, "status": "failed", "problem": e.message, "frames": []}),
     });
     let mut result = result(&run, &run_id, &repo, &branch, snapshot, swarm, capture);
@@ -521,18 +527,12 @@ fn new_item(folder: &Path, text: &str) -> Result<(String, PathBuf)> {
     }
 }
 
-/// The records of the asks started, each {id}, once none is still answered.
-fn wait_for_asks(run: &Path, started: &[Value]) -> Result<Vec<Value>> {
+/// The run's job chats (ask_chat::jobs), the swarm's and the capture's, once none is busy.
+fn wait_for_jobs(state: &Path, run: &Path) -> Result<Vec<crate::ask_chat::JobChat>> {
     loop {
-        let asks: Vec<Value> = started
-            .iter()
-            .filter_map(|s| {
-                let n = s["id"].as_u64()?;
-                crate::ask::read_ask(&run.join("asks").join(format!("{n}.json")))
-            })
-            .collect();
-        if asks.iter().all(|a| a["status"] != "asking") {
-            return Ok(asks);
+        let jobs = crate::ask_chat::jobs(state, run);
+        if jobs.iter().all(|job| !job.busy) {
+            return Ok(jobs);
         }
         proc::check()?;
         std::thread::sleep(Duration::from_secs(1));
@@ -542,18 +542,12 @@ fn wait_for_asks(run: &Path, started: &[Value]) -> Result<Vec<Value>> {
 /// Capture n of run as --json prints it: its status, summary, and frames, each frame's files relative
 /// to folder, the capture's absolute folder, with Whooper's boxes or changed lines
 /// (capture::read_all), and the capture agent's answer.
-fn captured(run: &Path, n: u64, asks: &[Value]) -> Value {
+fn captured(run: &Path, n: u64) -> Value {
     let mut capture = crate::capture::read_all(run)
         .as_array()
         .and_then(|all| all.iter().find(|c| c["id"] == json!(n)).cloned())
-        .unwrap_or_else(
-            || json!({"id": n, "status": "failed", "problem": "its ask wrote no record"}),
-        );
+        .unwrap_or_else(|| json!({"id": n, "status": "failed", "problem": "its chat is gone"}));
     capture["folder"] = json!(std::path::absolute(crate::capture::folder(run, n)).ok());
-    capture["answer"] = asks
-        .iter()
-        .find(|a| a["capture"] == json!(n))
-        .map_or(Value::Null, |a| a["answer"].clone());
     capture
 }
 

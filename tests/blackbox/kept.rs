@@ -195,30 +195,40 @@ fn an_automatic_fix_agents_checks_run_in_the_reviews_kept_sandbox_without_openin
     let mut result = read_json(&p.w.fakes.join("result.json"));
     result["structured_output"]["findings"] = json!([nit()]);
     fs::write(p.w.fakes.join("result.json"), result.to_string()).unwrap();
-    // The fix agent changes a.txt without committing it and runs a check its brief names: it
-    // prints its folder and a.txt, says something on its error output, and exits 3.
+    // The fix agent's chat, on eevee's stand-in, changes a.txt without committing it as its session
+    // starts and runs the check its brief names: it prints its folder and a.txt, says something on
+    // its error output, and exits 3. The review's agent, on the provider, is the review's stand-in.
+    let stand_ins = eevee::fake::stand_ins(&p.w.root().join("stand-ins")).unwrap();
+    let check_cmd = format!(
+        "{} sandbox run --pr 12 --repo sample-org/plain-repo",
+        env!("CARGO_BIN_EXE_whooper")
+    );
     p.w.fake(
         "claude",
-        &(CLAUDE_SESSION_FIRST.to_string()
-            + r#"fakes="${0%/*}"
-case "$*" in
+        &format!(
+            r#"fakes="${{0%/*}}"
+case "$PWD" in */swarm-*/head)
+  echo fixed > a.txt
+  {check_cmd} -- sh -c 'cat a.txt; echo to-stderr >&2; exit 3' > "$fakes/check-out" 2> "$fakes/check-err"
+  echo $? > "$fakes/check-code"
+  exec python3 '{}' "$@" ;;
+esac
+{CLAUDE_SESSION_FIRST}case "$*" in
   *--json-schema*) cat > /dev/null; echo '# Log' > "$FAKE_PROVIDER_ROOT$WHOOPER_RUN/log.md"; cat "$fakes/result.json" ;;
-  *) cmd=$(sed -n 's/.*`\(.* sandbox run --pr [0-9]* --repo [^ ]*\) -- <command>`.*/\1/p' | head -n 1)
-     echo "$cmd" > "$fakes/check-cmd"
-     echo fixed > a.txt
-     $cmd -- sh -c 'cat a.txt; echo to-stderr >&2; exit 3' > "$fakes/check-out" 2> "$fakes/check-err"
-     echo $? > "$fakes/check-code"
-     echo '{"type": "result", "subtype": "success", "result": "Checked."}' ;;
-esac"#),
+esac"#,
+            stand_ins.claude_session.display()
+        ),
     );
     let out = p.review();
     let run = reviewed(&out);
-    crate::fixes::answered(&run, 1);
+    let run_id = run.file_name().unwrap().to_string_lossy().into_owned();
+    crate::fixes::fixed_in(&p.w, &run_id);
     let check = |name: &str| fs::read_to_string(p.w.fakes.join(name)).unwrap_or_default();
+    // The brief names the check this agent ran.
+    let brief = &crate::fixes::sent(&crate::fixes::fixer_in(&p.w, &run_id))[0];
     assert!(
-        check("check-cmd").contains(" sandbox run --pr 12 --repo sample-org/plain-repo"),
-        "{}",
-        check("check-cmd")
+        brief.contains(&format!("`{check_cmd} -- <command>`")),
+        "{brief}"
     );
     assert_eq!(check("check-code").trim(), "3", "{}", check("check-err"));
     assert_eq!(check("check-out"), "fixed\n");

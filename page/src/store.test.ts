@@ -50,7 +50,7 @@ describe("the page store", () => {
     send({ type: "result", reply_to: lastCall("show-review"), json: shownWith([{ id: 1, thread: 1, question: "Why?", finding: null, status: "failed", error: "it broke" }]) });
     await asked;
     expect(rejected!.message).toBe("whooper-ask: the ask run exited 1 without an answer");
-    expect(store.state.shown?.asks[0].status).toBe("failed");
+    expect(store.state.shown?.asks?.[0].status).toBe("failed");
   });
 
   it("numbers its calls above those of the page it reloads, so a reply to the old page's Ask is not taken for its own call", async () => {

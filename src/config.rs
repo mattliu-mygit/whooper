@@ -63,11 +63,9 @@ pub const TEST_GAPS_MINUTES: f64 = 10.0;
 /// (src/review/env_step.rs's LIFETIME); the review's sandbox lives past its deadline by the step's
 /// limit (src/review/env_place.rs), so the review's own timeout_minutes need not exceed it.
 pub const MAX_TEST_GAPS_MINUTES: f64 = 30.0;
-/// How long a review, and an ask, may show no activity before its watchdog calls it stalled
-/// (src/watch.rs), when the config's [review] or [ask] leaves out stall_minutes. An ask's is shorter:
-/// the user waits on it, and Devin gives up a silent stream after 4 minutes on its own.
+/// How long a review may show no activity before its watchdog calls it stalled (src/watch.rs), when
+/// the config's [review] leaves out stall_minutes.
 pub const REVIEW_STALL_MINUTES: f64 = 10.0;
-pub const ASK_STALL_MINUTES: f64 = 5.0;
 /// How many reviews a round runs at once on this Mac when the config's [review] leaves out
 /// local_parallel, and the most it may set: each review holds two worktrees and its setup script's
 /// services, such as databases, and its steps start language servers and test runs.
@@ -337,9 +335,8 @@ pub struct Limits {
     pub ask: f64,
     /// [review] test_gaps_minutes: the test-gaps step's time limit.
     pub test_gaps: f64,
-    /// [review] and [ask] stall_minutes.
+    /// [review] stall_minutes.
     pub review_stall: f64,
-    pub ask_stall: f64,
     /// [ask] provider_snapshot_days: how many days whooper clean leaves a review's setup snapshot on
     /// its provider for its asks.
     pub provider_snapshot_days: i64,
@@ -958,7 +955,9 @@ pub fn check(values: &Object) -> Result<Limits> {
         )
     };
     let review_stall = stall("review", REVIEW_STALL_MINUTES)?;
-    let ask_stall = stall("ask", ASK_STALL_MINUTES)?;
+    // An ask's stall watchdog is gone with the asks, whose chats end a silent turn at [ask]
+    // timeout_minutes; a config that still sets [ask] stall_minutes loads, if the value fits.
+    stall("ask", 1.0)?;
     read_sync(values)?;
     crate::skills::check(values)?;
     crate::skill_source::check(values)?;
@@ -1062,7 +1061,6 @@ pub fn check(values: &Object) -> Result<Limits> {
         ask,
         test_gaps,
         review_stall,
-        ask_stall,
         provider_snapshot_days,
         provider_idle,
         local_parallel: local_parallel as usize,
@@ -1542,7 +1540,7 @@ pub fn read_settings(values: &Object) -> Result<Value> {
     );
     with(
         "ask",
-        json!({"timeout_minutes": ASK_TIMEOUT_MINUTES, "stall_minutes": ASK_STALL_MINUTES,
+        json!({"timeout_minutes": ASK_TIMEOUT_MINUTES,
                "provider_snapshot_days": PROVIDER_SNAPSHOT_DAYS,
                "provider_idle_minutes": PROVIDER_IDLE_MINUTES})
         .as_object()
@@ -2884,7 +2882,6 @@ mod tests {
                 ask: 10.0,
                 test_gaps: TEST_GAPS_MINUTES,
                 review_stall: REVIEW_STALL_MINUTES,
-                ask_stall: ASK_STALL_MINUTES,
                 provider_snapshot_days: PROVIDER_SNAPSHOT_DAYS,
                 provider_idle: PROVIDER_IDLE_MINUTES,
                 local_parallel: 3,
@@ -2944,7 +2941,6 @@ mod tests {
                 ask: 10.0,
                 test_gaps: TEST_GAPS_MINUTES,
                 review_stall: REVIEW_STALL_MINUTES,
-                ask_stall: ASK_STALL_MINUTES,
                 provider_snapshot_days: PROVIDER_SNAPSHOT_DAYS,
                 provider_idle: PROVIDER_IDLE_MINUTES,
                 local_parallel: 3,

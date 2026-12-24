@@ -2470,11 +2470,6 @@ impl Step {
                 for name in crate::prompt::ask_record_files().chain([SWARM_SETUP_LOG]) {
                     copy_followed(&self.run.join(name), &run.join(name))?;
                 }
-                for asked in crate::ask::ask_files(&self.run) {
-                    if crate::ask::read_ask(&asked).is_some_and(|a| a["status"] == "answered") {
-                        copy_followed(&asked, &run.join("asks").join(fsx::name_of(&asked)))?;
-                    }
-                }
             }
         }
         let skills = self.run.join(crate::skill_source::FOLDER);

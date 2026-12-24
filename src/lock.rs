@@ -56,11 +56,6 @@ impl Processes {
         )
     }
 
-    /// The command line of process pid, while it lives.
-    pub fn line(&self, pid: i64) -> Option<&str> {
-        self.0.get(&pid).map(String::as_str)
-    }
-
     /// Whether ps named no process, as when it failed.
     pub fn is_empty(&self) -> bool {
         self.0.is_empty()

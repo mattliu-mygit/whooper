@@ -23,12 +23,12 @@ fn finding(id: &str, line: i64, kind: &str) -> Value {
 /// Reviews PR 12 with [fixes] auto as auto and a review that finds findings and changes its checkout;
 /// the fix agent logs its checkout's commits, fixes line 1, and line 2 on top of it when the fakes'
 /// folder holds `chain`, and lists those with the fixes it found listed; it waits while it holds `hold`, and fails to start when the test's folder
-/// holds `no-asks`, whose setup script leaves a file where the run's asks folder goes. Returns the review's output, its run folder, and the scripts' log.
+/// holds `no-asks`, whose setup script leaves a folder where the run's chats.json goes. Returns the review's output, its run folder, and the scripts' log.
 fn reviewed(w: &Whooper, auto: bool, findings: Value) -> (Output, PathBuf, PathBuf) {
     if auto {
         w.set_config("[fixes]\nauto = false\n", "[fixes]\nauto = true\n");
     }
-    // The one-shot `claude -p` below runs the fix agent at auto, as in tests/blackbox/fixes.rs.
+    // The fix agent runs at auto, as in tests/blackbox/fixes.rs.
     w.set_config(
         "[agents.claude]\n",
         "[agents.claude]\nfixes_level = \"auto\"\n",
@@ -41,7 +41,7 @@ fn reviewed(w: &Whooper, auto: bool, findings: Value) -> (Output, PathBuf, PathB
     script(
         &w.config.with_file_name("setup.sh"),
         &format!(
-            "mkdir -p \"$WHOOPER_HEAD/node_modules\" && touch \"$WHOOPER_HEAD/node_modules/marker\"\necho DB_URL=postgres://x >> \"$WHOOPER_SETUP_ENV\"\necho setup >> '{}'\n[ ! -e '{}' ] || touch \"$WHOOPER_RUN/asks\"",
+            "mkdir -p \"$WHOOPER_HEAD/node_modules\" && touch \"$WHOOPER_HEAD/node_modules/marker\"\necho DB_URL=postgres://x >> \"$WHOOPER_SETUP_ENV\"\necho setup >> '{}'\n[ ! -e '{}' ] || mkdir -p \"$WHOOPER_RUN/chats.json\"",
             log.display(),
             w.root().join("no-asks").display()
         ),
@@ -62,7 +62,7 @@ fn reviewed(w: &Whooper, auto: bool, findings: Value) -> (Output, PathBuf, PathB
         "num_turns": 1, "structured_output": {"status": "reviewed", "skip_reason": "", "findings": findings,
         "approval": {"verdict": "look_first", "reason": "A nit."}}});
     fs::write(w.fakes.join("result.json"), result.to_string()).unwrap();
-    w.fake(
+    w.session_stand_in(
         "claude",
         r#"fakes="${0%/*}"
 case "$*" in
@@ -85,8 +85,7 @@ case "$PWD" in
     [ -f .whooper-fixes/fixes.json ] && fixes="$(tr -d '\n' < .whooper-fixes/fixes.json | sed -e 's/^\[//' -e 's/\]$//'), $fixes"
     mkdir -p .whooper-fixes
     printf '[%s]' "$fixes" > .whooper-fixes/fixes.json ;;
-esac
-echo '{"type": "result", "subtype": "success", "result": "Fixed 1."}'"#,
+esac"#,
     );
     let out = w.run(&["review", item.to_str().unwrap()]);
     let run = PathBuf::from(String::from_utf8_lossy(&out.stdout).trim());
@@ -112,6 +111,11 @@ fn run_id(run: &Path) -> String {
     run.file_name().unwrap().to_string_lossy().into_owned()
 }
 
+/// Run's fixes once its fix agent ended its turn (fixes::fixed_in).
+fn fixed(w: &Whooper, run: &Path) -> Value {
+    crate::fixes::fixed_in(w, &run_id(run))
+}
+
 fn checkouts(w: &Whooper) -> PathBuf {
     w.root()
         .join("cache/whooper/checkouts/sample-org-plain-repo")
@@ -133,9 +137,8 @@ fn a_review_starts_fixes_for_its_included_comments() {
     let sent = read_json(&run.join("fixes/1/comments.json"));
     assert_eq!(sent.as_array().unwrap().len(), 1, "{sent}");
     assert_eq!(sent[0]["id"], "1");
-    let ask = crate::fixes::answered(&run, 1);
-    assert_eq!(ask["fixes"], 1);
-    // Its ask ended, which forgot the fix agent that held a review slot, right after its record.
+    assert_eq!(fixed(&w, &run)["jobs"][0]["id"], 1);
+    // Its turn ended, which forgot the fix agent that held a review slot.
     let marker = w.state.join("fixing").join(run_id(&run));
     wait_for("the fix agent's marker to go", || !marker.exists());
 
@@ -213,7 +216,7 @@ fn generate_fixes_is_refused_while_the_automatic_fixer_runs() {
         err(&refused)
     );
     fs::remove_file(w.fakes.join("hold")).unwrap();
-    crate::fixes::answered(&run, 1);
+    fixed(&w, &run);
 }
 
 #[test]
@@ -243,7 +246,7 @@ fn a_review_with_every_swarm_folder_held_still_finishes() {
     assert!(checkouts(&w).join("0/head").is_dir());
     assert!(run.join("fixes/1/comments.json").is_file());
     drop(held);
-    crate::fixes::answered(&run, 1);
+    fixed(&w, &run);
 }
 
 #[test]
@@ -308,7 +311,7 @@ fn a_new_head_is_reviewed_while_the_last_reviews_fixer_still_runs() {
     assert_eq!(record(&w, &second)["status"], "done");
     // It carried in the first review's comments, so it starts a fixer of its own beside the first.
     assert!(
-        err(&out).contains("started fixing as ask 1"),
+        err(&out).contains("started fixing in chat "),
         "{}",
         err(&out)
     );
@@ -317,7 +320,7 @@ fn a_new_head_is_reviewed_while_the_last_reviews_fixer_still_runs() {
     // the second's is under its own.
     fs::remove_file(w.fakes.join("hold")).unwrap();
     for run in [&first, &second] {
-        crate::fixes::answered(run, 1);
+        fixed(&w, run);
         let shown: Value = serde_json::from_str(&w.ok(&["show", &run_id(run)])).unwrap();
         assert_eq!(shown["fixes"]["jobs"][0]["status"], "done", "{shown}");
         let fix = &shown["fixes"]["comments"]["1"];
@@ -341,26 +344,29 @@ fn a_review_on_a_provider_starts_its_fixes_in_a_swarm_folder_on_this_mac() {
     fs::write(p.w.fakes.join("result.json"), result.to_string()).unwrap();
     // The review on the provider, as a session in its sandbox, and the fix agent, which records
     // where it runs.
+    // The fix agent's chat runs on eevee's stand-in in a folder of this Mac's.
+    let stand_ins = eevee::fake::stand_ins(&p.w.root().join("stand-ins")).unwrap();
     p.w.fake(
         "claude",
-        &(CLAUDE_SESSION_FIRST.to_string()
-            + r#"fakes="${0%/*}"
-case "$*" in
+        &format!(
+            r#"fakes="${{0%/*}}"
+case "$PWD" in */swarm-*/head) pwd >> "$fakes/cwds"; exec python3 '{}' "$@" ;; esac
+{CLAUDE_SESSION_FIRST}case "$*" in
   *--json-schema*) cat > /dev/null; echo '# Log' > "$FAKE_PROVIDER_ROOT$WHOOPER_RUN/log.md"; cat "$fakes/result.json" ;;
-  *) pwd >> "$fakes/cwds"; echo '{"type": "result", "subtype": "success", "result": "Checked."}' ;;
-esac"#),
+esac"#,
+            stand_ins.claude_session.display()
+        ),
     );
     let out = p.review();
     let run = crate::env_reviews::reviewed(&out);
     assert!(
-        err(&out).contains("started fixing as ask 1"),
+        err(&out).contains("started fixing in chat "),
         "{}",
         err(&out)
     );
     assert!(!err(&out).contains("no automatic fixes"), "{}", err(&out));
-    let ask = crate::fixes::answered(&run, 1);
-    assert_eq!(ask["fixes"], 1);
-    // The ask prepared a swarm folder of its own on this Mac: the review had no checkout to hand over.
+    assert_eq!(fixed(&p.w, &run)["jobs"][0]["id"], 1);
+    // The chat prepared a swarm folder of its own on this Mac: the review had no checkout to hand over.
     let cwds = fs::read_to_string(p.w.fakes.join("cwds")).unwrap();
     let head = PathBuf::from(cwds.trim());
     assert!(head.starts_with(checkouts(&p.w)), "{cwds}");
@@ -383,7 +389,7 @@ fn reviewed_again(
     (rebase, at, text): (bool, usize, &str),
     findings: Value,
 ) -> (Output, PathBuf) {
-    crate::fixes::answered(first, 1);
+    fixed(w, first);
     let origin = w.root().join("origin");
     if rebase {
         fs::write(origin.join("b.txt"), "b\n").unwrap();
@@ -502,14 +508,14 @@ fn a_fix_that_no_longer_applies_is_not_carried_and_is_fixed_again() {
     // The author changed a line of 1's fix's context.
     let (out, second) = reviewed_again(&w, &first, (false, 3, "THREE"), json!([]));
     assert!(
-        err(&out).contains("started fixing as ask 1"),
+        err(&out).contains("started fixing in chat "),
         "{}",
         err(&out)
     );
     let sent = read_json(&second.join("fixes/1/comments.json"));
     assert_eq!(sent.as_array().unwrap().len(), 1, "{sent}");
     assert_eq!(sent[0]["id"], "carried-1");
-    crate::fixes::answered(&second, 1);
+    fixed(&w, &second);
     let shown: Value = serde_json::from_str(&w.ok(&["show", &run_id(&second)])).unwrap();
     assert!(
         shown["fixes"]["comments"]["carried-1"]["carried_from"].is_null(),
@@ -531,14 +537,14 @@ fn a_fix_whose_dependency_no_longer_applies_is_not_carried() {
     let (out, second) = reviewed_again(&w, &first, (false, 1, "ONE"), json!([]));
     assert!(!err(&out).contains("fixes from review"), "{}", err(&out));
     assert!(
-        err(&out).contains("started fixing as ask 1"),
+        err(&out).contains("started fixing in chat "),
         "{}",
         err(&out)
     );
     let sent = read_json(&second.join("fixes/1/comments.json"));
     assert_eq!(sent.as_array().unwrap().len(), 1, "{sent}");
     assert_eq!(sent[0]["id"], "carried-2", "{sent}");
-    crate::fixes::answered(&second, 1);
+    fixed(&w, &second);
     let shown: Value = serde_json::from_str(&w.ok(&["show", &run_id(&second)])).unwrap();
     for id in ["carried-1", "carried-2"] {
         assert!(
@@ -556,20 +562,18 @@ fn the_fixer_of_a_re_review_starts_on_the_carried_fixes_and_keeps_them_carried()
     let (out, second) = reviewed_again(&w, &first, (true, 0, ""), json!([finding("3", 4, "nit")]));
     // Only the new finding has no fix, in the checkout the review handed over, with 1's fix committed.
     assert!(
-        err(&out).contains("started fixing as ask 1"),
+        err(&out).contains("started fixing in chat "),
         "{}",
         err(&out)
     );
     let sent = read_json(&second.join("fixes/2/comments.json"));
     assert_eq!(sent.as_array().unwrap().len(), 1, "{sent}");
     assert_eq!(sent[0]["id"], "3");
-    let ask = crate::fixes::answered(&second, 1);
+    fixed(&w, &second);
+    let brief = &crate::fixes::sent(&crate::fixes::fixer_in(&w, &run_id(&second)))[0];
     assert!(
-        ask["question"]
-            .as_str()
-            .unwrap()
-            .contains("carried from the PR's earlier review committed on top"),
-        "{ask}"
+        brief.contains("carried from the PR's earlier review committed on top"),
+        "{brief}"
     );
     let logs = fs::read_to_string(w.fakes.join("logs")).unwrap();
     assert!(

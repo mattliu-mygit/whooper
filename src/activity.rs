@@ -328,7 +328,7 @@ impl Follow {
         let stopping = stop.clone();
         let agent = agent.to_string();
         let thread = std::thread::spawn(move || {
-            let mut answer = crate::ask::AnswerSoFar::default();
+            let mut answer = crate::streaming::AnswerSoFar::default();
             let (mut read, mut sent) = (0u64, 0);
             loop {
                 let last = stopping.load(Ordering::Acquire);

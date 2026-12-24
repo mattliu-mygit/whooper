@@ -3176,8 +3176,8 @@ pub fn show_lines(
     }))
 }
 
-/// The asks of one review run, as whooper show lists them, for the page to read many times a second
-/// while an ask's answer streams in, without the rest of the review, which takes a second to read.
+/// The chats of one review run, as whooper show --asks lists them, for the page to read many times a second
+/// while an answer streams in, without the rest of the review, which takes a second to read.
 pub fn show_asks(state: &Path, run_id: &str) -> Result<Value> {
     let run = state.join("runs").join(run_id);
     if !is_run_id(run_id) || !run.is_dir() {
@@ -3186,14 +3186,8 @@ pub fn show_asks(state: &Path, run_id: &str) -> Result<Value> {
             state.join("runs").display()
         )
     }
-    let asks: Vec<Value> = crate::ask::ask_files(&run)
-        .iter()
-        .filter_map(|p| crate::ask::read_ask(p))
-        .collect();
     Ok(json!({
         "run_id": run_id,
-        "asks": asks,
-        "ask_queue": crate::ask::read_queue(&run),
         "chats": crate::ask_chat::show(state, &run),
     }))
 }
@@ -3364,10 +3358,6 @@ pub fn show_review(state: &Path, run_id: &str, login: &str) -> Result<Value> {
         &overview,
         &line_drafts(findings.as_ref(), drafts.as_ref()),
     );
-    let asks: Vec<Value> = crate::ask::ask_files(&run)
-        .iter()
-        .filter_map(|p| crate::ask::read_ask(p))
-        .collect();
     // The PR tab's description: the body as the last read of the PR's details found it, else as the
     // review's github.json holds it.
     let mut details = read_object(&run.join(crate::details::FILE));
@@ -3422,8 +3412,6 @@ pub fn show_review(state: &Path, run_id: &str, login: &str) -> Result<Value> {
         "diff": patch,
         "failure": text("failure.txt"),
         "failure_log": failure_log(&run),
-        "asks": asks,
-        "ask_queue": crate::ask::read_queue(&run),
         "submitted": review.posted,
         "cause": review.cause,
         "head_sha": head,

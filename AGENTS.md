@@ -47,8 +47,7 @@ the PR's text, as a review's is, runs as a review's agent step does there, at it
 `review_level` (`full` on Devin by default, which Matt approved with the review's warning); and any
 other ask about a review that ran on a provider (`src/ask_place.rs`) runs there at `full`, which
 Matt decided on 2026-12-18, its conversation a chat whose eevee session `whooper run`'s host holds
-between messages (`src/ask_chat.rs`); a swarm agent's conversation has a host process of its own
-(`src/ask_host.rs`). Both run in an environment that holds only the model login and reaches
+between messages (`src/ask_chat.rs`), as it does a swarm agent's chat. Both run in an environment that holds only the model login and reaches
 only `work_network`, with no GitHub login and nothing of this Mac's; the fix conversation, which
 pushes with the user's git login, never runs there. Its builds and tests may (`whooper sandbox run`,
 `src/sandbox_check.rs`): that sends only the checkout's files, never a login, and runs them as a

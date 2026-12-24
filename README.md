@@ -621,7 +621,7 @@ Whooper's defaults for what the config leaves out, or for everything when there 
 They are the ones a settings form may edit: `[user] github_login`, a GitHub login of letters,
 digits, and `-`, at most 39 characters, the AI each job runs on, `[schedule]`, `[poll] timeout_minutes`, each AI's models, `[review]`
 `timeout_minutes`, `stall_minutes`, `test_gaps_minutes`, `local_parallel`, `provider_parallel`, `sessions`, `sandbox_keep_minutes`, `skip`, and `skills`, `[ask] timeout_minutes`,
-`stall_minutes`, `provider_snapshot_days`, and `provider_idle_minutes`, `[fixes] auto` and
+`provider_snapshot_days`, and `provider_idle_minutes`, `[fixes] auto` and
 `timeout_minutes`, and `[sync]`.
 `bin/whooper settings set '{"schedule": {"interval_minutes": 30}}'` saves part of them. It checks
 the values against the schema, and the config as it would be saved with the checks Whooper runs
@@ -1015,7 +1015,7 @@ bin/whooper draft <run-id> include 2                        # or leave-out 2
 bin/whooper draft <run-id> leave-out-fix 2                  # or include-fix 2: whether submit --with-fixes pushes 2's fix
 bin/whooper draft <run-id> text 2 '**question:** Why ...?'  # replaces finding 2's draft, label included
 bin/whooper draft <run-id> add src/api.go RIGHT 42 'Why sleep here?'  # adds your comment on a diff line
-bin/whooper draft <run-id> add src/api.go RIGHT 42 '...' --from-ask 3  # adds ask 3's answer there
+bin/whooper draft <run-id> add src/api.go RIGHT 42 '...' --from-chat <id>  # adds an Ask conversation's answer there
 bin/whooper draft <run-id> add src/api.go RIGHT 42 '...' --from-place p2  # adds place p2's suggested comment
 bin/whooper draft <run-id> remove you-1                     # deletes an added comment, or discards a left-out candidate (d1)
 bin/whooper draft <run-id> dismiss p2                       # hides place p2's suggested comment
@@ -1025,10 +1025,10 @@ bin/whooper draft <run-id> message 'Thanks, this reads well.'
 
 `add <path> <LEFT|RIGHT> <line> <text>` adds a comment on a line of the PR's diff, as the page's
 Comment on selected code does. drafts.json keeps it in `comments`, with the ID `you-1`, `you-2`, and
-so on, included, and `"origin": "user"`, since the user wrote it. With `--from-ask <n>`, as the
-page's Add as draft comment on an answer passes with the answer as the text, the comment is the
-review agent's answer in `asks/<n>.json` and keeps `"origin": "ask"` and `"ask": <n>`; whooper-draft refuses a
-number with no saved ask. With `--from-place <id>`, as the page's Add as draft on a place to look's
+so on, included, and `"origin": "user"`, since the user wrote it. With `--from-chat <id>`, as the
+page's Add as draft comment on an answer passes with the answer as the text, the comment is an answer
+in the run's Ask conversation `<id>` and keeps `"origin": "ask"` and `"chat": <id>`; whooper-draft
+refuses an ID that names none of the run's chats. With `--from-place <id>`, as the page's Add as draft on a place to look's
 suggested comment passes with the suggestion as the text, the comment is the review agent's and keeps
 `"origin": "place"` and `"place": <id>`; whooper-draft refuses an ID that names no place of the
 overview with a suggested comment. Both post with the "AI comment (vetted)" line first, as a
@@ -1250,12 +1250,9 @@ online. A stop, or
 `[review] timeout_minutes`, reached while eevee opens the session takes effect once eevee's setup
 returns, which waits up to 180 seconds for each of Devin's or Codex's answers.
 
-An ask works the same way with `[ask] stall_minutes` (5), in `asks/<n>.progress.json`, which
-whooper show gives as the ask's `progress`; it resumes its session, told its last turn was cut, and
-its steps add `Connection dropped · resumed at 3:42 PM`. Devin's ACP server ends a turn with a
-retryable connection error after about 10 minutes offline, after which the ask resumes once online.
-`bin/whooper ask <run-id> --resume <n>`, the Ask panel's Retry on a stalled answer, resumes it at
-once without using one of the two.
+An Ask conversation, the swarm's, a capture's, and the fix agent's included, has no watchdog: a turn
+whose agent goes silent ends at its time limit, and the next message resumes its session
+([Ask conversations](#ask-conversations)).
 
 `bin/whooper stop <run-id>` stops a running review: it leaves `stopped-by-user` in the run
 directory, which makes the review fail as `stopped_by_user`, and waits up to a minute for it to end.
@@ -1440,7 +1437,7 @@ for conversation n, passes on what it prints, and says how to load the `KEY=valu
 in `setup.env` in the folder; `ask-setup teardown` stops them. Whooper runs the teardown script when
 you stop an ask, when the folder goes to another conversation, and when the conversation's last ask
 ended 30 minutes ago, which whooper-run checks each minute and each new ask checks as it starts.
-Programs the run starts keep temporary files in `asks/<n>.tmp/`, deleted when the ask ends, and
+Programs the run starts keep temporary files in the chat's `tmp/` folder in its store, and
 build Go in the reviews' Go build cache. When run.json names no head or merge base, or git cannot
 check them out, the prompt says why and the run reads code with `whooper ask-read pr`.
 
@@ -1474,103 +1471,20 @@ as `whooper request` reads one, and asks the run to say which PR and commit each
 [Approvals](#approvals) says what the run may do.
 
 `--quote` is text you selected in the review and `--from` where it sits, such as `What this PR
-does` or `src/api.go:42`; the prompt quotes both. The asks Whooper starts itself, a swarm agent's, a
-change capture's, and the fix agent's, are saved as `asks/<n>.json` rather than as chats, and run
-as the rest of this section says: `--thread <n>` asks a follow-up in the conversation ask `n`
-started, and `--json` prints the saved record instead of the answer. The page's Ask panel runs it
-this way.
+does` or `src/api.go:42`; the instructions quote both.
 
-A conversation's asks run in one agent session. The first ask starts it with the whole prompt, and
-the workspace's `ask.json` saves its ID, read from Claude's `init` line, the session Devin's ACP
-server got the prompt in, or Codex's `thread.started` event. A follow-up, or a retry, resumes it,
-`claude -p --resume <id>`, ACP's `session/load` of `devin acp`, or `codex exec resume <id>`, in the
-same workspace, with a short prompt: the question and the review's record files that changed since the session's last ask started, such as
-`drafts.json` after you edited a draft. The agent keeps the files it read and the skills it loaded,
-so it answers without reading them again. A file named as changed is not enough for drafts: a
-resumed session told only that drafts.json changed judged the review's comment instead of your edit.
-So `ask.json` also keeps the draft comments as the session's last ask started, and the follow-up's
-prompt quotes, under "The user's draft comments", each draft that changed since, with where it goes
-(`README.md:3`), what changed (edited, included, left out, or added), whether it posts, and its text
-now, and lists the drafts you discarded by ID. It always quotes the draft the question is about, the
-`--finding` one or those on the line a `--from` of `Draft comment on <path:line>` names, whether or
-not it changed, and quotes it first. The quotes stop at 8000 bytes of text; drafts past that are
-listed by ID, for the agent to read in drafts.json. A new session's whole prompt has the same
-section, with what changed from the drafts the review wrote. The session ends with the workspace: when the
-conversation's last ask ended 30 minutes ago, or the folder went to another conversation. The next
-ask then starts a new session whose prompt carries the conversation's quote and every question and
-answer so far, and its steps start with "Starting a new session: the old one expired". When the
-agent no longer has the session, the resumed run exits at once without starting one; whooper ask then
-starts a new session the same way, with the step "Starting a new session: the old one could not be
-resumed". An ask without a workspace starts a new session each time. Whooper deletes a Devin
-session once its conversation ends; Devin's ask sessions live in Whooper's own session store, out of
-Devin Desktop's list, unless `[agents.devin] sessions` says otherwise. Claude Code deletes its own
-sessions after its `cleanupPeriodDays`, 30 days by default.
+A conversation runs in one agent session, which its first message starts with the review's
+instructions and each later message resumes: the agent keeps the files it read and the skills it
+loaded, so it answers without reading them again. The chat gives the session up once it is idle, as
+[Ask conversations](#ask-conversations) says, and its next message resumes it by its ID, which
+eevee-chat keeps with the chat. Devin's sessions live in Whooper's own session store, out of Devin
+Desktop's list, unless `[agents.devin] sessions` says otherwise.
 
 whooper-ask refuses a review that is still running, and says so: one whose whooper-review holds the
 PR's lock with the run's ID in it. A lock whose process is gone, as after a `kill -9`, or whose
 process ID now belongs to a program other than whooper-review, does not count, so a review killed
 that way can be asked about. whooper-status, whooper-submit, whooper-rerun, whooper-remove, and
 whooper park tell a review that is still running the same way.
-
-whooper-ask saves each ask in the run directory as `asks/<n>.json`, numbered in order from 1. It
-writes the record before the agent starts, with `status` `asking` and `pid`, its own process ID,
-and rewrites it when the run ends: `answered` with `answer`, or `failed` with `error`, why. So an ask
-whose page the user leaves, by opening another review, reloading the page, or opening another of
-Prompting Time's plugins, keeps running and saves its answer, since Prompting Time runs the command
-apart from the page. Each record holds `id`, its number, `thread`, the number of the ask that started
-its conversation (its own for a new one), `question` (a record from before chats may also hold
-`finding`, `quote`, and `from`), `agent`, `place` (the provider it ran on, if any) or `place_note` (why it ran on this Mac
-when its conversation ran on a provider) once it ends, `started_at`, and once it ends `ended_at`, both in UTC, and for an answer
-`transcript`, the transcript's path. `asks/<n>.prompt.md` is the run's prompt. A run that passes
-`[ask] timeout_minutes` (30 by default, at most 60) is stopped with everything it started, or kept from starting
-when the limit passes before it starts, and, like a run that fails, saves `failed`; its number is
-not used again. An ask stopped by a signal, as when Prompting Time quits, or killed, leaves its
-record `asking`; whooper show reports such a record as `interrupted` once its `pid` no longer names a
-live whooper ask, or a day after it started, whatever the process. An ask a swarm or a capture
-started in the background keeps its own error output in `asks/<n>.whooper.log`, and an interrupted
-one's `error` quotes that file's last 5 lines, such as `the ask's process ended without an answer; it
-printed:` and then `whooper: File exists (os error 17)`, so a crash says how it ended. It leaves out
-the watchdog's notes, such as `whooper-ask: Connection dropped · resumed at 3:47 PM`, which the steps
-list too, so an ask with nothing else in the file has no `error`: a signal ended it. A retry starts the file again. An ask the user stopped
-([Stop an ask](#stop-an-ask)) says `stopped`. An ask's prompt names only the
-earlier asks that have their answer, and a follow-up carries only those.
-
-A Claude ask streams its answer: the run prints partial messages (`--include-partial-messages`) to its
-transcript, and whooper ask copies the text of the run's newest message to `asks/<n>.partial.md`, at
-most every 200 ms, starting again at each new message, since a message that calls a tool is followed by
-another and the last message's text is the answer. The answer replaces that file; an ask that fails or
-is stopped keeps it, and a retry removes it as it starts. whooper show lists the file's text as
-`partial` on an ask without its answer, and `whooper show <run-id> --asks` prints only the run's asks,
-which takes milliseconds where the whole review takes about a second. The page reads only the asks when
-an open review's `asks/<n>.partial.md` changes, at once, even while you type in a box, and shows the
-answer so far above "Asking…", about every half second: whooper ask's 200 ms, then the 250 ms Prompting
-Time gathers changes for. The API sends a reply that follows a tool's result all at once when it ends,
-so the answer of an ask that reads files appears only at its end (seen with Claude Code 2.1.314 on
-2026-12-01). Until then whooper ask writes a line per tool call of the run to `asks/<n>.steps.txt`,
-such as "Reading diff.patch" or "Searching for readConfig in head"; whooper show lists them as `steps`
-while the ask runs, and the page shows them above the answer so far, the same way. whooper ask removes
-the file when the ask ends, except when the user stopped it, which keeps the steps with the answer so
-far until a retry. A Devin ask runs on Devin's ACP server, `devin acp` (the Agent Client Protocol:
-JSON-RPC messages, one a line, over its stdin and stdout), whose messages say each tool call and
-each piece of the reply's text as they come, so it shows its steps and answer so far as Claude's
-does, with the same burst after a tool's result; its answer is its last message's text, and
-`<n>.transcript.jsonl` keeps every message but the history a resumed session replays. A new session
-is one Devin keeps before its first prompt; a resumed one is loaded and switched to `ask_model`.
-The session runs in smart mode, and whooper ask rejects each permission request Devin makes, for a
-call smart mode would not run, since no one is there to answer it. When the server does not start, the ask runs `devin -p` as
-before, which shows its answer only at the end. A Codex ask shows its steps as it goes, and its answer so far message by message,
-since Codex prints each message only once it is whole. `[jobs] ask = "claude"` streams the answers
-about Devin's reviews too.
-
-`bin/whooper ask <run-id> --retry <n> [--json]` asks an interrupted, stopped, or failed ask again in place: it
-rewrites `asks/<n>.json` as `asking`, with the same number, thread, question, quote, and finding,
-and a prompt that carries the conversation's answered asks before it, then saves the answer or the
-failure there; while the conversation keeps its session, the retry resumes it with the question
-alone. It refuses an ask still being answered or one that has its answer. The page's Ask
-panel shows an interrupted ask as "Interrupted: the answer didn't finish." in red, with its `error`
-when its process printed one, a stopped one as
-"Stopped before the answer finished.", and a failed one as "Failed:" and why, each with Retry, which
-runs this.
 
 ### Ask conversations
 
@@ -1612,50 +1526,35 @@ Prompting Time's confirmation shows the chat (`Whooper review: owner/repo#123`),
 and your answer: `whooper approval <run-id> <request> <option> --chat <id> [--guide <text>]
 [--answer <text>]... --print`, then `--expect <fingerprint>`. `whooper run` runs 4 chats at once;
 `whooper restart` and its end stop each running turn, which ends with a note, its queue held.
-A conversation has no stall watchdog: `[ask] stall_minutes` and Retry are an ask's. A turn whose
+A conversation has no stall watchdog. A turn whose
 agent goes silent, as Devin does on a dead connection, ends at `[ask] timeout_minutes` (30) with
 `timed out after …`, or sooner when Devin gives up on the connection after about 10 minutes offline
 with `Connection error, send a message to continue retrying`; the chat shows the error, and your
 next message resumes the session.
 
 An answer adds as a draft comment on the line its conversation's quote sits on, or to the review's
-message, with `whooper draft <run-id> add <path> <side> <line> <text> --from-chat <id>`. Swarm
-agents, captures, and fix agents keep their asks, below, which a follow-up (`--thread`) goes on
-with.
+message, with `whooper draft <run-id> add <path> <side> <line> <text> --from-chat <id>`.
 
-### Stop an ask
+The jobs Whooper starts itself are chats too: a swarm agent's, a change capture's, and the fix
+agent's, below. Each is a chat whose first message is its brief, which `whooper show --asks` lists
+with its `kind` (`swarm`, `capture`, or `fixes`), and, for a swarm agent, its `angle`, or for a
+capture, its number; the Ask panel names it by what it does, such as "Swarm · Edge-case inputs".
+Each runs on its job's AI and model, with its own time limit, in a `swarm-<k>` checkout folder rather
+than the `ask-<n>` ones, and holds the folder until the chat is idle, as a question's does. A message
+in its chat goes on with the job: a capture's collects its frames again, and the fix agent's its
+fixes, once its turn ends. Its chat's Stop ends its turn, as any chat's does.
 
-`bin/whooper ask <run-id> --stop <n> [--json]` stops ask n while its agent answers. The Ask panel's
-Stop button beside "Asking…" runs it, as does Esc while the focus is in the panel and an ask of the
-conversation it shows runs; Esc that closes the selection bar, the Comment box, or the find bar does
-only that. It refuses a number that names no saved ask, an ask that is not being answered, and one
-whose recorded `pid` is not that ask's whooper ask: a live whooper ask whose command line names the run
-and that started no later than the record's `started_at`. Otherwise it writes `asks/<n>.stop` and sends
-that process TERM. whooper ask then stops its agent's process tree as for any signal (TERM, then
-SIGKILL 4 seconds later), sees the file, and saves the record as `stopped`, keeping
-`asks/<n>.partial.md` and `asks/<n>.steps.txt`, and exits 1. A whooper ask that has not saved its
-record 8 seconds after the TERM is killed with SIGKILL, along with the process trees of its children,
-which run in sessions of their own, and whooper ask --stop saves the record itself. It removes
-`asks/<n>.stop` either way, and a retry removes it too. An ask that ended on its own meanwhile keeps
-what it saved. It writes only in the run's `asks/` folder and posts nothing.
+The Ask panel's queue, Stop, and steering are AgentChat's, over `whooper ask --chat`, above: a
+message sent while a turn runs waits in the chat's queue, which a stopped or failed turn holds
+until you resume it.
 
-### Queue follow-ups
+### Older asks
 
-While an answer runs, the Ask panel's box stays open: its button says Queue, and each follow-up sent
-then waits under the answer, in a list headed "Queued · 2", with Send now, Edit, and Remove. ↑ in the
-empty box edits the last one. When an answer ends, the page asks the next as a follow-up in the same
-conversation, one at a time, in order. An answer you stopped (Stop, or Esc, which presses it), one
-that failed or was interrupted, or a follow-up whooper ask refused before it started, which goes back
-first in the list, pauses the list with Resume and Clear: "Queue paused: you stopped the answer".
-Send now stops the answer that runs and asks that one next.
-A follow-up waits too while you edit it.
+A Whooper from before every conversation was a chat saved each ask as `asks/<n>.json`. This Whooper
+no longer writes, lists, or resumes them, and `whooper show` leaves them out; the files stay in the
+run folder, and a one-time conversion of Whooper's state turns each conversation in them into a
+chat, which then lists as any other.
 
-The page sends each queued follow-up itself. `bin/whooper ask <run-id> --queue <n> [--queued
-<question>]... [--json]` only saves conversation n's list, in order, in `asks/queue.json`, by the
-number of the conversation's first ask; none clears it. whooper show lists the file as `ask_queue`, so
-the list comes back after the page reloads, as when Prompting Time restarts: the answer that ran was
-interrupted, so the list waits for Resume. It refuses a number that names no conversation's first ask
-and an empty question.
 
 ## Try to break a PR (swarm mode)
 
@@ -1673,31 +1572,26 @@ Each option overrides a setting for this swarm:
 | `--model M` | `[agents.<ai>] swarm_model` | that AI's model for Ask |
 | `--timeout MIN` | `[swarm] timeout_minutes`, each agent's time limit, at most 60 | `[ask] timeout_minutes` |
 
-The options reach the agents' asks as settings laid over the config for those runs (the
-`WHOOPER_SETTINGS` environment variable, a JSON object merged table by table), and each agent's first
-ask records the AI, model, and limit it ran on as `swarm: {"angle", "title", "ai", "model",
-"timeout_minutes"}`, so its conversation's follow-ups and retries run on them too.
-Each agent is an ask, `bin/whooper ask <run-id> --swarm <angle>`, whose question is its angle's
-brief: work at the PR's head with its merge base beside it, build, run the tests, write new tests or
+Each agent's chat keeps the AI, model, and limit it runs on with its settings, so a message in it
+runs on them too. Each agent is a chat ([Ask conversations](#ask-conversations)) whose first message
+is its angle's brief: work at the PR's head with its merge base beside it, build, run the tests, write new tests or
 scripts and run them, and report each break it reproduced, most serious first, with the exact command
 or test that shows it and the output it got, what should happen instead, and the changed line that
 causes it; then what it suspects but could not reproduce, or what it tried when nothing broke. It
-pushes, posts, and comments nowhere, as any ask. With eevee's config naming a provider for
+pushes, posts, and comments nowhere, as any Ask conversation. With eevee's config naming a provider for
 `[whooper] swarm`, each agent runs there instead ([Swarms on a provider](#swarms-on-a-provider)).
 
-The agents run as asks do ([Ask about a review](#ask-about-a-review)), on the swarm's AI, each in a
-session of its own so they go on after the command ends, but in checkout folders of their own,
-`swarm-0` to `swarm-5` beside the asks' `ask-0` and `ask-1`, so they run side by side and take no
-folder from your own questions. A follow-up or a retry in a swarm agent's conversation stays in its
-folder. The command returns once each agent's ask has saved its record, and prints which ask each is;
-`--json` prints `{"run_id", "asks": [{"id", "angle", "title"}]}`.
-An agent's ask that ends before it saved its record, as when the review still runs, stops the command
-with its reason; the agents started before it go on. It refuses more agents than angles.
+The agents run as Ask conversations do ([Ask about a review](#ask-about-a-review)), on the swarm's
+AI, each in a session of its own that the chats' host runs, so they go on after the command ends,
+but in checkout folders of their own, `swarm-0` to `swarm-5` beside the asks' `ask-0` and `ask-1`,
+so they run side by side and take no folder from your own questions. A message in a swarm agent's
+chat goes on in its folder while the chat holds it. The command returns once each agent's chat has
+its brief, and prints which chat each is; `--json` prints `{"run_id", "asks": [{"chat", "angle",
+"title"}]}`. It refuses while the review still runs, and more agents than angles.
 
 On the page, the Ask panel's Swarm button runs it and opens the first agent's conversation; the others
 are listed under Other conversations as "Swarm · Failure paths" and so on. Each agent's brief shows
-folded, under "Swarm agent · Edge-case inputs: try to break this PR". Its answer offers Draft comments,
-as any answer, to turn a break into a draft comment on its line. Each agent is a paid run of the
+as its chat's first message. Each agent is a paid run of the
 swarm's AI. The page's Settings tab sets the `[swarm]` defaults, and the swarm's AI and model under
 AI and Models.
 
@@ -1706,9 +1600,9 @@ AI and Models.
 `bin/whooper capture <run-id> [--ai AI] [--model M] [--timeout MIN] [--json]` starts an agent that
 shows what the review's change does by running it, wherever running it shows something: a page or
 component, a command's output, an API response, a generated file, an error message, a log line. It is
-an ask, `bin/whooper ask <run-id> --capture <n>`, on the swarm's AI, model, and limit (the options
+on the swarm's AI, model, and limit (the options
 override them as `whooper swarm`'s do), in a swarm checkout of its own, with the merge base beside the
-head. Its brief asks it to pick at most 8 scenarios, make each the same way at the merge base and at
+head. It is a chat whose first message is its brief ([Ask conversations](#ask-conversations)). Its brief asks it to pick at most 8 scenarios, make each the same way at the merge base and at
 the head (the same command, inputs, data, URL, window size, and seed, with timestamps, IDs, and ports
 replaced by fixed text), and save each pair as a frame in `captures/<n>/` in the run folder:
 `base/<k>.png` and `head/<k>.png`, screenshots of the same size taken with headless Chrome when the Mac
@@ -1716,10 +1610,12 @@ has it, or `base/<k>.txt` and `head/<k>.txt` for text. A scenario the change add
 one it removes has no head file. It writes `captures/<n>/capture.json` last, as
 `schemas/capture.json` says: `status` (`captured`, or `not_showable` when running code shows nothing
 the change does, such as a pure refactor), `summary`, and `frames`, each `title`, `kind` (`image` or
-`text`), `base`, `head`, `how`, and `note`. It returns once the ask started; the capture goes on.
+`text`), `base`, `head`, `how`, and `note`. It returns once the chat has its brief; the capture goes
+on, and once its turn ends, Whooper moves the frames into the run's `captures/<n>/`. A message in its
+chat, such as "Try again with the dark theme", collects them again once that turn ends.
 
 **The red boxes.** `whooper show <run-id>` lists the run's captures as `captures`: each one's `id`, its
-`ask`, `status` (`capturing` while the ask runs, `captured`, `not_showable`, or `failed` with
+`chat`, `status` (`capturing` while its chat's turn runs, `captured`, `not_showable`, or `failed` with
 `problem`, as when the agent ended without a `capture.json` that fits the schema), `summary`, and
 `frames`. For each screenshot frame, Whooper compares the two PNGs in squares of 8 pixels: a square
 where a pixel's red, green, blue, or alpha moved by more than 32 of 255, or that only one side has, as
@@ -1738,7 +1634,7 @@ Capture the change to start one, and Play the change, which shows the capture in
 place. The player switches between Before and After every 1.2 seconds, like a short video of the
 change, with red boxes drawn over each screenshot at its scale and around each run of changed lines;
 Pause holds a side, Before and After show one, a checkbox hides the boxes, and j and k step through the
-frames. The capture's conversation is in the Ask panel as "Swarm · Change capture". Views turns the
+frames. The capture's chat is in the Ask panel as "Change capture". Views turns the
 line off. For your own work, `bin/whooper review-local-work --capture --wait` runs a capture once the review
 ends and returns its frames ([Review your local work](#review-your-local-work)).
 
@@ -1747,17 +1643,18 @@ ends and returns its frames ([Review your local work](#review-your-local-work)).
 `bin/whooper fixes <run-id> [--json]` starts an agent that makes a fix for each draft comment you
 included that has no fix yet, so a comment with one clear answer can carry its change. A question,
 or a request for evidence (kind `evidence`: run this on main and the branch and link the results,
-attach screenshots, give benchmark numbers), has no fix and is never sent. It is an ask,
-`bin/whooper ask <run-id> --fixes <n>`, on the swarm's AI and on `[agents.<ai>] fixes_model`, else
+attach screenshots, give benchmark numbers), has no fix and is never sent. It is a chat whose first
+message is its brief ([Ask conversations](#ask-conversations)), the review's one fix agent chat, on
+the swarm's AI and on `[agents.<ai>] fixes_model`, else
 the swarm's model (`swarm_model`, else the model for Ask), its follow-ups too (**Model for the fix
 agent** in Prompting Time), in a swarm checkout of its own at the review's head with the merge base
 beside it, at
 `[agents.<ai>] fixes_level` ([Choosing the AI](#choosing-the-ai)): by default `"full"` on Devin and
 Claude Code, where it runs `npm ci`, tests, and `git commit` without asking but what [the deny
 list](#what-reviews-and-fixes-may-not-do) refuses, and `"auto"` on Codex, whose sandbox runs them in
-the fix's checkout. At `"ask"` each command its mode wouldn't run on its own waits for your answer at
-the top of the review's page, and the Fixes line says so. A follow-up in the fix conversation runs at
-`fixes_level` too; every other ask keeps the ask's mode (Claude's auto mode, Devin's smart mode, or
+the fix's checkout. At `"ask"` each command its mode wouldn't run on its own waits in its chat for
+your confirmed answer, as an Ask conversation's does, and the Fixes line says so. A message in the
+fix agent's chat runs at `fixes_level` too; every other chat keeps the ask's mode (Claude's auto mode, Devin's smart mode, or
 Codex's workspace-write sandbox).
 A review starts its first fixes itself once its findings are final, unless `[fixes] auto = false`,
 which leaves them to Generate fixes; a review of local work (every `whooper review-local-work`, whose
@@ -1766,7 +1663,7 @@ included comment to fix, one already submitted, and one being stopped start none
 config running asks on a provider none starts, since the fix conversation runs on this Mac only. On this Mac the fixer works in the review's own checkout, which
 the review puts back to the head as committed, keeping ignored files such as installed packages, and
 moves to a swarm folder with what its setup script left running, so the folder's teardown runs once
-the conversation lets it go, or at once when the fixer's ask fails to start; with every swarm
+the chat lets it go, or at once when the fixer's chat fails to start; with every swarm
 folder in use, or on a provider, it takes a swarm folder of its own. The review refuses to move its
 worktrees over a folder that is a worktree of another clone, rather than leave that clone listing a
 worktree that is gone, and keeps its checkout. A failure to start says why on the review's output (`whooper-review: no automatic
@@ -1792,7 +1689,7 @@ asks it to:
 It writes `.whooper-fixes/fixes.json` in its working directory last, as `schemas/fixes.json` says:
 one entry per comment, `comment`, `status` (`fixed`, `declined`, or `doesnt_hold`), `reason`,
 `commit`, and `tests_run`. The command writes the comments it sends in `fixes/<n>/comments.json` in
-the run folder and returns once the ask started. When the ask ends, Whooper drops each entry that
+the run folder and returns once the chat has its brief. When its turn ends, Whooper drops each entry that
 breaks the schema or names a comment it was not asked about, saves each fixed entry's commit as a
 patch (`git format-patch`) in `fixes/<n>/`, refusing a commit that is not on top of the review's
 head, and checks in a throwaway index whether the patch applies alone on the head. A patch that
@@ -1800,11 +1697,11 @@ doesn't names the earlier fixes it needs in `depends_on`. It writes what it foun
 `fixes/<n>/result.json`. It refuses a submitted review, one whose fix agent still runs, and one with
 no included comment to fix. Nothing is pushed or posted until you submit with the fixes (below).
 
-Running it again asks the same conversation, which keeps its checkout and commits while it holds its
-folder, about the comments with no current fix: new ones, declined ones, and those whose text you
-changed since their fix. A follow-up you ask in the fix conversation, such as "make 2's fix keep the
-old name", collects its fixes.json again into the newest generation. Once the conversation has let its
-folder go, after 30 idle minutes or to another conversation, its next ask commits the saved patches
+Running it again sends the same chat a message, which keeps its checkout and commits while it holds
+its folder, about the comments with no current fix: new ones, declined ones, and those whose text you
+changed since their fix. A message you send in the fix agent's chat, such as "make 2's fix keep the
+old name", collects its fixes.json again into the newest generation once its turn ends. Once the chat
+has let its folder go, after 30 idle minutes or to another conversation, its next turn commits the saved patches
 again (`git am`) on a fresh checkout of the head, with its fixes.json, and tells the agent which
 fixes did not apply. Those no longer count as fixed, in `whooper show` or for submit, even when an
 older generation's `result.json` still lists them (`fixes/unrestored.json` records each, until its
@@ -1816,15 +1713,15 @@ again: each carried comment's current fix there (fixed, not stale, for the same 
 applies on the new head, checked in a throwaway index of the head, after the fixes it depends on,
 which must carry too, and after every fix carried before it. A rebase with no code change carries
 every one; a fix the new head changed under is not carried, and its comment is fixed again. They are
-saved as a generation of their own with no ask, `fixes/<n>/`, whose `result.json` names the earlier
+saved as a generation of their own with no chat, `fixes/<n>/`, whose `result.json` names the earlier
 run in `carried_from`, as each fix's `carried_from` names the run, generation, and comment it came
 from. The automatic fixer and Generate fixes count them as fixed, submit pushes them in order on the
 new head, and the fix conversation's checkout has them committed on top of the head, so a fix the
 agent lists again unchanged stays carried.
 
-`whooper show <run-id>` lists them as `fixes`: `jobs`, each generation's `id`, `ask`, `status`
-(`fixing`, `done`, or `failed` with `problem`), `dropped`, and `approvals`, those a fixing agent
-waits on, which `bin/whooper approval <run-id> <id> <option-id>` answers as a review's; and `comments`, by comment ID, the
+`whooper show <run-id>` lists them as `fixes`: `jobs`, each generation's `id`, `chat`, `status`
+(`fixing`, `done`, or `failed` with `problem`), `dropped`, and `needs_you`, whether its chat waits on
+your answer; and `comments`, by comment ID, the
 newest fix of each, with `status`, `reason`, `commit`, `tests_run`, `patch` (its text),
 `applies_alone`, `depends_on`, `stale` (your comment's text changed since), `carried_from` (above),
 and `included`: your
@@ -4443,11 +4340,11 @@ An ask runs where its review ran ([Ask about a review](#ask-about-a-review)): a 
 about a review whose agent ran on a provider (`run.json`'s `place.ran.agent`) is a chat that runs on
 that provider, which `whooper show --asks` lists with `"provider"` and `"ask"`, the ask number its
 environments' labels carry. A swarm agent's conversation runs where the swarm ran, each later message
-where its first did, which that ask's record names as `place`, such as `"place": "coreweave"`. The fix
+where its first did. The fix
 conversation ([Fix the comments](#fix-the-comments-fixes)) and a change capture's run on this Mac: the
 fix agent pushes with your git login, which never goes into a provider's environment, and a capture's
 frames are read from this Mac's checkout. `[whooper] ask` in eevee's config moves no ask; while it
-names a provider, `whooper ask --fixes` is refused, saying the fix conversation runs on this Mac only.
+names a provider, `whooper fixes` is refused, saying the fix conversation runs on this Mac only.
 
 A conversation runs as one agent session in an environment from the review's setup snapshot, as a
 swarm agent does. A review deletes its own snapshot as it ends, so the first message about it
@@ -4467,17 +4364,14 @@ run there.
 first message waits for the environment to start, about 30 to 60 seconds on CoreWeave, and the chat
 says "Working in an environment on provider <name>, which stays while the conversation goes on."; a
 follow-up goes to the live environment and takes a few seconds plus the agent's own time, and one
-sent while a turn runs waits in the chat's queue. A swarm agent's conversation, which isn't a chat,
-lives in a host process of its own, `whooper ask <run-id> --host <thread>`, which each of its
-messages talks to over a socket in your temporary folder, named in `asks/<thread>.host.json`
-(`<thread>` is the number of the conversation's first ask; the host writes what it says to
-`<thread>.host.log`), and which exits a minute after the pause below.
+sent while a turn runs waits in the chat's queue. A swarm agent's chat is one too. While `whooper run`
+is not running, the command that sent the message starts `whooper chat-host` apart from itself,
+which serves the chats until none has work, its session's idle time below included, and the
+Processes tab lists it while it runs.
 
 After `[ask] provider_idle_minutes` (15 by default, at most 1440) without a message, or a Stop, the
 conversation's session closes: the agent stops, and what it needs next time comes back to Whooper's
-state before its environment is deleted, for a chat into its folder, `chats/<id>/provider/` (a swarm
-agent's conversation's into the run's `asks/` folder, as `<thread>.state.tar.gz` and
-`<thread>.workspace/`):
+state before its environment is deleted, into the chat's folder, `chats/<id>/provider/`:
 
 - `state.tar.gz`: the CLI's session, never with its login (eevee's README, Session carry).
 - `workspace/`: what the agent changed in the checkouts, as `head.patch` and `base.patch`,
@@ -4712,7 +4606,7 @@ sends back what it prints and its exit code as it runs. A read that runs over 10
 64 MB, or whose caller is gone is stopped. Each read goes on a line of the job's audit log, with its
 arguments, its result (`ok`, `failed`, `refused`, `timed out`, `too large`, `caller gone`, or
 `stopped`), its exit code, and the bytes it printed: `github-reads.jsonl` in a review's run
-directory, `asks/<n>.github-reads.jsonl` for an ask, and `<prefix>.github-reads.jsonl` beside the
+directory, `github-reads.jsonl` in an Ask conversation's folder in the chats' store, and `<prefix>.github-reads.jsonl` beside the
 other files of a request lookup or explain-code run.
 
 `whooper ask-read` reads only the repos the config has a `[repos]` table for, and only these, each
@@ -5025,7 +4919,7 @@ Largest:
 whooper-run and whooper-round write each of their files through a temporary file and a rename, so a
 program watching the directory never reads half of one, whooper-draft and whooper-submit write a
 run's `drafts.json`, `submit-request.json`, and `submit.json` the same way, whooper-ask its
-`asks/<n>.json`, and whooper-review, whooper-submit, whooper-rerun, and whooper-remove write the recheck
+`chats.json`, and whooper-review, whooper-submit, whooper-rerun, and whooper-remove write the recheck
 list's files the same way too. Commands that read such a file and write it back hold a lock on its
 folder meanwhile, so of two at once neither drops the other's change: whooper-round and whooper-run
 adding to `rounds.jsonl`, whooper-draft changing `drafts.json`, and whooper-select taking items off

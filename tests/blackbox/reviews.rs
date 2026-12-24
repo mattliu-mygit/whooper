@@ -1059,7 +1059,7 @@ fn show_prints_a_finished_review() {
         json!({"run_id": Reviews::name(&run), "run": read_json(&run.join("run.json")), "title": TITLE, "author": "alice",
             "outcome": "reviewed", "nothing_to_review": null, "findings": findings_json("look_first", findings, ""),
             "safe_to_approve": false, "drafts": {"event": "COMMENT", "message": "", "findings": {"1": {"included": true}}},
-            "diff": DIFF, "failure": null, "failure_log": null, "asks": [], "ask_queue": {}, "submitted": null, "cause": null, "head_sha": "h1",
+            "diff": DIFF, "failure": null, "failure_log": null, "submitted": null, "cause": null, "head_sha": "h1",
             "rebased": null, "hold": null, "removed_by_user": false, "overview": null, "overview_problems": [],
             "overview_dropped": null, "dropped_problems": [], "commits_since_review": null, "since_impact": null, "co_change": [], "connections": null, "test_gaps": null, "examples": null, "places_patch": null, "code_explains": [],
             "description": "", "description_html": null, "description_images": [], "pr_details": null, "stack": null, "follow_up": null, "sessions": null})
@@ -1072,7 +1072,7 @@ fn show_prints_a_finished_review() {
 #[test]
 fn show_prints_a_review_that_failed_stopped_early_or_still_runs() {
     let r = Reviews::new();
-    let mut nothing = json!({"nothing_to_review": null, "findings": null, "safe_to_approve": false, "drafts": null, "failure_log": null, "asks": [], "ask_queue": {}, "captures": [], "fixes": {"jobs": [], "comments": {}}, "submitted": null, "rebased": null,
+    let mut nothing = json!({"nothing_to_review": null, "findings": null, "safe_to_approve": false, "drafts": null, "failure_log": null, "captures": [], "fixes": {"jobs": [], "comments": {}}, "submitted": null, "rebased": null,
         "overview": null, "overview_problems": [], "overview_dropped": null, "dropped_problems": [], "commits_since_review": null, "since_impact": null, "co_change": [], "connections": null,
         "test_gaps": null, "examples": null, "places_patch": null, "code_explains": [], "description": "", "description_html": null, "description_images": [], "pr_details": null, "stack": null, "follow_up": null, "sessions": null, "activity": [], "setup_tail": null});
     // Past json!'s limit of keys in one object.
@@ -1336,43 +1336,6 @@ fn show_prints_the_drafts_and_the_review_submit_posted() {
     assert_eq!(
         keys(&r.shown(&run), &["outcome", "drafts", "submitted"]),
         json!({"outcome": "reviewed", "drafts": drafts, "submitted": posted})
-    );
-}
-
-#[test]
-fn show_lists_the_asks_in_number_order() {
-    let r = Reviews::new();
-    let run = r.run(HOUR, 12);
-    r.finish(&run, "look_first", vec![bug()], "");
-    let ask = |n: i64| {
-        json!({"question": format!("Question {n}?"), "finding": if n == 2 { json!("1") } else { Value::Null },
-        "answer": format!("Answer {n}."), "agent": "claude", "started_at": "2031-07-27T02:00:00Z",
-        "ended_at": "2031-07-27T02:01:00Z", "transcript": run.join(format!("asks/{n}.transcript.jsonl")).display().to_string()})
-    };
-    for n in [2, 10, 1] {
-        r.write(&run, &format!("asks/{n}.json"), &ask(n).to_string(), 30 + n);
-    }
-    for name in [
-        "1.prompt.md",
-        "1.transcript.jsonl",
-        "10.devin-config.json",
-        "11.json.tmp",
-        "3.prompt.md",
-    ] {
-        fs::write(run.join("asks").join(name), "{}").unwrap();
-    }
-    // Each comes with its number and, for an ask saved before conversations, its own as its thread, and
-    // as an ask saved before statuses, answered.
-    let listed = |n: i64| {
-        let mut a = ask(n);
-        a["id"] = json!(n);
-        a["thread"] = json!(n);
-        a["status"] = json!("answered");
-        a
-    };
-    assert_eq!(
-        r.shown(&run)["asks"],
-        json!([listed(1), listed(2), listed(10)])
     );
 }
 

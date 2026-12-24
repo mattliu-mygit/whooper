@@ -1181,16 +1181,6 @@ pub fn ask_facts(run: &Path, question: &str, context: &AskContext) -> Result<Str
             lines.push(format!("- {}: {what}", run.join(name).display()));
         }
     }
-    // An ask still being answered, or one that got no answer, has nothing to read yet.
-    for path in crate::ask::ask_files(run)
-        .into_iter()
-        .filter(|p| crate::ask::read_ask(p).is_some_and(|a| a["status"] == "answered"))
-    {
-        lines.push(format!(
-            "- {}: an earlier question about this review, with its answer",
-            path.display()
-        ));
-    }
     if let Some(id) = finding {
         lines.extend(finding_section(run, &result, id)?);
     }
@@ -1241,58 +1231,6 @@ pub fn ask_facts(run: &Path, question: &str, context: &AskContext) -> Result<Str
             ]);
         }
     }
-    lines.extend([
-        String::new(),
-        "## The question".into(),
-        String::new(),
-        question.to_string(),
-    ]);
-    Ok(lines.join("\n") + "\n")
-}
-
-/// A follow-up's prompt for the session its conversation's earlier asks ran in, which has the
-/// instructions, the record's files, the workspace, and the stack from the conversation's first
-/// prompt: the record's files that changed since asked_at, a Unix time in milliseconds, such as
-/// drafts.json once the user edited a draft, the draft comments that changed since `drafts`, the
-/// session's last ask's draft_comments, with their text, and the question. Such a conversation is a
-/// swarm agent's, a capture's, or a fix agent's (src/ask.rs), about no finding or quote.
-pub fn ask_resumed(
-    run: &Path,
-    question: &str,
-    asked_at: i64,
-    drafts: Option<&Value>,
-) -> Result<String> {
-    let mut lines: Vec<String> = vec![
-        "## A follow-up".into(),
-        String::new(),
-        "The user asks a follow-up question in this conversation. Answer it as the instructions at its start say, in Markdown.".into(),
-    ];
-    let changed: Vec<String> = ASK_RECORD
-        .iter()
-        .chain(&ASK_FAILURE_RECORD)
-        .filter(|(name, _)| {
-            fs::metadata(run.join(name))
-                .and_then(|m| m.modified())
-                .is_ok_and(|t| {
-                    jiff::Timestamp::try_from(t).is_ok_and(|t| t.as_millisecond() >= asked_at)
-                })
-        })
-        .map(|(name, what)| format!("- {}: {what}", run.join(name).display()))
-        .collect();
-    if !changed.is_empty() {
-        lines.extend([
-            String::new(),
-            "These files of the review's record changed since your last answer started; read them again before you rely on what they said:".into(),
-            String::new(),
-        ]);
-        lines.extend(changed);
-    }
-    lines.extend(drafts_section(
-        run,
-        Some(drafts.unwrap_or(&Value::Null)),
-        None,
-        None,
-    ));
     lines.extend([
         String::new(),
         "## The question".into(),
@@ -1645,7 +1583,6 @@ notes = "notes.md"
                 ask: 10.0,
                 test_gaps: config::TEST_GAPS_MINUTES,
                 review_stall: config::REVIEW_STALL_MINUTES,
-                ask_stall: config::ASK_STALL_MINUTES,
                 provider_snapshot_days: config::PROVIDER_SNAPSHOT_DAYS,
                 provider_idle: config::PROVIDER_IDLE_MINUTES,
                 local_parallel: 3,

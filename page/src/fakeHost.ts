@@ -386,7 +386,7 @@ export function createFakeHost(send: (message: HostMessage) => void, options: Fa
   // What ends the wait of each ask being answered, by "<run-id> <id>", for --stop.
   const stops = new Map<string, () => void>();
   function asksOf(runId: string): Ask[] {
-    if (!asks.has(runId)) asks.set(runId, structuredClone(options.shown?.[runId]?.asks ?? record(runId, "whooper-ask").asks));
+    if (!asks.has(runId)) asks.set(runId, structuredClone(options.shown?.[runId]?.asks ?? record(runId, "whooper-ask").asks ?? []));
     return asks.get(runId)!;
   }
   /** Saves ask `id` of run `runId` changed, as whooper-ask rewrites asks/<id>.json. */
@@ -1179,6 +1179,30 @@ export function createFakeHost(send: (message: HostMessage) => void, options: Fa
    * place. --stop <n> saves an ask being answered as stopped, keeping its answer so far and steps, and
    * the ask's own call then fails. --queue <n> saves the follow-ups queued in conversation n, each
    * --queued, in order. */
+  /** Starts a job's chat in run `runId`, as whooper swarm, capture, and fixes do (ask_chat::start_job):
+   * kind, with its angle or capture, and its brief as its first message, whose turn runs as a
+   * question's does; returns its id. */
+  function startJobChat(runId: string, kind: "swarm" | "capture" | "fixes", brief: string, extra: { angle?: string; capture?: number } = {}): string {
+    const id = (chatsOf(runId).length + 1).toString(16).padStart(32, "0");
+    const r = record(runId);
+    const chat: AskChat = {
+      id,
+      run_id: runId,
+      agent: "claude",
+      quote: null,
+      from: null,
+      finding: null,
+      started_at: new Date().toISOString(),
+      context: `Whooper review: ${r.repo}#${r.pr}`,
+      chat: { format: 1, id, status: "idle", items: [], queue: [], queue_held: false, context: null },
+      kind,
+      ...extra,
+    };
+    chatsOf(runId).push(chat);
+    startTurn(runId, chat, brief);
+    return id;
+  }
+
   async function ask(args: string[]): Promise<unknown> {
     const refusal = options.refuse?.("ask", args);
     if (refusal) throw new Error(refusal);
@@ -1391,14 +1415,9 @@ export function createFakeHost(send: (message: HostMessage) => void, options: Fa
     const agents = rest.includes("--agents") ? Number(rest[rest.indexOf("--agents") + 1]) : 4;
     const started: SwarmStarted = { run_id: runId, asks: [] };
     for (const angle of SWARM_ANGLES.slice(0, agents)) {
-      const id = Math.max(0, ...asksOf(runId).map((a) => a.id)) + 1;
-      const question = `Swarm mode: try to break this pull request. Your angle: ${angle.title}.`;
-      asks.set(runId, [
-        ...asksOf(runId),
-        { id, thread: id, question, finding: null, status: "answered", answer: options.answer?.(question, rest) ?? `Nothing broke from the ${angle.angle} angle.`, swarm: angle },
-      ]);
-      changed([`runs/${runId}/asks/${id}.json`]);
-      started.asks.push({ id, ...angle });
+      const brief = `Swarm mode: try to break this pull request. Your angle: ${angle.title}.`;
+      const chat = startJobChat(runId, "swarm", brief, { angle: angle.angle });
+      started.asks.push({ chat, ...angle });
     }
     return started;
   }
@@ -1415,36 +1434,33 @@ export function createFakeHost(send: (message: HostMessage) => void, options: Fa
     return { fixes: shown };
   }
 
-  /** whooper fixes: starts a fix agent, an ask labeled Fixes that runs on, and a job that says
-   * fixing; prints what it started (--json). */
+  /** whooper fixes: starts the fix agent's chat, labeled Fixes, and a job that says fixing; prints
+   * what it started (--json). */
   async function startFixes(args: string[]): Promise<FixesStarted> {
     await options.wait?.("fixes", args);
     const refusal = options.refuse?.("fixes", args);
     if (refusal) throw new CallError(refusal);
     const [runId] = args;
-    const ask = Math.max(0, ...asksOf(runId).map((a) => a.id)) + 1;
     const before = fixes.get(runId) ?? structuredClone(options.shown?.[runId]?.fixes ?? { jobs: [], comments: {} });
     const id = Math.max(0, ...before.jobs.map((j) => j.id)) + 1;
-    asks.set(runId, [...asksOf(runId), { id: ask, thread: ask, question: "Fixes: make the fix for each review comment below.", finding: null, status: "asking", swarm: { angle: "fixes", title: "Fixes" } }]);
-    fixes.set(runId, { ...before, jobs: [...before.jobs, { id, ask, status: "fixing", problem: null }] });
-    changed([`runs/${runId}/asks/${ask}.json`, `runs/${runId}/fixes/${id}`]);
-    return { run_id: runId, fixes: id, ask, comments: 1 };
+    const chat = startJobChat(runId, "fixes", "Fixes: make the fix for each review comment below.");
+    fixes.set(runId, { ...before, jobs: [...before.jobs, { id, chat, status: "fixing", problem: null }] });
+    changed([`runs/${runId}/fixes/${id}`]);
+    return { run_id: runId, fixes: id, chat, comments: 1 };
   }
 
-  /** whooper capture: starts a capture agent, an ask labeled Change capture that runs on, and a
-   * capture that says capturing; prints what it started (--json). */
+  /** whooper capture: starts a capture agent's chat, labeled Change capture, and a capture that says
+   * capturing; prints what it started (--json). */
   async function capture(args: string[]): Promise<CaptureStarted> {
     const refusal = options.refuse?.("capture", args);
     if (refusal) throw new CallError(refusal);
     const [runId] = args;
-    const ask = Math.max(0, ...asksOf(runId).map((a) => a.id)) + 1;
     const before = captures.get(runId) ?? structuredClone(show(runId).captures ?? []);
     const id = Math.max(0, ...before.map((c) => c.id)) + 1;
-    const question = "Change capture: show what this change does by running it.";
-    asks.set(runId, [...asksOf(runId), { id: ask, thread: ask, question, finding: null, status: "asking", swarm: { angle: "capture", title: "Change capture" } }]);
-    captures.set(runId, [...before, { id, ask, status: "capturing", summary: null, frames: [], problem: null }]);
-    changed([`runs/${runId}/asks/${ask}.json`, `runs/${runId}/captures/${id}`]);
-    return { run_id: runId, capture: id, ask };
+    const chat = startJobChat(runId, "capture", "Change capture: show what this change does by running it.", { capture: id });
+    captures.set(runId, [...before, { id, chat, status: "capturing", summary: null, frames: [], problem: null }]);
+    changed([`runs/${runId}/captures/${id}`]);
+    return { run_id: runId, capture: id, chat };
   }
 
   /** whooper explain-code <run-id> --file <path> --name <name> --lines <a>-<b>: prints a saved
@@ -1810,9 +1826,7 @@ export function createFakeHost(send: (message: HostMessage) => void, options: Fa
         const guideAt = rest.indexOf("--guide");
         const guidance = guideAt >= 0 ? rest[guideAt + 1] : undefined;
         const review = { ...fixtures.status(), ...options.status }.reviews.find((r) => r.run_id === runId);
-        // Or one its fix agent waits on, which whooper show lists in its fixing job.
-        const fixing = fixesShown(runId).fixes?.jobs.find((job) => job.approvals?.some((a) => a.id === id));
-        const approval = review?.progress?.approvals?.find((a) => a.id === id) ?? fixing?.approvals?.find((a) => a.id === id);
+        const approval = review?.progress?.approvals?.find((a) => a.id === id);
         if (!approval) throw new CallError(`whooper approval: nothing answered: no request ${id} waits`, { stage: "preview", exit_code: 1 });
         const chosen = approval.options.find((o) => o.option_id === option);
         if (!chosen) throw new CallError(`whooper approval: nothing answered: ${option} isn't one of ${approval.options.map((o) => o.option_id).join(", ")}`, { stage: "preview", exit_code: 1 });
@@ -1823,7 +1837,7 @@ export function createFakeHost(send: (message: HostMessage) => void, options: Fa
         // eevee-chat's text for a job's answer: the review's run, its context, the request, and the answer.
         const request = {
           job: runId,
-          context: `Whooper ${fixing ? "fix agent" : "review"}: ${review!.repo}#${review!.pr}`,
+          context: `Whooper review: ${review!.repo}#${review!.pr}`,
           request: id,
           agent_asks: approval.title,
           detail: approval.detail,
@@ -1833,16 +1847,9 @@ export function createFakeHost(send: (message: HostMessage) => void, options: Fa
           ...(guidance === undefined ? {} : { guidance }),
         };
         if (!(await options.confirmApproval?.(JSON.stringify(request, null, 2)))) throw new CallError("Nothing ran: the confirmation was cancelled.", { stage: "cancelled" });
-        if (fixing) {
-          const given = fixesShown(runId).fixes!;
-          const jobs = given.jobs.map((job) => (job.id === fixing.id ? { ...job, approvals: job.approvals!.filter((a) => a.id !== id) } : job));
-          fixes.set(runId, { ...given, jobs });
-          changed([`runs/${runId}/fixes/${fixing.id}`]);
-        } else {
-          const answered = { ...review!, progress: { ...review!.progress!, approvals: review!.progress!.approvals!.filter((a) => a.id !== id) } };
-          options.status = { ...options.status, reviews: options.status!.reviews!.map((r) => (r.run_id === runId ? answered : r)) };
-          changed([`runs/${runId}/approvals`]);
-        }
+        const answered = { ...review!, progress: { ...review!.progress!, approvals: review!.progress!.approvals!.filter((a) => a.id !== id) } };
+        options.status = { ...options.status, reviews: options.status!.reviews!.map((r) => (r.run_id === runId ? answered : r)) };
+        changed([`runs/${runId}/approvals`]);
         return `Answered ${approval.title}: ${chosen.label}${guidance === undefined ? "" : ", with your guidance"}\n`;
       }
       case "pause":

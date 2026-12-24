@@ -55,7 +55,7 @@ export function FailedReview(props: { store: PageStore; shown: Shown }) {
   const [error, setError] = createSignal<string | null>(null);
   // An ask of the old format still being answered, or one that got none, shows once it has its
   // answer; one the page asked shows from its reply until whooper show lists it.
-  const answers = () => askThreads(props.shown.asks, store.state.asked).flat().filter((a) => askStatus(a) === "answered");
+  const answers = () => askThreads(props.shown.asks ?? [], store.state.asked).flat().filter((a) => askStatus(a) === "answered");
   const chats = () => props.shown.chats ?? [];
   // The chat Ask why sent its question to, whose turn the form waits for.
   const [waitingOn, setWaitingOn] = createSignal<string | null>(null);

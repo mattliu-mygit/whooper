@@ -832,7 +832,7 @@ export function createPageStore(link: HostLink) {
         seedQueues(id, shown.ask_queue);
         whenNotTyping(id, "review", () => {
           // A read that finds what the page shows changes nothing, so nothing draws again.
-          shown.asks = keepStreamed(state.shown?.run_id === id ? state.shown.asks : undefined, shown.asks);
+          shown.asks = keepStreamed(state.shown?.run_id === id ? state.shown.asks : undefined, shown.asks ?? []);
           // A review that ended well comes without its steps, which its Steps view read and keeps.
           if (stepsShown === id && shown.activity === undefined && state.shown?.run_id === id) {
             shown.activity = state.shown.activity;
@@ -991,7 +991,7 @@ export function createPageStore(link: HostLink) {
   }
 
   /** The open review's asks as the Ask panel shows them, or null when run `run` is not the one shown. */
-  const shownAsks = (run: string) => (state.shown?.run_id === run ? askThreads(state.shown.asks, state.asked).flat() : null);
+  const shownAsks = (run: string) => (state.shown?.run_id === run ? askThreads(state.shown.asks ?? [], state.asked).flat() : null);
 
   /** Run `run`'s asks as whooper show reads them now, or as the page shows them when the read fails. */
   async function asksNow(run: string): Promise<Ask[]> {
@@ -1079,26 +1079,28 @@ export function createPageStore(link: HostLink) {
   }
 
   /** Starts whooper fixes on the open review, an agent that fixes the included comments with no fix
-   * yet, then reads the review again, so the fix job and its conversation show; resolves with what it
+   * yet, then reads the review and its chats again, so the fix job and its chat show; resolves with what it
    * started. */
   async function startFixes(): Promise<FixesStarted> {
     const id = runId();
     try {
       return (await call("fixes", [id, "--json"])) as FixesStarted;
     } finally {
-      if (openRun() === id) await readReview(id);
+      // The job, and its chat, which the review's chats read lists.
+      if (openRun() === id) await Promise.all([readReview(id), readAsks(id)]);
     }
   }
 
   /** Starts whooper capture on the open review, an agent that shows what the change does by running
-   * it, then reads the review again, so the capture and its conversation show; resolves with what it
+   * it, then reads the review and its chats again, so the capture and its chat show; resolves with what it
    * started. */
   async function startCapture(): Promise<CaptureStarted> {
     const id = runId();
     try {
       return (await call("capture", [id, "--json"])) as CaptureStarted;
     } finally {
-      if (openRun() === id) await readReview(id);
+      // The job, and its chat, which the review's chats read lists.
+      if (openRun() === id) await Promise.all([readReview(id), readAsks(id)]);
     }
   }
 
@@ -1802,7 +1804,7 @@ export function createPageStore(link: HostLink) {
       editingQueue.add(key);
       return () => {
         editingQueue.delete(key);
-        advanceShown(id, state.shown?.run_id === id ? state.shown.asks : []);
+        advanceShown(id, state.shown?.run_id === id ? (state.shown.asks ?? []) : []);
       };
     },
     /** Asks conversation `thread`'s next queued follow-up after a failure paused the queue. */

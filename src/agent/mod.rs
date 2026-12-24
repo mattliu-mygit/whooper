@@ -28,28 +28,25 @@
 //!   write to Slack unless the user asks in the conversation. It reads GitHub through its
 //!   broker only, so it can't post to GitHub or push. It reads any PR's head from read-only checkouts
 //!   with whooper ask-read
-//!   (src/ask_trees.rs). A conversation's asks run in one session, which each follow-up resumes, and
-//!   which goes once the conversation lets its checkout folder go (src/ask_workspace.rs). A fix
-//!   agent's ask (src/fixes.rs) runs at [agents.<agent>] fixes_level instead: by default at full on
-//!   Devin and Claude Code, denied what deny.rs lists, since their auto modes refuse or ask about the
-//!   installs, tests, and commits its fixes need, and at auto on Codex, whose sandbox runs those; at
-//!   ask as an eevee session whose approvals wait on the user (session.rs).
+//!   (src/ask_trees.rs). A conversation is a chat (src/ask_chat.rs, chat.rs), one eevee session that
+//!   eevee-chat's host keeps between messages. The fix agent's chat (src/fixes.rs) runs at
+//!   [agents.<agent>] fixes_level instead: by default at full on Devin and Claude Code, denied what
+//!   deny.rs lists, since their auto modes refuse or ask about the installs, tests, and commits its
+//!   fixes need, and at auto on Codex, whose sandbox runs those; at ask its approvals wait in the
+//!   chat for the user's confirmed answer.
 //! - A run that only reads a review's record, as whooper explain-code's, may
 //!   read the record, read-only checkouts of any PR's head, any PR with gh's PR read commands and
 //!   whooper ask-read, and the web, and writes nothing but its answer.
 //! - A request's resolution may only run gh pr list, gh pr view, and gh search prs, which read GitHub
 //!   through its broker, and writes nothing but its answer.
 //!
-//! A review, a judgment on the poll model, and an ask run through eevee (once.rs), each adapter saying
-//! the job as eevee takes it: a level, whose settings load, and the CLI's own options; an ask also
-//! names the session it resumes. A Devin ask runs on Devin's ACP server instead (devin::converse), and
-//! through eevee only when the server does not start, or as an eevee session for a fix agent above
-//! auto. Every other job, and Devin's ACP server, runs in a session of its own (proc::spawn). Either
-//! way a time limit or a stop ends the CLI with everything it started.
+//! A review and a judgment on the poll model run through eevee (once.rs), and an ask's chat session
+//! is made from the same (chat.rs), each adapter saying the job as eevee takes it: a level, whose
+//! settings load, and the CLI's own options. Every other job runs in a session of its own
+//! (proc::spawn). Either way a time limit or a stop ends the CLI with everything it started.
 
 pub mod broker;
 pub mod chat;
-pub(crate) use devin::GAVE_UP;
 mod claude;
 mod codex;
 mod deny;
@@ -168,13 +165,12 @@ pub enum Job<'a> {
         answer: &'a Path,
         prefix: &'a Path,
     },
-    /// An ask: the prompt file, the answer file, the prefix of its record files, the review's run
-    /// directory, the checkout folder it works in, when it has one (src/ask_workspace.rs), the
-    /// session of its conversation it resumes, when it has one (ask_session), and, for a fix agent's
-    /// (src/fixes.rs), the folder of the approvals it waits on at fixes_level ask (src/answer.rs).
-    /// An ask on a provider runs in an environment of its own there, as a review's agent step does
-    /// (once::on_provider): a swarm agent's at its AI's review_level (src/swarm_place.rs), any other at
-    /// full (src/ask_place.rs), each resuming its conversation's carried session.
+    /// A chat's session (src/agent/chat.rs), which eevee-chat runs: the instructions file, the
+    /// answer file, the prefix of its record files, the review's run directory, the checkout folder
+    /// it works in, when it has one (src/ask_workspace.rs), the session it resumes, if any, whether
+    /// it is the fix agent's (src/fixes.rs), at fixes_level, and on a provider its step there
+    /// (once::on_provider): a swarm agent's at its AI's review_level (src/swarm_place.rs), any other
+    /// at full (src/ask_place.rs).
     Ask {
         prompt: &'a Path,
         answer: &'a Path,
@@ -182,7 +178,7 @@ pub enum Job<'a> {
         run: &'a Path,
         workspace: Option<&'a Path>,
         resume: Option<&'a str>,
-        fix: Option<&'a crate::answer::Place>,
+        fix: bool,
         place: Option<&'a crate::review::env_place::Step>,
     },
     /// A run that only reads a review's record, as whooper explain-code's: the prompt file, the answer
@@ -198,8 +194,8 @@ pub enum Job<'a> {
 }
 
 /// What eevee_os::agent::AGENT_VAR holds in job's agent's environment, which the commands it runs inherit,
-/// on this Mac and on a provider: review:<run-id>, ask:<run-id>/<n> (a swarm agent's, a capture's,
-/// and any other ask's), fix:<run-id>/<n>, read:<run-id>, judge:<name>, or request:<folder>. The
+/// on this Mac and on a provider: review:<run-id>, read:<run-id>, judge:<name>, or request:<folder>;
+/// a chat's (Job::Ask, every Ask conversation and job chat) gets its chat's id instead. The
 /// actions the user confirms in Prompting Time refuse a run that has it (src/main.rs
 /// confirmed_action), as they refuse an Ask conversation's agent, whose chat's id eevee-chat sets
 /// there instead (src/ask_chat.rs), so no agent Whooper starts can confirm them itself.
@@ -213,7 +209,7 @@ fn marker(job: &Job) -> String {
         Job::Ask {
             run, prefix, fix, ..
         } => {
-            let kind = if fix.is_some() { "fix" } else { "ask" };
+            let kind = if *fix { "fix" } else { "ask" };
             format!("{kind}:{}/{}", name(run), name(prefix))
         }
         Job::Read { run, .. } => format!("read:{}", name(run)),
@@ -266,9 +262,6 @@ struct Start<'a> {
     /// The PATH of a run that runs ask-read by its short name (tools_path), set after env, which may
     /// set a PATH of its own, as a repo's setup script may for a review.
     path: Option<OsString>,
-    /// An ask's turn on Devin's ACP server, which run drives instead of eevee's `devin -p` run,
-    /// which it runs only when the server does not start (devin::converse).
-    acp: Option<devin::Acp>,
     started: Instant,
 }
 
@@ -344,7 +337,6 @@ pub fn run_watched(
         schemas: config::root().join("schemas"),
         work: None,
         path: None,
-        acp: None,
         started: Instant::now(),
     };
     let broker = reader(job);
@@ -372,8 +364,7 @@ pub fn run_watched(
             Ended::Exited(127)
         }
     };
-    // A review, a judgment, and an ask run through eevee (once.rs), but for a Devin ask whose ACP
-    // server starts.
+    // A review and a judgment run through eevee (once.rs); an ask is a chat's (chat.rs).
     if matches!(
         job,
         Job::Review { .. } | Job::Judge { .. } | Job::Ask { .. }
@@ -391,25 +382,7 @@ pub fn run_watched(
             once = once::on_provider(once, &mut s, step)?;
             step.stage()?;
         }
-        if let Some(acp) = s.acp.take() {
-            let mut server = acp.command(whooper);
-            prepare(&s, &mut server);
-            if let Some(ended) = devin::converse(&acp, server, limit, &started) {
-                drop(broker);
-                let Ended::Exited(status) = ended else {
-                    return Ok(ended);
-                };
-                return devin::finish(&s, job, status);
-            }
-            eprintln!("whooper: devin acp did not start; running devin -p instead");
-            // eevee refuses a run whose answer file is there already, as one a server that
-            // started and quit could leave; `devin -p` wrote over it before eevee.
-            let _ = fs::remove_file(&acp.transcript);
-            let _ = fs::remove_file(&acp.answer);
-        }
-        // A review at review_level ask or full, or Devin's at auto, runs as a session (session.rs),
-        // and so does a fix agent's ask at fixes_level ask or full, on any CLI, whose
-        // answer is its last message.
+        // A review at review_level ask or full, or Devin's at auto, runs as a session (session.rs).
         // A review on a provider runs as one too where it shows as it goes (live_on_provider).
         let fallback = once.clone();
         let approvals = match *job {
@@ -425,10 +398,6 @@ pub fn run_watched(
                 }
                 Some(approvals)
             }
-            Job::Ask {
-                fix: Some(approvals),
-                ..
-            } if once.profile.level != eevee::spec::Level::Auto => Some(approvals),
             _ => None,
         };
         if let Some(approvals) = approvals {
@@ -524,17 +493,6 @@ fn finish(s: &Start, agent: Agent, job: &Job, status: i32, answer: &str) -> Resu
     }
 }
 
-/// An ask conversation's eevee Session on a provider (src/ask_host.rs), with what it needs while it
-/// lives: its GitHub reader, which the agent reaches through a bridge in every environment the
-/// session starts or resumes in, the empty folder its spec starts in, which each of those
-/// environments is given again, and the folder of its transcript.
-pub struct ProviderSession {
-    pub session: eevee::session::Session,
-    _broker: Option<broker::Broker>,
-    _workdir: Option<tempfile::TempDir>,
-    _transcripts: tempfile::TempDir,
-}
-
 /// The ask job, an Ask with a place, as it runs on its provider: its run as eevee takes it
 /// (once::on_provider), with the step's staging filled, and the empty folder it starts in.
 fn provider_once(
@@ -555,7 +513,6 @@ fn provider_once(
         schemas: config::root().join("schemas"),
         work: None,
         path: None,
-        acp: None,
         started: Instant::now(),
     };
     let once = match agent(agent_name)? {
@@ -567,66 +524,6 @@ fn provider_once(
     step.stage()?;
     once.resume = None;
     Ok((once, s.work.take()))
-}
-
-/// The text a turn of an ask on a provider sends its conversation's session: its prompt, as the
-/// agent's adapter words it for a session.
-pub fn provider_ask_text(whooper: &Whooper, agent_name: &str, job: &Job) -> Result<String> {
-    Ok(provider_once(whooper, agent_name, job)?.0.prompt)
-}
-
-/// Opens the eevee Session of the ask job's conversation on its provider (job is an Ask with a
-/// place), each turn within limit, pausing after idle, with a GitHub reader whose log is reads:
-/// resuming session resume
-/// from the step's carry, or starting a new one. Err is Whooper's failure to prepare it; Ok(Err) is
-/// eevee's to open it.
-pub fn open_provider_session(
-    whooper: &Whooper,
-    agent_name: &str,
-    job: &Job,
-    limit: Duration,
-    reads: PathBuf,
-    idle: Duration,
-    resume: Option<&str>,
-) -> Result<std::result::Result<ProviderSession, eevee::error::Error>> {
-    let Job::Ask {
-        place: Some(step), ..
-    } = *job
-    else {
-        unreachable!("only an ask with a place runs as a provider session")
-    };
-    let (once, workdir) = provider_once(whooper, agent_name, job)?;
-    let broker = match broker::Broker::start_bridged(reads) {
-        Ok(broker) => Some(broker),
-        Err(e) => {
-            eprintln!(
-                "whooper: could not start the agent's GitHub reader, so it reads no GitHub: {e}"
-            );
-            None
-        }
-    };
-    let transcripts = tempfile::tempdir()?;
-    let mut spec = once::provider_spec(
-        &once,
-        limit,
-        broker.as_ref(),
-        transcripts.path(),
-        step,
-        &marker(job),
-    );
-    if let eevee::spec::Placement::Provider(placement) = &mut spec.placement {
-        placement.idle = Some(idle);
-    }
-    let opened = match resume {
-        Some(id) => eevee::session::Session::resume(&spec, id),
-        None => eevee::session::Session::start(&spec),
-    };
-    Ok(opened.map(|session| ProviderSession {
-        session,
-        _broker: broker,
-        _workdir: workdir,
-        _transcripts: transcripts,
-    }))
 }
 
 /// The job's GitHub reader (broker.rs), which stops once it is dropped as the agent ends. A poll,
@@ -665,16 +562,6 @@ fn reader(job: &Job) -> Option<broker::Broker> {
             None
         }
     })
-}
-
-/// The session an ask's run started or resumed, which the next ask of its conversation resumes. None
-/// when the run started none, as when it was asked to resume a session the CLI no longer has.
-pub fn ask_session(agent: &str, prefix: &Path) -> Option<String> {
-    match Agent::from_name(agent)? {
-        Agent::Claude => claude::session(prefix),
-        Agent::Devin => devin::session(prefix),
-        Agent::Codex => codex::session(prefix),
-    }
 }
 
 /// Deletes an agent's session no ask resumes any more, so runs don't fill the CLI's session list,

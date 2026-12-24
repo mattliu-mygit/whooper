@@ -56,7 +56,7 @@ const twoFixes = () => {
   const two = findings();
   two.findings.push({ id: "2", path: "src/retry.rs", line: 9, side: "RIGHT", in_diff: true, title: "The cap is missing", draft: "**nit:** Cap it.", kind: "nit" });
   const needing: Fix = { ...fixed, comment: "2", reason: "Caps it.", applies_alone: false, depends_on: ["1"] };
-  const fixes: Fixes = { jobs: [{ id: 1, ask: 3, status: "done", problem: null }], comments: { "1": fixed, "2": needing } };
+  const fixes: Fixes = { jobs: [{ id: 1, chat: "0f", status: "done", problem: null }], comments: { "1": fixed, "2": needing } };
   return { findings: two, fixes };
 };
 const includeBox = async (line: number) => within(await card(line)).getByRole("checkbox", { name: "Include fix" });
@@ -122,7 +122,7 @@ describe("fixes", () => {
   }, 30_000);
 
   it("offers no Generate fixes again when every included comment has a current fix", async () => {
-    openReview(RUN, { findings: findings(), fixes: { jobs: [{ id: 1, ask: 3, status: "done", problem: null }], comments: { "1": fixed } } });
+    openReview(RUN, { findings: findings(), fixes: { jobs: [{ id: 1, chat: "0f", status: "done", problem: null }], comments: { "1": fixed } } });
     await walkthrough();
     fireEvent.click(screen.getByRole("button", { name: /^Decide / }));
     const line = await fixesLine();
@@ -131,41 +131,24 @@ describe("fixes", () => {
   }, 30_000);
 
   it("offers Generate fixes again for an included comment whose fix is stale", async () => {
-    openReview(RUN, { findings: findings(), fixes: { jobs: [{ id: 1, ask: 3, status: "done", problem: null }], comments: { "1": { ...fixed, stale: true } } } });
+    openReview(RUN, { findings: findings(), fixes: { jobs: [{ id: 1, chat: "0f", status: "done", problem: null }], comments: { "1": { ...fixed, stale: true } } } });
     await walkthrough();
     fireEvent.click(screen.getByRole("button", { name: /^Decide / }));
     expect(within(await fixesLine()).getByRole("button", { name: "Generate fixes again" })).toBeInTheDocument();
   }, 30_000);
 
-  it("shows what the fix agent waits on at the top of the review, and Approve answers it once Prompting Time confirms it", async () => {
-    const approval = {
-      id: "1",
-      title: "Run git commit",
-      detail: "git commit -qam Fix",
-      options: [
-        { option_id: "no", label: "No", kind: "reject_once" as const },
-        { option_id: "yes-once", label: "Yes", kind: "allow_once" as const },
-      ],
-      asked_at: "2031-07-27T03:07:00Z",
-    };
-    const fixes: Fixes = { jobs: [{ id: 1, ask: 3, status: "fixing", problem: null, approvals: [approval] }], comments: {} };
-    const confirmApproval = vi.fn().mockResolvedValue(true);
-    const host = openReview(RUN, { findings: findings(), fixes }, { confirmApproval });
-    const banner = await screen.findByRole("alert", { name: "The fix agent asks: Run git commit" }, SLOW);
-    expect(banner).toHaveTextContent("git commit -qam Fix");
+  it("says the fix agent waits on your answer in its chat while it does", async () => {
+    const fixes: Fixes = { jobs: [{ id: 1, chat: "0f", status: "fixing", problem: null, needs_you: true }], comments: {} };
+    openReview(RUN, { findings: findings(), fixes });
     await walkthrough();
     fireEvent.click(screen.getByRole("button", { name: /^Decide / }));
-    expect(await fixesLine()).toHaveTextContent("The fix agent waits on your approval, at the top of the review.");
-    fireEvent.click(within(banner).getByRole("button", { name: "Approve" }));
-    await waitFor(() => expect(host.calls("answer-approval")).toEqual([[RUN, "1", "yes-once"]]));
-    await waitFor(() => expect(confirmApproval).toHaveBeenCalledTimes(1));
-    expect(JSON.parse(confirmApproval.mock.calls[0][0] as string)).toMatchObject({ context: expect.stringMatching(/^Whooper fix agent: /), agent_asks: "Run git commit", option_id: "yes-once" });
-    await waitFor(() => expect(screen.queryByRole("alert", { name: "The fix agent asks: Run git commit" })).toBeNull(), SLOW);
-    expect(await fixesLine()).toHaveTextContent("Fixing the included comments…");
+    expect(await fixesLine()).toHaveTextContent("The fix agent waits on your answer in its chat, Fixes in the Ask panel.");
+    // What it asks waits in its chat, not at the top of the review.
+    expect(screen.queryByRole("alert", { name: /^The fix agent asks/ })).toBeNull();
   }, 30_000);
 
   it("shows a fix under its comment with its diff, and Include fix leaves it out", async () => {
-    const fixes: Fixes = { jobs: [{ id: 1, ask: 3, status: "done", problem: null }], comments: { "1": fixed } };
+    const fixes: Fixes = { jobs: [{ id: 1, chat: "0f", status: "done", problem: null }], comments: { "1": fixed } };
     const host = openReview(RUN, { findings: findings(), fixes });
     await walkthrough();
     const found = await card();
@@ -181,7 +164,7 @@ describe("fixes", () => {
 
   it("says why a comment got no fix, and when its fix is stale or needs another", async () => {
     const declined: Fix = { ...fixed, status: "declined", reason: "needs a schema change", patch: null, commit: null, applies_alone: null, included: false };
-    openReview(RUN, { findings: findings(), fixes: { jobs: [{ id: 1, ask: 3, status: "done", problem: null }], comments: { "1": declined } } });
+    openReview(RUN, { findings: findings(), fixes: { jobs: [{ id: 1, chat: "0f", status: "done", problem: null }], comments: { "1": declined } } });
     await walkthrough();
     const found = await card();
     expect(found).toHaveTextContent("No fix: needs a schema change");
@@ -210,7 +193,7 @@ describe("fixes", () => {
   }, 30_000);
 
   it("says Fixes: none made when the agent made no fix", async () => {
-    openReview(RUN, { findings: findings(), fixes: { jobs: [{ id: 1, ask: 3, status: "done", problem: null }], comments: {} } });
+    openReview(RUN, { findings: findings(), fixes: { jobs: [{ id: 1, chat: "0f", status: "done", problem: null }], comments: {} } });
     await walkthrough();
     fireEvent.click(screen.getByRole("button", { name: /^Decide / }));
     expect((await fixesLine()).querySelector(".w-hint")).toHaveTextContent(/^Fixes: none made$/);
@@ -218,7 +201,7 @@ describe("fixes", () => {
 
   it("Comment with Commit 1 fix submits with --with-fixes, and the confirmation names the push", async () => {
     const shown: string[] = [];
-    const fixes: Fixes = { jobs: [{ id: 1, ask: 3, status: "done", problem: null }], comments: { "1": fixed } };
+    const fixes: Fixes = { jobs: [{ id: 1, chat: "0f", status: "done", problem: null }], comments: { "1": fixed } };
     const host = openReview(RUN, { findings: findings(), fixes }, { confirmSubmit: (text) => (shown.push(text), true) });
     await walkthrough();
     fireEvent.click(screen.getByRole("button", { name: /^Decide / }));
@@ -240,7 +223,7 @@ describe("fixes", () => {
     const shown: string[] = [];
     const bug = findings();
     bug.findings[0].kind = "caller_visible_bug";
-    const fixes: Fixes = { jobs: [{ id: 1, ask: 3, status: "done", problem: null }], comments: { "1": fixed } };
+    const fixes: Fixes = { jobs: [{ id: 1, chat: "0f", status: "done", problem: null }], comments: { "1": fixed } };
     const wontPush = "the PR's branch is in the fork fork-owner/repo, whose author doesn't let maintainers push to it";
     const host = openReview(RUN, { findings: bug, fixes }, { confirmSubmit: (text) => (shown.push(text), true), wontPush });
     await walkthrough();
@@ -261,7 +244,7 @@ describe("fixes", () => {
     const open = findings();
     open.approval = { verdict: "look_first", reason: "Ask why it retries forever." };
     open.findings.push({ id: "2", path: "src/retry.rs", line: 9, side: "RIGHT", in_diff: true, title: "Why retry forever?", draft: "**question:** Why no cap?", kind: "question" });
-    const fixes: Fixes = { jobs: [{ id: 1, ask: 3, status: "done", problem: null }], comments: { "1": fixed } };
+    const fixes: Fixes = { jobs: [{ id: 1, chat: "0f", status: "done", problem: null }], comments: { "1": fixed } };
     const host = openReview(RUN, { findings: open, fixes }, { confirmSubmit: (text) => (shown.push(text), true) });
     await walkthrough();
     fireEvent.click(screen.getByRole("button", { name: /^Decide / }));
@@ -330,7 +313,7 @@ describe("fixes", () => {
   }, 30_000);
 
   it("says why Include fix failed and keeps the box as the drafts have it", async () => {
-    const fixes: Fixes = { jobs: [{ id: 1, ask: 3, status: "done", problem: null }], comments: { "1": fixed } };
+    const fixes: Fixes = { jobs: [{ id: 1, chat: "0f", status: "done", problem: null }], comments: { "1": fixed } };
     openReview(RUN, { findings: findings(), fixes }, { refuse: (action) => (action === "draft" ? "whooper-draft: the review was submitted" : null) });
     await walkthrough();
     fireEvent.click(await includeBox(7));
@@ -339,7 +322,7 @@ describe("fixes", () => {
   }, 30_000);
 
   it("leaving the only fix out takes the Commit fixes box away", async () => {
-    const fixes: Fixes = { jobs: [{ id: 1, ask: 3, status: "done", problem: null }], comments: { "1": fixed } };
+    const fixes: Fixes = { jobs: [{ id: 1, chat: "0f", status: "done", problem: null }], comments: { "1": fixed } };
     openReview(RUN, { findings: findings(), fixes });
     await walkthrough();
     fireEvent.click(within(await card()).getByRole("checkbox", { name: "Include fix" }));

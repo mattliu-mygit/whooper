@@ -352,21 +352,19 @@ describe("selecting text in a review", () => {
 });
 
 describe("swarm mode", () => {
-  it("starts the swarm's agents, shows the first one's conversation, and names each by its angle", async () => {
-    const host = openReview(RUN, {}, { answer: (question) => `Broke it: ${question.split(". ")[1]}` });
+  it("starts the swarm's agents, shows the first one's chat, and names each by its angle", async () => {
+    const host = openReview(RUN, {});
     await walkthrough();
     fireEvent.click(screen.getByRole("button", { name: "Ask · PR · A" }));
     // [swarm] agents in Settings says how many start, so the button promises no number before it runs.
     expect(within(panel()!).getByRole("button", { name: "Swarm" }).title).not.toMatch(/\d/);
     expect(within(panel()!).getByText(/Swarm starts agents/).textContent).not.toMatch(/\d agents/);
     fireEvent.click(within(panel()!).getByRole("button", { name: "Swarm" }));
-    expect(await within(panel()!).findByText("Started 4 agents trying to break this PR.")).toBeInTheDocument();
-    expect(host.calls("swarm")).toEqual([[RUN, "--json"]]);
-    // The first agent's conversation shows, named by its angle, with its brief folded and its answer.
-    expect(within(panel()!).getByText("Swarm agent · Edge-case inputs: try to break this PR")).toBeInTheDocument();
-    expect(within(panel()!).getByText("Broke it: Your angle: Edge-case inputs.")).toBeInTheDocument();
+    await waitFor(() => expect(host.calls("swarm")).toEqual([[RUN, "--json"]]), SLOW);
+    // The first agent's chat shows, with its brief as its first message.
+    expect((await within(panel()!).findAllByText(/Your angle: Edge-case inputs\./, undefined, SLOW)).length).toBeGreaterThan(0);
     // The others are listed by their angles.
-    expect(panel()).toHaveTextContent("Other conversations · 3");
+    await waitFor(() => expect(panel()).toHaveTextContent("Other conversations · 3"), SLOW);
     for (const title of ["Failure paths", "Concurrency and ordering", "Callers and stored data"])
       expect(within(panel()!).getByRole("button", { name: new RegExp(`Swarm · ${title}`) })).toBeInTheDocument();
   }, 30_000);

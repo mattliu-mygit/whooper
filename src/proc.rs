@@ -96,6 +96,35 @@ pub fn spawn_apart<S: AsRef<std::ffi::OsStr>>(
     Ok(())
 }
 
+/// The process groups of pid's children other than pid's own group.
+pub(crate) fn child_groups(pid: i64) -> Vec<i32> {
+    let Ok(out) = std::process::Command::new("/bin/ps")
+        .args(["-A", "-o", "pid=", "-o", "ppid=", "-o", "pgid="])
+        .output_locked()
+    else {
+        return Vec::new();
+    };
+    let rows: Vec<[i64; 3]> = String::from_utf8_lossy(&out.stdout)
+        .lines()
+        .filter_map(|l| {
+            let f: Vec<i64> = l
+                .split_whitespace()
+                .filter_map(|x| x.parse().ok())
+                .collect();
+            <[i64; 3]>::try_from(f).ok()
+        })
+        .collect();
+    let own = rows.iter().find(|r| r[0] == pid).map(|r| r[2]);
+    let mut groups: Vec<i32> = rows
+        .iter()
+        .filter(|r| r[1] == pid && Some(r[2]) != own)
+        .map(|r| r[2] as i32)
+        .collect();
+    groups.sort_unstable();
+    groups.dedup();
+    groups
+}
+
 /// Starts command in this command's process group, with the default signal handlers, so a signal to
 /// the group, such as a harness's SIGKILL of a command it timed out, ends it too; stop_process stops
 /// it and what it started.

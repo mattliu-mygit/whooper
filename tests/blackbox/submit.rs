@@ -1467,11 +1467,18 @@ fn a_comment_added_on_a_diff_line_is_drafted_and_posts_as_written_without_the_ve
 }
 
 /// Saves asks/<n>.json in the run, as whooper ask --json does for an answered question.
-fn save_ask(s: &Submit, n: u64, answer: &str) {
-    let asks = s.run.join("asks");
-    fs::create_dir_all(&asks).unwrap();
-    let ask = json!({"id": n, "thread": n, "question": "Why?", "finding": null, "answer": answer});
-    fs::write(asks.join(format!("{n}.json")), ask.to_string()).unwrap();
+/// The ids of two Ask conversations of the run, as its chats.json lists them.
+const CHATS: [&str; 2] = [
+    "0123456789abcdef0123456789abcdef",
+    "fedcba9876543210fedcba9876543210",
+];
+
+fn list_chats(s: &Submit) {
+    let listed: Vec<Value> = CHATS
+        .iter()
+        .map(|id| json!({"id": id, "started_at": "2031-07-27T02:00:00Z"}))
+        .collect();
+    fs::write(s.run.join("chats.json"), json!(listed).to_string()).unwrap();
 }
 
 fn bodies(posted: &Value) -> Vec<String> {
@@ -1484,28 +1491,27 @@ fn bodies(posted: &Value) -> Vec<String> {
 }
 
 #[test]
-fn an_answer_added_from_an_ask_posts_with_the_vetted_marker_even_edited_and_the_users_own_without()
+fn an_answer_added_from_a_chat_posts_with_the_vetted_marker_even_edited_and_the_users_own_without()
 {
     let s = Submit::new();
     s.leave_all_out();
-    save_ask(&s, 1, "The loop retries 3 times.");
-    save_ask(&s, 2, "It sleeps to back off.");
+    list_chats(&s);
     let orders = "services/orders/internal/api/orders.go";
     s.draft(&["add", orders, "RIGHT", "40", "Why sleep here?"]);
-    // --from-ask may stand anywhere after add.
+    // --from-chat may stand anywhere after add.
     s.draft(&[
         "add",
         orders,
         "RIGHT",
         "41",
         "The loop retries 3 times.",
-        "--from-ask",
-        "1",
+        "--from-chat",
+        CHATS[0],
     ]);
     let drafts = s.draft(&[
         "add",
-        "--from-ask",
-        "2",
+        "--from-chat",
+        CHATS[1],
         orders,
         "LEFT",
         "42",
@@ -1515,8 +1521,8 @@ fn an_answer_added_from_an_ask_posts_with_the_vetted_marker_even_edited_and_the_
         drafts["comments"],
         json!([
             {"id": "you-1", "path": orders, "line": 40, "side": "RIGHT", "text": "Why sleep here?", "origin": "user"},
-            {"id": "you-2", "path": orders, "line": 41, "side": "RIGHT", "text": "The loop retries 3 times.", "origin": "ask", "ask": 1},
-            {"id": "you-3", "path": orders, "line": 42, "side": "LEFT", "text": "It sleeps to back off.", "origin": "ask", "ask": 2},
+            {"id": "you-2", "path": orders, "line": 41, "side": "RIGHT", "text": "The loop retries 3 times.", "origin": "ask", "chat": CHATS[0]},
+            {"id": "you-3", "path": orders, "line": 42, "side": "LEFT", "text": "It sleeps to back off.", "origin": "ask", "chat": CHATS[1]},
         ])
     );
     s.draft(&["text", "you-3", "It sleeps 2 s to back off."]);
@@ -1586,8 +1592,8 @@ fn a_places_suggested_comment_added_as_a_draft_posts_with_the_vetted_marker_and_
                 "x",
                 "--from-place",
                 "p1",
-                "--from-ask",
-                "1",
+                "--from-chat",
+                CHATS[0],
             ],
             "usage",
         ),
@@ -1618,32 +1624,27 @@ fn a_comment_saved_before_comments_had_an_origin_posts_as_the_users() {
 }
 
 #[test]
-fn draft_refuses_from_ask_without_a_saved_ask() {
+fn draft_refuses_from_chat_without_a_chat_of_the_run() {
     let s = Submit::new();
-    save_ask(&s, 1, "x");
-    // An ask that failed has no answer to add.
-    fs::write(
-        s.run.join("asks/3.json"),
-        json!({"id": 3, "thread": 3, "question": "Why?", "status": "failed", "error": "it broke"})
-            .to_string(),
-    )
-    .unwrap();
+    list_chats(&s);
     let orders = "services/orders/internal/api/orders.go";
+    let other = "00000000000000000000000000000000";
     for (change, why) in [
         (
-            &["add", orders, "RIGHT", "40", "x", "--from-ask", "2"][..],
-            "no answered ask 2",
+            &["add", orders, "RIGHT", "40", "x", "--from-chat", other][..],
+            "no Ask conversation 00000000000000000000000000000000",
         ),
         (
-            &["add", orders, "RIGHT", "40", "x", "--from-ask", "3"],
-            "no answered ask 3",
+            &["add", orders, "RIGHT", "40", "x", "--from-chat", "one"],
+            "no Ask conversation one",
         ),
+        (&["add", orders, "RIGHT", "40", "x", "--from-chat"], "usage"),
+        (&["text", "1", "--from-chat", CHATS[0]], "usage"),
+        // The old asks' flag is gone with them.
         (
-            &["add", orders, "RIGHT", "40", "x", "--from-ask", "one"],
-            "no answered ask one",
+            &["add", orders, "RIGHT", "40", "x", "--from-ask", "1"],
+            "usage",
         ),
-        (&["add", orders, "RIGHT", "40", "x", "--from-ask"], "usage"),
-        (&["text", "1", "--from-ask", "1"], "usage"),
     ] {
         let mut args = vec!["draft", RUN_ID];
         args.extend(change);
@@ -1658,7 +1659,7 @@ fn draft_refuses_from_ask_without_a_saved_ask() {
 fn remove_deletes_an_added_comment_of_either_origin_and_nothing_else() {
     let s = Submit::new();
     s.leave_all_out();
-    save_ask(&s, 1, "It retries.");
+    list_chats(&s);
     let orders = "services/orders/internal/api/orders.go";
     s.draft(&["include", "2"]);
     s.draft(&["add", orders, "RIGHT", "40", "Mine"]);
@@ -1668,8 +1669,8 @@ fn remove_deletes_an_added_comment_of_either_origin_and_nothing_else() {
         "RIGHT",
         "41",
         "It retries.",
-        "--from-ask",
-        "1",
+        "--from-chat",
+        CHATS[0],
     ]);
     s.draft(&["add", orders, "RIGHT", "42", "Mine too"]);
     let drafts = s.draft(&["remove", "you-2"]);

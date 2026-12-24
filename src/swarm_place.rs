@@ -58,14 +58,6 @@ const RELEASE_WAIT: Duration = Duration::from_secs(30);
 /// swarm agent used it, so the last of them to end deletes it (release).
 pub const ENDED_REVIEWS: &str = "snapshot_review_ended";
 
-/// Whether the ask record is a swarm agent's own run, which runs where `[whooper] swarm` says: its
-/// first ask, or a retry of it, rather than a follow-up, a capture's, or a fix agent's.
-pub fn is_agent(record: &Value) -> bool {
-    record["swarm"]["angle"]
-        .as_str()
-        .is_some_and(|angle| crate::swarm::angle(angle).is_some())
-}
-
 /// Where the swarm agents of run run: None on this Mac, else the provider eevee's config names for
 /// `[whooper] swarm` with the repo's environment file (for_repo).
 pub fn place(whooper: &Whooper, run: &Path, agent: &str) -> Result<Option<ReviewPlace>> {
@@ -142,13 +134,6 @@ pub struct Agent {
 }
 
 impl Agent {
-    /// Counts a message of the conversation as activity in the kept sandbox it runs in, if any.
-    pub fn touch(&self) {
-        if let Some(lease) = &self.lease {
-            crate::kept::touch(lease.state(), &lease.id);
-        }
-    }
-
     /// Leaves the clean a stop starts to the end of the agent's use (Place::reap_at_end).
     pub fn reap_at_end(&self) {
         if let Some(place) = &self.place {
@@ -632,8 +617,9 @@ fn lock_until(run: &Path, deadline: Instant) -> Result<Flock> {
     }
 }
 
-/// Whether process pid still runs a whooper ask, a whooper review-local-work, or a whooper run,
-/// whose host holds the Ask chats on a provider (src/ask_chat.rs), as a user of the snapshot does; a
+/// Whether process pid still runs a whooper chat-host or a whooper run, either of which hosts the
+/// chats on a provider (src/ask_chat.rs), or a whooper review-local-work, as a user of the snapshot
+/// does; a
 /// process that exists counts too when ps couldn't say what it runs, so a failed ps never deletes a
 /// snapshot in use.
 fn live(processes: &lock::Processes, pid: i64) -> bool {
@@ -641,7 +627,7 @@ fn live(processes: &lock::Processes, pid: i64) -> bool {
     let exists = pid > 0 && pid <= i32::MAX as i64 && unsafe { libc::kill(pid as i32, 0) } == 0;
     exists
         && (processes.is_empty()
-            || processes.runs(pid, "whooper-ask")
+            || processes.runs(pid, "whooper-chat-host")
             || processes.runs(pid, "whooper-review-local-work")
             || processes.runs(pid, "whooper-run"))
 }
@@ -820,7 +806,8 @@ mod tests {
         let runs = |line: &str| live(&lock::Processes::listing(&[(me, line)]), me);
         assert!(runs("/x/bin/whooper review-local-work --wait"));
         assert!(!runs("/x/bin/whooper review-local --wait --swarm 2"));
-        assert!(runs("/x/bin/whooper ask 20310727T010246Z-local q"));
+        assert!(runs("/x/bin/whooper chat-host"));
+        assert!(!runs("/x/bin/whooper ask 20310727T010246Z-local q"));
         assert!(!runs("/x/bin/whooper reviews"));
     }
 }

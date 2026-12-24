@@ -118,12 +118,49 @@ pub fn store(state: &Path) -> Result<FileStore> {
     FileStore::new(state).map_err(failed)
 }
 
+/// What a chat is for: a question the user asked, or a job Whooper starts with a brief of its own and
+/// acts on as each of its sessions closes (Asks::closed).
+#[derive(Clone, Debug, PartialEq)]
+pub enum Kind {
+    Ask,
+    /// A swarm agent, which tries to break the PR from the angle (src/swarm.rs): on the provider
+    /// eevee's config names for `[whooper] swarm`, at its AI's review_level, else on this Mac as an
+    /// ask runs.
+    Swarm {
+        angle: String,
+    },
+    /// Capture n of the change (src/capture.rs), whose frames each closed session collects.
+    Capture {
+        n: u64,
+    },
+    /// The review's fix agent (src/fixes.rs), at fixes_level, whose sessions collect into the
+    /// newest fix generation; each later generation is a message in the same chat.
+    Fixes,
+}
+
+impl Kind {
+    /// The kind's name in a chat's settings, `kind`, as the cut-over writes it too.
+    pub fn name(&self) -> &'static str {
+        match self {
+            Kind::Ask => "ask",
+            Kind::Swarm { .. } => "swarm",
+            Kind::Capture { .. } => "capture",
+            Kind::Fixes => "fixes",
+        }
+    }
+}
+
 /// A chat's settings, as the host reads them to open its session.
 #[derive(Clone, Debug, PartialEq)]
 pub struct Settings {
     pub run_id: String,
     /// The AI the conversation runs on, chosen as it starts (Whooper::agent).
     pub agent: String,
+    pub kind: Kind,
+    /// A job's model, its AI's own default for None, and its time limit in minutes, [ask]
+    /// timeout_minutes for None, both chosen as it starts (start_job); a question's are the ask's.
+    pub model: Option<String>,
+    pub minutes: Option<f64>,
     pub quote: Option<String>,
     pub from: Option<String>,
     pub finding: Option<String>,
@@ -138,24 +175,47 @@ pub struct Settings {
 
 impl Settings {
     pub fn to_json(&self) -> Value {
-        json!({
+        let mut value = json!({
             "run_id": self.run_id,
             "agent": self.agent,
+            "kind": self.kind.name(),
+            "model": self.model,
+            "timeout_minutes": self.minutes,
             "quote": self.quote,
             "from": self.from,
             "finding": self.finding,
             "started_at": self.started_at,
             "provider": self.provider,
             "ask": self.ask,
-        })
+        });
+        match &self.kind {
+            Kind::Swarm { angle } => value["angle"] = json!(angle),
+            Kind::Capture { n } => value["capture"] = json!(n),
+            Kind::Ask | Kind::Fixes => {}
+        }
+        value
     }
 
     /// The settings of a chat's head; None when they name no run or AI.
     pub fn of(value: &Value) -> Option<Settings> {
         let text = |key: &str| value[key].as_str().map(str::to_string);
+        let kind = match value["kind"].as_str().unwrap_or("ask") {
+            "ask" => Kind::Ask,
+            "swarm" => Kind::Swarm {
+                angle: text("angle")?,
+            },
+            "capture" => Kind::Capture {
+                n: value["capture"].as_u64()?,
+            },
+            "fixes" => Kind::Fixes,
+            _ => return None,
+        };
         Some(Settings {
             run_id: text("run_id")?,
             agent: text("agent")?,
+            kind,
+            model: text("model"),
+            minutes: value["timeout_minutes"].as_f64(),
             quote: text("quote"),
             from: text("from"),
             finding: text("finding"),
@@ -229,6 +289,9 @@ pub fn start(
     let settings = Settings {
         run_id: run_id.to_string(),
         agent: agent.to_string(),
+        kind: Kind::Ask,
+        model: None,
+        minutes: None,
         quote: quote.map(str::to_string),
         from: from.map(str::to_string),
         finding: finding.map(str::to_string),
@@ -242,6 +305,138 @@ pub fn start(
     actions::send(&store, &chat, question).map_err(failed)?;
     host_now(state)?;
     told(&store, &chat, wait, as_json)
+}
+
+/// A job Whooper starts as a chat (start_job): its kind, and the AI, model, and time limit it runs
+/// on, which its chat keeps for every later turn.
+pub struct Job {
+    pub kind: Kind,
+    pub agent: String,
+    pub model: Option<String>,
+    pub minutes: Option<f64>,
+}
+
+/// Starts job about run as a chat whose first message is brief, and has it served (host_now):
+/// refuses a review that still runs, as a question is. The fix agent has one chat per review, whose
+/// first generation starts it and whose later ones are messages in it, so it keeps its checkout and
+/// commits. A swarm agent takes an ask number (ask::take_number), which its environments' labels
+/// carry when it runs on a provider. Returns the chat's id.
+pub fn start_job(state: &Path, run: &Path, run_id: &str, job: Job, brief: &str) -> Result<ChatId> {
+    if fsx::read_object(&run.join("run.json")).is_some()
+        && let Some(pid) = crate::status::running_runs(state).get(run_id)
+    {
+        return Err(die(format!(
+            "the review is still running, in process {pid}; ask again once it ends"
+        )));
+    }
+    if crate::agent::Agent::from_name(&job.agent).is_none() {
+        return Err(die(format!("Whooper cannot run {}", job.agent)));
+    }
+    let store = store(state)?;
+    let fixer = (job.kind == Kind::Fixes)
+        .then(|| {
+            jobs(state, run)
+                .into_iter()
+                .find(|j| j.settings.kind == Kind::Fixes)
+        })
+        .flatten();
+    let chat = match fixer {
+        Some(fixer) => fixer.id,
+        None => {
+            let ask = match &job.kind {
+                Kind::Swarm { angle } => Some(crate::ask::take_number(
+                    &run.join("asks"),
+                    &format!(
+                        "This number names the environments on a provider of swarm agent {angle}'s chat (chats.json).\n"
+                    ),
+                )?),
+                _ => None,
+            };
+            let settings = Settings {
+                run_id: run_id.to_string(),
+                agent: job.agent,
+                kind: job.kind,
+                model: job.model,
+                minutes: job.minutes,
+                quote: None,
+                from: None,
+                finding: None,
+                started_at: fsx::utc_stamp(),
+                provider: None,
+                ask,
+            };
+            let chat = actions::new_chat(&store, settings.to_json(), Some(&context(run, run_id)))
+                .map_err(failed)?;
+            list(run, &chat)?;
+            chat
+        }
+    };
+    actions::send(&store, &chat, brief).map_err(failed)?;
+    host_now(state)?;
+    Ok(chat)
+}
+
+/// A chat of a job a run started (start_job), as the readers of the job's results see it: busy while
+/// a turn runs, waits on the user, or a message waits, and while the session that ran a turn hasn't
+/// yet collected what it made (Asks::closed); once not busy, how its last turn ended and its last
+/// answer.
+pub struct JobChat {
+    pub id: ChatId,
+    pub settings: Settings,
+    pub status: Status,
+    pub busy: bool,
+    pub ended: Option<(EndReason, Option<String>)>,
+    pub answer: Option<String>,
+}
+
+/// The file in a job chat's folder that names the host process whose session will collect what the
+/// turn made (Asks::closed), from the moment its session opens until it closed; a process that is
+/// gone, as one that crashed, collects nothing, so the job reads as ended.
+const COLLECTING: &str = "whooper-collecting";
+
+/// The run's chats of jobs, oldest first.
+pub fn jobs(state: &Path, run: &Path) -> Vec<JobChat> {
+    let ids = chats_of(run);
+    if ids.is_empty() {
+        return Vec::new();
+    }
+    let Ok(store) = store(state) else {
+        return Vec::new();
+    };
+    ids.into_iter()
+        .filter_map(|id| {
+            let stored = store.read(&id).ok()?;
+            let settings = Settings::of(&stored.head.settings)?;
+            if settings.kind == Kind::Ask {
+                return None;
+            }
+            let chat = actions::read(&store, &id).ok()?;
+            let collecting = fsx::read_text(&store.folder(&id).join(COLLECTING))
+                .and_then(|pid| pid.trim().parse::<i64>().ok())
+                .is_some_and(crate::fixing::alive);
+            let busy = chat.status != Status::Idle || collecting;
+            let ended = (!busy)
+                .then(|| {
+                    chat.items.iter().rev().find_map(|item| match item {
+                        Item::Ended { reason, error, .. } => Some((*reason, error.clone())),
+                        _ => None,
+                    })
+                })
+                .flatten();
+            let answer = chat.items.iter().rev().find_map(|item| match item {
+                Item::Assistant { text, .. } => Some(text.clone()),
+                _ => None,
+            });
+            Some(JobChat {
+                id,
+                settings,
+                status: chat.status,
+                busy,
+                ended,
+                answer,
+            })
+        })
+        .collect()
 }
 
 /// Prints what an action did to chat: with wait, the answer once the turn the action started ends,
@@ -397,8 +592,19 @@ pub fn show(state: &Path, run: &Path) -> Vec<Value> {
 struct Equipment {
     workspace: Option<crate::ask_workspace::Workspace>,
     place: Option<crate::swarm_place::Agent>,
+    /// What a capture's or the fix agent's session collects as it closes.
+    collects: Option<Collects>,
     _kept: crate::agent::chat::Kept,
     _staging: Option<tempfile::TempDir>,
+}
+
+/// A job's session that collects what its agent made as it closes (Asks::closed): the review's run
+/// folder and ID, the job, and the chat's COLLECTING file, which the session wrote as it opened.
+struct Collects {
+    run: PathBuf,
+    run_id: String,
+    kind: Kind,
+    marker: PathBuf,
 }
 
 /// Whooper's Ask conversations, as eevee-chat's host runs them: each session opens with equip's
@@ -427,25 +633,36 @@ impl Product for Asks {
         drop(held);
         let settings = Settings::of(opening.settings)
             .ok_or_else(|| "the chat's settings name no review or AI".to_string())?;
+        let mut whooper = Whooper::load().map_err(said)?;
+        // A job runs on the model and time limit it started with, which its chat keeps.
+        if let Some(model) = &settings.model {
+            whooper.set_agent_setting(&settings.agent, "ask_model", model);
+        }
+        if let Some(minutes) = settings.minutes {
+            whooper.limits.ask = minutes;
+        }
+        let run =
+            crate::status::run_dir(&self.state, &settings.run_id, "whooper-ask").map_err(said)?;
         let mut away = None;
-        if let Some(name) = &settings.provider {
-            let whooper = Whooper::load().map_err(said)?;
-            let run = crate::status::run_dir(&self.state, &settings.run_id, "whooper-ask")
-                .map_err(said)?;
-            let place =
-                crate::ask_place::on(&whooper, &run, name, opening.resuming).map_err(said)?;
-            match place.provider {
-                Some(chosen) => {
-                    let (plan, equipment) =
-                        self.equip_on(&whooper, &run, &settings, chosen, opening)?;
-                    self.hold(opening.chat, equipment);
-                    return Ok(plan);
-                }
-                None => away = place.why_here,
+        let chosen = match (&settings.kind, &settings.provider) {
+            (Kind::Ask, Some(name)) => {
+                let place =
+                    crate::ask_place::on(&whooper, &run, name, opening.resuming).map_err(said)?;
+                away = place.why_here;
+                place.provider
             }
+            (Kind::Swarm { .. }, _) => {
+                crate::swarm_place::place(&whooper, &run, &settings.agent).map_err(said)?
+            }
+            _ => None,
+        };
+        if let Some(chosen) = chosen {
+            let (plan, equipment) = self.equip_on(&whooper, &run, &settings, chosen, opening)?;
+            self.hold(opening.chat, equipment);
+            return Ok(plan);
         }
         let (spec, equipment) =
-            equip(&self.state, &self.store, opening.chat, opening.settings).map_err(said)?;
+            equip(&self.store, opening.chat, &whooper, &run, &settings).map_err(said)?;
         self.hold(opening.chat, equipment);
         let mut plan = Plan::new(spec);
         plan.tools = vec![self.tools.clone()];
@@ -460,6 +677,11 @@ impl Product for Asks {
     /// ask's did. On a provider the session, as the host dropped it, saved one last time and
     /// deleted its environment; the end of the chat's use deletes what of it the provider still
     /// lists and takes it out of the snapshot's users (swarm_place::Agent).
+    ///
+    /// A capture's session first moves the frames its agent saved into the capture's folder
+    /// (capture::collect), and the fix agent's its fixes into the newest generation's
+    /// (fixes::collect), however the session ended, and the fix agent lets the review slot it took go
+    /// (fixing::ended); then the chat no longer reads as busy (jobs).
     fn closed(&self, chat: &ChatId, why: Closed) {
         let Some(mut held) = self
             .equipped
@@ -470,15 +692,36 @@ impl Product for Asks {
             return;
         };
         drop(held.place.take());
-        let Some(workspace) = held.workspace.take() else {
-            return;
-        };
-        if why == Closed::Stopped
-            && let Ok(whooper) = Whooper::load()
-        {
-            workspace.tear_down(&whooper);
+        if let (Some(collects), Some(workspace)) = (&held.collects, &held.workspace) {
+            match collects.kind {
+                Kind::Capture { n } => {
+                    let into = crate::capture::folder(&collects.run, n);
+                    if let Err(why) = crate::capture::collect(&workspace.head(), &into) {
+                        eprintln!("whooper-ask: kept none of capture {n}'s frames: {why}");
+                    }
+                }
+                Kind::Fixes => {
+                    if let Some(n) = crate::fixes::newest(&collects.run) {
+                        crate::fixes::collect(&workspace.head(), &collects.run, n);
+                    }
+                }
+                Kind::Ask | Kind::Swarm { .. } => {}
+            }
         }
-        workspace.done();
+        if let Some(workspace) = held.workspace.take() {
+            if why == Closed::Stopped
+                && let Ok(whooper) = Whooper::load()
+            {
+                workspace.tear_down(&whooper);
+            }
+            workspace.done();
+        }
+        if let Some(collects) = held.collects.take() {
+            if collects.kind == Kind::Fixes {
+                crate::fixing::ended(&self.state, &collects.run_id, chat);
+            }
+            let _ = fs::remove_file(collects.marker);
+        }
     }
 }
 
@@ -550,17 +793,35 @@ impl Asks {
         (opening.progress)(&format!("Starting an environment on provider {name}"));
         let staging = tempfile::tempdir().map_err(io)?;
         let limit = Duration::from_secs_f64(whooper.limits.ask * 60.0);
-        let placed = crate::swarm_place::start_ask(
-            whooper,
-            chosen,
-            &settings.agent,
-            run,
-            n,
-            &staging.path().join("place"),
-            std::time::Instant::now() + limit,
-            carry,
-            opening.progress,
-        )
+        let work = staging.path().join("place");
+        let deadline = std::time::Instant::now() + limit;
+        let placed = match &settings.kind {
+            // A swarm agent runs from the swarm's snapshot, which the first of them makes when
+            // there is none, at its AI's review_level (agent::once::ask_level).
+            Kind::Swarm { angle } => crate::swarm_place::start(
+                whooper,
+                chosen,
+                &settings.agent,
+                run,
+                n,
+                angle,
+                &work,
+                deadline,
+                carry,
+                opening.progress,
+            ),
+            _ => crate::swarm_place::start_ask(
+                whooper,
+                chosen,
+                &settings.agent,
+                run,
+                n,
+                &work,
+                deadline,
+                carry,
+                opening.progress,
+            ),
+        }
         .map_err(said)?;
         // A stop of whooper run starts whooper clean --ask once the use ends, after the
         // session's last save, rather than as the stop comes, which would cut the save short.
@@ -621,6 +882,7 @@ impl Asks {
         let equipment = Equipment {
             workspace: None,
             place: Some(placed),
+            collects: None,
             _kept: reader,
             _staging: Some(staging),
         };
@@ -710,13 +972,31 @@ pub fn host_now(state: &Path) -> Result<()> {
     Ok(())
 }
 
+/// The folder in Whooper's state that holds an empty file named by the process ID of each
+/// `whooper chat-host` while it runs, so the Processes tab lists it as this state's
+/// (src/processes.rs).
+pub const HOSTS: &str = "chat-hosts";
+
 /// whooper chat-host: serves the store's chats until none has work, or a signal stops it, unless
-/// another process hosts them (host_now).
+/// another process hosts them (host_now), which ends it at once.
 pub fn chat_host() -> Result<()> {
     let state = Whooper::load()?.state;
     let stop = eevee_os::signals::catch();
-    serve_until(&state, host::Until::Idle, stop)?;
-    Ok(())
+    let mine = state.join(HOSTS).join(std::process::id().to_string());
+    fs::create_dir_all(state.join(HOSTS))?;
+    // Those a SIGKILL left.
+    for left in fsx::entries(&state.join(HOSTS)) {
+        if fsx::name_of(&left)
+            .parse::<i64>()
+            .is_ok_and(|pid| !crate::fixing::alive(pid))
+        {
+            let _ = fs::remove_file(left);
+        }
+    }
+    fs::write(&mine, "")?;
+    let served = serve_until(&state, host::Until::Idle, stop);
+    let _ = fs::remove_file(&mine);
+    served.map(|_| ())
 }
 
 /// Serves the store's chats, CONCURRENCY at once, with Whooper's tools, for as long as until says,
@@ -744,33 +1024,46 @@ fn serve_until(state: &Path, until: host::Until, stop: &AtomicBool) -> Result<ho
     host::run(&store, &asks, &config, until, stop).map_err(failed)
 }
 
-/// The spec of chat's session, with settings, and what it holds while it lives: takes the
-/// conversation's checkout folder, writes the review's instructions, and starts its run's tools and
-/// GitHub reader.
+/// The spec of chat's session on this Mac, with settings, and what it holds while it lives: takes
+/// the conversation's checkout folder, a question's from the asks' folders and a job's from the
+/// swarm's, the fix agent's with its fixes committed again when the folder is fresh, writes the
+/// review's instructions, and starts its run's tools and GitHub reader. A capture's or the fix
+/// agent's also writes COLLECTING, so the job reads as busy until its session collected.
 fn equip(
-    state: &Path,
     store: &FileStore,
     chat: &ChatId,
-    settings: &Value,
+    whooper: &Whooper,
+    run: &Path,
+    settings: &Settings,
 ) -> Result<(eevee::spec::RunSpec, Equipment)> {
-    let settings =
-        Settings::of(settings).ok_or_else(|| die("the chat's settings name no review or AI"))?;
-    let whooper = Whooper::load()?;
-    let run = crate::status::run_dir(state, &settings.run_id, "whooper-ask")?;
+    let state = &whooper.state;
+    let fix = settings.kind == Kind::Fixes;
     let ran = fsx::read_json(&run.join("run.json")).unwrap_or_default();
     let text = |key: &str| ran[key].as_str().filter(|t| !t.is_empty());
+    let pool = match settings.kind {
+        Kind::Ask => crate::ask_workspace::Pool::Ask,
+        _ => crate::ask_workspace::Pool::Swarm,
+    };
     let taken = match (text("repo"), text("head_sha"), text("merge_base")) {
         (Some(repo), Some(head), Some(base)) => crate::ask_workspace::take(
-            &whooper,
+            whooper,
             repo,
-            &run,
+            run,
             &settings.run_id,
             &format!("chat-{chat}"),
             head,
             base,
-            crate::ask_workspace::Pool::Ask,
-            None,
+            pool,
+            // A review may have handed its checkout to the fix generation it started.
+            fix.then(|| crate::fixes::newest(run)).flatten(),
         )
+        .map(|mut workspace| {
+            // The fix agent finds its fix commits in a folder checked out afresh too.
+            if fix {
+                workspace.restore_fixes(run);
+            }
+            workspace
+        })
         .map_err(|e| {
             let message = e.message.trim_start_matches("whooper: ").trim();
             if message.is_empty() {
@@ -786,7 +1079,7 @@ fn equip(
         .and_then(|repo| whooper.repo(repo).ok())
         .is_some_and(|r| r.setup.is_some());
     let section = crate::ask_workspace::prompt_section(&taken, has_setup);
-    let instructions = instructions(&whooper, &settings, &run, &section, true)?;
+    let instructions = instructions(whooper, settings, run, &section, true)?;
     let workspace = taken.ok();
     let folder = store.folder(chat);
     let scratch = folder.join("tmp");
@@ -806,10 +1099,10 @@ fn equip(
     let transcripts = folder.join("transcript");
     fs::create_dir_all(&transcripts)?;
     let (mut spec, kept) = crate::agent::chat::spec(
-        &whooper,
+        whooper,
         &settings.agent,
         &crate::agent::chat::ChatAsk {
-            run: &run,
+            run,
             workspace: workspace.as_ref().map(|w| w.folder.as_path()),
             instructions: &instructions,
             files: &folder.join("files"),
@@ -817,15 +1110,30 @@ fn equip(
             limit: Duration::from_secs_f64(whooper.limits.ask * 60.0),
             transcripts: &transcripts,
             reads: folder.join("github-reads.jsonl"),
+            fix,
         },
     )?;
     keep_out_of_state(&mut spec, &state.join("chats"));
     crate::fsx::write_private(&folder.join(READER), &kept.reader())?;
+    let collects = match settings.kind {
+        Kind::Capture { .. } | Kind::Fixes => {
+            let marker = folder.join(COLLECTING);
+            eevee_os::fs::write_atomic(&marker, std::process::id().to_string().as_bytes(), 0o600)?;
+            Some(Collects {
+                run: run.to_path_buf(),
+                run_id: settings.run_id.clone(),
+                kind: settings.kind.clone(),
+                marker,
+            })
+        }
+        Kind::Ask | Kind::Swarm { .. } => None,
+    };
     Ok((
         spec,
         Equipment {
             workspace,
             place: None,
+            collects,
             _kept: kept,
             _staging: None,
         },

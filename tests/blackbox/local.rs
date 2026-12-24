@@ -65,6 +65,18 @@ fn reviewing_claude(w: &Whooper) {
     w.fake("gh", r#"echo "$@" >> "${0%/*}/gh-calls"; exit 1"#);
 }
 
+/// reviewing_claude, whose chats, the swarm's agents and a capture's, run on eevee's stand-in for
+/// Claude's session, after prelude, shell lines that run in the chat's working folder.
+fn reviewing_and_chatting_claude(w: &Whooper, prelude: &str) {
+    reviewing_claude(w);
+    w.session_stand_in(
+        "claude",
+        &format!(
+            "case \"$*\" in *--json-schema*) cat \"${{0%/*}}/result.json\"; exit 0 ;; esac\n{prelude}"
+        ),
+    );
+}
+
 #[test]
 fn a_local_review_reviews_the_branch_and_uncommitted_work_without_changing_the_checkout() {
     let w = Whooper::new();
@@ -441,7 +453,7 @@ fn a_swarm_or_capture_that_cannot_start_still_prints_the_finished_review() {
 fn swarm_starts_the_swarm_on_the_finished_review_and_wait_waits_for_its_answers() {
     let w = Whooper::new();
     let top = checkout(&w);
-    reviewing_claude(&w);
+    reviewing_and_chatting_claude(&w, "");
     let out = w.run(&[
         "review-local-work",
         top.to_str().unwrap(),
@@ -465,15 +477,19 @@ fn swarm_starts_the_swarm_on_the_finished_review_and_wait_waits_for_its_answers(
     assert_eq!(angles, ["trust", "inputs"]);
     for agent in swarm {
         assert_eq!(agent["status"], "answered", "{agent}");
-        assert_eq!(agent["answer"], "It stopped.");
+        assert_eq!(agent["answer"], "Hello.");
     }
     // Each agent worked on the local review's commits, in a swarm folder of its own.
-    let run = w
-        .state
-        .join("runs")
-        .join(result["run_id"].as_str().unwrap());
-    let first = read_json(&run.join(format!("asks/{}.json", swarm[0]["id"])));
-    assert_eq!(first["swarm"]["model"], "swarm-model");
+    let shown: Value =
+        serde_json::from_str(&w.ok(&["show", result["run_id"].as_str().unwrap(), "--asks"]))
+            .unwrap();
+    let first = shown["chats"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|c| c["id"] == swarm[0]["chat"])
+        .unwrap();
+    assert_eq!(first["model"], "swarm-model");
     let folder = w
         .root()
         .join("cache/whooper/checkouts/sample-org-plain-repo/swarm-0");
@@ -625,29 +641,18 @@ fn skipping_setup_runs_neither_the_setup_nor_the_teardown_script() {
 fn capture_runs_a_capture_agent_once_the_review_ends_and_lists_its_frames() {
     let w = Whooper::new();
     let top = checkout(&w);
-    reviewing_claude(&w);
-    let review = fs::read_to_string(w.fakes.join("claude")).unwrap();
     // The capture's agent saves a text frame in .whooper-capture in its working directory, as its
     // brief asks.
     let capture = json!({"status": "captured", "summary": "The count goes up.", "frames": [
         {"title": "Count", "kind": "text", "base": "base/1.txt", "head": "head/1.txt", "how": "widgets count"}]});
     fs::write(w.fakes.join("capture.json"), capture.to_string()).unwrap();
-    w.fake(
-        "claude",
-        &format!(
-            r#"case "$*" in
-  *--json-schema*) ;;
-  *) dir="$PWD/.whooper-capture"
-     mkdir -p "$dir/base" "$dir/head"
-     printf 'count: 3\n' > "$dir/base/1.txt"
-     printf 'count: 4\n' > "$dir/head/1.txt"
-     cp "${{0%/*}}/capture.json" "$dir/capture.json"
-     echo '{{"type": "result", "subtype": "success", "result": "Captured 1 frame."}}'
-     exit 0 ;;
-esac
-{}"#,
-            review.lines().skip(1).collect::<Vec<_>>().join("\n")
-        ),
+    reviewing_and_chatting_claude(
+        &w,
+        r#"dir="$PWD/.whooper-capture"
+mkdir -p "$dir/base" "$dir/head"
+printf 'count: 3\n' > "$dir/base/1.txt"
+printf 'count: 4\n' > "$dir/head/1.txt"
+cp "${0%/*}/capture.json" "$dir/capture.json""#,
     );
     let out = w.run(&[
         "review-local-work",
@@ -665,16 +670,7 @@ esac
     let capture = &result["capture"];
     assert_eq!(capture["status"], "captured", "{capture}");
     assert_eq!(capture["summary"], "The count goes up.");
-    assert_eq!(
-        capture["answer"],
-        "Captured 1 frame.",
-        "{result}\n{}",
-        fs::read_to_string(
-            PathBuf::from(result["run"].as_str().unwrap())
-                .join(format!("asks/{}.json", capture["ask"]))
-        )
-        .unwrap_or_default()
-    );
+    assert_eq!(capture["answer"], "Hello.", "{result}");
     assert_eq!(capture["frames"][0]["head_changed"], json!([0]));
     let folder = PathBuf::from(capture["folder"].as_str().unwrap());
     assert_eq!(

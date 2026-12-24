@@ -59,7 +59,7 @@
 //                              lists show, and each older one that still waits on you, for the tabs
 //   show-review <run-id>       bin/whooper-show --json <run-id>: the review the page shows
 //   show-review <run-id> --asks
-//                              bin/whooper-show --asks: only the review's asks, for an answer
+//                              bin/whooper-show --asks: only the review's chats, for an answer
 //                              that streams in
 //   show-review <run-id> --activity
 //                              bin/whooper show --activity: only the review's steps and the end of
@@ -69,16 +69,14 @@
 //                              bin/whooper show --file: lines of a changed file at the review's head
 //                              commit, read from the repo's clone, for Show more lines; a FileLines
 //   draft <run-id> [<op> [<finding>] [<text>]], draft <run-id> add <path> <side> <line> <text>
-//   [--from-ask <ask-id> | --from-chat <chat-id>], draft <run-id> remove <id>
+//   [--from-chat <chat-id>], draft <run-id> remove <id>
 //                              bin/whooper-draft: changes the drafts and prints them; add puts a
-//                              comment on a line of the diff, the user's own or, with --from-ask or
+//                              comment on a line of the diff, the user's own or, with
 //                              --from-chat, an Ask answer's; remove deletes an added comment
-//   ask <run-id> <question> (--quote <text> --from <where> | --thread <n>)? --json
-//                              bin/whooper-ask: the Ask panel's question, about selected text or a
-//                              follow-up in conversation n, and Ask why on a failed or waiting
-//                              review; prints {chat, state}: the Ask conversation on
-//                              eevee-chat it started (AskChat), or the saved Ask from an
-//                              older Whooper
+//   ask <run-id> <question> (--quote <text> --from <where>)? --json
+//                              bin/whooper-ask: the Ask panel's question, about selected text,
+//                              and Ask why on a failed or waiting review; prints {chat, state}:
+//                              the Ask conversation on eevee-chat it started (AskChat)
 //   ask <run-id> --chat <id> (<message> | --stop | --steer <text> | --steer-queued <qid> |
 //   --queue-edit <qid> <text> | --queue-remove <qid> | --queue-resume)
 //                              bin/whooper-ask: what AgentChat does to an Ask conversation on
@@ -86,15 +84,6 @@
 //   answer-approval <run-id> <request> <option> --chat <id> [--guide <text>] [--answer <text>]...
 //                              bin/whooper approval, after Prompting Time's confirmation: answers
 //                              what an Ask conversation's agent asks
-//   ask <run-id> --retry <n> --json
-//                              bin/whooper-ask: asks ask n again in place, after it was interrupted,
-//                              stopped, or failed; prints the saved Ask
-//   ask <run-id> --stop <n> --json
-//                              bin/whooper-ask: stops ask n while its agent answers, keeping its
-//                              answer so far and steps; prints the saved Ask, stopped
-//   ask <run-id> --resume <n> --json
-//                              bin/whooper-ask: starts ask n's stalled agent again in its session,
-//                              keeping its answer so far and steps; prints the saved Ask
 //   submit <run-id> [--approve-anyway] [--allow-mentions] [--with-fixes]
 //                              bin/whooper-submit, after Prompting Time's confirmation; with
 //                              --with-fixes, it pushes the included fixes to the PR's branch first
@@ -814,13 +803,13 @@ export interface Shown {
   /** The run directory's log of the step the review failed at, such as setup.log with everything the
    * repo's setup script printed, whose last lines end failure; null when it has none. */
   failure_log: string | null;
-  /** whooper-ask's answers, oldest first. */
-  asks: Ask[];
-  /** The follow-ups the Ask panel queued in each conversation, oldest first, by the number of the ask
-   * that started it, from asks/queue.json; an older Whooper leaves it out. */
+  /** The saved asks of a Whooper before every conversation was a chat, and the follow-ups queued in
+   * them; this Whooper leaves both out. */
+  asks?: Ask[];
   ask_queue?: Record<string, string[]>;
-  /** The review's Ask conversations on eevee-chat (src/ask_chat.rs), oldest first: each one the user
-   * started; an older Whooper leaves it out. */
+  /** The review's chats on eevee-chat (src/ask_chat.rs), oldest first: each Ask conversation the
+   * user started and each job Whooper started as one, such as a swarm agent's; an older Whooper
+   * leaves it out. */
   chats?: AskChat[];
   /** The agents' captures of what the change does (whooper capture), oldest first; an older Whooper
    * leaves it out. */
@@ -1068,10 +1057,16 @@ export interface AskChat {
   /** "Whooper review: owner/repo#123". */
   context: string | null;
   chat: ChatState;
+  /** What the chat is for: a question the user asked (ask, or left out by an older Whooper), or a
+   * job Whooper started with a brief of its own: a swarm agent (whooper swarm) with its angle, a
+   * capture of the change (whooper capture) with its number, or the review's fix agent (whooper fixes). */
+  kind?: "ask" | "swarm" | "capture" | "fixes";
+  angle?: string;
+  capture?: number;
 }
 
-/** One of whooper-ask's saved asks, asks/<id>.json, which whooper ask writes as it starts and again
- * when its answer comes or it fails. */
+/** One of the saved asks of a Whooper before every conversation was a chat, asks/<id>.json. Whooper
+ * no longer writes or lists them (Shown.asks), so the Ask panel's threads of them stay empty. */
 export interface Ask {
   /** Its number, n of asks/<n>.json. */
   id: number;
@@ -1125,37 +1120,39 @@ export interface SwarmAngle {
   title: string;
 }
 
-/** What whooper swarm --json prints: the ask each agent it started is. */
+/** What whooper swarm --json prints: the chat each agent it started is. */
 export interface SwarmStarted {
   run_id: string;
-  asks: (SwarmAngle & { id: number })[];
+  asks: (SwarmAngle & { chat: string })[];
 }
 
-/** What whooper capture --json prints: the capture it started and the ask that makes it. */
+/** What whooper capture --json prints: the capture it started and the chat that makes it. */
 export interface CaptureStarted {
   run_id: string;
   capture: number;
-  ask: number;
+  chat: string;
 }
 
-/** What whooper fixes --json prints: the generation it started, its ask, and how many comments it fixes. */
+/** What whooper fixes --json prints: the generation it started, the fix agent's chat, and how many
+ * comments it fixes. */
 export interface FixesStarted {
   run_id: string;
   fixes: number;
-  ask: number;
+  chat: string;
   comments: number;
 }
 
-/** One run of the fix agent (whooper fixes): fixing until Whooper read its fixes.json, then done, or
- * failed with why; dropped lists the entries Whooper dropped and why, and approvals those a fixing
- * agent waits on at [agents.<agent>] fixes_level ask, oldest first, which an older Whooper leaves out. */
+/** One run of the fix agent (whooper fixes), a turn of its chat: fixing until Whooper read its
+ * fixes.json, then done, or failed with why; dropped lists the entries Whooper dropped and why, and
+ * needs_you says what the agent asks waits in its chat for the user's answer, at [agents.<agent>]
+ * fixes_level ask. */
 export interface FixJob {
   id: number;
-  ask: number;
+  chat: string;
   status: "fixing" | "done" | "failed";
   problem: string | null;
   dropped?: string[] | null;
-  approvals?: Approval[];
+  needs_you?: boolean;
 }
 
 /** The newest fix of one comment, as the fix agent listed it in fixes.json (schemas/fixes.json), with
@@ -1230,11 +1227,12 @@ export interface CaptureFrame {
   head_changed?: number[];
 }
 
-/** A capture of what the change does (whooper capture): capturing while its ask runs, then captured
- * with its frames, not_showable when running code shows nothing the change does, or failed with why. */
+/** A capture of what the change does (whooper capture): capturing while its chat's turn runs, then
+ * captured with its frames, not_showable when running code shows nothing the change does, or failed
+ * with why. */
 export interface Capture {
   id: number;
-  ask: number;
+  chat: string;
   status: "capturing" | "captured" | "not_showable" | "failed";
   summary: string | null;
   frames: CaptureFrame[];
