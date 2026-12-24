@@ -11,53 +11,27 @@ use eevee_os::spawn::Spawn;
 use std::collections::BTreeSet;
 use std::os::unix::process::{CommandExt, ExitStatusExt};
 use std::process::{Child, Command, ExitStatus, Stdio};
-use std::sync::Arc;
-use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::atomic::Ordering;
 use std::time::{Duration, Instant};
-
-static STOP: std::sync::OnceLock<Arc<AtomicBool>> = std::sync::OnceLock::new();
 
 const SIGNALS: [i32; 3] = [libc::SIGINT, libc::SIGTERM, libc::SIGHUP];
 
 /// Turns INT, TERM, and HUP into the stop flag, so every wait wakes up and the command cleans up in
-/// its normal control flow.
+/// its normal control flow (eevee_os::signals, which every product shares). It unblocks them too,
+/// as whooper run blocks them across the exec that restarts it in place (signals::blocked).
 pub fn catch_signals() {
-    let flag = STOP.get_or_init(|| Arc::new(AtomicBool::new(false)));
-    for signal in SIGNALS {
-        let _ = signal_hook::flag::register(signal, flag.clone());
-    }
-    // whooper run blocks them across its exec when it restarts in place (block_signals), so a stop that
-    // comes meanwhile waits for this handler instead of ending the program by default.
-    signal_mask(libc::SIG_UNBLOCK);
-}
-
-/// Blocks INT, TERM, and HUP until the next catch_signals, as whooper run does across the exec that
-/// restarts it in place.
-pub fn block_signals() {
-    signal_mask(libc::SIG_BLOCK);
-}
-
-fn signal_mask(how: i32) {
-    unsafe {
-        let mut set: libc::sigset_t = std::mem::zeroed();
-        libc::sigemptyset(&mut set);
-        for signal in SIGNALS {
-            libc::sigaddset(&mut set, signal);
-        }
-        libc::pthread_sigmask(how, &set, std::ptr::null_mut());
-    }
+    eevee_os::signals::catch();
 }
 
 /// Sets the stop flag, as INT, TERM, or HUP does, for a command that finds by itself that it should
 /// stop, such as an ask-read whose caller is gone.
 pub fn request_stop() {
-    STOP.get_or_init(|| Arc::new(AtomicBool::new(false)))
-        .store(true, Ordering::SeqCst);
+    eevee_os::signals::catch().store(true, Ordering::SeqCst);
 }
 
 /// Whether a signal asked this command to stop.
 pub fn stopping() -> bool {
-    STOP.get().is_some_and(|f| f.load(Ordering::SeqCst))
+    eevee_os::signals::stopping()
 }
 
 /// Ignores INT, TERM, and HUP from now on, for cleanup that must not be cut short, such as removing a
@@ -501,7 +475,7 @@ pub fn stop_process(pid: i32) {
 /// Forgets a stop a signal asked for, so the waits that follow, such as a cleanup's teardown script,
 /// stop only at a new signal.
 pub fn clear() {
-    if let Some(flag) = STOP.get() {
-        flag.store(false, Ordering::SeqCst);
+    if stopping() {
+        eevee_os::signals::catch().store(false, Ordering::SeqCst);
     }
 }

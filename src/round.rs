@@ -1886,10 +1886,11 @@ fn restart_if_asked(state: &Path, backfills: &mut Backfills) {
     let path = std::ffi::CString::new(me.as_os_str().as_bytes()).unwrap_or_default();
     let run = c"run";
     let argv = [path.as_ptr(), run.as_ptr(), std::ptr::null()];
-    proc::block_signals();
+    // A stop sent across the exec waits, pending, for the new program's handler.
+    let blocked = eevee_os::signals::blocked();
     unsafe { libc::execv(path.as_ptr(), argv.as_ptr()) };
     let error = std::io::Error::last_os_error();
-    proc::catch_signals();
+    drop(blocked);
     println!("=== {} could not restart: {error}", local_clock());
 }
 
