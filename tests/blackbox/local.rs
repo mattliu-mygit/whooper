@@ -949,3 +949,403 @@ fn a_running_local_review_lists_under_processes_and_counts_as_stuck_once_it_stal
     assert_eq!(stuck, [format!("stalled:{run_id}")]);
     assert_eq!(w.status()["stuck"], 1);
 }
+
+/// A claude whose review records its prompt, writes the overview in fakes' overview.json, if any, to
+/// the run, and finds the findings in findings, each (id, path, line, title).
+fn following_claude(w: &Whooper, findings: &[(&str, &str, i64, &str)], overview: Option<Value>) {
+    w.fake_claude(
+        r#"cp "$WHOOPER_RUN/prompt.md" "${0%/*}/prompt.md" 2>/dev/null; cp "${0%/*}/overview.json" "$WHOOPER_RUN/overview.json" 2>/dev/null;"#,
+    );
+    let listed: Vec<Value> = findings
+        .iter()
+        .map(|(id, path, line, title)| {
+            json!({"id": id, "path": path, "line": line, "side": "RIGHT", "kind": "caller_visible_bug",
+                   "title": title, "draft": format!("**bug:** {title}.")})
+        })
+        .collect();
+    let result = json!({"type": "result", "subtype": "success", "total_cost_usd": 0, "duration_ms": 0,
+        "num_turns": 1, "structured_output": {"status": "reviewed", "skip_reason": "",
+        "findings": listed, "approval": {"verdict": "look_first", "reason": "Findings need a fix."}}});
+    fs::write(w.fakes.join("result.json"), result.to_string()).unwrap();
+    let saved = w.fakes.join("overview.json");
+    match overview {
+        Some(o) => fs::write(&saved, o.to_string()).unwrap(),
+        None => {
+            let _ = fs::remove_file(&saved);
+        }
+    }
+    w.fake("gh", r#"echo "$@" >> "${0%/*}/gh-calls"; exit 1"#);
+}
+
+/// An overview whose follow_up says entries of the earlier findings.
+fn follow_up_overview(summary: &str, entries: Value) -> Value {
+    json!({"verdict_reason": "r", "places": [], "layers": [], "flow": null, "checked": [],
+           "not_checked": [], "follow_up": {"summary": summary, "comments": entries}})
+}
+
+/// review-local-work with args, waiting, as JSON, failing the test unless it succeeds.
+fn reviewed(w: &Whooper, args: &[&str]) -> Value {
+    let mut all = vec!["review-local-work"];
+    all.extend(args);
+    all.extend(["--wait", "--json"]);
+    serde_json::from_str(&w.ok(&all)).unwrap()
+}
+
+#[test]
+fn a_follow_up_checks_the_earlier_findings_and_reviews_only_what_changed_since() {
+    let w = Whooper::new();
+    let top = checkout(&w);
+    following_claude(
+        &w,
+        &[
+            ("1", "b.txt", 2, "sting is unhandled"),
+            ("2", "c.txt", 1, "c is new"),
+        ],
+        None,
+    );
+    let path = top.to_str().unwrap();
+    let first = reviewed(&w, &[path]);
+    let first_id = first["run_id"].as_str().unwrap().to_string();
+    assert_eq!(first["follow_up"], Value::Null);
+
+    // The agent fixes b.txt, still uncommitted, and the follow-up, named by its run ID alone, reviews
+    // the same checkout.
+    fs::write(top.join("b.txt"), "bee\nsting, handled\n").unwrap();
+    following_claude(
+        &w,
+        &[("1", "b.txt", 2, "handled is vague")],
+        Some(follow_up_overview(
+            "Fixed 1 of the 2 findings.",
+            json!([
+                {"id": "r1-c1", "summary": "Handle sting", "status": "fixed", "evidence": "`b.txt:2` handles it.", "path": "b.txt", "line": 2},
+                {"id": "r1-c2", "summary": "c is new", "status": "open", "evidence": "`c.txt:1` is unchanged."},
+                {"id": "r1-c9", "summary": "Made up", "status": "open", "evidence": "None."}
+            ]),
+        )),
+    );
+    let follow = reviewed(&w, &["--follow-up", &first_id]);
+    let run_id = follow["run_id"].as_str().unwrap();
+    let run = w.state.join("runs").join(run_id);
+
+    // follow-up.patch is what changed since the earlier review's head, not the whole work.
+    let patch = fs::read_to_string(run.join("follow-up.patch")).unwrap();
+    assert!(patch.contains("+sting, handled"), "{patch}");
+    assert!(
+        !patch.contains("+two") && !patch.contains("+new file"),
+        "{patch}"
+    );
+    let saved: Value =
+        serde_json::from_str(&fs::read_to_string(run.join("follow-up.json")).unwrap()).unwrap();
+    assert_eq!(saved["local"], true);
+    assert_eq!(saved["run_id"], first_id.as_str());
+    assert_eq!(saved["since_head"], first["head_sha"]);
+    assert_eq!(saved["since"], "same_base");
+    let items: Vec<(&Value, &Value, &Value)> = saved["items"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|i| (&i["id"], &i["finding_id"], &i["path"]))
+        .collect();
+    assert_eq!(
+        items,
+        [
+            (&json!("r1-c1"), &json!("1"), &json!("b.txt")),
+            (&json!("r1-c2"), &json!("2"), &json!("c.txt"))
+        ]
+    );
+    let ran: Value =
+        serde_json::from_str(&fs::read_to_string(run.join("run.json")).unwrap()).unwrap();
+    assert_eq!(ran["kind"], "follow_up");
+    assert_eq!(ran["scope"]["incremental"], true, "{}", ran["scope"]);
+    assert_eq!(ran["local"]["path"], path);
+
+    // The prompt lists the earlier findings and reads only the change since.
+    let prompt = fs::read_to_string(w.fakes.join("prompt.md")).unwrap();
+    for part in [
+        "## Follow-up of the earlier findings",
+        &format!("This review is a follow-up of `{first_id}`"),
+        "#### r1-c1: `b.txt` line 2",
+        "sting is unhandled (caller_visible_bug)",
+        "## What this review reads",
+        "follow-up.patch",
+    ] {
+        assert!(prompt.contains(part), "{part} in {prompt}");
+    }
+    assert!(!prompt.contains("Replies in its thread"), "{prompt}");
+
+    // --json gives each earlier finding's judgment, the counts, and the review's own new finding; the
+    // entry that names no finding is left out.
+    let report = &follow["follow_up"];
+    assert_eq!(report["of_run"], first_id.as_str());
+    assert_eq!(report["summary"], "Fixed 1 of the 2 findings.");
+    assert_eq!(report["words"], "1 of 2 addressed");
+    let judged: Vec<(&Value, &Value)> = report["items"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|i| (&i["id"], &i["status"]))
+        .collect();
+    assert_eq!(
+        judged,
+        [
+            (&json!("r1-c1"), &json!("fixed")),
+            (&json!("r1-c2"), &json!("open"))
+        ]
+    );
+    assert_eq!(report["items"][0]["title"], "sting is unhandled");
+    assert_eq!(report["items"][0]["evidence"], "`b.txt:2` handles it.");
+    assert_eq!(follow["findings"][0]["title"], "handled is vague");
+
+    // The walkthrough reads the judgments, and the list's row says it is a follow-up with what is open.
+    let shown: Value = serde_json::from_str(&w.ok(&["show", run_id])).unwrap();
+    assert_eq!(shown["follow_up"]["local"], true);
+    assert_eq!(
+        shown["overview"]["follow_up"]["comments"]
+            .as_array()
+            .unwrap()
+            .len(),
+        2
+    );
+    let listed: Value = serde_json::from_str(&w.ok(&["reviews"])).unwrap();
+    let row = listed["reviews"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|r| r["run_id"] == run_id)
+        .expect("the follow-up is listed");
+    assert_eq!(
+        row["item"]["detail"],
+        "plain-repo · uncommitted changes · follow-up · 1 of 2 open · needs a look · 1 comment"
+    );
+    // It replaces the first review's row: the lists show a checkout's branch's newest review.
+    assert!(
+        !listed["reviews"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .any(|r| r["run_id"] == first_id.as_str() && !r["item"].is_null()),
+        "{listed}"
+    );
+
+    // In words, the follow-up says what became of each earlier finding.
+    fs::write(top.join("b.txt"), "bee\nsting, handled well\n").unwrap();
+    let out = w.ok(&["review-local-work", "--follow-up", run_id, "--wait"]);
+    assert!(out.contains(&format!("Follow-up of {run_id}: ")), "{out}");
+    assert!(
+        out.contains("- r1-c1 [fixed] b.txt:2 sting is unhandled"),
+        "{out}"
+    );
+}
+
+#[test]
+fn a_chain_of_follow_ups_carries_every_rounds_findings_and_keeps_a_fixed_one_settled_while_its_file_stays()
+ {
+    let w = Whooper::new();
+    let top = checkout(&w);
+    fs::write(top.join("d.txt"), "dee\n").unwrap();
+    following_claude(
+        &w,
+        &[
+            ("1", "b.txt", 2, "sting is unhandled"),
+            ("2", "c.txt", 1, "c is new"),
+        ],
+        None,
+    );
+    let path = top.to_str().unwrap();
+    let first = reviewed(&w, &[path]);
+    let first_id = first["run_id"].as_str().unwrap().to_string();
+
+    // Round 2 finds both fixed and finds something new in d.txt.
+    fs::write(top.join("b.txt"), "bee\nsting, handled\n").unwrap();
+    fs::write(top.join("c.txt"), "new file, checked\n").unwrap();
+    fs::write(top.join("d.txt"), "dee\ndum\n").unwrap();
+    following_claude(
+        &w,
+        &[("1", "d.txt", 2, "dum is unread")],
+        Some(follow_up_overview(
+            "Fixed both.",
+            json!([
+                {"id": "r1-c1", "summary": "Handle sting", "status": "fixed", "evidence": "`b.txt:2` handles it.", "path": "b.txt", "line": 2},
+                {"id": "r1-c2", "summary": "c is new", "status": "fixed", "evidence": "`c.txt:1` is checked.", "path": "c.txt", "line": 1}
+            ]),
+        )),
+    );
+    let second = reviewed(&w, &["--follow-up", &first_id]);
+    let second_id = second["run_id"].as_str().unwrap().to_string();
+
+    // Round 3 follows up on round 2, after c.txt and d.txt changed again but b.txt did not.
+    fs::write(top.join("c.txt"), "new file, checked twice\n").unwrap();
+    fs::write(top.join("d.txt"), "dee\ndum, read\n").unwrap();
+    following_claude(
+        &w,
+        &[],
+        Some(follow_up_overview(
+            "The c.txt fix broke; dum is still unread.",
+            json!([
+                {"id": "r1-c2", "summary": "c is new", "status": "fixed_incorrectly", "evidence": "`c.txt:1` checks twice.", "problem": "It checks twice."},
+                {"id": "r2-c1", "summary": "dum is unread", "status": "open", "evidence": "`d.txt:2` is still unread."}
+            ]),
+        )),
+    );
+    let third = reviewed(&w, &[path, "--follow-up", &second_id]);
+    let run = w.state.join("runs").join(third["run_id"].as_str().unwrap());
+    let saved: Value =
+        serde_json::from_str(&fs::read_to_string(run.join("follow-up.json")).unwrap()).unwrap();
+    let rounds: Vec<&Value> = saved["rounds"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|r| &r["run_id"])
+        .collect();
+    assert_eq!(
+        rounds,
+        [&json!(first_id.as_str()), &json!(second_id.as_str())]
+    );
+    let item = |id: &str| {
+        saved["items"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .find(|i| i["id"] == id)
+            .unwrap_or_else(|| panic!("{id} in {saved}"))
+            .clone()
+    };
+    // b.txt did not change since round 2 found r1-c1 fixed, so it stays settled; c.txt did, so r1-c2
+    // is checked again; round 2's own finding is checked for the first time.
+    assert_eq!(item("r1-c1")["settled"], true);
+    assert_eq!(item("r1-c1")["earlier"]["run_id"], second_id.as_str());
+    assert_eq!(item("r1-c2")["settled"], false);
+    assert_eq!(item("r1-c2")["why"], "`c.txt` changed since the last check");
+    assert_eq!(item("r2-c1")["settled"], false);
+    assert_eq!(item("r2-c1")["finding_id"], "1");
+    assert_eq!(item("r2-c1")["path"], "d.txt");
+    // follow-up.patch starts at round 2's head.
+    let patch = fs::read_to_string(run.join("follow-up.patch")).unwrap();
+    assert!(
+        patch.contains("+dum, read") && !patch.contains("+sting"),
+        "{patch}"
+    );
+    let prompt = fs::read_to_string(w.fakes.join("prompt.md")).unwrap();
+    assert!(prompt.contains("in 2 rounds"), "{prompt}");
+    assert!(prompt.contains("### Settled"), "{prompt}");
+    assert!(
+        prompt.contains(&format!(
+            "- r1-c1, `b.txt` line 2: fixed at the follow-up {second_id}"
+        )),
+        "{prompt}"
+    );
+
+    let judged: Vec<(&Value, &Value, &Value)> = third["follow_up"]["items"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|i| (&i["id"], &i["status"], &i["settled"]))
+        .collect();
+    assert_eq!(
+        judged,
+        [
+            (&json!("r1-c1"), &json!("fixed"), &json!(true)),
+            (&json!("r1-c2"), &json!("fixed_incorrectly"), &json!(false)),
+            (&json!("r2-c1"), &json!("open"), &json!(false))
+        ]
+    );
+    assert_eq!(
+        third["follow_up"]["items"][1]["problem"],
+        "It checks twice."
+    );
+    assert_eq!(
+        third["follow_up"]["words"],
+        "1 of 3 addressed · 1 doesn't hold"
+    );
+}
+
+#[test]
+fn a_follow_up_is_refused_unless_it_names_a_finished_local_review_of_work_it_builds_on() {
+    let w = Whooper::new();
+    let top = checkout(&w);
+    following_claude(&w, &[("1", "b.txt", 2, "sting is unhandled")], None);
+    let path = top.to_str().unwrap();
+    let first = reviewed(&w, &[path]);
+    let first_id = first["run_id"].as_str().unwrap().to_string();
+    let runs = w.state.join("runs");
+    let refused = |args: &[&str], says: &str| {
+        let mut all = vec!["review-local-work"];
+        all.extend(args);
+        let out = w.run(&all);
+        let stderr = String::from_utf8_lossy(&out.stderr);
+        assert_eq!(out.status.code(), Some(1), "{args:?}: {stderr}");
+        assert!(stderr.contains(says), "{args:?}: {stderr}");
+    };
+    // Nothing changed since the review.
+    refused(
+        &["--follow-up", &first_id],
+        &format!("nothing changed since {first_id}"),
+    );
+    // No such run, and no folder outside the runs folder.
+    refused(&["--follow-up", "nope"], "Whooper has no run nope");
+    refused(&["--follow-up", "../runs"], "Whooper has no run ../runs");
+    // A PR's review, an unfinished local review, a failed one, and one of another repo.
+    let fake_run = |id: &str, ran: Value, failed: bool| {
+        let run = runs.join(id);
+        fs::create_dir_all(&run).unwrap();
+        fs::write(run.join("run.json"), ran.to_string()).unwrap();
+        if failed {
+            fs::write(run.join("failure.txt"), "It broke.\n").unwrap();
+        }
+    };
+    fake_run(
+        "20310101T000000Z-12",
+        json!({"repo": "sample-org/plain-repo", "pr": 12, "head_sha": "a".repeat(40)}),
+        false,
+    );
+    refused(
+        &["--follow-up", "20310101T000000Z-12"],
+        "is a review of a pull request, not of local work",
+    );
+    let local = json!({"repo": "sample-org/plain-repo", "head_sha": "a".repeat(40),
+                       "local": {"path": path, "branch": "feature"}});
+    fake_run("20310101T000000Z-local", local.clone(), false);
+    refused(
+        &["--follow-up", "20310101T000000Z-local"],
+        "has not finished",
+    );
+    fake_run("20310101T000001Z-local", local, true);
+    refused(
+        &["--follow-up", "20310101T000001Z-local"],
+        "failed, so it has no findings to follow up on",
+    );
+    let other = runs.join("20310101T000002Z-local");
+    fs::create_dir_all(&other).unwrap();
+    for file in ["findings.json", "diff.patch"] {
+        fs::copy(runs.join(&first_id).join(file), other.join(file)).unwrap();
+    }
+    let mut ran: Value =
+        serde_json::from_str(&fs::read_to_string(runs.join(&first_id).join("run.json")).unwrap())
+            .unwrap();
+    ran["repo"] = json!("example-org/example-repo");
+    fs::write(other.join("run.json"), ran.to_string()).unwrap();
+    refused(
+        &[path, "--follow-up", "20310101T000002Z-local"],
+        "reviewed example-org/example-repo, not sample-org/plain-repo",
+    );
+    // Work amended since the review is not in its history.
+    w.git(
+        &top,
+        &["commit", "--quiet", "--amend", "-m", "Add two, amended"],
+    );
+    refused(
+        &["--follow-up", &first_id],
+        "which is not in the history of the work",
+    );
+    // The page's option takes the run ID and nothing else.
+    refused(
+        &["--from-page", &first_id, path],
+        "--from-page takes a run ID and nothing else",
+    );
+    let started: Vec<String> = fs::read_dir(&runs)
+        .unwrap()
+        .map(|e| e.unwrap().file_name().to_string_lossy().into_owned())
+        .filter(|n| !n.starts_with("20310101T"))
+        .collect();
+    assert_eq!(started, [first_id], "no refused follow-up started a review");
+}

@@ -272,11 +272,19 @@ export function ReviewHeader(props: {
         const canRerun = () => rerunnable(store);
         // whooper park stops a review that runs, and Whooper starts no new review of the PR until Undo.
         // A PR GitHub merged or closed before its review started left nothing to park.
-        // Local work has no PR for Park, Stop, or Rerun review to act on: review-local-work reviews it again.
+        // Local work has no PR for Park, Stop, or Rerun review to act on: Review again as a follow-up, or
+        // review-local-work, reviews it again.
         // Remove only hides it from the lists, as for a PR's review.
         const local = () => !!review().local;
         const canPark = () => !local() && !earlier() && !removed() && review().submitted === null && review().outcome !== "not_reviewed";
         const canRemove = () => !earlier() && !running() && !removed();
+        // Review again as a follow-up, for the newest finished review of local work: it reviews the same
+        // checkout's work as it is now, judging this review's findings.
+        const canFollowUp = () => local() && !earlier() && !removed() && review().outcome === "reviewed";
+        const followUp = () =>
+          run("Starting a follow-up review…", store.followUpLocal, () => ({
+            text: "Started a follow-up review of the checkout's work as it is now, which checks this review's findings.",
+          }));
         const newCommits = () =>
           !earlier() && !running() && review().head_sha !== null && review().pr_head_sha !== null && review().head_sha !== review().pr_head_sha;
         // A rebase that changed none of the PR's code carried the review to the PR's newest head.
@@ -386,6 +394,11 @@ export function ReviewHeader(props: {
               <Show when={canRerun() && !stalled()}>
                 <Button variant={problem() || newCommits() ? "primary" : "plain"} disabled={busy()} onClick={rerun}>
                   Rerun review
+                </Button>
+              </Show>
+              <Show when={canFollowUp()}>
+                <Button disabled={busy()} onClick={followUp}>
+                  Review again as a follow-up
                 </Button>
               </Show>
               <Show when={canRemove()}>

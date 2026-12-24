@@ -401,6 +401,9 @@ pub fn review_follow_up(
     let Some(saved) = crate::follow_up::read(run) else {
         return Ok(String::new());
     };
+    if saved.get("local") == Some(&Value::Bool(true)) {
+        return review_local_follow_up(run, &saved, incremental);
+    }
     let short = |sha: &str| sha[..sha.len().min(12)].to_string();
     let sha = |key: &str| short(saved.get(key).and_then(Value::as_str).unwrap_or_default());
     // since_head, where follow-up.patch starts, is the posted head, or a later one the PR's newest
@@ -551,6 +554,150 @@ pub fn review_follow_up(
     values.insert("settled", settled_text);
     values.insert("since", since);
     fill(&template("review-follow-up")?, &values)
+}
+
+/// The follow-up section of a review of local work that follows up on an earlier one (whooper
+/// review-local-work --follow-up), prompts/review-local-follow-up.md filled in from saved, run's
+/// follow-up.json: its chain's rounds, each finding not settled to check, the settled ones in a line
+/// each, how follow-up.patch holds what changed since, and the review step, of that change when
+/// incremental, else of the whole work.
+fn review_local_follow_up(
+    run: &Path,
+    saved: &crate::fsx::Object,
+    incremental: bool,
+) -> Result<String> {
+    let short = |sha: &str| sha[..sha.len().min(12)].to_string();
+    let sha = |key: &str| short(saved.get(key).and_then(Value::as_str).unwrap_or_default());
+    let (since_head, head) = (sha("since_head"), sha("head_sha"));
+    let mut items = crate::follow_up::items(saved);
+    items.sort_by_key(|i| std::cmp::Reverse(i["round"].as_u64().unwrap_or(0)));
+    let (settled, to_check): (Vec<&Value>, Vec<&Value>) =
+        items.iter().partition(|i| i["settled"] == true);
+    let mut listed: Vec<String> = to_check.iter().map(|f| finding_item(f)).collect();
+    if items.is_empty() {
+        listed.push("The earlier reviews found nothing: review what changed since.".into());
+    } else if to_check.is_empty() {
+        listed
+            .push("Every finding is settled: check that the settled ones below still hold.".into());
+    }
+    let settled_text = if settled.is_empty() {
+        String::new()
+    } else {
+        let lines: Vec<String> = settled
+            .iter()
+            .map(|item| {
+                let earlier = &item["earlier"];
+                format!(
+                    "- {}, `{}` line {}: {} at the follow-up {} (head `{}`): {}",
+                    item["id"].as_str().unwrap_or_default(),
+                    item["path"].as_str().unwrap_or_default(),
+                    item["line"],
+                    earlier["status"].as_str().unwrap_or_default(),
+                    earlier["run_id"].as_str().unwrap_or_default(),
+                    short(earlier["head"].as_str().unwrap_or_default()),
+                    earlier["summary"].as_str().unwrap_or_default(),
+                )
+            })
+            .collect();
+        format!(
+            "### Settled\n\nAn earlier follow-up found these fixed, or that they were wrong themselves, and the work did not change their files since. Do not check them again or add entries for them, unless what you read shows one no longer holds: then add an entry for it as for the findings above.\n\n{}",
+            lines.join("\n")
+        )
+    };
+    let patch = run.join(crate::follow_up::PATCH).display().to_string();
+    let found = saved
+        .get("since")
+        .and_then(Value::as_str)
+        .unwrap_or_default();
+    let since = since_words(
+        found,
+        saved.get("resolved").unwrap_or(&Value::Null),
+        &since_head,
+        &head,
+        &patch,
+    )
+    .unwrap_or_else(|| {
+        format!(
+            "Whooper could not read `{since_head}` from its clone, so there is no follow-up.patch. Tell what changed from the findings' lines and the whole diff."
+        )
+    });
+    let rounds = saved
+        .get("rounds")
+        .and_then(Value::as_array)
+        .cloned()
+        .unwrap_or_default();
+    let each: Vec<String> = rounds
+        .iter()
+        .map(|r| {
+            let n = r["round"].as_u64().unwrap_or_default();
+            let count = items.iter().filter(|i| i["round"] == n).count();
+            format!(
+                "round {n}, `{}` at `{}` ({})",
+                r["run_id"].as_str().unwrap_or_default(),
+                short(r["commit"].as_str().unwrap_or_default()),
+                fsx::plural(count, "finding", "findings")
+            )
+        })
+        .collect();
+    let rounds_text = match &each[..] {
+        [one] => format!("Whooper reviewed this work before, in {one}."),
+        _ => format!(
+            "Whooper reviewed this work before in {} rounds, the first a review and each later one a follow-up of the one before: {}. A finding's ID names its round: r1-c2 is round 1's second finding.",
+            each.len(),
+            each.join(", ")
+        ),
+    };
+    let (and_review, review_step) = if incremental {
+        (
+            ", and reviews what changed since",
+            format!(
+                "2. Review what changed since `{since_head}`, as What this review reads says, and report new\n   findings under the usual rules, with candidates you leave out in `dropped`. Do not repeat a\n   finding above as a new one, since its status says it."
+            ),
+        )
+    } else {
+        (
+            ", and reviews the work again",
+            format!(
+                "2. Review the work again at the head, as a review does, and report new findings under the usual\n   rules, with candidates you leave out in `dropped`. Look hardest at what changed since\n   `{since_head}`. Do not repeat a finding above as a new one, since its status says it."
+            ),
+        )
+    };
+    let values = BTreeMap::from([
+        ("rounds", rounds_text),
+        (
+            "of_run",
+            saved
+                .get("run_id")
+                .and_then(Value::as_str)
+                .unwrap_or_default()
+                .to_string(),
+        ),
+        ("and_review", and_review.to_string()),
+        ("review_step", review_step),
+        ("findings", listed.join("\n\n")),
+        ("settled", settled_text),
+        ("since", since),
+    ]);
+    fill(&template("review-local-follow-up")?, &values)
+}
+
+/// One earlier finding of a follow-up of local work, as its prompt lists it: its ID, file, line, and
+/// round's head, its title and kind, the comment the earlier review drafted, quoted, and the last
+/// check of it (earlier_text).
+fn finding_item(f: &Value) -> String {
+    let commit = f["commit"].as_str().unwrap_or_default();
+    let mut text = format!(
+        "#### {}: `{}` line {} at `{}`\n\n{} ({})\n\n{}",
+        f["id"].as_str().unwrap_or_default(),
+        f["path"].as_str().unwrap_or_default(),
+        f["line"],
+        &commit[..commit.len().min(12)],
+        f["title"].as_str().unwrap_or_default(),
+        f["finding_kind"].as_str().unwrap_or("other"),
+        quoted(f["body"].as_str().unwrap_or_default())
+    );
+    text.push_str(&earlier_text(f));
+    text
 }
 
 /// How patch holds what the author changed since since_head, by how incremental_diff found it
@@ -1805,7 +1952,8 @@ notes = "notes.md"
         for entry in fs::read_dir(config::root().join("prompts")).unwrap() {
             let path = entry.unwrap().path();
             // writing.md, purpose.md, places.md, explainer.md, test-runs.md, and the review's stack,
-            // follow-up, carried-drafts, and what-changed sections are parts the other prompts include.
+            // follow-up (a PR's and local work's), carried-drafts, and what-changed sections are parts the
+            // other prompts include.
             let part = [
                 "writing.md",
                 "purpose.md",
@@ -1814,6 +1962,7 @@ notes = "notes.md"
                 "test-runs.md",
                 "review-stack.md",
                 "review-follow-up.md",
+                "review-local-follow-up.md",
                 "review-carried.md",
                 "review-incremental.md",
             ];

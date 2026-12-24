@@ -91,9 +91,31 @@ says, such as `whooper ask <run-id> --chat <chat> 'Does this break on an empty l
    For a capture, look at each frame with boxes or changed lines: a difference the change did not
    intend is a bug to fix; no difference where one was intended is one too.
 2. For one you disagree with, say why in your report to the user; do not silently drop it.
-3. Re-run the review once after the fixes if they were substantial, not for each fix.
+3. Re-run the review once after the fixes if they were substantial, not for each fix, as a follow-up
+   of this run: `--follow-up <run-id>` (see below).
 4. Tell the user the run ID, what you fixed, and what you left and why. A clean review is not the
    user's approval: they still review the PR.
+
+## Review again as a follow-up
+
+After fixing findings, review again with `--follow-up <run-id>`, the run ID of the review you
+fixed, rather than a fresh review: it checks each earlier finding, of that review and of the reviews
+it followed up on, and reviews only what changed since that review's head. Without a path it
+reviews the same checkout.
+
+```sh
+whooper review-local-work --follow-up 20310726T120000Z-local --wait --json
+```
+
+`--json` then has `follow_up`: `words`, such as "3 of 5 addressed · 1 doesn't hold", and `items`,
+each earlier finding with its `id` (`r1-c2`, round 1's second finding), `path`, `line`, `title`,
+`status`, and `evidence`. `status` is `fixed`, `fixed_incorrectly` (with `problem`, what is still
+wrong), `open`, `doesnt_hold` (the finding was wrong itself), or `unchecked`. Fix what is
+`open` or `fixed_incorrectly`, as you would a new finding; `findings` holds the review's new ones.
+`settled: true` marks one an earlier follow-up found fixed whose file hasn't changed since.
+
+Keep the work on top of the reviewed commit: a follow-up refuses work rebased or amended since
+(`git commit --amend`); commit new work on top, or leave it uncommitted.
 
 ## When it refuses
 
@@ -102,5 +124,9 @@ says, such as `whooper ask <run-id> --chat <chat> 'Does this break on an empty l
 - "nothing to review": no changes since the base; check `--base`.
 - "the review ended before it started": read the message; a review of this checkout's branch may
   already run.
+- "not in the history of the work": the work was rebased or amended since the review `--follow-up`
+  names; review it without `--follow-up`.
+- "nothing changed since": nothing to follow up on yet.
+- "has not finished" or "failed, so it has no findings": name a review that finished.
 - "N agents need N angles": `--swarm` asks for more agents than `--swarm-angles` or `[swarm] angles`
   chooses; ask for fewer agents or more angles.

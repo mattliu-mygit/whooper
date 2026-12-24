@@ -98,6 +98,19 @@ describe("a review of local work", () => {
     expect(screen.queryByRole("button", { name: /Capture/ })).toBeNull();
   }, 30_000);
 
+  it("offers Review again as a follow-up once it finished, which starts one of its run alone", async () => {
+    const run = record();
+    const host = renderWithFakeHost({
+      openOnReady: `/reviews/${NAME_RUN}`,
+      status: localStatus(),
+      shown: { [NAME_RUN]: { title: null, run: { repo: run.repo, pr: 0, head_sha: run.head_sha ?? undefined, local: LOCAL } } },
+    });
+    await walkthrough();
+    fireEvent.click(await screen.findByRole("button", { name: "Review again as a follow-up" }, SLOW));
+    await waitFor(() => expect(host.calls("local-follow-up")).toEqual([[NAME_RUN]]));
+    expect(await screen.findByText("Started a follow-up review of the checkout's work as it is now, which checks this review's findings.")).toBeInTheDocument();
+  }, 30_000);
+
   it("while it runs, is named by its branch as local work, never as a pull request", async () => {
     const run = record();
     const running = localStatus();
@@ -109,6 +122,8 @@ describe("a review of local work", () => {
     });
     const card = await screen.findByText(/Its findings open here when it finishes\./, {}, SLOW);
     expect(card).toHaveTextContent(/^Whooper is reviewing your local work on search-v2 at [0-9a-f]{7}\. /);
+    // A review still running has no findings to follow up on yet.
+    expect(screen.queryByRole("button", { name: "Review again as a follow-up" })).toBeNull();
     expect(screen.getAllByRole("heading", { name: "search-v2 · local work" }).length).toBeGreaterThan(0);
     expect(document.body).not.toHaveTextContent(/undefined|#null|#0\b/);
   }, 30_000);

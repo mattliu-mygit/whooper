@@ -2003,7 +2003,7 @@ The checkout's repo is the configured repo one of its remotes names on GitHub, o
 
 **How it differs from a PR's review.** Its run ID is `<stamp>-local`, and its lock names its
 checkout and branch, so two checkouts are reviewed at once, and one checkout's branch once at a time.
-No round selects, syncs, retries, re-reviews, or follows it up, and it runs at once, in its own
+No round selects, syncs, retries, re-reviews, or follows it up on its own, and it runs at once, in its own
 process, beside the round's reviews and outside `[review] local_parallel`. It reads nothing from GitHub: it
 has no `github.json`, PR details, or stack, and its prompt says the work is local, with the branch,
 the checkout, and its commits since the merge base, the snapshot last. It writes no PR record. On the
@@ -2013,8 +2013,28 @@ Park, Rerun review, draft edits, Ask question box, Swarm, or Capture, since what
 reach the agent; the Ask panel shows the swarm's and the capture's conversations. It starts no fix
 agent, whatever `[fixes] auto` says ([Fix the comments](#fix-the-comments-fixes)). Once it ends, Remove
 on its row or in its header takes it off the list, as for a PR's review, and Restore in Past reviews
-puts it back.
-`review-local-work` reviews it again.
+puts it back. `review-local-work` reviews it again, and once it finished with findings, its header's
+Review again as a follow-up starts a follow-up of it.
+
+**Follow-ups.** `--follow-up <run-id>` makes the review a follow-up of an earlier local review, as a
+PR's follow-up is of the review you posted ([Follow-up reviews](#follow-up-reviews)); Whooper never starts one on
+its own. It checks every earlier finding: those of the named review and of each review that one
+followed up on, a round each, oldest first, named `r1-c1`, `r1-c2`, `r2-c1`, and so on. The agent
+judges each `fixed`, `fixed_incorrectly` (with what is still wrong), `open`, or `doesnt_hold` (the
+finding was wrong itself), and reviews only what changed since the named review's head,
+`follow-up.patch`, with the whole work as context, reporting new findings as any review does. A
+finding an earlier follow-up found fixed or wrong stays settled, unchecked, until the work changes
+its file. The follow-up reviews the named review's checkout unless a path says otherwise, compared
+to the same base unless `--base` says. It refuses, before reviewing, a run that is no finished
+review of local work (a PR's, a failed one, or one still running), one of another repo, work with
+nothing changed since, and work whose history no longer holds the commit the named review's work
+sat on, as after a rebase or `git commit --amend`: a diff from the earlier head would hold what the
+rebase brought, so review that work afresh. Uncommitted work on the same commit is fine, as is new
+work committed on top. Its row says `follow-up · 2 of 5 open`, and its walkthrough's Earlier
+findings section says what became of each, as Your comments does for a PR's follow-up. The page's
+Review again as a follow-up runs `review-local-work --from-page <run-id>`, which takes the run ID and
+nothing else, so the page can start a follow-up only of a review Whooper ran, of the checkout that
+review read, with your `[local]` settings.
 
 | Option | Setting it overrides | What it sets |
 | --- | --- | --- |
@@ -2029,6 +2049,7 @@ puts it back.
 | `--swarm N` | `[local] swarm` | swarm agents to start once the review ends, 0 for none |
 | `--swarm-ai`, `--swarm-model`, `--swarm-angles`, `--swarm-timeout` | as `whooper swarm`'s options | the swarm's AI, model, angles, and limit, and the capture's |
 | `--capture` | | run a change capture once the review ends ([change capture](#see-what-a-change-does-change-capture)) |
+| `--follow-up RUN` | | make it a follow-up of RUN, an earlier local review (Follow-ups above) |
 
 The options reach the review as settings laid over the config (`WHOOPER_SETTINGS`), so they pass the
 checks the config does. Without `--wait`, it prints the run ID once the review made its run folder,
@@ -2043,7 +2064,13 @@ and prints the result; `--json` prints `run_id`, `run`, `repo`, `branch`,
 `answer`, and `error`), `swarm_error`, why the swarm didn't start, else null, and `capture`, null
 without `--capture` (its `id`, `status`, `summary`, `problem`, `frames` as `whooper show` lists them,
 `folder`, the capture's absolute folder, which each frame's `base` and `head` are relative to, and the
-agent's `answer`; a capture that didn't start is `failed` with why in `problem`). A swarm or capture
+agent's `answer`; a capture that didn't start is `failed` with why in `problem`), and `follow_up`,
+null for a review that is no follow-up: `of_run`, the run it follows up on, `since_head`, `summary`,
+`counts` and `words` as the lists count them, and `items`, each earlier finding with its `id`,
+`round`, `run_id` and `finding_id` (where it came from), `path`, `line`, `title`, `status` (`fixed`,
+`fixed_incorrectly`, `open`, `doesnt_hold`, or `unchecked` when the agent said nothing of it),
+`settled`, and the judgment's `summary`, `evidence`, `problem`, `evidence_path`, and `evidence_line`.
+A swarm or capture
 that can't start leaves the review's result whole. It refuses, before reviewing, a swarm of more
 agents than angles. It exits 1 when the review failed. With `--wait`, a signal that stops it stops the
 review too.
@@ -2912,6 +2939,9 @@ and a reply check have no `scope`. For example, the re-review of `def5678` above
 the author changed since `abc1234`, and can still flag a caller of that line whose result changed.
 
 ### Follow-up reviews
+
+Local work gets follow-ups too, when an agent or the page asks for one; see
+[Review your local work](#review-your-local-work)'s Follow-ups. This section is about a PR's.
 
 After you post a review with comments and the author pushes fixes, GitHub no longer asks you for a
 review, so no poll brings the PR back. A follow-up does: when whooper-sync finds that an open PR has

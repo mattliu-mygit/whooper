@@ -334,8 +334,12 @@ enum Command {
     /// Reviews work in one of your checkouts before it is a pull request, with the review a PR gets:
     /// [path] [--repo owner/repo] [--base REF] [--committed] [--ai AI] [--model M] [--sessions N]
     /// [--skills a,b] [--timeout MIN] [--skip steps] [--swarm N] [--swarm-ai AI] [--swarm-model M]
-    /// [--swarm-angles a,b] [--swarm-timeout MIN] [--wait] [--json]. Changes nothing in the checkout
-    /// and posts nothing.
+    /// [--swarm-angles a,b] [--swarm-timeout MIN] [--capture] [--follow-up RUN] [--wait] [--json].
+    /// --follow-up RUN makes it a follow-up of RUN, a finished review of the same repo's local work:
+    /// it judges each finding of RUN and of the reviews RUN followed up on (fixed, fixed_incorrectly,
+    /// open, doesnt_hold) and reviews what changed since RUN's head, in RUN's checkout unless a path
+    /// says; work rebased or amended since RUN is refused. Changes nothing in the checkout and posts
+    /// nothing.
     #[command(name = "review-local-work")]
     ReviewLocalWork {
         #[arg(allow_hyphen_values = true, num_args = 0..)]

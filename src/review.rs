@@ -2036,35 +2036,38 @@ impl Review {
                 (found, changed)
             });
         // What the review reads: what changed since the review it builds on, a follow-up's diff above, or
-        // the whole PR (src/rereview.rs). A replay, local work, and a reply check read as they always did.
-        let scope =
-            (as_of.is_none() && self.local.is_none() && self.reply_check.is_none()).then(|| {
-                let since = earlier.as_ref().map(|e| match &follow_up {
-                    Some((found, _)) => found.clone(),
-                    None => crate::follow_up::incremental_diff(
-                        &core,
-                        &run,
-                        crate::rereview::PATCH,
-                        &e.head,
-                        reviewed_base,
-                        &head_sha,
-                        &base_at,
-                        &merge_base,
-                    ),
-                });
-                let reason = crate::rereview::full_review_reason(
-                    &self.item,
-                    earlier.as_ref().zip(since.as_ref()),
-                );
-                if reason.is_some() {
-                    let _ = fs::remove_file(run.join(crate::rereview::PATCH));
-                    // A follow-up keeps follow-up.patch, which its prompt reads beside base-edits.patch.
-                    if follow_up.is_none() {
-                        let _ = fs::remove_file(run.join(crate::follow_up::BASE_EDITS));
-                    }
-                }
-                (earlier.as_ref().map(|e| e.head.clone()), since, reason)
+        // the whole PR (src/rereview.rs). A replay, a review of local work that is no follow-up, and a
+        // reply check read as they always did.
+        let scope = (as_of.is_none()
+            && (self.local.is_none() || follow_up.is_some())
+            && self.reply_check.is_none())
+        .then(|| {
+            let since = earlier.as_ref().map(|e| match &follow_up {
+                Some((found, _)) => found.clone(),
+                None => crate::follow_up::incremental_diff(
+                    &core,
+                    &run,
+                    crate::rereview::PATCH,
+                    &e.head,
+                    reviewed_base,
+                    &head_sha,
+                    &base_at,
+                    &merge_base,
+                ),
             });
+            let reason = crate::rereview::full_review_reason(
+                &self.item,
+                earlier.as_ref().zip(since.as_ref()),
+            );
+            if reason.is_some() {
+                let _ = fs::remove_file(run.join(crate::rereview::PATCH));
+                // A follow-up keeps follow-up.patch, which its prompt reads beside base-edits.patch.
+                if follow_up.is_none() {
+                    let _ = fs::remove_file(run.join(crate::follow_up::BASE_EDITS));
+                }
+            }
+            (earlier.as_ref().map(|e| e.head.clone()), since, reason)
+        });
         // The user's drafts from the PR's previous review, with how their files' lines moved since. A
         // replay of a past review carries none: they are from after it.
         // A reply check keeps the earlier run's drafts as they are, the same head's lines.
@@ -2214,6 +2217,12 @@ impl Review {
                 )? =>
             {
                 true
+            }
+            Some(_) if self.local.is_some() => {
+                eprintln!(
+                    "whooper-review: couldn't read the findings.json of the local review this follows up on, so the prompt shows no earlier findings"
+                );
+                false
             }
             Some(_) => {
                 eprintln!(

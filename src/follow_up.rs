@@ -45,6 +45,15 @@
 //! since the review go in the prompt apart (own_comments), so the agent doesn't ask the same again. A review message has no thread, so a reply drafted for it posts as a comment in the PR's
 //! conversation that quotes the message. A follow-up from before rounds named the newest review's
 //! comments c1, c2, ... and its message m; items reads it in the same form, and it still shows.
+//!
+//! Local work gets follow-ups too, only when asked (whooper review-local-work --follow-up RUN,
+//! src/local.rs): a work item of kind follow_up with a local table, whose follow_up names RUN as both
+//! run_id and since_run, at RUN's head. Its rounds are the chain of local reviews RUN builds on,
+//! oldest first (local_chain), and its items each round's findings, r<n>-c1, r<n>-c2, ...
+//! (local_rounds), keyed across the chain by those IDs rather than GitHub's; the rest is a PR's:
+//! follow-up.patch from RUN's head, judgments from the chain's overviews, settle by the files changed
+//! since, the overview's follow_up, and the counts. follow-up.json says local: true, and the prompt
+//! is prompts/review-local-follow-up.md, which has no replies, messages, or thread replies.
 
 use std::collections::{HashMap, HashSet};
 use std::fs;
@@ -670,24 +679,107 @@ struct Judgment {
     resolved: Value,
 }
 
-/// An item's key across follow-ups: whether it is a review message, and its GitHub ID (the review's
-/// for a message, the comment's for a comment), which stays the same while its ID in follow-up.json
-/// changes from c1 to r1-c1.
-type Key = (bool, i64);
+/// An item's key across follow-ups. A PR's item: whether it is a review message, and its GitHub ID
+/// (the review's for a message, the comment's for a comment), such as "comment 81", which stays the
+/// same while its ID in follow-up.json changes from c1 to r1-c1. Local work's item: its ID, such as
+/// "local r1-c2", which names the same finding in every follow-up of its chain (local_chain).
+type Key = String;
 
-/// The key of item, of follow-up.json saved, read from the run folder run: its GitHub ID, or for a
+/// The key of item, an item of a follow-up of local work when local, else of a PR's; None for a PR's
+/// item with no GitHub ID.
+fn item_key(item: &Value, local: bool) -> Option<Key> {
+    if local {
+        return item["id"].as_str().map(|id| format!("local {id}"));
+    }
+    let id = item["github_id"].as_i64()?;
+    let kind = if item["kind"] == "message" {
+        "message"
+    } else {
+        "comment"
+    };
+    Some(format!("{kind} {id}"))
+}
+
+/// The key of item, of follow-up.json saved, read from the run folder run: item_key, or for a
 /// message from before rounds, the ID of the review the follow-up followed up on.
 fn key_of(state: &Path, saved: &Object, item: &Value) -> Option<Key> {
-    let message = item["kind"] == "message";
-    let id = match item["github_id"].as_i64() {
-        Some(id) => id,
-        None if message => {
-            let from = saved.get("run_id")?.as_str()?;
-            review_id(&state.join("runs").join(from))?
+    if let Some(key) = item_key(item, saved.get("local") == Some(&json!(true))) {
+        return Some(key);
+    }
+    if item["kind"] != "message" {
+        return None;
+    }
+    let from = saved.get("run_id")?.as_str()?;
+    let id = review_id(&state.join("runs").join(from))?;
+    Some(format!("message {id}"))
+}
+
+/// Whether item, a work item, is of local work (whooper review-local-work), which names its checkout
+/// in a local table.
+fn is_local(item: &Object) -> bool {
+    item.get("local").is_some_and(Value::is_object)
+}
+
+/// The local reviews a follow-up of local work that names from checks the findings of, oldest first:
+/// from, and before it, for each that is itself a follow-up of local work, the review it named
+/// (whooper review-local-work --follow-up), so round 1 is the first review of the chain and each
+/// later round the follow-up that reviewed what changed since. A name that loops back stops it.
+fn local_chain(state: &Path, from: &Path) -> Vec<PathBuf> {
+    let mut chain: Vec<PathBuf> = vec![];
+    let mut at = Some(from.to_path_buf());
+    while let Some(run) = at.take() {
+        if chain.contains(&run) || !run.is_dir() {
+            break;
         }
-        None => return None,
-    };
-    Some((message, id))
+        let ran = read_object(&run.join("run.json")).unwrap_or_default();
+        if str_of(&ran, "kind") == Some(KIND) && is_local(&ran) {
+            at = ran
+                .get("follow_up")
+                .and_then(|f| f["run_id"].as_str())
+                .map(|id| state.join("runs").join(id));
+        }
+        chain.push(run);
+    }
+    chain.reverse();
+    chain
+}
+
+/// A follow-up's rounds, as follow-up.json's rounds, and its items, every round's.
+type Rounds = (Vec<Value>, Vec<Value>);
+
+/// The rounds and items of a follow-up of local work, from chain, its local reviews oldest first
+/// (local_chain): each review is a round, r1 the oldest, with its head, and each finding its
+/// findings.json keeps is an item r<n>-c1, r<n>-c2, ..., in that order, of kind comment, with the
+/// finding's own ID, path, line, side, title, and draft as its body. Local work has no GitHub, so no
+/// item has a GitHub ID, a link, replies, or a thread's state.
+fn local_rounds(chain: &[PathBuf]) -> Rounds {
+    let (mut rounds, mut items) = (vec![], vec![]);
+    for (i, run) in chain.iter().enumerate() {
+        let n = i + 1;
+        let head = read_object(&run.join("run.json"))
+            .and_then(|r| r.get("head_sha").cloned())
+            .unwrap_or(Value::Null);
+        rounds.push(json!({
+            "round": n, "run_id": fsx::name_of(run), "review_id": null, "url": null,
+            "submitted_at": null, "commit": head,
+        }));
+        let findings = fsx::read_json(&run.join("findings.json")).unwrap_or_default();
+        for (k, f) in findings["findings"]
+            .as_array()
+            .into_iter()
+            .flatten()
+            .enumerate()
+        {
+            items.push(json!({
+                "id": format!("r{n}-c{}", k + 1), "round": n, "kind": "comment",
+                "finding_id": f["id"], "run_id": fsx::name_of(run), "github_id": null, "url": null,
+                "path": f["path"], "line": f["line"], "side": f["side"], "commit": head,
+                "title": f["title"], "finding_kind": f["kind"], "body": f["draft"], "replies": [],
+                "resolved": null, "outdated": null,
+            }));
+        }
+    }
+    (rounds, items)
 }
 
 /// The run folders of repo's PR pr, oldest first, by run ID.
@@ -702,19 +794,36 @@ fn runs_of(state: &Path, repo: &str, pr: i64) -> Vec<PathBuf> {
         .collect()
 }
 
-/// What the follow-ups of repo's PR pr other than the run this, which starts now, said of each item,
-/// by its key: the newest overview Whooper keeps with an entry for it, by run ID. A follow-up leaves
-/// settled items out of its overview, so the judgment of a settled item stays the one that settled it.
-fn judgments(state: &Path, repo: &str, pr: i64, this: &str) -> HashMap<Key, Judgment> {
+/// The runs whose follow-ups may have judged the items of item's follow-up, oldest first: every run of
+/// a PR's, or for a follow-up of local work, the chain of local reviews it builds on (local_chain).
+fn judging_runs(state: &Path, item: &Object) -> Vec<PathBuf> {
+    if is_local(item) {
+        return item
+            .get("follow_up")
+            .and_then(|f| f["run_id"].as_str())
+            .map(|id| local_chain(state, &state.join("runs").join(id)))
+            .unwrap_or_default();
+    }
+    match (str_of(item, "repo"), item.get("pr").and_then(Value::as_i64)) {
+        (Some(repo), Some(pr)) => runs_of(state, repo, pr),
+        _ => vec![],
+    }
+}
+
+/// What the follow-ups among runs (judging_runs), oldest first, other than the run this, which starts
+/// now, said of each item, by its key: the newest overview Whooper keeps with an entry for it, by run
+/// ID. A follow-up leaves settled items out of its overview, so the judgment of a settled item stays
+/// the one that settled it.
+fn judgments(state: &Path, runs: &[PathBuf], this: &str) -> HashMap<Key, Judgment> {
     let mut found = HashMap::new();
-    for run in runs_of(state, repo, pr) {
-        let run_id = fsx::name_of(&run);
+    for run in runs {
+        let run_id = fsx::name_of(run);
         if run_id == this {
             continue;
         }
-        let Some(saved) = read(&run) else { continue };
+        let Some(saved) = read(run) else { continue };
         let patch = fsx::read_text(&run.join("diff.patch")).unwrap_or_default();
-        let crate::diff::Overview::Kept { overview, .. } = crate::diff::read_overview(&run, &patch)
+        let crate::diff::Overview::Kept { overview, .. } = crate::diff::read_overview(run, &patch)
         else {
             continue;
         };
@@ -742,15 +851,12 @@ fn judgments(state: &Path, repo: &str, pr: i64, this: &str) -> HashMap<Key, Judg
     found
 }
 
-/// The heads earlier follow-ups of item's PR judged its items at, which run, a follow-up starting,
-/// diffs the PR's head from (changed_since) for settle, each with the merge base the follow-up that
-/// judged there read its diff from (rebase::merge_base_at), when it saved one.
+/// The heads earlier follow-ups of item's PR, or of its chain of local reviews, judged its items at,
+/// which run, a follow-up starting, diffs the head from (changed_since) for settle, each with the
+/// merge base the follow-up that judged there read its diff from (rebase::merge_base_at), when it
+/// saved one.
 pub fn judged_heads(state: &Path, run: &Path, item: &Object) -> HashMap<String, Option<String>> {
-    let (Some(repo), Some(pr)) = (str_of(item, "repo"), item.get("pr").and_then(Value::as_i64))
-    else {
-        return HashMap::new();
-    };
-    judgments(state, repo, pr, &fsx::name_of(run))
+    judgments(state, &judging_runs(state, item), &fsx::name_of(run))
         .into_values()
         .filter(|j| !j.head.is_empty())
         .map(|j| {
@@ -1083,8 +1189,10 @@ fn from_submit(
 /// github.json lacks the posted review), each with what the newest earlier follow-up said of it and
 /// whether that settles it (settle, with changed, the files the PR changed since each judged head),
 /// and how incremental_diff found the change since. login is the user, when github.json does not name
-/// the posted review's author, and bots [github] review_bots. Returns whether it saved one, which a
-/// review whose posted review's submit.json is gone can't.
+/// the posted review's author, and bots [github] review_bots. A follow-up of local work checks the
+/// findings of its chain of local reviews instead (local_rounds), and saves local: true. Returns
+/// whether it saved one, which a review whose posted review's submit.json, or whose local review's
+/// findings.json, is gone can't.
 pub fn save(
     state: &Path,
     run: &Path,
@@ -1100,9 +1208,63 @@ pub fn save(
         return Ok(false);
     };
     let from_run = state.join("runs").join(from);
-    let Some(submit) = read_object(&from_run.join("submit.json")) else {
+    let local = is_local(item);
+    let found = if local {
+        from_run
+            .join("findings.json")
+            .is_file()
+            .then(|| (local_rounds(&local_chain(state, &from_run)), json!({})))
+    } else {
+        from_pr(state, run, item, &from_run, login, bots)
+    };
+    let Some(((rounds, mut items), about)) = found else {
         return Ok(false);
     };
+    let judged = judgments(state, &judging_runs(state, item), &fsx::name_of(run));
+    for i in items.iter_mut() {
+        let key = item_key(i, local);
+        settle(i, key.and_then(|k| judged.get(&k)), changed);
+    }
+    let mut saved = json!({
+        "run_id": from,
+        "reviewed_head": posted,
+        "since_head": since_head(&follow),
+        "head_sha": item.get("head_sha"),
+        "review_url": about["review_url"],
+        "message": about["message"],
+        "rounds": rounds,
+        "items": items,
+        "threads_read": about["threads_read"] == true,
+        "since": since.word(),
+        "resolved": since.resolved_json(),
+        "patch": if matches!(since, Since::Missing) { Value::Null } else { json!(PATCH) },
+        // How many replies in the threads were new when sync queued it, which it checks too; null for
+        // a follow-up of a code change alone.
+        "new_replies": follow["new_replies"],
+    });
+    if local {
+        saved["local"] = json!(true);
+    }
+    eevee_os::fs::write_atomic(
+        &run.join(FILE),
+        (fsx::pretty(&saved) + "\n").as_bytes(),
+        0o600,
+    )?;
+    Ok(true)
+}
+
+/// The rounds and items of a PR's follow-up whose posted review is from_run's (from_github, or
+/// from_submit when run's github.json lacks it), with the review's link and message and whether the
+/// threads came from github.json (threads_read); None when from_run's submit.json is gone.
+fn from_pr(
+    state: &Path,
+    run: &Path,
+    item: &Object,
+    from_run: &Path,
+    login: &str,
+    bots: &[String],
+) -> Option<(Rounds, Value)> {
+    let submit = read_object(&from_run.join("submit.json"))?;
     let github = fsx::read_json(&run.join("github.json"));
     let review = &submit["response"]["id"];
     let found = github
@@ -1121,40 +1283,13 @@ pub fn save(
         str_of(item, "repo").unwrap_or_default(),
         item.get("pr").and_then(Value::as_i64).unwrap_or_default(),
     );
-    let (rounds, mut items) = match (github.as_ref(), found) {
+    let checked = match (github.as_ref(), found) {
         (Some(g), Some(_)) => from_github(g, &user, bots, &posted_runs(state, repo, pr)),
-        _ => from_submit(state, &from_run, &submit, github.as_ref(), &user, bots),
+        _ => from_submit(state, from_run, &submit, github.as_ref(), &user, bots),
     };
-    let judged = judgments(state, repo, pr, &fsx::name_of(run));
-    for i in items.iter_mut() {
-        let key = i["github_id"]
-            .as_i64()
-            .map(|id| (i["kind"] == "message", id));
-        settle(i, key.and_then(|k| judged.get(&k)), changed);
-    }
-    let saved = json!({
-        "run_id": from,
-        "reviewed_head": posted,
-        "since_head": since_head(&follow),
-        "head_sha": item.get("head_sha"),
-        "review_url": submit["response"]["html_url"],
-        "message": submit["request"]["body"],
-        "rounds": rounds,
-        "items": items,
-        "threads_read": found.is_some(),
-        "since": since.word(),
-        "resolved": since.resolved_json(),
-        "patch": if matches!(since, Since::Missing) { Value::Null } else { json!(PATCH) },
-        // How many replies in the threads were new when sync queued it, which it checks too; null for
-        // a follow-up of a code change alone.
-        "new_replies": follow["new_replies"],
-    });
-    eevee_os::fs::write_atomic(
-        &run.join(FILE),
-        (fsx::pretty(&saved) + "\n").as_bytes(),
-        0o600,
-    )?;
-    Ok(true)
+    let about = json!({"review_url": submit["response"]["html_url"], "message": submit["request"]["body"],
+                       "threads_read": found.is_some()});
+    Some((checked, about))
 }
 
 /// What run's FILE says, or None for a review that is no follow-up.
@@ -1215,6 +1350,47 @@ fn item_status<'a>(entries: &'a [Value], item: &'a Value) -> Option<&'a str> {
         None if item["settled"] == true => item["earlier"]["status"].as_str(),
         None => None,
     }
+}
+
+/// What run, a follow-up, found of the items it checks, as whooper review-local-work --json prints it:
+/// the review it follows up on (of_run), the head its diff starts at, the overview's summary, the
+/// counts (addressed, with the words the lists say), and each item, every round's, with its ID, round,
+/// the run and finding it came from (local work's), where it is, its title, its status (item_status,
+/// or unchecked when it has none), whether an earlier follow-up settled it, and that judgment's
+/// summary, evidence, problem, and the file and line the evidence points at. None for a review that
+/// is no follow-up.
+pub fn report(run: &Path) -> Option<Value> {
+    let saved = read(run)?;
+    let patch = fsx::read_text(&run.join("diff.patch")).unwrap_or_default();
+    let summary = match crate::diff::read_overview(run, &patch) {
+        crate::diff::Overview::Kept { overview, .. } => overview["follow_up"]["summary"].clone(),
+        _ => Value::Null,
+    };
+    let (items, entries) = judged_items(run).unwrap_or_else(|| (items(&saved), vec![]));
+    let listed: Vec<Value> = items
+        .iter()
+        .map(|item| {
+            let entry = entries.iter().find(|e| e["id"] == item["id"]);
+            let settled = entry.is_none() && item["settled"] == true;
+            let judgment = entry.or(settled.then_some(&item["earlier"]));
+            let said = |key: &str| judgment.and_then(|j| j.get(key)).cloned().unwrap_or(Value::Null);
+            json!({"id": item["id"], "round": item["round"], "run_id": item["run_id"],
+                   "finding_id": item["finding_id"], "path": item["path"], "line": item["line"],
+                   "title": item["title"], "status": item_status(&entries, item).unwrap_or("unchecked"),
+                   "settled": settled, "summary": said("summary"), "evidence": said("evidence"),
+                   "problem": said("problem"), "evidence_path": said("path"),
+                   "evidence_line": said("line")})
+        })
+        .collect();
+    let counts = addressed(run);
+    Some(json!({
+        "of_run": saved.get("run_id"),
+        "since_head": saved.get("since_head"),
+        "summary": summary,
+        "counts": counts.as_ref().map(Addressed::to_json),
+        "words": counts.as_ref().map(Addressed::words),
+        "items": listed,
+    }))
 }
 
 /// Whether run, a follow-up, judged its newest round's review message to ask nothing (no_ask), and

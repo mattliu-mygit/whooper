@@ -17,6 +17,14 @@ const STATUS: Record<FollowUpStatus | "unchecked", string> = {
   unchecked: "Not checked",
 };
 
+/** The words for a follow-up of local work, whose items are an earlier review's findings rather than
+ * comments the user posted: a finding that was wrong itself says so. */
+const FINDING_STATUS: Record<FollowUpStatus | "unchecked", string> = { ...STATUS, doesnt_hold: "Finding was wrong" };
+
+/** What the walkthrough calls the section: a PR's follow-up checks the comments the user posted, and
+ * a follow-up of local work (whooper review-local-work --follow-up) the earlier review's findings. */
+export const yourCommentsTitle = (followUp: FollowUp | null | undefined) => (followUp?.local ? "Earlier findings" : "Your comments");
+
 /** One comment the user posted, or a review message, with what the follow-up says became of it. */
 export type YourComment = {
   id: string;
@@ -84,7 +92,7 @@ export function yourComments(followUp: FollowUp | null | undefined, overview: Ov
       status: judged?.status ?? "unchecked",
       settled,
       checked: settled && item.earlier ? runDate(item.earlier.run_id) : null,
-      summary: judged?.summary ?? firstLine(item.body) ?? item.path ?? "",
+      summary: judged?.summary ?? item.title ?? firstLine(item.body) ?? item.path ?? "",
       evidence: judged?.evidence ?? null,
       problem: judged?.problem ?? null,
       at: where,
@@ -128,7 +136,7 @@ export const addressedText = (comments: YourComment[]) => {
 
 /** Your comments' body: the follow-up's summary, then each item it checked, those still waiting on the
  * author first, and the settled ones folded under "Settled earlier · N". */
-export function YourComments(props: { store: PageStore; comments: YourComment[]; summary: string | null }) {
+export function YourComments(props: { store: PageStore; comments: YourComment[]; summary: string | null; local?: boolean }) {
   const replyTo = (id: string) => {
     const review = props.store.state.review;
     return review ? threadReplies(review).find((reply) => reply.comment === id) : undefined;
@@ -137,7 +145,9 @@ export function YourComments(props: { store: PageStore; comments: YourComment[];
   const rounds = () => new Set(props.comments.map((comment) => comment.round)).size > 1;
   const checked = () => props.comments.filter((comment) => !comment.settled);
   const settled = () => props.comments.filter((comment) => comment.settled);
-  const item = (comment: YourComment) => <CommentItem store={props.store} comment={comment} rounds={rounds()} reply={replyTo(comment.id)} />;
+  const item = (comment: YourComment) => (
+    <CommentItem store={props.store} comment={comment} rounds={rounds()} reply={replyTo(comment.id)} words={props.local ? FINDING_STATUS : STATUS} />
+  );
   return (
     <>
       <Show when={props.summary}>{(summary) => <p><Inline text={summary()} /></p>}</Show>
@@ -160,13 +170,13 @@ export function YourComments(props: { store: PageStore; comments: YourComment[];
  * shows its thread resolved but it is not fixed, what it asked, a link to its thread (or its review)
  * on GitHub, the evidence (for a settled item, with when it was checked), what is still wrong when its
  * fix or answer doesn't hold, and the reply the follow-up drafted (ThreadReplyDraft). */
-function CommentItem(props: { store: PageStore; comment: YourComment; rounds: boolean; reply: ThreadReply | undefined }) {
+function CommentItem(props: { store: PageStore; comment: YourComment; rounds: boolean; reply: ThreadReply | undefined; words: Record<YourComment["status"], string> }) {
   const comment = () => props.comment;
   const unfixed = () => comment().resolved && (stillOpen(comment().status) || doesntHold(comment().status));
   return (
     <li data-status={comment().status}>
       <p>
-        <strong class="walk-comment-status">{STATUS[comment().status]}</strong>{" "}
+        <strong class="walk-comment-status">{props.words[comment().status]}</strong>{" "}
         <Show when={props.rounds && comment().round}>{(round) => <span class="walk-comment-label">Round {round()} · </span>}</Show>
         <Show when={unfixed()}>
           <span class="walk-comment-label">Resolved on GitHub, but not fixed · </span>

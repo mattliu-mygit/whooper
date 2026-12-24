@@ -1525,6 +1525,10 @@ export function createPageStore(link: HostLink) {
     park: (undo = false) => act("park", [runId(), ...(undo ? ["--undo"] : [])]),
     remove: (undo = false) => act("remove", [runId(), ...(undo ? ["--undo"] : [])]),
     retry: () => act("rerun", [runId()]),
+    /** Review again as a follow-up: starts a review of the open review's checkout, local work's, that
+     * follows up on it (whooper review-local-work --from-page), judging its findings and reviewing what
+     * changed since. */
+    followUpLocal: () => act("local-follow-up", [runId()]),
     /** Stop: stops the open review, which stalled; the next round retries it, as any failed review,
      * until 3 reviews failed at its head. */
     stop: () => act("stop", [runId()]),

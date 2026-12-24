@@ -931,9 +931,12 @@ export interface SessionsRecord {
  * out by an older Whooper), and what it checks. Since rounds, `rounds` lists each review of the user's
  * that is no approval, oldest first, and `items` every round's review message (r1-m, ...) and comments
  * (r1-c1, ...), by the ID the overview's follow_up names them by. A follow-up from before rounds has
- * `comments` (c1, c2, ...) and `review_message` (m) instead, from the newest review alone. */
+ * `comments` (c1, c2, ...) and `review_message` (m) instead, from the newest review alone. A follow-up
+ * of local work (whooper review-local-work --follow-up) has `local`: its rounds are the chain of local
+ * reviews it builds on, and its items (r1-c1, ...) their findings, with no link, replies, or thread. */
 export interface FollowUp {
   run_id: string;
+  local?: boolean;
   reviewed_head: string;
   since_head?: string;
   head_sha: string;
@@ -958,6 +961,10 @@ export type FollowUpRound = { round: number; review_id: number | null; url: stri
 export interface FollowUpItem {
   id: string;
   round: number;
+  /** For a follow-up of local work: the finding's title, its ID in the run it came from, and that run. */
+  title?: string;
+  finding_id?: string;
+  run_id?: string;
   kind: "message" | "comment";
   github_id: number | null;
   url: string | null;

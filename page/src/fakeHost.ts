@@ -1478,6 +1478,9 @@ export function createFakeHost(send: (message: HostMessage) => void, options: Fa
           return { run_id: runId, activity: saved.activity ?? [], setup_tail: saved.setup_tail ?? null };
         }
         return rest[0] === "--asks" ? { run_id: runId, chats: show(runId).chats ?? [] } : show(runId);
+      case "local-follow-up":
+        // As whooper review-local-work --from-page: the follow-up started, as its own run.
+        return `Reviewing ${record(runId).repo} as run 20310801T000000Z-local; whooper review-local-work --wait waits for the result, and Whooper's page shows it.\n`;
       case "details": {
         // As whooper details reads the PR now: its pending checks have passed since, and a PR read
         // for the first time has no labels, reviewers, or checks.

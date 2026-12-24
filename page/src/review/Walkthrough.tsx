@@ -25,7 +25,7 @@ import { OverviewProblems } from "./OverviewProblems";
 import { PlaceText } from "./PlaceText";
 import { DescriptionText, FoldSection } from "./Sections";
 import { StackMap, stackEntries } from "./StackMap";
-import { addressedText, YourComments, yourComments } from "./YourComments";
+import { addressedText, YourComments, yourComments, yourCommentsTitle } from "./YourComments";
 import { gapsAt, PlaceGaps, TestGapsBlock, type PlaceGapLines } from "./TestGaps";
 import { viewHasData, viewName, type FullViewId, type ReviewViews } from "./views";
 import { provideHidden } from "./find";
@@ -722,7 +722,7 @@ function WalkthroughView(props: Props) {
   const parts = createSameMemo(() => [
     { id: "verdict", name: "Verdict" },
     { id: "explainer", name: EXPLAINER_TITLE },
-    ...(props.store.state.shown?.follow_up ? [{ id: "your-comments", name: "Your comments" }] : []),
+    ...(props.store.state.shown?.follow_up ? [{ id: "your-comments", name: yourCommentsTitle(props.store.state.shown.follow_up) }] : []),
     { id: "description", name: "Description" },
     ...(showRisk() ? [{ id: "risk", name: RISK_TITLE }] : []),
     ...(stackMap().length > 0 ? [{ id: "stack", name: "Stack" }] : []),
@@ -946,13 +946,18 @@ function WalkthroughView(props: Props) {
               <FoldSection
                 part="your-comments"
                 runId={runId}
-                title="Your comments"
+                title={yourCommentsTitle(props.store.state.shown?.follow_up)}
                 count={addressedText(comments())}
                 open={sectionOpen("your-comments")}
                 onToggle={(open) => setSectionOpen("your-comments", open)}
                 class="walk-prose"
               >
-                <YourComments store={props.store} comments={comments()} summary={overview().follow_up?.summary ?? null} />
+                <YourComments
+                  store={props.store}
+                  comments={comments()}
+                  summary={overview().follow_up?.summary ?? null}
+                  local={props.store.state.shown?.follow_up?.local === true}
+                />
               </FoldSection>
             </Show>
             <FoldSection

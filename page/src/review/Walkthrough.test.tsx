@@ -112,6 +112,36 @@ describe("a follow-up review's walkthrough", () => {
     expect(screen.getByRole("navigation", { name: "Walkthrough" })).toHaveTextContent("Your comments");
   }, 30_000);
 
+  it("of local work calls the section Earlier findings, names each finding by its title, and says a wrong one was wrong", async () => {
+    const item = (id: string, round: number, path: string, line: number, title: string) => ({
+      id, round, kind: "comment" as const, github_id: null, url: null, path, line, title, body: `**bug:** ${title}.`, replies: [], finding_id: "1", run_id: "20310726T020000Z-local",
+    });
+    const followUp = {
+      run_id: "20310726T020000Z-local", reviewed_head: "a".repeat(40), head_sha: "b".repeat(40), review_url: null, message: "", local: true,
+      rounds: [{ round: 1, review_id: null, url: null, submitted_at: null, commit: "a".repeat(40) }],
+      items: [item("r1-c1", 1, "src/retry.rs", 7, "The delay overflows"), item("r1-c2", 1, "src/client.rs", 3, "sned is a typo"), item("r1-c3", 1, "src/retry.rs", 9, "Five tries is too many")],
+    };
+    const overview = {
+      ...retryOverview(),
+      follow_up: {
+        summary: "Fixed the overflow; the tries finding was wrong.",
+        comments: [
+          { id: "r1-c1", summary: "The delay overflows", status: "fixed" as const, evidence: "`delay` now saturates." },
+          { id: "r1-c3", summary: "Five tries is too many", status: "doesnt_hold" as const, evidence: "The SLO asks for 5." },
+        ],
+      },
+    };
+    renderReview({ overview, follow_up: followUp });
+    await walkthrough();
+    expect(sectionFold("your-comments")).toHaveTextContent("Earlier findings 1 of 2 addressed");
+    expect(screen.getByRole("navigation", { name: "Walkthrough" })).toHaveTextContent("Earlier findings");
+    const items = [...document.querySelectorAll<HTMLElement>('[data-part="your-comments"] li')];
+    expect(items.map((li) => li.querySelector(".walk-comment-status")?.textContent)).toEqual(["Not checked", "Fixed", "Finding was wrong"]);
+    // A finding the follow-up said nothing of shows its title, with no link to a thread.
+    expect(items[0]).toHaveTextContent("sned is a typo");
+    expect(within(items[0]).queryByRole("link")).toBeNull();
+  }, 30_000);
+
   it("says which fixes and answers don't hold and why, with the reply drafted in each thread to include, edit, or discard", async () => {
     const overview = {
       ...retryOverview(),

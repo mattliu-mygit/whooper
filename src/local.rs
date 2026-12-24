@@ -6,6 +6,16 @@
 //! untracked files that are not ignored, a commit made from a temporary index on top of HEAD, which no
 //! ref names, so the branch, the index, and the files stay as they are. The review fetches that commit
 //! and the base from the checkout into Whooper's clone, so nothing is pushed anywhere.
+//!
+//! With --follow-up RUN it is a follow-up of RUN, an earlier local review that finished: a review of
+//! kind follow_up, as a PR's (src/follow_up.rs), whose follow-up.patch is what changed since RUN's
+//! head and whose items are the findings of RUN and of each review RUN followed up on. Only a named
+//! run makes one, never Whooper on its own. It reviews RUN's checkout unless a path says, compares to
+//! RUN's base unless --base says, and refuses, before any review starts, a run that is no finished
+//! review of local work, one of another repo, work with no change since RUN, and work whose history
+//! lacks the commit RUN's work sat on (rebased, amended, or other work): a diff from RUN's head would
+//! then hold what the rebase brought, so the work is reviewed afresh instead. The page's "Review
+//! again as a follow-up" runs it as --from-page RUN, which takes nothing else (FROM_PAGE).
 
 use std::fs;
 use std::path::{Path, PathBuf};
@@ -26,7 +36,7 @@ fn die(message: impl Into<String>) -> Exit {
     Exit::new(1, format!("whooper-review-local-work: {}", message.into()))
 }
 
-const USAGE: &str = "usage: whooper review-local-work [path] [--repo owner/repo] [--base REF] [--committed] [--ai AI] [--model M] [--sessions N] [--skills a,b] [--timeout MIN] [--skip steps] [--swarm N] [--swarm-ai AI] [--swarm-model M] [--swarm-angles a,b] [--swarm-timeout MIN] [--capture] [--wait] [--json]";
+const USAGE: &str = "usage: whooper review-local-work [path] [--repo owner/repo] [--base REF] [--committed] [--ai AI] [--model M] [--sessions N] [--skills a,b] [--timeout MIN] [--skip steps] [--swarm N] [--swarm-ai AI] [--swarm-model M] [--swarm-angles a,b] [--swarm-timeout MIN] [--capture] [--follow-up RUN] [--wait] [--json]";
 
 /// What whooper review-local-work was asked to do.
 #[derive(Default)]
@@ -43,11 +53,28 @@ struct Options {
     skip: Option<Vec<String>>,
     swarm: crate::swarm::Options,
     capture: bool,
+    /// The run ID of the finished local review this one follows up on (--follow-up).
+    follow_up: Option<String>,
     wait: bool,
     json: bool,
 }
 
+/// The option the page's "Review again as a follow-up" runs with (prompting-time-plugin.json): it takes
+/// the run ID alone and no other argument, so the page, which nothing confirms, can start only a
+/// follow-up of a review Whooper ran, of the checkout that review read, with the [local] settings, and
+/// never a review of another folder or with other options.
+const FROM_PAGE: &str = "--from-page";
+
 fn parse(args: &[String]) -> Result<Options> {
+    if args.first().map(String::as_str) == Some(FROM_PAGE) {
+        return match args {
+            [_, run] if !run.starts_with('-') => Ok(Options {
+                follow_up: Some(run.clone()),
+                ..Options::default()
+            }),
+            _ => Err(die(format!("{FROM_PAGE} takes a run ID and nothing else"))),
+        };
+    }
     let mut o = Options::default();
     let mut rest = args.iter();
     let list = |value: &str| -> Vec<String> {
@@ -119,6 +146,7 @@ fn parse(args: &[String]) -> Result<Options> {
                 o.swarm.agents = Some(agents);
             }
             "--capture" => o.capture = true,
+            "--follow-up" => o.follow_up = Some(value()?),
             "--wait" => o.wait = true,
             "--json" => o.json = true,
             _ if o.swarm.take("swarm-", arg, &mut rest)? => {}
@@ -299,6 +327,137 @@ fn overlay(whooper: &Whooper, o: &Options) -> fsx::Object {
     overlay
 }
 
+/// The finished local review a follow-up names (--follow-up): its run, repo, checkout, head, the base
+/// it compared to, and the checkout's HEAD the work it read sat on.
+struct Earlier {
+    run_id: String,
+    repo: String,
+    path: PathBuf,
+    head: String,
+    base_ref: Option<String>,
+    /// The checkout's HEAD when it ran: its head, or below a snapshot of uncommitted changes, the
+    /// snapshot's parent. None for a snapshot from before Whooper saved it, whose parent the
+    /// checkout gives (follows).
+    checkout_head: Option<String>,
+}
+
+/// The local review run_id names, which a follow-up builds on; refused, with what to do instead,
+/// unless it is a review of local work that finished with findings. A run ID never names a folder
+/// outside the runs folder.
+fn earlier(state: &Path, run_id: &str) -> Result<Earlier> {
+    let run = state.join("runs").join(run_id);
+    let named = !run_id.is_empty() && !run_id.starts_with('.') && !run_id.contains('/');
+    let ran = named
+        .then(|| fsx::read_object(&run.join("run.json")))
+        .flatten()
+        .ok_or_else(|| {
+            die(format!(
+                "--follow-up names no review: Whooper has no run {run_id}"
+            ))
+        })?;
+    let local = ran.get("local").and_then(Value::as_object).ok_or_else(|| {
+        die(format!(
+            "{run_id} is a review of a pull request, not of local work; a PR's follow-ups come from whooper sync"
+        ))
+    })?;
+    let review = crate::status::read_review(
+        &run,
+        &std::collections::HashMap::new(),
+        &crate::status::findings_schema()?,
+    );
+    if review.outcome != "reviewed" {
+        return Err(die(if run.join("failure.txt").is_file() {
+            format!(
+                "{run_id} failed, so it has no findings to follow up on; review the work again without --follow-up"
+            )
+        } else {
+            format!(
+                "{run_id} has not finished; a follow-up needs its findings, so wait for it first (whooper review-local-work --wait)"
+            )
+        }));
+    }
+    let text = |object: &fsx::Object, key: &str| fsx::str_of(object, key).map(String::from);
+    let (Some(repo), Some(path), Some(head)) = (
+        text(&ran, "repo"),
+        text(local, "path"),
+        text(&ran, "head_sha"),
+    ) else {
+        return Err(die(format!(
+            "{run_id}'s run.json names no repo, checkout, or head"
+        )));
+    };
+    let checkout_head = text(local, "checkout_head")
+        .or_else(|| (local.get("snapshot") != Some(&json!(true))).then(|| head.clone()));
+    Ok(Earlier {
+        run_id: run_id.to_string(),
+        repo,
+        path: PathBuf::from(path),
+        head,
+        base_ref: text(&ran, "base_ref"),
+        checkout_head,
+    })
+}
+
+/// Refuses a follow-up of earlier for head, the commit that holds the checkout's work at top now,
+/// unless the work earlier read is in head's history: earlier's checkout HEAD (a snapshot's parent,
+/// which the checkout gives when earlier did not save it) is an ancestor of head, so what changed
+/// since earlier is new work on top of it, uncommitted or not. Work rebased or amended since, or other
+/// work, is refused rather than followed up on with a diff that holds what the rebase brought; and
+/// so is work with no change at all since earlier, which has nothing new to check.
+fn follows(top: &Path, earlier: &Earlier, head: &str) -> Result<()> {
+    let short = |sha: &str| sha[..sha.len().min(12)].to_string();
+    let below = match &earlier.checkout_head {
+        Some(commit) => commit.clone(),
+        None => output(git(top).args(["rev-parse", &format!("{}^", earlier.head)])).map_err(|_| {
+            die(format!(
+                "{} reviewed uncommitted changes in snapshot {}, which {} no longer has, so Whooper can't tell what changed since; review the work again without --follow-up",
+                earlier.run_id,
+                short(&earlier.head),
+                top.display()
+            ))
+        })?,
+    };
+    let ancestor = git(top)
+        .args(["merge-base", "--is-ancestor", &below, head])
+        .stdout(Stdio::null())
+        .stderr(Stdio::null())
+        .status_locked()?;
+    match ancestor.code() {
+        Some(0) => {}
+        Some(1) => {
+            return Err(die(format!(
+                "{} reviewed work on {}, which is not in the history of the work in {} now: it was rebased or amended since, or is other work. A follow-up reviews what changed on top of the reviewed commit; review the work again without --follow-up",
+                earlier.run_id,
+                short(&below),
+                top.display()
+            )));
+        }
+        _ => {
+            return Err(die(format!(
+                "{} reviewed work on {}, which {} doesn't have; review the work again without --follow-up",
+                earlier.run_id,
+                short(&below),
+                top.display()
+            )));
+        }
+    }
+    // The reviewed head itself may be a snapshot the checkout no longer has; then the diff can't be
+    // told here, and the review's follow-up.patch says what changed.
+    let same = git(top)
+        .args(["diff", "--quiet", &earlier.head, head, "--"])
+        .stdout(Stdio::null())
+        .stderr(Stdio::null())
+        .status_locked()?;
+    if same.success() {
+        return Err(die(format!(
+            "nothing changed since {}: the work in {} is the work it reviewed",
+            earlier.run_id,
+            top.display()
+        )));
+    }
+    Ok(())
+}
+
 /// whooper review-local-work: snapshots the checkout's work, writes a work item for it in
 /// <state>/local/, and runs `whooper review` on it with the options laid over the config. Without
 /// --wait it prints the run ID once the review made its run folder and leaves it running in a session
@@ -307,17 +466,44 @@ fn overlay(whooper: &Whooper, o: &Options) -> fsx::Object {
 pub fn review_local(args: &[String]) -> Result<()> {
     let o = parse(args)?;
     let whooper = Whooper::load()?;
-    let start = o.path.clone().unwrap_or_else(|| PathBuf::from("."));
+    let earlier = o
+        .follow_up
+        .as_deref()
+        .map(|id| earlier(&whooper.state, id))
+        .transpose()?;
+    // A follow-up reviews the checkout its earlier review read, unless a path says otherwise.
+    let start = o
+        .path
+        .clone()
+        .or_else(|| earlier.as_ref().map(|e| e.path.clone()))
+        .unwrap_or_else(|| PathBuf::from("."));
     let top = PathBuf::from(
         output(git(&start).args(["rev-parse", "--show-toplevel"]))
             .map_err(|_| die(format!("{} is not in a git checkout", start.display())))?,
     );
     let repo = find_repo(&whooper, &top, o.repo.as_deref())?;
     whooper.repo(&repo)?;
+    if let Some(e) = earlier.as_ref().filter(|e| e.repo != repo) {
+        return Err(die(format!(
+            "{} reviewed {}, not {repo}; a follow-up reviews the same repo's work",
+            e.run_id, e.repo
+        )));
+    }
     let settings = &whooper.limits.local;
     let branch = output(git(&top).args(["rev-parse", "--abbrev-ref", "HEAD"]))?;
+    let checkout_head = output(git(&top).args(["rev-parse", "HEAD"]))?;
     let (head, snapshot) = snapshot(&top, settings.uncommitted && !o.committed)?;
-    let base_ref = base_ref(&top, o.base.as_deref().or(settings.base.as_deref()));
+    if let Some(e) = &earlier {
+        follows(&top, e, &head)?;
+    }
+    // A follow-up compares the work to the base its earlier review did, unless --base says.
+    let base_ref = base_ref(
+        &top,
+        o.base
+            .as_deref()
+            .or(earlier.as_ref().and_then(|e| e.base_ref.as_deref()))
+            .or(settings.base.as_deref()),
+    );
     let base_sha = output(git(&top).args(["rev-parse", &format!("{base_ref}^{{commit}}")]))
         .map_err(|_| die(format!("{base_ref} names no commit in {}", top.display())))?;
     let merge_base = output(git(&top).args(["merge-base", &head, &base_sha]))?;
@@ -353,15 +539,27 @@ pub fn review_local(args: &[String]) -> Result<()> {
         .stderr(Stdio::null())
         .status_locked()
         .is_ok_and(|s| s.success());
-    let item = json!({
+    let mut item = json!({
         "repo": repo,
         "kind": "local",
         "head_sha": head,
         "base_ref": if branch_name { &base_ref } else { &base_sha },
         "base_sha": base_sha,
         "reason": "you asked for a review of your local work",
-        "local": {"path": top, "branch": branch, "snapshot": snapshot, "skip": skip},
+        "local": {"path": top, "branch": branch, "snapshot": snapshot, "skip": skip,
+                  "checkout_head": checkout_head},
     });
+    // A follow-up is a review of kind follow_up, as a PR's is (src/follow_up.rs), whose diff starts at
+    // the earlier review's head and whose items are its chain's findings.
+    if let Some(e) = &earlier {
+        item["kind"] = json!(crate::follow_up::KIND);
+        item["reason"] = json!(format!(
+            "you asked for a follow-up of your local review {}",
+            e.run_id
+        ));
+        item["follow_up"] = json!({"run_id": e.run_id, "head_sha": e.head, "since_head": e.head,
+                                   "since_run": e.run_id});
+    }
     let folder = whooper.state.join("local");
     fs::create_dir_all(&folder)?;
     let (stamp, item_path) = new_item(&folder, &fsx::pretty(&item))?;
@@ -594,6 +792,8 @@ fn result(
         "failure": fsx::read_text(&run.join("failure.txt")).map(|t| t.trim().to_string()),
         "swarm": swarm,
         "capture": capture,
+        // A follow-up's judgments of the earlier findings (follow_up::report); null for a first review.
+        "follow_up": crate::follow_up::report(run),
     })
 }
 
@@ -616,6 +816,31 @@ fn words(result: &Value) -> String {
         text(&result["verdict"]),
         text(&result["verdict_reason"])
     );
+    // A follow-up says first what became of the earlier findings, each with its status.
+    if let Some(f) = result["follow_up"].as_object() {
+        out += &format!(
+            "\nFollow-up of {}: {}\n",
+            text(&f["of_run"]),
+            f["words"]
+                .as_str()
+                .unwrap_or("the review said nothing of the earlier findings")
+        );
+        if let Some(summary) = f["summary"].as_str() {
+            out += &format!("{summary}\n");
+        }
+        for i in f["items"].as_array().into_iter().flatten() {
+            let said = i["problem"].as_str().or(i["evidence"].as_str());
+            out += &format!(
+                "- {} [{}] {}:{} {}{}\n",
+                text(&i["id"]),
+                text(&i["status"]),
+                text(&i["path"]),
+                i["line"],
+                text(&i["title"]),
+                said.map_or(String::new(), |s| format!(": {s}"))
+            );
+        }
+    }
     for f in result["findings"].as_array().into_iter().flatten() {
         out += &format!(
             "\n{}:{} [{}] {}\n{}\n",

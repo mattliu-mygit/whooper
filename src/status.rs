@@ -2648,6 +2648,15 @@ fn local_item(review: &Object, now: &Zoned) -> Value {
     if review.get("local").is_some_and(|l| l["snapshot"] == true) {
         detail.push("uncommitted changes".into());
     }
+    // A follow-up of an earlier local review says so, with how many of the earlier findings are still
+    // open, as a PR's follow-up row does.
+    if let Some(counts) = review.get("follow_up").filter(|c| c.is_object()) {
+        let words = crate::follow_up::Addressed::from_json(counts).and_then(|a| a.row_words());
+        detail.push(match words {
+            Some(words) => format!("follow-up · {words}"),
+            None => "follow-up".into(),
+        });
+    }
     let progress = (outcome == "running")
         .then(|| crate::watch::words(review.get("progress").unwrap_or(&Value::Null), now))
         .flatten();
