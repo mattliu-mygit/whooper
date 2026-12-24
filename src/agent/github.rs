@@ -38,7 +38,7 @@ const NO_LOGIN: &str = "whooper: Whooper gives its agents no GitHub login, so gi
 
 /// The environment variables that hand gh or git a credential, or that git reads extra config from,
 /// and the Forge key, which no agent program inherits.
-const REMOVED: [&str; 10] = [
+pub(crate) const REMOVED: [&str; 10] = [
     "GH_TOKEN",
     "GITHUB_TOKEN",
     "GH_ENTERPRISE_TOKEN",

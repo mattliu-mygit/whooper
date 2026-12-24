@@ -52,7 +52,10 @@ between messages (`src/ask_chat.rs`); a swarm agent's conversation has a host pr
 only `work_network`, with no GitHub login and nothing of this Mac's; the fix conversation, which
 pushes with the user's git login, never runs there. Its builds and tests may (`whooper sandbox run`,
 `src/sandbox_check.rs`): that sends only the checkout's files, never a login, and runs them as a
-user kept from the agent's login when the sandbox is the review's (`src/kept.rs`). The host's socket, in a folder only the
+user kept from the agent's login when the sandbox is the review's (`src/kept.rs`). Where the agent
+finds no Forge key, `whooper run` runs it for the agent (`src/sandbox_host.rs`), so the key stays
+in `whooper run` and its provider; its git runs without the logins and the key, since the
+checkout's config, which the agent writes, can run commands. The host's socket, in a folder only the
 user can open, takes the same requests an ask's command line does.
 
 ## Why `answer-approval` has confirmation

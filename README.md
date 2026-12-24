@@ -964,6 +964,7 @@ the cause stops every review until you fix it, and `pr` when it stops only this 
 | `time_limit` | The review ran past its time limit | `pr` | The run passed `[review] timeout_minutes`. |
 | `stopped_by_user` | You stopped the review | `pr` | `bin/whooper stop`, or the page's Stop, stopped it. The next round retries it, as any failed review. |
 | `unknown` | The review stopped unexpectedly | `pr` | Anything else, such as an interrupt or another failed command. |
+| `no_review_model` | Choose a review model for Claude Code in Settings | `all` | The AI reviews run on, named in the summary, has no `[agents.<ai>] review_model`; a round's reviews wait, without starting, for the round after Settings sets one. |
 
 whooper-review saves the cause in `failure.json` as it stops the review. A failed fetch keeps what git
 printed as `fetch.log` in the run directory, and `failure.txt` names what is gone with git's last
@@ -2849,7 +2850,10 @@ from a Mac in these ways:
 - **Config.** Whooper reads `~/.config/whooper/config.toml` in that `HOME`. A fresh install has
   none: Whooper runs on its defaults, and the first save in the Settings tab makes the file
   ([Change settings](#change-settings)). Until the settings give your GitHub login, no round polls
-  and `status` says "Set your GitHub login in Settings". A config without `[slack]` lists only
+  and `status` says "Set your GitHub login in Settings". Until they give the AI reviews run on a
+  review model (Claude Code's and Devin's need one; Codex runs on its own default), rounds poll but
+  start no review, and `status` says "Choose a review model for Claude Code in Settings"; the next
+  round after Settings sets one starts them. A config without `[slack]` lists only
   GitHub's review requests ([The Slack poll](#the-slack-poll)), and needs neither slackdump nor
   sqlite3, which the instance doesn't have.
 - **GitHub.** `gh` reads the login from `GH_TOKEN` in Whooper's environment. Whooper's agents never
@@ -2867,7 +2871,9 @@ from a Mac in these ways:
   `forge_key` need: once you allow Whooper your Forge key in Prompting Time → Settings → Access,
   Prompting Time sets `WANDB_API_KEY` to the instance's Forge key in Whooper's environment; no
   agent, setup script, or step on the instance gets it ([GitHub access of
-  agents](#github-access-of-agents)). A setup secret `from` `keychain` fails the same way, so use
+  agents](#github-access-of-agents)). A fix agent's `whooper sandbox run` has `whooper run` start
+  the sandbox with it ([Run builds and tests in a
+  sandbox](#run-builds-and-tests-in-a-sandbox-whooper-sandbox-run)). A setup secret `from` `keychain` fails the same way, so use
   `env` or `file` there. eevee's dependency stores are in
   `$XDG_STATE_HOME/eevee`, which Whooper's user can't make, so each round's store sync says so and
   goes on.
@@ -4566,6 +4572,16 @@ Where it runs:
   round's reviews wait for them ("held: 1 check sandbox hold provider slots"). They carry the labels
   `owner`, `product=whooper`, `job=check`, and `check` (a hash of the checkout's path).
 
+An agent's command never has the Forge key eevee's CoreWeave provider reads from `WANDB_API_KEY`
+([GitHub access of agents](#github-access-of-agents)). Where the Keychain doesn't hold it either,
+as on Prompting Time's cloud instance, `whooper sandbox` started by an agent asks `whooper run`,
+whose environment holds the key, to run it: over a socket in a folder of your temporary folder
+only you can open, it sends its arguments and folder, and `whooper run` runs `whooper sandbox`
+there, sending back what it prints and its exit code. The key stays in `whooper run` and the
+provider it starts. A stop of the agent's command stops it. It fails saying so when `whooper run`
+isn't running, and when `whooper run` has no key either: "Allow Whooper your Forge key in
+Prompting Time → Settings → Access".
+
 Run on this Mac what only it can run, such as a test in a browser or one that needs macOS, and
 what the sandbox's image lacks. `whooper check` only runs a review round now: given a command, it
 refuses and names `whooper sandbox run`. Measured on CoreWeave from a Whooper checkout, `whooper
@@ -4649,7 +4665,8 @@ teardown scripts and its steps, since those run the PR's code. Whooper sets this
   `GIT_TERMINAL_PROMPT=0`.
 - `WANDB_API_KEY`, the Forge key Prompting Time's cloud instance gives Whooper, is removed too. A
   review's step on a provider keeps it: the step makes its environment with eevee's CoreWeave
-  provider and runs the PR's code there, not here.
+  provider and runs the PR's code there, not here. An agent's `whooper sandbox run` has `whooper
+  run` start its sandbox, with the key.
 - `gh` is Whooper's own, `~/.local/state/whooper/agent-github/bin/gh`, first on `PATH`, which runs
   `whooper ask-read github` with gh's arguments. An agent's shell is often your zsh, whose startup
   files can put the folder of the real gh, such as `/opt/homebrew/bin`, ahead of it, as Devin's shell

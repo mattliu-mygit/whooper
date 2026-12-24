@@ -950,7 +950,9 @@ pub fn round(user: bool) -> Result<()> {
                 reviews.push(json!({"pr": pr, "outcome": outcome}));
             }
         };
-        let mut blocked: Option<Value> = None;
+        // Reviews that would fail for want of a review model wait for the round after Settings sets one.
+        let mut blocked: Option<Value> =
+            config::review_model_missing(&whooper.values).map(status::no_review_model);
         let mut waited = 0;
         // [sync] settle_minutes, which a config the sync could not read leaves at 0.
         let settle_minutes = config::read_sync(&whooper.values).map_or(0, |s| s.settle_minutes);
@@ -2039,6 +2041,8 @@ pub fn run() -> Result<()> {
     let mut asks_looked: Option<std::time::Instant> = None;
     // The host of the Ask conversations, which converts the old ones first (src/ask_chat.rs).
     crate::ask_chat::start_host(&state);
+    // And `whooper sandbox` for agents, which have no Forge key (src/sandbox_host.rs).
+    crate::sandbox_host::serve(&state);
     let mut polls = Polls {
         state: state.clone(),
         polled: None,

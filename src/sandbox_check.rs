@@ -179,7 +179,9 @@ fn say(line: &str) {
     eprintln!("whooper sandbox: {line}");
 }
 
-/// git in folder, with what it printed, or why it failed.
+/// git in folder, with what it printed, or why it failed: without the logins and the Forge key
+/// agents never get, since the checkout's config, which an agent may write, can run commands, and
+/// whooper run runs this for agents (src/sandbox_host.rs).
 fn git(
     folder: &Path,
     args: &[&str],
@@ -202,6 +204,9 @@ fn git(
         })
         .stdout(Stdio::piped())
         .stderr(Stdio::piped());
+    for name in crate::agent::github::REMOVED {
+        command.env_remove(name);
+    }
     let mut child = command
         .spawn_locked()
         .map_err(|e| format!("git didn't start: {e}"))?;
@@ -377,8 +382,12 @@ fn pack(top: &Path, commit: &str, have: &[String], repo: &str) -> Result<Vec<u8>
 
 /// whooper sandbox's arguments, run.
 pub fn command(args: &[String]) -> Result<()> {
+    let given = args;
     let args = parse(args)?;
     proc::catch_signals();
+    if crate::sandbox_host::relayed() {
+        return crate::sandbox_host::relay(&crate::config::state_dir()?, given);
+    }
     let whooper = Whooper::load()?;
     let state = whooper.state.clone();
     let cwd = std::env::current_dir()?;

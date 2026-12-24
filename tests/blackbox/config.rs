@@ -126,9 +126,18 @@ fn without_a_config_file_whooper_runs_on_its_defaults_and_polls_once_a_save_give
     );
     assert_eq!(got["review"]["timeout_minutes"], 45);
     assert_eq!(got.get("user"), None);
-    let blocker = json!({"id": "no_github_login", "title": "Set your GitHub login in Settings",
-                         "dot": "error", "route": "/settings", "action": null});
-    assert_eq!(w.status()["blockers"], json!([blocker]));
+    let blocker = |id: &str, title: &str| json!({"id": id, "title": title, "dot": "error", "route": "/settings", "action": null});
+    let model = blocker(
+        "no_review_model",
+        "Choose a review model for Claude Code in Settings",
+    );
+    assert_eq!(
+        w.status()["blockers"],
+        json!([
+            blocker("no_github_login", "Set your GitHub login in Settings"),
+            model
+        ])
+    );
     assert!(refused(&w, &["check"]).contains("set your GitHub login in Settings"));
     let log = w.root().join("log");
     let _run = w.start(&["run"], &log);
@@ -149,7 +158,7 @@ fn without_a_config_file_whooper_runs_on_its_defaults_and_polls_once_a_save_give
     let day = ["mon", "tue", "wed", "thu", "fri", "sat", "sun"][tomorrow as usize];
     let days = json!({"schedule": {"days": [day]}});
     w.ok(&["settings", "set", &days.to_string()]);
-    assert_eq!(w.status()["blockers"], json!([]));
+    assert_eq!(w.status()["blockers"], json!([model]));
     wait_for("whooper run to set its next round", || {
         w.state.join("next-check").exists()
     });

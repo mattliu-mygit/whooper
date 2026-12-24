@@ -58,6 +58,7 @@ mod review_decision;
 mod review_message;
 mod round;
 mod sandbox_check;
+mod sandbox_host;
 mod schema;
 mod select;
 mod sessions;
@@ -927,10 +928,10 @@ fn run(cli: Cli) -> Result<()> {
             let state = config::state_dir()?;
             match command {
                 Command::Status => {
-                    let login = !config::github_login(&config.values).is_empty();
+                    let unset = status::unset(&config.values);
                     println!(
                         "{}",
-                        fsx::pretty(&status::read_status(&state, repos, login)?)
+                        fsx::pretty(&status::read_status(&state, repos, &unset)?)
                     )
                 }
                 Command::Show {

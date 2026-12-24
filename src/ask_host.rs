@@ -39,8 +39,7 @@
 
 use std::fs;
 use std::io::{BufRead, BufReader, Write};
-use std::os::unix::fs::{MetadataExt, PermissionsExt};
-use std::os::unix::net::{UnixListener, UnixStream};
+use std::os::unix::net::UnixStream;
 use std::path::{Path, PathBuf};
 use std::process::{Command, Stdio};
 use std::sync::mpsc::{self, Receiver, RecvTimeoutError};
@@ -136,7 +135,7 @@ pub fn stop_host(asks: &Path, run_id: &str, thread: u64) {
 }
 
 /// The lines a stream sends, as a channel that closes when the stream does.
-fn lines(stream: &UnixStream) -> Result<Receiver<Value>> {
+pub(crate) fn lines(stream: &UnixStream) -> Result<Receiver<Value>> {
     let reader = BufReader::new(stream.try_clone()?);
     let (send, lines) = mpsc::channel();
     std::thread::spawn(move || {
@@ -155,7 +154,7 @@ fn lines(stream: &UnixStream) -> Result<Receiver<Value>> {
     Ok(lines)
 }
 
-fn send(stream: &mut UnixStream, value: &Value) -> std::io::Result<()> {
+pub(crate) fn send(stream: &mut UnixStream, value: &Value) -> std::io::Result<()> {
     let mut line = value.to_string();
     line.push('\n');
     stream.write_all(line.as_bytes())
@@ -482,19 +481,8 @@ pub fn serve(run_id: &str, thread: &str) -> Result<()> {
         return Ok(());
     };
     proc::catch_signals();
-    let folder = crate::agent::broker::user_temp_dir().join("whooper-asks");
-    fs::create_dir_all(&folder)?;
-    let meta = fs::symlink_metadata(&folder)?;
-    if !meta.is_dir() || meta.uid() != unsafe { libc::getuid() } {
-        crate::fail!(
-            "whooper-ask: {} is not a folder of this user's",
-            folder.display()
-        )
-    }
-    fs::set_permissions(&folder, fs::Permissions::from_mode(0o700))?;
-    let socket = folder.join(format!("{}.sock", crate::agent::broker::random_hex(8)?));
-    let listener = UnixListener::bind(&socket)?;
-    fs::set_permissions(&socket, fs::Permissions::from_mode(0o600))?;
+    let (listener, socket) = crate::agent::broker::private_socket("whooper-asks", false)
+        .map_err(|e| Exit::new(1, format!("whooper-ask: {e}")))?;
     listener.set_nonblocking(true)?;
     eevee_os::fs::write_atomic(
         &file(&asks, thread, "host.json"),

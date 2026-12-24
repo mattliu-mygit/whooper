@@ -8,6 +8,7 @@
 //! this Mac under the test's provider/envs/.
 
 use std::fs;
+use std::os::unix::fs::PermissionsExt;
 use std::path::PathBuf;
 use std::process::{Output, Stdio};
 use std::time::{Duration, Instant};
@@ -17,6 +18,7 @@ use serde_json::{Value, json};
 use crate::common::*;
 use crate::common::{CLAUDE_SESSION, CLAUDE_SESSION_FIRST};
 use crate::env_reviews::{OnProvider, environment, reviewed};
+use crate::run_now::outside_hours;
 use eevee_os::spawn::Spawn;
 
 const REPO: &str = "sample-org/plain-repo";
@@ -182,6 +184,8 @@ fn nit() -> Value {
 fn an_automatic_fix_agents_checks_run_in_the_reviews_kept_sandbox_without_opening_one() {
     let p = OnProvider::new(Some(environment("true", "true")));
     keep(&p, 1.0);
+    // The Keychain holds the Forge key, as on a Mac, so the agent's check starts the sandbox itself.
+    p.w.fake("security", "exit 0");
     p.w.set_config("[fixes]\nauto = false\n", "[fixes]\nauto = true\n");
     p.w.set_config(
         "[agents.claude]\n",
@@ -519,4 +523,113 @@ fn check_sandboxes_share_provider_parallel_with_reviews_and_one_waits_for_a_slot
         .unwrap();
     assert!(out.status.success(), "{}", err(&out));
     assert!(p.left().0.is_empty(), "{:?}", p.left());
+}
+
+/// An invented Forge key, which only whooper run's environment holds.
+const FORGE_KEY: &str = "forge-key-for-tests-0000";
+
+/// whooper run with key, or none, as its WANDB_API_KEY, outside the [schedule] hours so it starts no
+/// round, once it serves whooper sandbox for agents.
+fn run_with_key(w: &Whooper, command: std::process::Command, key: Option<&str>) -> Started {
+    outside_hours(w);
+    let mut command = command;
+    match key {
+        Some(key) => command.env("WANDB_API_KEY", key),
+        None => command.env_remove("WANDB_API_KEY"),
+    };
+    let log = fs::File::create(w.root().join("run.log")).unwrap();
+    let run = Started::spawn(command.stdout(log.try_clone().unwrap()).stderr(log));
+    wait_for("whooper run to serve whooper sandbox", || {
+        w.state.join("sandbox-host.json").exists()
+    });
+    run
+}
+
+/// command as an agent with no Forge key runs it.
+fn as_agent(command: &mut std::process::Command) -> &mut std::process::Command {
+    command
+        .env("EEVEE_CHAT_AGENT", "chat-1")
+        .env_remove("WANDB_API_KEY")
+}
+
+#[test]
+fn an_agents_sandbox_run_without_a_key_runs_through_whooper_run_whose_key_never_reaches_it() {
+    let p = with_store(&["work"]);
+    // The provider notes the key it got and drops it, as CoreWeave's sandboxes don't get it.
+    let keys = p.w.root().join("provider-keys");
+    let provider = p.w.root().join("keyed-provider");
+    fs::write(
+        &provider,
+        format!(
+            "#!/bin/sh\nprintf '%s\\n' \"${{WANDB_API_KEY:-none}}\" >> '{}'\nunset WANDB_API_KEY\nexec '{}' \"$@\"\n",
+            keys.display(),
+            env!("CARGO_BIN_EXE_whooper-fake-provider")
+        ),
+    )
+    .unwrap();
+    fs::set_permissions(&provider, PermissionsExt::from_mode(0o755)).unwrap();
+    let eevee = p.w.root().join("eevee.toml");
+    let config = fs::read_to_string(&eevee).unwrap().replace(
+        env!("CARGO_BIN_EXE_whooper-fake-provider"),
+        provider.to_str().unwrap(),
+    );
+    fs::write(&eevee, config).unwrap();
+    let run = run_with_key(&p.w, p.whooper(&["run"]), Some(FORGE_KEY));
+    fs::write(p.w.root().join("work/a.txt"), "local\n").unwrap();
+    let out = as_agent(&mut sandbox(
+        &p,
+        "work",
+        "run",
+        &[
+            "--",
+            "sh",
+            "-c",
+            "echo ${WANDB_API_KEY:-no-key}; cat a.txt; echo to-stderr >&2; exit 5",
+        ],
+    ))
+    .output_locked()
+    .unwrap();
+    let (stdout, stderr) = (String::from_utf8_lossy(&out.stdout), err(&out));
+    assert_eq!(out.status.code(), Some(5), "{stderr}");
+    assert_eq!(stdout, "no-key\nlocal\n", "{stderr}");
+    assert!(stderr.contains("to-stderr"), "{stderr}");
+    assert!(
+        stderr.contains("opening a check sandbox from sample-org/plain-repo's store"),
+        "{stderr}"
+    );
+    // Only the provider whooper run started got the key; nothing the agent sees holds it.
+    let noted = fs::read_to_string(&keys).unwrap();
+    assert!(
+        !noted.is_empty() && noted.lines().all(|k| k == FORGE_KEY),
+        "{noted}"
+    );
+    let log = fs::read_to_string(p.w.root().join("run.log")).unwrap();
+    for text in [&*stdout, &stderr, &log] {
+        assert!(!text.contains(FORGE_KEY), "{text}");
+    }
+    drop(run);
+    let out = sandbox(&p, "work", "delete", &[]).output_locked().unwrap();
+    assert!(out.status.success(), "{}", err(&out));
+    assert!(p.left().0.is_empty(), "{:?}", p.left());
+}
+
+#[test]
+fn an_agents_sandbox_run_without_a_key_says_what_to_do_when_whooper_run_has_none_or_isnt_running() {
+    let w = Whooper::new();
+    let check = || {
+        let out = as_agent(&mut w.command(&["sandbox", "run", "--", "true"]))
+            .output_locked()
+            .unwrap();
+        assert_eq!(out.status.code(), Some(1), "{}", err(&out));
+        err(&out)
+    };
+    let run = run_with_key(&w, w.command(&["run"]), None);
+    let said = check();
+    assert!(
+        said.contains("Allow Whooper your Forge key in Prompting Time → Settings → Access"),
+        "{said}"
+    );
+    drop(run);
+    let said = check();
+    assert!(said.contains("whooper run isn't running"), "{said}");
 }

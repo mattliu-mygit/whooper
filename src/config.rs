@@ -310,6 +310,14 @@ pub fn github_login(values: &Object) -> String {
         .to_string()
 }
 
+/// The AI reviews run on, when its reviews need [agents.<ai>] review_model and it has none: Claude
+/// Code's and Devin's do, and Codex runs on its own default.
+pub fn review_model_missing(values: &Object) -> Option<Agent> {
+    let agent = Agent::from_name(&job_agent(values, "review"))?;
+    let has = table(table(values, "agents"), agent.name()).contains_key("review_model");
+    (agent != Agent::Codex && !has).then_some(agent)
+}
+
 /// A string the config must hold, such as [user] github_login.
 pub fn required<'a>(values: &'a Object, section: &str, key: &str) -> Result<&'a str> {
     match table(values, section).get(key).and_then(Value::as_str) {

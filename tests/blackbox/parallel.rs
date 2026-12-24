@@ -681,3 +681,58 @@ esac"#
     // The fixer's ask ended, which forgot it.
     assert!(!w.state.join("fixing").join(&first[0]).exists());
 }
+
+#[test]
+fn without_a_review_model_a_round_polls_but_starts_no_review_until_settings_set_one() {
+    let w = Whooper::new();
+    let agents = w.root().join("agents");
+    fake_prs(&w, &[12], 1, &counted(&agents, 0.0));
+    w.set_config("review_model = \"review-model\"\n", "");
+    let blocker = json!({"id": "no_review_model", "title": "Choose a review model for Claude Code in Settings",
+                         "dot": "error", "route": "/settings", "action": null});
+    assert_eq!(w.status()["blockers"], json!([blocker]));
+    let out = w.run(&["round"]);
+    let text =
+        String::from_utf8_lossy(&out.stdout).into_owned() + &String::from_utf8_lossy(&out.stderr);
+    assert!(out.status.success(), "{text}");
+    assert!(text.contains(" poll\n"), "{text}");
+    assert_eq!(
+        outcomes(&w),
+        vec![(
+            "sample-org/plain-repo#12".to_string(),
+            "waiting".to_string()
+        )],
+        "{text}"
+    );
+    assert!(lines(&agents.join("order")).is_empty(), "{text}");
+    let history = fs::read_to_string(w.state.join("rounds.jsonl")).unwrap();
+    assert!(
+        history.contains(
+            "Choose a review model for Claude Code in Settings, so 1 review(s) wait for the next round"
+        ),
+        "{history}"
+    );
+    let status = w.status();
+    assert_eq!(status["blockers"], json!([blocker]), "{status}");
+    // Once Settings sets one, nothing blocks, and the next round starts the review.
+    w.ok(&[
+        "settings",
+        "set",
+        r#"{"agents": {"claude": {"review_model": "review-model"}}}"#,
+    ]);
+    assert_eq!(w.status()["blockers"], json!([]));
+    let out = w.run(&["round"]);
+    assert!(
+        out.status.success(),
+        "{}",
+        String::from_utf8_lossy(&out.stderr)
+    );
+    assert_eq!(
+        outcomes(&w),
+        vec![(
+            "sample-org/plain-repo#12".to_string(),
+            "reviewed".to_string()
+        )]
+    );
+    assert_eq!(lines(&agents.join("order")).len(), 1);
+}

@@ -210,6 +210,23 @@ const CAUSES: [(&str, &str, &str); 12] = [
     ),
 ];
 
+/// The causes the settings give, which stop every review until Settings sets what they name, so their
+/// blockers open Settings; a review that waited at one stops nothing once it is set.
+const SETTINGS_CAUSES: [&str; 2] = ["no_github_login", "no_review_model"];
+
+/// What the settings stop every review at, as causes: no_github_login without [user] github_login,
+/// and no_review_model while the AI reviews run on has no review model.
+pub fn unset(values: &Object) -> Vec<Value> {
+    let login = (crate::config::github_login(values).is_empty()).then(|| cause("no_github_login"));
+    let model = crate::config::review_model_missing(values).map(no_review_model);
+    login.into_iter().chain(model).collect()
+}
+
+/// The cause no_review_model, naming agent, the AI reviews run on, which has no review model.
+pub fn no_review_model(agent: crate::agent::Agent) -> Value {
+    json!({"id": "no_review_model", "summary": format!("Choose a review model for {} in Settings", agent.label()), "scope": "all"})
+}
+
 /// CAUSES' cause id as {id, summary, scope}.
 fn cause(id: &str) -> Value {
     let (_, summary, scope) = CAUSES.iter().find(|(c, ..)| *c == id).unwrap();
@@ -2168,22 +2185,23 @@ fn github_review(
     json!({"state": state, "commit": commit, "head_moved": head_moved, "new_commits": new_commits})
 }
 
-/// What stops every review: without login, [user] github_login, no_github_login, since null; else,
-/// while the newest review that ended or waits stopped at a cause whose scope is all, that cause,
-/// since when the first of the reviews just before it at the same cause ended, or started for one
-/// that waits; and waiting, how many PRs' newest review waits, leaving out those the user removed or
-/// parked. None otherwise.
-fn read_blocked(reviews: &[Object], login: bool) -> Value {
+/// What stops every review: the first of unset, the causes the settings give (unset), since null;
+/// else, while the newest review that ended or waits stopped at another cause whose scope is all,
+/// that cause, since when the first of the reviews just before it at the same cause ended, or
+/// started for one that waits; and waiting, how many PRs' newest review waits, leaving out those the
+/// user removed or parked. None otherwise.
+fn read_blocked(reviews: &[Object], unset: &[Value]) -> Value {
     let ended: Vec<&Object> = reviews
         .iter()
         .filter(|r| r["outcome"] != "running")
         .collect();
-    let (stopped, since) = if !login {
-        (cause("no_github_login"), Value::Null)
+    let settings = |c: &Value| SETTINGS_CAUSES.iter().any(|id| c["id"] == *id);
+    let (stopped, since) = if let Some(first) = unset.first() {
+        (first.clone(), Value::Null)
     } else if let Some(stopped) = ended
         .first()
         .map(|r| &r["cause"])
-        .filter(|c| c["scope"] == "all")
+        .filter(|c| c["scope"] == "all" && !settings(c))
     {
         let mut first = ended[0];
         for review in &ended {
@@ -2675,9 +2693,9 @@ fn local_item(review: &Object, now: &Zoned) -> Value {
 }
 
 /// The fields of Prompting Time's status format 2: Whooper's agent row, the causes that stop every
-/// review as blockers, and the newest review of each PR the user did not remove as items, at most 50,
-/// those still current before the finished ones and each part newest first.
-fn status_v2(status: &Object, now: &Zoned) -> Object {
+/// review as blockers, unset's first, and the newest review of each PR the user did not remove as
+/// items, at most 50, those still current before the finished ones and each part newest first.
+fn status_v2(status: &Object, unset: &[Value], now: &Zoned) -> Object {
     let (blocked, last, round) = (&status["blocked"], &status["last_round"], &status["round"]);
     let agent = if !blocked.is_null() {
         json!({"words": format!("Can't review · {}", blocked["summary"].as_str().unwrap_or_default()), "dot": "error"})
@@ -2727,14 +2745,22 @@ fn status_v2(status: &Object, now: &Zoned) -> Object {
         }
     }
     let mut causes: Vec<(String, String)> = Vec::new();
-    if !blocked.is_null() {
-        causes.push((
-            blocked["id"].as_str().unwrap_or_default().into(),
-            blocked["summary"].as_str().unwrap_or_default().into(),
-        ));
+    for c in unset
+        .iter()
+        .chain([blocked].into_iter().filter(|b| !b.is_null()))
+    {
+        let id = c["id"].as_str().unwrap_or_default();
+        if !causes.iter().any(|(had, _)| had == id) {
+            causes.push((id.into(), c["summary"].as_str().unwrap_or_default().into()));
+        }
     }
     for (review, item) in &items {
-        if item["group"] == "waiting" && !review["cause"].is_null() {
+        if item["group"] == "waiting"
+            && !review["cause"].is_null()
+            && !SETTINGS_CAUSES
+                .iter()
+                .any(|id| review["cause"]["id"] == *id)
+        {
             let id = review["cause"]["id"]
                 .as_str()
                 .unwrap_or_default()
@@ -2764,8 +2790,8 @@ fn status_v2(status: &Object, now: &Zoned) -> Object {
         "format": 2,
         "agent": agent,
         "blockers": causes.iter().map(|(id, title)| {
-            // Settings fixes a missing login, which check refuses to run without.
-            let (route, action) = if id == "no_github_login" {
+            // Settings fixes what the settings lack, which check doesn't.
+            let (route, action) = if SETTINGS_CAUSES.contains(&id.as_str()) {
                 ("/settings".to_string(), Value::Null)
             } else {
                 (format!("/causes/{id}"), json!("check"))
@@ -2782,11 +2808,15 @@ fn status_v2(status: &Object, now: &Zoned) -> Object {
 
 /// Whooper's status for whooper-status: whether whooper-run's round runs and what it reviews, whether
 /// Whooper is paused, when the next scheduled round starts, the reviews that start soon (queued, see
-/// Reader::queue), how the last round ended, what blocks every review (no_github_login unless login,
-/// whether the config has one), the reviews of the last 30 days, the home folder, how many rounds
+/// Reader::queue), how the last round ended, what blocks every review (unset first, the causes the
+/// settings give), the reviews of the last 30 days, the home folder, how many rounds
 /// started on each of the last 15 local days by result, and beside them the same status in Prompting
 /// Time's status format 2.
-pub fn read_status(state: &Path, repos: &crate::config::Reviewed, login: bool) -> Result<Value> {
+pub fn read_status(
+    state: &Path,
+    repos: &crate::config::Reviewed,
+    unset: &[Value],
+) -> Result<Value> {
     let read = |name: &str| fsx::read_text(&state.join(name));
     let (runs, reader) = read_runs(state, repos)?;
     let (next_round, current, record) =
@@ -2854,7 +2884,7 @@ pub fn read_status(state: &Path, repos: &crate::config::Reviewed, login: bool) -
             "last": crate::sync::last(state).map(|mut l| { l.remove("prs"); l.remove("branches"); Value::Object(l) }),
             "to_ask": to_ask,
         },
-        "blocked": read_blocked(&reviews, login),
+        "blocked": read_blocked(&reviews, unset),
         // Teardown scripts that failed or ran over their limit (src/cleanups.rs), which the page's
         // Processes tab lists with Clean up, from whooper processes.
         "cleanups": crate::cleanups::list(state),
@@ -2876,7 +2906,7 @@ pub fn read_status(state: &Path, repos: &crate::config::Reviewed, login: bool) -
     .as_object()
     .cloned()
     .unwrap();
-    let v2 = status_v2(&status, &now);
+    let v2 = status_v2(&status, unset, &now);
     status.extend(v2);
     Ok(Value::Object(status))
 }
@@ -3667,7 +3697,7 @@ mod tests {
         for (k, v) in fields.as_object().unwrap() {
             status[k] = v.clone();
         }
-        status_v2(status.as_object().unwrap(), &v2_now())
+        status_v2(status.as_object().unwrap(), &[], &v2_now())
     }
 
     fn with_fields(a: Value, b: Value) -> Value {
@@ -3921,6 +3951,77 @@ mod tests {
             done["run_id"]
         );
         assert_eq!(status["truncated"], false);
+    }
+
+    #[test]
+    fn the_settings_stop_every_review_without_a_login_or_the_review_ais_model() {
+        let values = |v: Value| v.as_object().unwrap().clone();
+        let model = |ai: &str| json!({"id": "no_review_model", "summary": format!("Choose a review model for {ai} in Settings"), "scope": "all"});
+        assert_eq!(
+            unset(&values(json!({}))),
+            [cause("no_github_login"), model("Claude Code")]
+        );
+        let login = json!({"user": {"github_login": "sam-example"}});
+        assert_eq!(
+            unset(&values(with_fields(login.clone(), json!({"ai": "devin"})))),
+            [model("Devin")]
+        );
+        // The AI reviews run on is the one that needs it; Codex runs on its own default.
+        let devin_has = json!({"ai": "devin", "agents": {"devin": {"review_model": "m"}}});
+        assert!(unset(&values(with_fields(login.clone(), devin_has))).is_empty());
+        let codex = json!({"jobs": {"review": "codex"}, "agents": {"claude": {}}});
+        assert!(unset(&values(with_fields(login, codex))).is_empty());
+    }
+
+    #[test]
+    fn blockers_list_what_the_settings_lack_first_opening_settings_and_drop_what_they_no_longer_lack()
+     {
+        let model = no_review_model(crate::agent::Agent::Claude);
+        let waited = |fields: Value| {
+            vec![v2_review(
+                5,
+                1,
+                with_fields(json!({"outcome": "waiting", "needs_you": false}), fields),
+            )]
+        };
+        let unset = [cause("no_github_login"), model.clone()];
+        let status = json!({"blocked": with_fields(unset[0].clone(), json!({"since": null, "waiting": 1})),
+            "last_round": null, "round": {"running": false, "reviewing": []}, "paused": false,
+            "next_round": null, "reviews": waited(json!({"cause": model}))});
+        let status = status_v2(status.as_object().unwrap(), &unset, &v2_now());
+        let got: Vec<Value> = status["blockers"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .map(|b| json!([b["id"], b["title"], b["route"], b["action"]]))
+            .collect();
+        assert_eq!(
+            got,
+            [
+                json!([
+                    "no_github_login",
+                    "Set your GitHub login in Settings",
+                    "/settings",
+                    null
+                ]),
+                json!([
+                    "no_review_model",
+                    "Choose a review model for Claude Code in Settings",
+                    "/settings",
+                    null
+                ]),
+            ]
+        );
+        // Once Settings set it, the review that waited at it blocks nothing.
+        let reviews: Vec<Object> = waited(json!({"cause": model}))
+            .into_iter()
+            .map(|r| r.as_object().unwrap().clone())
+            .collect();
+        assert_eq!(read_blocked(&reviews, &[]), Value::Null);
+        assert_eq!(
+            v2(waited(json!({"cause": model})), json!({}))["blockers"],
+            json!([])
+        );
     }
 
     #[test]

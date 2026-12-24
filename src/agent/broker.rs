@@ -87,29 +87,8 @@ impl Broker {
     }
 
     fn start_as(log: PathBuf, bridged: bool) -> std::io::Result<Broker> {
-        let folder = user_temp_dir().join("whooper-readers");
-        fs::create_dir_all(&folder)?;
-        let meta = fs::symlink_metadata(&folder)?;
-        if !meta.is_dir() || meta.uid() != unsafe { libc::getuid() } {
-            return Err(std::io::Error::other(format!(
-                "{} is not a folder of this user's",
-                folder.display()
-            )));
-        }
-        fs::set_permissions(&folder, fs::Permissions::from_mode(0o700))?;
-        // The sockets of brokers a SIGKILL ended, which nothing answers.
-        for old in fsx::entries(&folder) {
-            if old.extension().is_some_and(|e| e == "sock")
-                && UnixStream::connect(&old)
-                    .is_err_and(|e| e.kind() == std::io::ErrorKind::ConnectionRefused)
-            {
-                let _ = fs::remove_file(&old);
-            }
-        }
+        let (listener, socket) = private_socket("whooper-readers", true)?;
         let pass = random_hex(32)?;
-        let socket = folder.join(format!("{}.sock", random_hex(8)?));
-        let listener = UnixListener::bind(&socket)?;
-        fs::set_permissions(&socket, fs::Permissions::from_mode(0o600))?;
         let stop = Arc::new(AtomicBool::new(false));
         let thread = {
             let (pass, stop) = (pass.clone(), stop.clone());
@@ -139,6 +118,35 @@ impl Drop for Broker {
         }
         let _ = fs::remove_file(&self.socket);
     }
+}
+
+/// A socket of a random name, listening, in folder name of the user's own temporary folder, which
+/// only the user can open. With sweep, the sockets in it a SIGKILL left, which nothing answers, go:
+/// the check connects to each, so only a folder whose servers take a connection that sends nothing
+/// sweeps.
+pub(crate) fn private_socket(name: &str, sweep: bool) -> std::io::Result<(UnixListener, PathBuf)> {
+    let folder = user_temp_dir().join(name);
+    fs::create_dir_all(&folder)?;
+    let meta = fs::symlink_metadata(&folder)?;
+    if !meta.is_dir() || meta.uid() != unsafe { libc::getuid() } {
+        return Err(std::io::Error::other(format!(
+            "{} is not a folder of this user's",
+            folder.display()
+        )));
+    }
+    fs::set_permissions(&folder, fs::Permissions::from_mode(0o700))?;
+    for old in fsx::entries(&folder).into_iter().filter(|_| sweep) {
+        if old.extension().is_some_and(|e| e == "sock")
+            && UnixStream::connect(&old)
+                .is_err_and(|e| e.kind() == std::io::ErrorKind::ConnectionRefused)
+        {
+            let _ = fs::remove_file(&old);
+        }
+    }
+    let socket = folder.join(format!("{}.sock", random_hex(8)?));
+    let listener = UnixListener::bind(&socket)?;
+    fs::set_permissions(&socket, fs::Permissions::from_mode(0o600))?;
+    Ok((listener, socket))
 }
 
 /// The user's own temporary folder, whatever TMPDIR says, which a review sets for its programs: on
