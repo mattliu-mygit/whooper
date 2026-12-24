@@ -348,7 +348,7 @@ Codex, whose `workspace-write` sandbox runs installs, tests, and `git commit` in
 without asking and refuses writes outside it, since Codex has no deny list. At `"auto"` on Devin or
 Claude Code the fix agent runs as every other ask does, where nobody answers, so its mode refuses
 most of what a fix needs, such as installing dependencies, running tests, and `git commit`, and it
-commits nothing. At `"ask"` each request waits at the top of the review's page as a review's does,
+commits nothing. At `"ask"` each request waits in the fix agent's chat, as an Ask conversation's does,
 and Prompting Time confirms your answer before the agent gets it; Claude Code asks in its default
 mode, before each command and edit its rules don't allow. `"full"` warns once per run, as
 `review_level` does.

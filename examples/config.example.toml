@@ -57,8 +57,8 @@ poll_model = "claude-haiku-5-5"
 # review_level = "auto"
 # What the fix agent (Generate fixes) may do: "full" (the default on Claude and Devin; Codex's is
 # "auto", its sandbox) runs every command without asking, on this Mac, but what Whooper's deny list
-# refuses (README.md, "What reviews and fixes may not do"); "ask" waits on your answer, at the top of
-# the review's page, for each command its mode wouldn't run, such as installing, testing, or
+# refuses (README.md, "What reviews and fixes may not do"); "ask" waits on your answer, in the fix
+# agent's chat, for each command its mode wouldn't run, such as installing, testing, or
 # committing; "auto" refuses those, as every other question's agent does. Each AI takes fixes_level.
 # fixes_level = "ask"
 # fixes_deny = ["Bash(terraform apply *)"]  # added to the deny list; fixes_deny_replace = true replaces it
