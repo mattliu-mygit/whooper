@@ -99,7 +99,11 @@ pub fn refresh(targets: &[Target]) -> Result<()> {
                         &at(i, "base"),
                     );
                     if let Some(saved) = changed {
-                        fsx::write_file(&t.run.join(FILE), &(fsx::pretty(&saved) + "\n"), false)?;
+                        eevee_os::fs::write_atomic(
+                            &t.run.join(FILE),
+                            (fsx::pretty(&saved) + "\n").as_bytes(),
+                            0o600,
+                        )?;
                     }
                 }
             }

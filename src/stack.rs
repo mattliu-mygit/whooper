@@ -31,7 +31,11 @@ pub fn size(run: &Path) -> usize {
 fn save(run: &Path, line: &Value) -> std::io::Result<()> {
     let mut saved = line.clone();
     saved["fetched_at"] = Value::String(fsx::iso(&fsx::now()));
-    fsx::write_file(&run.join(FILE), &(fsx::pretty(&saved) + "\n"), false)
+    eevee_os::fs::write_atomic(
+        &run.join(FILE),
+        (fsx::pretty(&saved) + "\n").as_bytes(),
+        0o600,
+    )
 }
 
 /// One review whose stack a read saves: its run folder, and its PR.

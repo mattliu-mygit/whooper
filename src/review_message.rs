@@ -216,7 +216,7 @@ pub(crate) fn confirmed(
         ));
     }
     let request_file = run.join(file);
-    fsx::write_file(&request_file, &printed, false)?;
+    eevee_os::fs::write_atomic(&request_file, printed.as_bytes(), 0o600)?;
     if message.print {
         println!(
             "printed the request to {}; nothing posted",
@@ -231,7 +231,7 @@ pub(crate) fn confirmed(
 /// Appends entry to the list under key in the run's submit.json. Two posts from one run at once both
 /// reach GitHub; the folder lock keeps both in the list.
 pub(crate) fn record(p: Posted, key: &str, entry: Value) -> Result<()> {
-    let _lock = fsx::folder_lock(&p.run)?;
+    let _lock = crate::lock::folder(&p.run)?;
     let mut submit = read_object(&p.run.join("submit.json")).unwrap_or(p.submit);
     match submit.get_mut(key).and_then(Value::as_array_mut) {
         Some(list) => list.push(entry),
@@ -239,10 +239,10 @@ pub(crate) fn record(p: Posted, key: &str, entry: Value) -> Result<()> {
             submit.insert(key.into(), json!([entry]));
         }
     }
-    fsx::write_file(
+    eevee_os::fs::write_atomic(
         &p.run.join("submit.json"),
-        &fsx::pretty(&Value::Object(submit)),
-        false,
+        fsx::pretty(&Value::Object(submit)).as_bytes(),
+        0o600,
     )?;
     Ok(())
 }

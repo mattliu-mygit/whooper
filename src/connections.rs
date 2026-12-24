@@ -1775,10 +1775,10 @@ pub fn connections_within(run: &Path, seconds: f64) -> Result<()> {
         .map(|(a, b, kind, by)| json!({"from": a, "to": b, "kind": kind, "found_by": by}))
         .collect();
     let nodes: Vec<Value> = shown.into_iter().map(|(_, n)| n).collect();
-    fsx::write_file(
+    eevee_os::fs::write_atomic(
         &run.join("connections.json"),
-        &fsx::pretty(&json!({"nodes": nodes, "edges": edges, "limits": limits})),
-        false,
+        fsx::pretty(&json!({"nodes": nodes, "edges": edges, "limits": limits})).as_bytes(),
+        0o600,
     )?;
     Ok(())
 }

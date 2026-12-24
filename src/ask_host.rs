@@ -96,10 +96,10 @@ fn kept(asks: &Path, thread: u64, agent: &str) -> Option<Kept> {
 
 fn keep(asks: &Path, thread: u64, agent: &str, id: &str, asked_at: i64, drafts: &Value) {
     let record = json!({"agent": agent, "id": id, "asked_at": asked_at, "drafts": drafts});
-    let _ = fsx::write_file(
+    let _ = eevee_os::fs::write_atomic(
         &file(asks, thread, "state.json"),
-        &fsx::pretty(&record),
-        false,
+        fsx::pretty(&record).as_bytes(),
+        0o600,
     );
 }
 
@@ -496,10 +496,10 @@ pub fn serve(run_id: &str, thread: &str) -> Result<()> {
     let listener = UnixListener::bind(&socket)?;
     fs::set_permissions(&socket, fs::Permissions::from_mode(0o600))?;
     listener.set_nonblocking(true)?;
-    fsx::write_file(
+    eevee_os::fs::write_atomic(
         &file(&asks, thread, "host.json"),
-        &fsx::pretty(&json!({"pid": std::process::id(), "socket": socket})),
-        false,
+        fsx::pretty(&json!({"pid": std::process::id(), "socket": socket})).as_bytes(),
+        0o600,
     )?;
     let work = asks.join(format!("{thread}.host"));
     let _ = fs::remove_dir_all(&work);
@@ -544,10 +544,11 @@ pub fn serve(run_id: &str, thread: &str) -> Result<()> {
     drop(listener);
     // Closing while the session stops, so a new message waits for this host to end, which frees the
     // conversation's lock, and starts the next.
-    let _ = fsx::write_file(
+    let _ = eevee_os::fs::write_atomic(
         &file(&asks, thread, "host.json"),
-        &fsx::pretty(&json!({"pid": std::process::id(), "socket": socket, "closing": true})),
-        false,
+        fsx::pretty(&json!({"pid": std::process::id(), "socket": socket, "closing": true}))
+            .as_bytes(),
+        0o600,
     );
     let _ = fs::remove_file(&socket);
     if let Some(conversation) = host.conversation.take() {
@@ -672,7 +673,7 @@ impl Served<'_> {
                     text.push('\n');
                 }
                 text.push_str(line);
-                let _ = fsx::write_file(&steps, &text, false);
+                let _ = eevee_os::fs::write_atomic(&steps, text.as_bytes(), 0o600);
             };
             let placed = match crate::swarm_place::is_agent(&record) {
                 true => crate::swarm_place::start(

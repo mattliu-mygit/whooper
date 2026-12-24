@@ -140,6 +140,16 @@ fn try_flock(path: &Path, shared: bool) -> std::io::Result<Option<Flock>> {
     }
 }
 
+/// Holds an exclusive flock on folder while it lives, for code that reads a file in folder and writes
+/// it back: of two such writers at once, in any of Whooper's processes, the second waits for the first
+/// and then reads what it wrote. The lock adds no file to the folder and ends with the value or the
+/// process.
+pub fn folder(folder: &Path) -> std::io::Result<Flock> {
+    let file = File::open(folder)?;
+    file.lock()?;
+    Ok(Flock(file))
+}
+
 /// Holds a shared flock on <state>/locks for reading run.lock and round.lock, so a lock read under it
 /// has its pid, or lost it to a process killed while making it, which is stale. It waits at most 2
 /// seconds, as making a lock takes milliseconds and one stopped meanwhile holds the flock until it

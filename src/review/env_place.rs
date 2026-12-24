@@ -1273,14 +1273,15 @@ impl Place {
                 },
                 Err(why) => Opened::Not(why),
             };
-            let _ = fsx::write_file(
+            let _ = eevee_os::fs::write_atomic(
                 &file,
-                &match &opened {
+                (match &opened {
                     Opened::Open(sandbox) => sandbox.id.0.clone(),
                     Opened::Lost(..) => unreachable!("a lost sandbox returned above"),
                     Opened::Not(why) => format!("none {why}"),
-                },
-                false,
+                })
+                .as_bytes(),
+                0o600,
             );
             opened
         }))
@@ -1328,10 +1329,10 @@ impl Place {
                 .is_ok()
         });
         if !opened {
-            let _ = fsx::write_file(
+            let _ = eevee_os::fs::write_atomic(
                 &self.staging.join(SANDBOX_FILE),
-                &format!("none {STOPPED}"),
-                false,
+                format!("none {STOPPED}").as_bytes(),
+                0o600,
             );
             *self.sandbox.lock().unwrap_or_else(|e| e.into_inner()) = Some(Sandbox::Open(None));
         }
@@ -1385,10 +1386,10 @@ impl Place {
                         match again {
                             Some(handle) => *slot = Some(Sandbox::Opening(handle)),
                             None => {
-                                let _ = fsx::write_file(
+                                let _ = eevee_os::fs::write_atomic(
                                     &self.staging.join(SANDBOX_FILE),
-                                    &format!("none {STOPPED}"),
-                                    false,
+                                    format!("none {STOPPED}").as_bytes(),
+                                    0o600,
                                 );
                                 break None;
                             }
@@ -2147,7 +2148,11 @@ pub fn update_place(run: &Path, name: &str, change: impl FnOnce(&mut Object)) ->
     place.entry("environments").or_insert_with(|| json!([]));
     change(&mut place);
     ran.insert("place".into(), Value::Object(place));
-    fsx::write_file(&file, &(fsx::pretty(&Value::Object(ran)) + "\n"), false)?;
+    eevee_os::fs::write_atomic(
+        &file,
+        (fsx::pretty(&Value::Object(ran)) + "\n").as_bytes(),
+        0o600,
+    )?;
     Ok(())
 }
 

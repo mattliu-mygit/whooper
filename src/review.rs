@@ -143,10 +143,10 @@ pub fn keep_error_output(run: &Path, err: &str) {
     let lines = tail(err, TAIL_LINES);
     cause.insert("log".into(), json!(ERROR_LOG));
     cause.insert("detail".into(), json!(lines));
-    let _ = fsx::write_file(
+    let _ = eevee_os::fs::write_atomic(
         &run.join("failure.json"),
-        &Value::Object(cause).to_string(),
-        false,
+        Value::Object(cause).to_string().as_bytes(),
+        0o600,
     );
     if let Some(reason) = fsx::read_text(&run.join("failure.txt")) {
         let _ = fs::write(
@@ -447,12 +447,20 @@ fn check_overview(run: &Path) -> Result<()> {
     {
         // findings.json keeps the time the run wrote it, which whooper status gives as the review's end.
         let written = fs::metadata(&path)?.modified()?;
-        fsx::write_file(&path, &fsx::pretty(&Value::Object(findings)), false)?;
+        eevee_os::fs::write_atomic(
+            &path,
+            fsx::pretty(&Value::Object(findings)).as_bytes(),
+            0o600,
+        )?;
         fs::File::options()
             .write(true)
             .open(&path)?
             .set_modified(written)?;
-        match fsx::write_file(&run.join("overview.json"), &fsx::pretty(&stray), true) {
+        match eevee_os::fs::write_new(
+            &run.join("overview.json"),
+            fsx::pretty(&stray).as_bytes(),
+            0o600,
+        ) {
             Err(e) if e.kind() == std::io::ErrorKind::AlreadyExists => eprintln!(
                 "whooper-review: discarded the overview in the run's findings.json, since the run also wrote overview.json"
             ),
@@ -468,10 +476,10 @@ fn check_overview(run: &Path) -> Result<()> {
     let patch = fsx::read_text(&run.join("diff.patch")).unwrap_or_default();
     match crate::diff::read_overview(run, &patch) {
         crate::diff::Overview::Dropped { reason, written } => {
-            fsx::write_file(
+            eevee_os::fs::write_atomic(
                 &run.join("overview.invalid.json"),
-                &fsx::pretty(&json!({"reason": reason, "overview": written})),
-                false,
+                fsx::pretty(&json!({"reason": reason, "overview": written})).as_bytes(),
+                0o600,
             )?;
             fs::remove_file(run.join("overview.json"))?;
             eprintln!("whooper-review: dropped the run's overview: {reason}");
@@ -1077,7 +1085,11 @@ impl Review {
             cause["log"] = json!(log);
             cause["detail"] = json!(lines);
         }
-        let _ = fsx::write_file(&self.run.join("failure.json"), &cause.to_string(), false);
+        let _ = eevee_os::fs::write_atomic(
+            &self.run.join("failure.json"),
+            cause.to_string().as_bytes(),
+            0o600,
+        );
     }
 
     /// What a watchdog of the review is set up with: its progress file, and whether it notifies of a
@@ -1632,7 +1644,8 @@ impl Review {
             let saved = fsx::read_text(&folder.join("test_gaps.json"));
             // How long the step's commands took goes in the run too, for a person to read.
             if let Some(log) = fsx::read_text(&folder.join("test-gaps.log")) {
-                let _ = fsx::write_file(&run.join("test-gaps.log"), &log, false);
+                let _ =
+                    eevee_os::fs::write_atomic(&run.join("test-gaps.log"), log.as_bytes(), 0o600);
             }
             // The step's file goes in the run. One that failed, or saved none, leaves the run
             // without it, but the agent, told the file will appear, gets one saying why, so it
@@ -1662,7 +1675,7 @@ impl Review {
             keep.push(run.join("test_gaps.json"));
             keep.extend(sessions.iter().map(|s| s.join("test_gaps.json")));
             for at in keep {
-                if let Err(e) = fsx::write_file(&at, &text, false) {
+                if let Err(e) = eevee_os::fs::write_atomic(&at, text.as_bytes(), 0o600) {
                     eprintln!(
                         "whooper-review: couldn't copy test_gaps.json to {}: {e}",
                         at.display()
@@ -2146,7 +2159,11 @@ impl Review {
                 });
             let github_saved = match github {
                 Some(conversation) => {
-                    fsx::write_file(&run.join("github.json"), &fsx::pretty(&conversation), false)?;
+                    eevee_os::fs::write_atomic(
+                        &run.join("github.json"),
+                        fsx::pretty(&conversation).as_bytes(),
+                        0o600,
+                    )?;
                     true
                 }
                 None => {
@@ -3051,8 +3068,11 @@ impl Review {
                 }
                 if self.has_run {
                     let cause = failure_cause("quota", "");
-                    let _ =
-                        fsx::write_file(&self.run.join("waiting.json"), &cause.to_string(), false);
+                    let _ = eevee_os::fs::write_atomic(
+                        &self.run.join("waiting.json"),
+                        cause.to_string().as_bytes(),
+                        0o600,
+                    );
                 }
                 self.finish();
                 return Err(Exit::new(e.code, ""));
@@ -3507,15 +3527,15 @@ impl Review {
             run.join("log.md"),
             crate::sessions::log(run, &merged, sessions),
         )?;
-        fsx::write_file(
+        eevee_os::fs::write_atomic(
             &run.join(crate::sessions::RECORD),
-            &fsx::pretty(&merged.record),
-            false,
+            fsx::pretty(&merged.record).as_bytes(),
+            0o600,
         )?;
-        fsx::write_file(
+        eevee_os::fs::write_atomic(
             &run.join("findings.json"),
-            &fsx::pretty(&merged.result),
-            false,
+            fsx::pretty(&merged.result).as_bytes(),
+            0o600,
         )?;
         eprintln!(
             "whooper-review: merged {} sessions into {}; the page shows session {}",
@@ -3698,10 +3718,10 @@ impl Review {
     /// closed PR's item off it.
     fn not_reviewed(&self, state_on_github: &str) {
         let state = &self.whooper.state;
-        let _ = fsx::write_file(
+        let _ = eevee_os::fs::write_atomic(
             &self.run.join(NOT_REVIEWED),
-            &json!({"state": state_on_github}).to_string(),
-            false,
+            json!({"state": state_on_github}).to_string().as_bytes(),
+            0o600,
         );
         let _ = write_record(state, &self.item, "not_reviewed");
         let _ = crate::work::unlist(state, &self.item);

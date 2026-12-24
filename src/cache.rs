@@ -76,7 +76,7 @@ fn ready() -> Option<(PathBuf, String)> {
     if fs::read_to_string(&marker).ok().as_deref() != Some(build.as_str()) {
         let _ = fs::remove_dir_all(&folder);
         fs::create_dir_all(&folder).ok()?;
-        fsx::write_file(&marker, &build, false).ok()?;
+        eevee_os::fs::write_atomic(&marker, build.as_bytes(), 0o600).ok()?;
     }
     Some((folder, build))
 }
@@ -103,10 +103,12 @@ pub fn put(kind: &str, key: &str, value: &Value) {
     };
     let folder = folder.join(kind);
     if fs::create_dir_all(&folder).is_ok() {
-        let _ = fsx::write_file(
+        let _ = eevee_os::fs::write_atomic(
             &folder.join(format!("{}.json", hash(key))),
-            &json!({"build": build, "key": key, "value": value}).to_string(),
-            false,
+            json!({"build": build, "key": key, "value": value})
+                .to_string()
+                .as_bytes(),
+            0o600,
         );
     }
 }
@@ -219,10 +221,12 @@ impl Drop for Index {
         if let Some(folder) = path.parent()
             && fs::create_dir_all(folder).is_ok()
         {
-            let _ = fsx::write_file(
+            let _ = eevee_os::fs::write_atomic(
                 &path,
-                &json!({"key": key, "folders": self.saved}).to_string(),
-                false,
+                json!({"key": key, "folders": self.saved})
+                    .to_string()
+                    .as_bytes(),
+                0o600,
             );
         }
     }

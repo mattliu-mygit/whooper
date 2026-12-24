@@ -319,7 +319,7 @@ fn select_from(
     let closed = closed_prs(state);
     let list = state.join("rechecks");
     fs::create_dir_all(&list)?;
-    let _lock = fsx::folder_lock(&list)?;
+    let _lock = crate::lock::folder(&list)?;
     let rechecks: Vec<Object> = fsx::entries(&list)
         .iter()
         .filter(|p| p.extension().is_some_and(|e| e == "json"))
@@ -1073,7 +1073,7 @@ mod tests {
         {
             // Another writer, such as submit marking the head stale, holds the folder's lock and writes
             // the record meanwhile; this write waits, then counts from what it wrote.
-            let _held = fsx::folder_lock(&folder).unwrap();
+            let _held = crate::lock::folder(&folder).unwrap();
             writer = std::thread::spawn(move || write_record(&root, &item(), "failed").unwrap());
             std::thread::sleep(std::time::Duration::from_millis(500));
             assert!(!writer.is_finished());

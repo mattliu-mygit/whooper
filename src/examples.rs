@@ -141,10 +141,11 @@ pub fn examples_within(run: &Path, seconds: f64) -> Result<()> {
         ),
     ]);
     let write = |functions: Value, rows: Value, limits: Vec<String>| -> Result<()> {
-        fsx::write_file(
+        eevee_os::fs::write_atomic(
             &run.join("examples.json"),
-            &fsx::pretty(&json!({"functions": functions, "rows": rows, "limits": limits})),
-            false,
+            fsx::pretty(&json!({"functions": functions, "rows": rows, "limits": limits}))
+                .as_bytes(),
+            0o600,
         )?;
         Ok(())
     };

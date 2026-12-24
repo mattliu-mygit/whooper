@@ -140,7 +140,7 @@ pub fn ensure(whooper: &Whooper, repo: &str) -> Result<Option<Generated>> {
     // what it wrote. The clones' folder is where a clone of the repo would go.
     let clones = config::repos_dir();
     std::fs::create_dir_all(&clones)?;
-    let _lock = fsx::folder_lock(&clones)?;
+    let _lock = crate::lock::folder(&clones)?;
     if named(&Whooper::load()?) {
         return Ok(None);
     }

@@ -48,10 +48,10 @@ fn save(state: &Path, prs: &[String]) -> Result<()> {
             _ => return Ok(()),
         }
     }
-    fsx::write_file(
+    eevee_os::fs::write_atomic(
         &state.join(FILE),
-        &(fsx::pretty(&json!({ "prs": prs })) + "\n"),
-        false,
+        (fsx::pretty(&json!({ "prs": prs })) + "\n").as_bytes(),
+        0o600,
     )?;
     Ok(())
 }
@@ -62,7 +62,7 @@ pub fn forget(state: &Path, prs: &[String]) -> Result<()> {
     if !read(state).iter().any(|p| prs.contains(p)) {
         return Ok(());
     }
-    let _lock = fsx::folder_lock(state)?;
+    let _lock = crate::lock::folder(state)?;
     let mut order = read(state);
     order.retain(|p| !prs.contains(p));
     save(state, &order)
@@ -140,7 +140,7 @@ pub fn move_pr(
     queued: impl FnOnce() -> Result<Vec<Waiting>>,
 ) -> Result<Moved> {
     std::fs::create_dir_all(state)?;
-    let _lock = fsx::folder_lock(state)?;
+    let _lock = crate::lock::folder(state)?;
     let waiting = queued()?;
     let find = |p: &str| waiting.iter().find(|w| w.pr == p);
     let Some(moved) = find(pr) else {
@@ -206,7 +206,7 @@ pub fn unqueue(
     let pr = crate::work::PrRef::resolve(state, r, "whooper-unqueue")?.name();
     std::fs::create_dir_all(state)?;
     {
-        let _lock = fsx::folder_lock(state)?;
+        let _lock = crate::lock::folder(state)?;
         let Some(waiting) = queued()?.into_iter().find(|w| w.pr == pr) else {
             fail!(
                 "whooper-unqueue: {pr} has no review waiting to start; whooper status lists those under queued"

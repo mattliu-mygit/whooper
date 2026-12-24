@@ -2901,7 +2901,7 @@ pub fn add_round(state: &Path, entry: &Value) -> Result<()> {
         .date()
         .checked_sub(jiff::Span::new().days(ROUND_DAYS - 1))
         .unwrap();
-    let _lock = fsx::folder_lock(state)?;
+    let _lock = crate::lock::folder(state)?;
     let mut lines: Vec<String> = fsx::read_text(&path)
         .unwrap_or_default()
         .lines()
@@ -2924,7 +2924,7 @@ pub fn add_round(state: &Path, entry: &Value) -> Result<()> {
         })
         .map(|line| format!("{line}\n"))
         .collect();
-    fsx::write_file(&path, &kept, false)?;
+    eevee_os::fs::write_atomic(&path, kept.as_bytes(), 0o600)?;
     Ok(())
 }
 

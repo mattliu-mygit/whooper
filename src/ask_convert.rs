@@ -160,7 +160,7 @@ pub fn convert(state: &Path, run: &Path) -> std::result::Result<usize, String> {
     if queue.as_object().is_some_and(|q| q.is_empty()) {
         let _ = fs::remove_file(&queue_file);
     } else {
-        let _ = fsx::write_file(&queue_file, &fsx::pretty(&queue), false);
+        let _ = eevee_os::fs::write_atomic(&queue_file, fsx::pretty(&queue).as_bytes(), 0o600);
     }
     Ok(threads.len())
 }
@@ -300,7 +300,7 @@ fn hand_over(
     if let Some(object) = record.as_object_mut() {
         object.remove("session");
     }
-    fsx::write_file(&record_of(&folder), &fsx::pretty(&record), false).ok()?;
+    eevee_os::fs::write_atomic(&record_of(&folder), fsx::pretty(&record).as_bytes(), 0o600).ok()?;
     session
 }
 

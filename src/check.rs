@@ -83,7 +83,11 @@ pub fn check(state: &Path) -> Result<()> {
                 "whooper-check: whooper run is not running, so no round starts; Start in Prompting Time, or bin/whooper run, starts it"
             );
         }
-        fsx::write_file(&state.join(round::CHECK_NOW), &format!("{asked}\n"), false)?;
+        eevee_os::fs::write_atomic(
+            &state.join(round::CHECK_NOW),
+            format!("{asked}\n").as_bytes(),
+            0o600,
+        )?;
     }
     let mut deadline = Instant::now() + TAKE_WAIT;
     // The whole round whooper check follows, as round.json last said it.

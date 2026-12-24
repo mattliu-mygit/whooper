@@ -936,7 +936,7 @@ pub fn reap(run_id: &str, after: Option<i32>, ask: Option<u64>, snapshot_only: b
     use std::sync::Arc;
     proc::ignore_signals();
     let deadline = std::time::Instant::now() + REAP_LIMIT;
-    let state = config::state_dir();
+    let state = config::state_dir()?;
     let run = state.join("runs").join(run_id);
     let named = fsx::read_json(&run.join("run.json"))
         .and_then(|r| r["place"]["provider"].as_str().map(str::to_string));

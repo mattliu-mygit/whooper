@@ -180,12 +180,16 @@ pub fn chats_of(run: &Path) -> Vec<ChatId> {
 
 /// Adds chat to run's list.
 pub fn list(run: &Path, chat: &ChatId) -> Result<()> {
-    let _held = fsx::folder_lock(run)?;
+    let _held = crate::lock::folder(run)?;
     let mut all = fsx::read_json(&run.join(LIST))
         .and_then(|list| list.as_array().cloned())
         .unwrap_or_default();
     all.push(json!({"id": chat.as_str(), "started_at": fsx::utc_stamp()}));
-    fsx::write_file(&run.join(LIST), &fsx::pretty(&Value::Array(all)), false)?;
+    eevee_os::fs::write_atomic(
+        &run.join(LIST),
+        fsx::pretty(&Value::Array(all)).as_bytes(),
+        0o600,
+    )?;
     Ok(())
 }
 
@@ -658,7 +662,7 @@ impl Asks {
         if let Some(mark) = read("stale")
             && fsx::read_text(&told_stale).as_deref() != Some(mark.as_str())
         {
-            let _ = fsx::write_file(&told_stale, &mark, false);
+            let _ = eevee_os::fs::write_atomic(&told_stale, mark.as_bytes(), 0o600);
             told.push(STALE.map(str::to_string));
         }
         let mut plan = Plan::new(spec);

@@ -252,7 +252,7 @@ pub fn run_notify(script: &Path, title: &str, message: &str) -> bool {
 }
 
 fn save(path: &Path, value: &Value) -> Result<()> {
-    fsx::write_file(path, &(fsx::pretty(value) + "\n"), false)?;
+    eevee_os::fs::write_atomic(path, (fsx::pretty(value) + "\n").as_bytes(), 0o600)?;
     Ok(())
 }
 
@@ -504,7 +504,7 @@ fn write_selected(items: &Path, queue: &[Object]) -> Result<()> {
         .iter()
         .map(|i| serde_json::to_string(i).unwrap() + "\n")
         .collect();
-    fsx::write_file(&items.join("selected.jsonl"), &text, false)?;
+    eevee_os::fs::write_atomic(&items.join("selected.jsonl"), text.as_bytes(), 0o600)?;
     Ok(())
 }
 
@@ -688,10 +688,10 @@ const START_WAIT: Duration = Duration::from_secs(3);
 /// wait in the round's queue, or to wait for its PR to settle (src/settle.rs). Whatever the [schedule]
 /// hours, but not while Whooper is paused.
 pub fn start_now(state: &Path, items: &[Object]) -> Vec<Start> {
-    let _ = fsx::write_file(
+    let _ = eevee_os::fs::write_atomic(
         &state.join(RUN_NOW),
-        &format!("{}\n", jiff::Timestamp::now().as_second()),
-        false,
+        format!("{}\n", jiff::Timestamp::now().as_second()).as_bytes(),
+        0o600,
     );
     if state.join("paused").exists() {
         return vec![Start::Paused; items.len()];
@@ -756,7 +756,7 @@ pub fn unqueue(state: &Path, item: &Object) -> Result<()> {
     {
         return Ok(());
     }
-    fsx::write_file(&path, &serde_json::to_string(item)?, false)?;
+    eevee_os::fs::write_atomic(&path, (serde_json::to_string(item)?).as_bytes(), 0o600)?;
     Ok(())
 }
 
@@ -1245,7 +1245,11 @@ pub fn round(user: bool) -> Result<()> {
                     str_of(item, "repo").unwrap_or("").replacen('/', "-", 1),
                     item["pr"]
                 ));
-                fsx::write_file(&file, &(serde_json::to_string(item)? + "\n"), false)?;
+                eevee_os::fs::write_atomic(
+                    &file,
+                    (serde_json::to_string(item)? + "\n").as_bytes(),
+                    0o600,
+                )?;
                 if let Some(cause) = &blocked {
                     println!(
                         "--- {pr} {kind} waits for the next round: {}",
@@ -1616,10 +1620,10 @@ impl Polls {
         let interval = config::load()
             .and_then(|c| config::read_schedule(&c.values))
             .map_or(15, |s| s.interval_minutes);
-        let _ = fsx::write_file(
+        let _ = eevee_os::fs::write_atomic(
             &self.state.join(NEXT_CHECK),
-            &format!("{}\n", at + interval * 60),
-            false,
+            format!("{}\n", at + interval * 60).as_bytes(),
+            0o600,
         );
     }
 
@@ -1665,7 +1669,13 @@ impl Polls {
         {
             return;
         }
-        if fsx::write_file(&state.join(CHECK_NOW), &format!("{now} schedule\n"), false).is_ok() {
+        if eevee_os::fs::write_atomic(
+            &state.join(CHECK_NOW),
+            format!("{now} schedule\n").as_bytes(),
+            0o600,
+        )
+        .is_ok()
+        {
             self.polled(now);
         }
     }
@@ -1903,10 +1913,10 @@ pub fn restart(state: &Path) -> Result<()> {
         )
     };
     let request = state.join(RESTART);
-    fsx::write_file(
+    eevee_os::fs::write_atomic(
         &request,
-        &format!("{}\n", jiff::Timestamp::now().as_second()),
-        false,
+        format!("{}\n", jiff::Timestamp::now().as_second()).as_bytes(),
+        0o600,
     )?;
     let takes_any = lock_dir.join(TAKES_RESTART).exists();
     let asked = std::time::Instant::now();
@@ -1987,7 +1997,7 @@ fn user_work_waits(state: &Path) -> bool {
 /// whooper run.
 pub fn run() -> Result<()> {
     config::load_checked()?;
-    let state = config::state_dir();
+    let state = config::state_dir()?;
     proc::catch_signals();
     let lock_dir = state.join("run.lock");
     let held = match run_lock::take(
@@ -2009,11 +2019,11 @@ pub fn run() -> Result<()> {
     let _ = fs::remove_file(state.join(RESTART));
     // whooper check deletes its ask when no whooper run takes it, so one left here is stale.
     let _ = fs::remove_file(state.join(CHECK_NOW));
-    fsx::write_file(&lock_dir.join(TAKES_RESTART), "", false)?;
+    eevee_os::fs::write_atomic(&lock_dir.join(TAKES_RESTART), b"", 0o600)?;
     // Reviews the user queued while no whooper run ran, or with a Whooper that left them for the next
     // round, start now.
     if user_work_waits(&state) {
-        let _ = fsx::write_file(&state.join(RUN_NOW), "", false);
+        let _ = eevee_os::fs::write_atomic(&state.join(RUN_NOW), b"", 0o600);
     }
     // A pause does not survive a restart: Prompting Time starts whooper run each time it opens. A
     // restart in place, as after an update, keeps it.
@@ -2115,9 +2125,17 @@ pub fn run() -> Result<()> {
                 );
             }
             let next = when.to_zoned(zone)?.timestamp().as_second();
-            fsx::write_file(&state.join("next-round"), &format!("{next}\n"), false)?;
+            eevee_os::fs::write_atomic(
+                &state.join("next-round"),
+                format!("{next}\n").as_bytes(),
+                0o600,
+            )?;
             // A round of the user's reviews that runs past it checks beside them then (Polls).
-            fsx::write_file(&state.join(NEXT_CHECK), &format!("{next}\n"), false)?;
+            eevee_os::fs::write_atomic(
+                &state.join(NEXT_CHECK),
+                format!("{next}\n").as_bytes(),
+                0o600,
+            )?;
             // Sleep counts only time the computer is awake, so short naps, each followed by a look at
             // the clock, start a round that came due during sleep within moments of waking.
             let mut user = false;

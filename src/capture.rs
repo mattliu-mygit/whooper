@@ -477,10 +477,10 @@ fn compared(folder: &Path, frames: &[Value]) -> Vec<Value> {
         return list.clone();
     }
     let list: Vec<Value> = frames.iter().map(|f| compare(folder, f)).collect();
-    let _ = fsx::write_file(
+    let _ = eevee_os::fs::write_atomic(
         &folder.join(BOXES),
-        &json!({"stamp": now, "frames": list}).to_string(),
-        false,
+        json!({"stamp": now, "frames": list}).to_string().as_bytes(),
+        0o600,
     );
     list
 }

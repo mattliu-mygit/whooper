@@ -828,7 +828,7 @@ fn run(cli: Cli) -> Result<()> {
             expect,
         } => {
             return ask_chat::answer(
-                &config::state_dir(),
+                &config::state_dir()?,
                 &run_id,
                 &chat,
                 &id,
@@ -849,7 +849,7 @@ fn run(cli: Cli) -> Result<()> {
             ..
         } => {
             return approvals::command(
-                &config::state_dir(),
+                &config::state_dir()?,
                 &run_id,
                 &id,
                 &option,
@@ -896,7 +896,7 @@ fn run(cli: Cli) -> Result<()> {
         Command::Details { run_id } => {
             config::load_checked()?;
             proc::catch_signals();
-            return details::command(&config::state_dir(), &run_id);
+            return details::command(&config::state_dir()?, &run_id);
         }
         Command::Sync {
             run,
@@ -925,7 +925,7 @@ fn run(cli: Cli) -> Result<()> {
         command => {
             let (config, _) = config::load_checked()?;
             let repos = &config::Reviewed::of(&config.values);
-            let state = config::state_dir();
+            let state = config::state_dir()?;
             match command {
                 Command::Status => {
                     let login = !config::github_login(&config.values).is_empty();

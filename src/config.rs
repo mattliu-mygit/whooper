@@ -12,6 +12,7 @@ use toml_edit::{DocumentMut, Item};
 use crate::agent::Agent;
 use crate::fail;
 use crate::fsx::{self, Object, Result};
+use eevee_os::settings::Settings;
 
 /// The jobs the config's [jobs] may run on an AI of their own, instead of the one `ai` names for every
 /// job (Whooper::agent). A request's resolution runs on the reviews' AI.
@@ -167,9 +168,11 @@ pub fn xdg_dir(variable: &str, default: &str) -> PathBuf {
     base(variable, default).join("whooper")
 }
 
-/// The state folder, $XDG_STATE_HOME/whooper (default ~/.local/state/whooper).
-pub fn state_dir() -> PathBuf {
-    xdg_dir("XDG_STATE_HOME", ".local/state")
+/// The state folder, $XDG_STATE_HOME/whooper (default ~/.local/state/whooper), as eevee-os finds a
+/// program's state folder for every product (eevee_os::dirs).
+pub fn state_dir() -> Result<PathBuf> {
+    eevee_os::dirs::state_dir("whooper", None)
+        .map_err(|e| fsx::Exit::new(1, format!("whooper: {e}")))
 }
 
 /// The folder of the repos' clones, whooper/repos under $XDG_CACHE_HOME (default ~/.cache).
@@ -1266,7 +1269,7 @@ fn ai_settings(values: &Object) -> Value {
 /// job's choice under advanced as [jobs] <job>, or no [jobs] <job> for "Same as above". A choice the
 /// form already showed for the config as it was, before (ai_settings), changes nothing, so saving
 /// back what settings get printed rewrites no line.
-fn save_ai(document: &mut DocumentMut, before: &Object, change: &Object) {
+fn save_ai(settings: &mut Settings, before: &Object, change: &Object) -> Result<()> {
     let shown = ai_settings(before);
     let name = |label: &Value| {
         label
@@ -1274,61 +1277,26 @@ fn save_ai(document: &mut DocumentMut, before: &Object, change: &Object) {
             .and_then(Agent::from_label)
             .map(|a| json!(a.name()))
     };
-    let advanced: Map<String, Value> = change
-        .get("advanced")
-        .and_then(Value::as_object)
-        .into_iter()
-        .flatten()
-        .filter(|(job, label)| shown["advanced"][job.as_str()] != **label)
-        .map(|(job, label)| (job.clone(), label.clone()))
-        .collect();
-    let mut jobs = Map::new();
+    let refused = |e: String| fsx::Exit::new(1, format!("whooper-settings: {e}"));
     if let Some(every) = change
         .get("use")
         .filter(|label| **label != shown["use"])
         .and_then(name)
     {
-        let new = !document.contains_key("ai");
-        merge(
-            document.as_table_mut(),
-            json!({"ai": every}).as_object().unwrap(),
-        );
-        // A new ai line goes first, above the comments of the file's first table, with a blank line
-        // between.
-        let first = document
-            .iter_mut()
-            .filter_map(|(_, item)| item.as_table_mut())
-            .filter_map(|table| Some((table.position()?, table)))
-            .min_by_key(|(at, _)| *at)
-            .map(|(_, table)| table);
-        if let Some(table) = first.filter(|_| new) {
-            let prefix = table
-                .decor()
-                .prefix()
-                .and_then(|p| p.as_str())
-                .unwrap_or("");
-            let prefix = format!("\n{prefix}");
-            table.decor_mut().set_prefix(prefix);
-        }
+        settings.set(&["ai"], &every).map_err(refused)?;
     }
-    for (job, label) in &advanced {
-        match name(label) {
-            Some(agent) => {
-                jobs.insert(job.clone(), agent);
-            }
-            None => {
-                if let Some(table) = document.get_mut("jobs").and_then(Item::as_table_mut) {
-                    table.remove(job);
-                }
-            }
-        }
+    let advanced = change
+        .get("advanced")
+        .and_then(Value::as_object)
+        .into_iter()
+        .flatten()
+        .filter(|(job, label)| shown["advanced"][job.as_str()] != **label);
+    for (job, label) in advanced {
+        // "Same as above" names no AI, which removes the job's line.
+        let agent = name(label).unwrap_or(Value::Null);
+        settings.set(&["jobs", job], &agent).map_err(refused)?;
     }
-    if !jobs.is_empty() {
-        merge(
-            document.as_table_mut(),
-            json!({ "jobs": jobs }).as_object().unwrap(),
-        );
-    }
+    Ok(())
 }
 
 /// The settings a settings form may edit, as a JSON Schema.
@@ -1465,30 +1433,36 @@ pub fn write_settings(values: &Value) -> Result<()> {
         fail!("whooper-settings: {e}");
     }
     let path = fs::canonicalize(config_path()).unwrap_or_else(|_| config_path());
-    let folder = path.parent().unwrap_or(Path::new("."));
-    fs::create_dir_all(folder)?;
-    let _lock = fsx::folder_lock(folder)?;
-    let before = read_config(&path)?;
-    let mut document: DocumentMut = before.parse().map_err(|e| {
-        fsx::Exit::new(
-            1,
-            format!("whooper-settings: {} is not TOML: {e}", path.display()),
-        )
-    })?;
+    // A missing file reads as empty settings, and the first save makes it with its folder.
+    let refused = |e: String| fsx::Exit::new(1, format!("whooper-settings: {e}"));
+    let mut settings = Settings::read(&path).map_err(|e| refused(e.to_string()))?;
+    let before = match settings.json() {
+        Value::Object(before) => before,
+        _ => Map::new(),
+    };
     let mut values = values
         .as_object()
         .expect("the schema takes an object")
         .clone();
     let ai = values.remove("ai");
-    merge(document.as_table_mut(), &values);
+    settings.set(&[], &Value::Object(values)).map_err(refused)?;
     if let Some(Value::Object(ai)) = ai {
-        save_ai(&mut document, &parse(&before, &path)?, &ai);
+        save_ai(&mut settings, &before, &ai)?;
     }
-    let text = document.to_string();
-    let merged = parse(&text, &path)?;
-    read_schedule(&merged)?;
-    check(&merged)?;
-    fsx::write_file(&path, &text, false)?;
+    // The config as it would be saved must pass the checks Whooper runs when it starts, both as this
+    // save makes it and as it is once another program's save meanwhile is merged in.
+    let saved = settings.json().as_object().cloned().unwrap_or_default();
+    read_schedule(&saved)?;
+    check(&saved)?;
+    settings
+        .save(&path, |saved| {
+            let saved = saved.as_object().cloned().unwrap_or_default();
+            read_schedule(&saved)
+                .and_then(|_| check(&saved))
+                .map(|_| ())
+                .map_err(|e| e.message)
+        })
+        .map_err(|e| refused(e.to_string()))?;
     Ok(())
 }
 
@@ -1497,7 +1471,7 @@ pub fn write_settings(values: &Value) -> Result<()> {
 /// whether it added the table.
 pub fn add_repo_table(repo: &str) -> Result<bool> {
     let path = fs::canonicalize(config_path()).unwrap_or_else(|_| config_path());
-    let _lock = fsx::folder_lock(path.parent().unwrap_or(Path::new(".")))?;
+    let _lock = crate::lock::folder(path.parent().unwrap_or(Path::new(".")))?;
     let before = fs::read_to_string(&path)?;
     let mut document: DocumentMut = before
         .parse()
@@ -1527,69 +1501,8 @@ pub fn add_repo_table(repo: &str) -> Result<bool> {
     repos.insert(repo, Item::Table(table));
     let text = document.to_string();
     check(&parse(&text, &path)?)?;
-    fsx::write_file(&path, &text, false)?;
+    eevee_os::fs::write_atomic(&path, text.as_bytes(), 0o600)?;
     Ok(true)
-}
-
-fn merge(table: &mut toml_edit::Table, changes: &Object) {
-    for (key, value) in changes {
-        if let Value::Object(sub) = value {
-            if !table.contains_key(key) {
-                table.insert(key, Item::Table(toml_edit::Table::new()));
-            }
-            if let Some(Item::Table(inner)) = table.get_mut(key) {
-                merge(inner, sub);
-            }
-            continue;
-        }
-        // Setting a key rewrites its line, which drops comments inside a list, so a value that did not
-        // change keeps its line. A value of another type changed too, so a save of 15 over 15.0 writes 15.
-        let current = table.get(key).map(to_json);
-        if current.as_ref() == Some(value) && current.as_ref().map(kind) == Some(kind(value)) {
-            continue;
-        }
-        let new = toml_value(value);
-        match table.get_mut(key).and_then(Item::as_value_mut) {
-            Some(old) => {
-                let decor = old.decor().clone();
-                *old = new;
-                *old.decor_mut() = decor;
-            }
-            None => {
-                table.insert(key, Item::Value(new));
-            }
-        }
-    }
-}
-
-fn kind(value: &Value) -> u8 {
-    match value {
-        Value::Number(n) if n.is_i64() || n.is_u64() => 1,
-        Value::Number(_) => 2,
-        Value::Bool(_) => 3,
-        Value::String(_) => 4,
-        Value::Array(_) => 5,
-        Value::Object(_) => 6,
-        Value::Null => 0,
-    }
-}
-
-fn toml_value(value: &Value) -> toml_edit::Value {
-    match value {
-        Value::String(s) => s.as_str().into(),
-        Value::Bool(b) => (*b).into(),
-        Value::Number(n) if n.is_i64() => n.as_i64().unwrap().into(),
-        Value::Number(n) => n.as_f64().unwrap_or_default().into(),
-        Value::Array(items) => toml_edit::Value::Array(items.iter().map(toml_value).collect()),
-        Value::Object(map) => {
-            let mut t = toml_edit::InlineTable::new();
-            for (k, v) in map {
-                t.insert(k, toml_value(v));
-            }
-            toml_edit::Value::InlineTable(t)
-        }
-        Value::Null => "".into(),
-    }
 }
 
 /// The thinking level every Claude Code and Codex run uses unless its [agents.<agent>] effort says
@@ -1699,7 +1612,7 @@ impl Whooper {
             values: config.values,
             dir: config.dir,
             limits,
-            state: state_dir(),
+            state: state_dir()?,
             login,
             orgs,
             fixes_auto,

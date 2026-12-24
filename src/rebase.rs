@@ -215,17 +215,21 @@ fn carry(
 ) -> Result<()> {
     let ran = read_object(&m.run.join("run.json")).unwrap_or_default();
     let head = str_of(&m.item, "head_sha").unwrap_or_default();
-    fsx::write_file(&m.run.join(REBASED_PATCH), patch, false)?;
+    eevee_os::fs::write_atomic(&m.run.join(REBASED_PATCH), patch.as_bytes(), 0o600)?;
     let rebased = json!({"head_sha": head, "reviewed_head": ran.get("head_sha"), "merge_base": base,
                          "at": fsx::iso(&fsx::now()), "by": by, "beside": beside});
-    fsx::write_file(&m.run.join(REBASED), &(fsx::pretty(&rebased) + "\n"), false)?;
+    eevee_os::fs::write_atomic(
+        &m.run.join(REBASED),
+        (fsx::pretty(&rebased) + "\n").as_bytes(),
+        0o600,
+    )?;
     let path = record_path(state, &m.item);
     let folder = path.parent().unwrap();
     fs::create_dir_all(folder)?;
-    let _lock = fsx::folder_lock(folder)?;
+    let _lock = crate::lock::folder(folder)?;
     let record = json!({"status": "done", "failures": 0, "started_at": fsx::iso(&fsx::now_utc()),
                         "carried_from": fsx::name_of(&m.run)});
-    fsx::write_file(&path, &serde_json::to_string(&record)?, false)?;
+    eevee_os::fs::write_atomic(&path, (serde_json::to_string(&record)?).as_bytes(), 0o600)?;
     Ok(())
 }
 

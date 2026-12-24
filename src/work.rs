@@ -61,7 +61,7 @@ pub fn write_record(state: &Path, item: &Object, status: &str) -> Result<()> {
     let started_at = fsx::iso(&fsx::now_utc());
     let folder = path.parent().unwrap();
     fs::create_dir_all(folder)?;
-    let _lock = fsx::folder_lock(folder)?;
+    let _lock = crate::lock::folder(folder)?;
     let old = read_object(&path).unwrap_or_default();
     let failures =
         old.get("failures").and_then(Value::as_i64).unwrap_or(0) + i64::from(status == "failed");
@@ -77,7 +77,7 @@ pub fn write_record(state: &Path, item: &Object, status: &str) -> Result<()> {
     if status == "retry" || old.get(ASKED) == Some(&json!(true)) {
         record[ASKED] = json!(true);
     }
-    fsx::write_file(&path, &serde_json::to_string(&record)?, false)?;
+    eevee_os::fs::write_atomic(&path, (serde_json::to_string(&record)?).as_bytes(), 0o600)?;
     Ok(())
 }
 
@@ -95,7 +95,7 @@ pub fn recheck_path(state: &Path, item: &Object) -> PathBuf {
 pub fn unlist(state: &Path, item: &Object) -> Result<()> {
     let list = state.join("rechecks");
     fs::create_dir_all(&list)?;
-    let _lock = fsx::folder_lock(&list)?;
+    let _lock = crate::lock::folder(&list)?;
     let _ = fs::remove_file(recheck_path(state, item));
     let _ = fs::remove_file(start_path(state, item));
     Ok(())
@@ -131,10 +131,10 @@ pub fn move_to_head(state: &Path, item: &mut Object, head: &str) -> Result<Optio
     })?;
     if asked && let Some(mut mark) = mark {
         mark.insert("head_sha".into(), json!(head));
-        fsx::write_file(
+        eevee_os::fs::write_atomic(
             &start_path(state, item),
-            &Value::Object(mark).to_string(),
-            false,
+            Value::Object(mark).to_string().as_bytes(),
+            0o600,
         )?;
     }
     Ok(Some(format!(
@@ -247,7 +247,7 @@ fn put_on_list(
         .filter(|_| str_of(item, "head_sha") == Some(head))
         .unwrap_or_else(|| jiff::Timestamp::now().as_second());
     work.insert(ASKED_AT.into(), json!(asked));
-    let _lock = fsx::folder_lock(folder)?;
+    let _lock = crate::lock::folder(folder)?;
     let listed = read_object(&path);
     if path.exists() && !replace(listed.as_ref()) {
         return Ok(false);
@@ -255,7 +255,7 @@ fn put_on_list(
     if let Some(listed) = &listed {
         keep_earliest(&mut work, listed);
     }
-    fsx::write_file(&path, &serde_json::to_string(&work)?, false)?;
+    eevee_os::fs::write_atomic(&path, (serde_json::to_string(&work)?).as_bytes(), 0o600)?;
     Ok(true)
 }
 
@@ -279,7 +279,7 @@ pub fn ask_start(state: &Path, item: &Object, skips_settle: bool) -> Result<()> 
     }
     let path = start_path(state, item);
     fs::create_dir_all(path.parent().unwrap())?;
-    fsx::write_file(&path, &mark.to_string(), false)?;
+    eevee_os::fs::write_atomic(&path, mark.to_string().as_bytes(), 0o600)?;
     Ok(())
 }
 
@@ -297,10 +297,10 @@ pub fn move_listed(state: &Path, item: &Object, head: &str) -> Result<Object> {
     });
     if asked && let Some(mut mark) = mark {
         mark.insert("head_sha".into(), json!(head));
-        fsx::write_file(
+        eevee_os::fs::write_atomic(
             &start_path(state, item),
-            &Value::Object(mark).to_string(),
-            false,
+            Value::Object(mark).to_string().as_bytes(),
+            0o600,
         )?;
     }
     Ok(moved)
@@ -326,7 +326,7 @@ fn change_listed(state: &Path, item: &Object, change: impl FnOnce(&mut Object)) 
     if !path.exists() {
         return Ok(());
     }
-    let _lock = fsx::folder_lock(path.parent().unwrap())?;
+    let _lock = crate::lock::folder(path.parent().unwrap())?;
     let Some(mut listed) = read_object(&path) else {
         return Ok(());
     };
@@ -334,7 +334,7 @@ fn change_listed(state: &Path, item: &Object, change: impl FnOnce(&mut Object)) 
         return Ok(());
     }
     change(&mut listed);
-    fsx::write_file(&path, &Value::Object(listed).to_string(), false)?;
+    eevee_os::fs::write_atomic(&path, Value::Object(listed).to_string().as_bytes(), 0o600)?;
     Ok(())
 }
 
@@ -949,7 +949,7 @@ pub fn wait_review(state: &Path, item: &Object, cause: &Value, agent: &str) -> R
         && ran.get("head_sha") == item.get("head_sha")
         && ran.get("kind") == item.get("kind")
     {
-        fsx::write_file(&run.join("waiting.json"), &cause_text, false)?;
+        eevee_os::fs::write_atomic(&run.join("waiting.json"), cause_text.as_bytes(), 0o600)?;
         return Ok(run);
     }
     let runs = state.join("runs");

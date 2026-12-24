@@ -171,7 +171,7 @@ fn fetch(repo: &str, git_ref: &str) -> Result<(PathBuf, String)> {
         .join(folder_name(repo));
     fs::create_dir_all(dir.join("refs"))?;
     // Reviews run in parallel, and two may fetch the same ref at once.
-    let _lock = fsx::folder_lock(&dir)?;
+    let _lock = crate::lock::folder(&dir)?;
     let bare = dir.join("repo.git");
     if !bare.join("HEAD").exists()
         && let Err(e) = run(git(&dir).args(["init", "--bare", "-q", "repo.git"]))

@@ -1,8 +1,6 @@
 //! Files, JSON, and times as every command reads and writes them.
 
 use std::fs;
-use std::io::Write;
-use std::os::fd::AsRawFd;
 use std::os::unix::fs::PermissionsExt;
 use std::path::{Path, PathBuf};
 
@@ -43,62 +41,11 @@ pub type Object = Map<String, Value>;
 
 /// Says what an action does now, such as "Committing fix 2 of 4", to Prompting Time, which shows it in
 /// the action's confirmation while the action runs: the file $PROMPTING_TIME_PROGRESS names, written
-/// whole (write_file). Nothing without the variable, or when the write fails.
+/// whole. Nothing without the variable, or when the write fails.
 pub fn progress(text: &str) {
     if let Some(path) = std::env::var_os("PROMPTING_TIME_PROGRESS") {
-        let _ = write_file(Path::new(&path), text, false);
+        let _ = eevee_os::fs::write_atomic(Path::new(&path), text.as_bytes(), 0o600);
     }
-}
-
-/// Writes text to path through a temporary file beside it, which then replaces it, so a failure leaves
-/// the old file whole and a program watching the folder, such as Prompting Time, never reads half a
-/// file. A file that already exists keeps its mode. With exclusive, the write fails with
-/// AlreadyExists when path exists, so of two writers only the first succeeds: unlike a rename, a link
-/// fails when the name is taken.
-pub fn write_file(path: &Path, text: &str, exclusive: bool) -> std::io::Result<()> {
-    let folder = path.parent().unwrap_or(Path::new("."));
-    let name = path
-        .file_name()
-        .map(|n| n.to_string_lossy().into_owned())
-        .unwrap_or_default();
-    let mut temporary = tempfile::Builder::new()
-        .prefix(&format!(".{name}."))
-        .tempfile_in(folder)?;
-    temporary.write_all(text.as_bytes())?;
-    if exclusive {
-        fs::hard_link(temporary.path(), path)?;
-        return Ok(());
-    }
-    if let Ok(meta) = fs::metadata(path) {
-        fs::set_permissions(
-            temporary.path(),
-            fs::Permissions::from_mode(meta.permissions().mode()),
-        )?;
-    } else {
-        // tempfile makes the file 0600; a new file gets the usual mode, as Python's open gives it.
-        let mask = unsafe { libc::umask(0o022) };
-        unsafe { libc::umask(mask) };
-        fs::set_permissions(
-            temporary.path(),
-            fs::Permissions::from_mode(0o666 & !(mask as u32)),
-        )?;
-    }
-    temporary.persist(path).map_err(|e| e.error)?;
-    Ok(())
-}
-
-/// Holds an exclusive flock on folder while it lives, for code that reads a file in folder and writes
-/// it back: of two such writers at once, in any of Whooper's processes, the second waits for the first
-/// and then reads what it wrote. The lock adds no file to the folder and ends with the value or the
-/// process.
-pub struct FolderLock(#[allow(dead_code)] fs::File);
-
-pub fn folder_lock(folder: &Path) -> std::io::Result<FolderLock> {
-    let file = fs::File::open(folder)?;
-    if unsafe { libc::flock(file.as_raw_fd(), libc::LOCK_EX) } != 0 {
-        return Err(std::io::Error::last_os_error());
-    }
-    Ok(FolderLock(file))
 }
 
 /// The file's text, or None when it does not exist or cannot be read. Bytes that are not UTF-8

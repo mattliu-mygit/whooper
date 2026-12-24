@@ -121,7 +121,11 @@ impl Workspace {
     pub fn done(self) {
         if let Some(mut record) = fsx::read_json(&self.folder.join(RECORD)) {
             record["used_at"] = json!(jiff::Timestamp::now().as_second());
-            let _ = fsx::write_file(&self.folder.join(RECORD), &fsx::pretty(&record), false);
+            let _ = eevee_os::fs::write_atomic(
+                &self.folder.join(RECORD),
+                fsx::pretty(&record).as_bytes(),
+                0o600,
+            );
         }
     }
 
@@ -165,7 +169,7 @@ impl Workspace {
         }
         record["session"] =
             json!({"agent": agent, "id": id, "asked_at": asked_at, "drafts": drafts});
-        let _ = fsx::write_file(&path, &fsx::pretty(&record), false);
+        let _ = eevee_os::fs::write_atomic(&path, fsx::pretty(&record).as_bytes(), 0o600);
     }
 
     /// Commits the fixes of run's fix conversation again on the head of a folder take checked out
@@ -346,7 +350,7 @@ pub fn take(
                 record["head_sha"] = json!(head);
                 record["merge_base"] = json!(merge_base);
                 record["used_at"] = json!(jiff::Timestamp::now().as_second());
-                fsx::write_file(&path, &fsx::pretty(&record), false)?;
+                eevee_os::fs::write_atomic(&path, fsx::pretty(&record).as_bytes(), 0o600)?;
                 return Ok(Workspace {
                     folder: fs::canonicalize(folder)?,
                     _flock: flock,
@@ -479,7 +483,7 @@ pub fn hand_over(
     }
     let set_up = !setup_env.is_empty();
     if set_up {
-        fsx::write_file(&folder.join("setup.env"), &lines, false)?;
+        eevee_os::fs::write_atomic(&folder.join("setup.env"), lines.as_bytes(), 0o600)?;
     }
     let record = json!({
         "reserved": {"run_id": run_id, "fixes": fixes},
@@ -489,7 +493,7 @@ pub fn hand_over(
         "session": null,
         "setup": if set_up { json!({"env": env}) } else { Value::Null },
     });
-    fsx::write_file(&folder.join(RECORD), &fsx::pretty(&record), false)?;
+    eevee_os::fs::write_atomic(&folder.join(RECORD), fsx::pretty(&record).as_bytes(), 0o600)?;
     Ok(folder)
 }
 
@@ -565,7 +569,7 @@ fn prepare(
         "session": null,
         "setup": null,
     });
-    fsx::write_file(&folder.join(RECORD), &fsx::pretty(&record), false)?;
+    eevee_os::fs::write_atomic(&folder.join(RECORD), fsx::pretty(&record).as_bytes(), 0o600)?;
     Ok(())
 }
 
@@ -615,7 +619,8 @@ fn tear_down(whooper: &Whooper, folder: &Path) {
         }
     }
     record["setup"] = Value::Null;
-    let _ = fsx::write_file(&folder.join(RECORD), &fsx::pretty(&record), false);
+    let _ =
+        eevee_os::fs::write_atomic(&folder.join(RECORD), fsx::pretty(&record).as_bytes(), 0o600);
 }
 
 /// Ends the conversation folder belongs to: runs its teardown script when its setup ran, deletes its
@@ -737,7 +742,7 @@ pub fn ask_setup(args: &[String]) -> Result<()> {
         "GOCACHE": shown(whooper.go_cache()),
     });
     record["setup"] = json!({"env": env});
-    fsx::write_file(&path, &fsx::pretty(&record), false)?;
+    eevee_os::fs::write_atomic(&path, fsx::pretty(&record).as_bytes(), 0o600)?;
     let mut command = Command::new(&script);
     command
         .envs(

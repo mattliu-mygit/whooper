@@ -802,7 +802,9 @@ impl Inner {
         }
         let mut full = value.clone();
         full["last_activity_at"] = json!(stamp(s.last_activity));
-        if fsx::write_file(&self.file, &(fsx::pretty(&full) + "\n"), false).is_ok() {
+        if eevee_os::fs::write_atomic(&self.file, (fsx::pretty(&full) + "\n").as_bytes(), 0o600)
+            .is_ok()
+        {
             s.written = Some(value);
             s.written_activity = Some(s.last_activity);
         }

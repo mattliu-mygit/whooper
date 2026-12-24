@@ -95,10 +95,10 @@ fn path(state: &Path, id: &str) -> PathBuf {
 
 /// Holds the records' folder's flock while it lives, so of two processes changing a record the
 /// second reads what the first wrote.
-fn hold(state: &Path) -> Result<fsx::FolderLock> {
+fn hold(state: &Path) -> Result<crate::lock::Flock> {
     let folder = folder(state);
     fs::create_dir_all(&folder)?;
-    Ok(fsx::folder_lock(&folder)?)
+    Ok(crate::lock::folder(&folder)?)
 }
 
 /// Every record, but those that can't be read.
@@ -117,7 +117,11 @@ pub fn read(state: &Path, id: &str) -> Option<Object> {
 
 fn write(state: &Path, record: &Object) -> Result<()> {
     let id = str(record, "id");
-    fsx::write_file(&path(state, id), &fsx::pretty(&json!(record)), false)?;
+    eevee_os::fs::write_atomic(
+        &path(state, id),
+        fsx::pretty(&json!(record)).as_bytes(),
+        0o600,
+    )?;
     Ok(())
 }
 
@@ -628,7 +632,7 @@ fn provider_of(record: &Object) -> Option<Arc<Provider>> {
 /// whooper sandbox-keeper <id> | --sweep [--list] | --run <run-id>: keeps one sandbox until it is
 /// due; sweeps every record; or deletes the sandbox a review's run keeps.
 pub fn keeper_command(args: &[String]) -> Result<()> {
-    let state = crate::config::state_dir();
+    let state = crate::config::state_dir()?;
     match args.first().map(String::as_str) {
         Some("--sweep") => sweep(&state, args.iter().any(|a| a == "--list")),
         Some("--run") => {

@@ -556,7 +556,11 @@ pub fn finish(carry: &Carry, run: &Path, result: &Value) -> std::io::Result<usiz
         return Ok(0);
     }
     let saved = json!({"run_id": from_run, "head_sha": carry.old_head, "comments": comments, "problems": problems});
-    fsx::write_file(&run.join(FILE), &(fsx::pretty(&saved) + "\n"), false)?;
+    eevee_os::fs::write_atomic(
+        &run.join(FILE),
+        (fsx::pretty(&saved) + "\n").as_bytes(),
+        0o600,
+    )?;
     Ok(comments.len())
 }
 

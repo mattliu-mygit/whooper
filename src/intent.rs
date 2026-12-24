@@ -67,7 +67,7 @@ pub fn parked(state: &Path, repo: &str, pr: i64) -> bool {
 pub fn write(state: &Path, repo: &str, pr: i64, intent: &Intent) -> Result<()> {
     let path = path(state, repo, pr);
     fs::create_dir_all(path.parent().unwrap_or(state))?;
-    fsx::write_file(&path, &fsx::pretty(&intent.to_json()), false)?;
+    eevee_os::fs::write_atomic(&path, fsx::pretty(&intent.to_json()).as_bytes(), 0o600)?;
     Ok(())
 }
 

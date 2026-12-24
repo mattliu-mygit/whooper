@@ -270,10 +270,10 @@ pub fn save(run: &Path, body: &Value, html: &str, images: Images) -> Result<()> 
         html = html.replace(&format!("=\"{src}\""), &format!("=\"whooper-image:{i}\""));
     }
     let description = json!({"body": body, "html": html, "images": entries});
-    fsx::write_file(
+    eevee_os::fs::write_atomic(
         &new.path().join(FILE),
-        &(fsx::pretty(&description) + "\n"),
-        false,
+        (fsx::pretty(&description) + "\n").as_bytes(),
+        0o600,
     )?;
     // Another save may run at once, as whooper sync beside the page's Refresh; the last to finish wins.
     let folder = run.join(DIR);

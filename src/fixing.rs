@@ -20,10 +20,10 @@ fn marker(state: &Path, run_id: &str) -> PathBuf {
 /// Marks ask of run_id as the fix agent its review started.
 pub fn mark(state: &Path, run_id: &str, ask: u64) -> Result<()> {
     fs::create_dir_all(state.join(DIR))?;
-    fsx::write_file(
+    eevee_os::fs::write_atomic(
         &marker(state, run_id),
-        &json!({"ask": ask}).to_string(),
-        false,
+        json!({"ask": ask}).to_string().as_bytes(),
+        0o600,
     )?;
     Ok(())
 }
@@ -31,10 +31,10 @@ pub fn mark(state: &Path, run_id: &str, ask: u64) -> Result<()> {
 /// Holds a review slot for the fix agent the review run_id, this process, is about to start.
 pub fn hold(state: &Path, run_id: &str) -> Result<()> {
     fs::create_dir_all(state.join(DIR))?;
-    fsx::write_file(
+    eevee_os::fs::write_atomic(
         &marker(state, run_id),
-        &json!({"review": std::process::id()}).to_string(),
-        false,
+        json!({"review": std::process::id()}).to_string().as_bytes(),
+        0o600,
     )?;
     Ok(())
 }
@@ -64,7 +64,7 @@ fn look(state: &Path, remove: bool) -> (usize, usize) {
     let (mut asking, mut stale) = (0, 0);
     for path in fsx::entries(&state.join(DIR))
         .into_iter()
-        // Not a marker fsx::write_file still writes, under a name that starts with a dot.
+        // Not a marker a whole-file write still writes, under a name that starts with a dot.
         .filter(|path| !fsx::name_of(path).starts_with('.'))
     {
         let run_id = fsx::name_of(&path);

@@ -54,7 +54,7 @@ fn write_unrestored(run: &Path, lost: &Object) {
     if lost.is_empty() {
         let _ = fs::remove_file(path);
     } else {
-        let _ = fsx::write_file(&path, &fsx::pretty(&json!(lost)), false);
+        let _ = eevee_os::fs::write_atomic(&path, fsx::pretty(&json!(lost)).as_bytes(), 0o600);
     }
 }
 
@@ -180,10 +180,10 @@ pub fn reserve(run: &Path, comments: Vec<Value>) -> Result<(u64, usize)> {
         return Err(die("no included comment needs a fix"));
     }
     let n = next_generation(run)?;
-    fsx::write_file(
+    eevee_os::fs::write_atomic(
         &folder(run, n).join(SENT),
-        &fsx::pretty(&json!(comments)),
-        false,
+        fsx::pretty(&json!(comments)).as_bytes(),
+        0o600,
     )?;
     Ok((n, comments.len()))
 }
@@ -295,10 +295,14 @@ pub fn carry(clone: &Path, run: &Path, from: &Path) -> Result<usize> {
         let c = &now[id];
         sent.push(json!({"id": id, "at": c["at"], "label": c["label"], "text": c["text"]}));
     }
-    fsx::write_file(&into.join(SENT), &fsx::pretty(&json!(sent)), false)?;
+    eevee_os::fs::write_atomic(
+        &into.join(SENT),
+        fsx::pretty(&json!(sent)).as_bytes(),
+        0o600,
+    )?;
     let result =
         json!({"fixes": fixes, "dropped": [], "problem": null, "carried_from": fsx::name_of(from)});
-    fsx::write_file(&into.join(RESULT), &fsx::pretty(&result), false)?;
+    eevee_os::fs::write_atomic(&into.join(RESULT), fsx::pretty(&result).as_bytes(), 0o600)?;
     Ok(fixes.len())
 }
 
@@ -416,7 +420,7 @@ fn is_sha(text: &str) -> bool {
 pub fn collect(head: &Path, run: &Path, n: u64) {
     let into = folder(run, n);
     let result = read_fixes(head, run, &into).unwrap_or_else(|problem| json!({"problem": problem}));
-    let _ = fsx::write_file(&into.join(RESULT), &fsx::pretty(&result), false);
+    let _ = eevee_os::fs::write_atomic(&into.join(RESULT), fsx::pretty(&result).as_bytes(), 0o600);
     // The generation's fixes are what the agent listed now, from a checkout whose fixes.json left out
     // those that did not restore.
     let mut lost = unrestored(run);
@@ -793,10 +797,10 @@ pub fn restore_list(run: &Path, head: &Path, restored: &[(PathBuf, String)]) {
         return;
     };
     let _ = fs::create_dir_all(head.join(OUT));
-    let _ = fsx::write_file(
+    let _ = eevee_os::fs::write_atomic(
         &head.join(OUT).join(FILE),
-        &fsx::pretty(&json!(list)),
-        false,
+        fsx::pretty(&json!(list)).as_bytes(),
+        0o600,
     );
 }
 

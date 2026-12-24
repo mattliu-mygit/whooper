@@ -194,7 +194,11 @@ fn write_record(path: &Path, record: &Value) -> Result<()> {
     if let Some(parent) = path.parent() {
         fs::create_dir_all(parent)?;
     }
-    Ok(fsx::write_file(path, &fsx::pretty(record), false)?)
+    Ok(eevee_os::fs::write_atomic(
+        path,
+        fsx::pretty(record).as_bytes(),
+        0o600,
+    )?)
 }
 
 /// Runs the agent on unit and saves its explanation, or prints the saved one.
@@ -219,7 +223,7 @@ fn explain(
     let started = fsx::utc_stamp();
     // The check and the claim go under the run folder's lock, so of two clicks only one runs the agent.
     {
-        let _held = fsx::folder_lock(run)?;
+        let _held = crate::lock::folder(run)?;
         if let Some(old) = read_one(record) {
             match old["status"].as_str() {
                 Some("explained") => {
@@ -484,7 +488,7 @@ fn stop_explaining(run: &Path, record: &Path) -> Result<String> {
     let prefix = prefix_of(record);
     let marker = with_suffix(&prefix, ".stop");
     let pid = {
-        let _held = fsx::folder_lock(run)?;
+        let _held = crate::lock::folder(run)?;
         let Some(now) = read_one(record) else {
             return Err(die("nothing explains that code"));
         };
@@ -495,7 +499,7 @@ fn stop_explaining(run: &Path, record: &Path) -> Result<String> {
             )));
         }
         let pid = now["pid"].as_i64().unwrap_or_default();
-        fsx::write_file(&marker, &pid.to_string(), false)?;
+        eevee_os::fs::write_atomic(&marker, pid.to_string().as_bytes(), 0o600)?;
         pid
     };
     unsafe { libc::kill(pid as i32, libc::SIGTERM) };
@@ -542,7 +546,7 @@ fn read_agent(
     let die = |message: String| Exit::new(1, format!("{tag}: {message}"));
     let with = |suffix: &str| PathBuf::from(format!("{}{suffix}", prefix.display()));
     let prompt = with(".prompt.md");
-    fsx::write_file(&prompt, prompt_text, false)?;
+    eevee_os::fs::write_atomic(&prompt, prompt_text.as_bytes(), 0o600)?;
     let work = tempfile::tempdir()?;
     let answer = work.path().join("answer.md");
     // Claude's and Codex's transcripts name each tool the agent calls as it calls it; Devin's has

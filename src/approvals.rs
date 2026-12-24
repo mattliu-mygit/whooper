@@ -95,7 +95,7 @@ pub(crate) fn write_private(file: &Path, text: &str) -> Result<()> {
         .mode(0o700)
         .create(folder)?;
     fs::set_permissions(folder, fs::Permissions::from_mode(0o700))?;
-    fsx::write_file(file, text, false)?;
+    eevee_os::fs::write_atomic(file, text.as_bytes(), 0o600)?;
     fs::set_permissions(file, fs::Permissions::from_mode(0o600))?;
     Ok(())
 }

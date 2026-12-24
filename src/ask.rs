@@ -478,7 +478,11 @@ pub fn ask(args: &[String]) -> Result<()> {
                 old["question"].as_str().unwrap_or_default(),
                 &context,
             )?;
-            fsx::write_file(&asks.join(format!("{n}.prompt.md")), &text, false)?;
+            eevee_os::fs::write_atomic(
+                &asks.join(format!("{n}.prompt.md")),
+                text.as_bytes(),
+                0o600,
+            )?;
             // The new run writes its own transcript, which the answered record names, and its own
             // answer so far.
             for old_file in fsx::entries(&asks) {
@@ -505,10 +509,10 @@ pub fn ask(args: &[String]) -> Result<()> {
                     record[key] = old[key].clone();
                 }
             }
-            fsx::write_file(
+            eevee_os::fs::write_atomic(
                 &asks.join(format!("{n}.json")),
-                &fsx::pretty(&record),
-                false,
+                fsx::pretty(&record).as_bytes(),
+                0o600,
             )?;
             (n, record)
         }
@@ -539,10 +543,10 @@ pub fn ask(args: &[String]) -> Result<()> {
             if let Some(n) = fixes {
                 record["fixes"] = json!(n);
             }
-            fsx::write_file(
+            eevee_os::fs::write_atomic(
                 &asks.join(format!("{n}.json")),
-                &fsx::pretty(&record),
-                false,
+                fsx::pretty(&record).as_bytes(),
+                0o600,
             )?;
             (n, record)
         }
@@ -645,10 +649,10 @@ pub fn ask(args: &[String]) -> Result<()> {
             );
         }
     }
-    fsx::write_file(
+    eevee_os::fs::write_atomic(
         &asks.join(format!("{n}.json")),
-        &fsx::pretty(&record),
-        false,
+        fsx::pretty(&record).as_bytes(),
+        0o600,
     )?;
     let _ = fs::remove_file(&marker);
     // A fix agent its review started on its own lets its review slot go (fixing::running).
@@ -711,7 +715,7 @@ fn save_queue(run: &Path, n: &str, questions: &[String], as_json: bool) -> Resul
             _ => {}
         }
     } else {
-        fsx::write_file(&path, &fsx::pretty(&Value::Object(queue)), false)?;
+        eevee_os::fs::write_atomic(&path, fsx::pretty(&Value::Object(queue)).as_bytes(), 0o600)?;
     }
     if as_json {
         println!("{}", json!({"thread": id, "queued": questions}));
@@ -766,7 +770,7 @@ pub(crate) fn stop_ask(run: &Path, run_id: &str, n: &str, as_json: bool) -> Resu
                 "process {pid} is not ask {n}'s whooper ask, so nothing was stopped"
             )));
         }
-        fsx::write_file(&marker, &pid.to_string(), false)?;
+        eevee_os::fs::write_atomic(&marker, pid.to_string().as_bytes(), 0o600)?;
         pid
     };
     unsafe { libc::kill(pid as i32, libc::SIGTERM) };
@@ -792,7 +796,7 @@ pub(crate) fn stop_ask(run: &Path, run_id: &str, n: &str, as_json: bool) -> Resu
             object.remove("pid");
             object.insert("status".into(), json!("stopped"));
             object.insert("ended_at".into(), json!(fsx::utc_stamp()));
-            fsx::write_file(&path, &fsx::pretty(&record), false)?;
+            eevee_os::fs::write_atomic(&path, fsx::pretty(&record).as_bytes(), 0o600)?;
         }
     }
     let _ = fs::remove_file(&marker);
@@ -830,7 +834,7 @@ fn resume_ask(run: &Path, run_id: &str, n: &str, as_json: bool) -> Result<()> {
             "process {pid} is not ask {n}'s whooper ask, so nothing resumes"
         )));
     }
-    fsx::write_file(&asks.join(format!("{n}.{RESUME}")), "", false)?;
+    eevee_os::fs::write_atomic(&asks.join(format!("{n}.{RESUME}")), b"", 0o600)?;
     if as_json {
         println!("{}", fsx::pretty(&record));
     } else {
@@ -1001,14 +1005,10 @@ fn run_ask(
     let mut remote_session = None;
     let host = match place.provider {
         Some(chosen) => {
-            let _ = fsx::write_file(
-                &steps,
-                &format!(
+            let _ = eevee_os::fs::write_atomic(&steps, format!(
                     "Working in an environment on provider {}, which stays while the conversation goes on",
                     chosen.provider.name
-                ),
-                false,
-            );
+                ).as_bytes(), 0o600);
             placed.provider = Some(chosen.provider.name.clone());
             let mut host =
                 crate::ask_host::Host::connect(ask.run_id, asks, thread, provider_deadline)?;
@@ -1093,13 +1093,13 @@ fn run_ask(
                 Some(_) => crate::swarm_place::shown(&resumed, run),
                 None => resumed,
             };
-            fsx::write_file(&prompt, &resumed, false)?
+            eevee_os::fs::write_atomic(&prompt, resumed.as_bytes(), 0o600)?
         }
         None => {
             if (workspace.is_some() || remote.is_some()) && thread != n && note.is_none() {
                 note = Some(SESSION_EXPIRED.to_string());
             }
-            fsx::write_file(&prompt, &whole(), false)?;
+            eevee_os::fs::write_atomic(&prompt, whole().as_bytes(), 0o600)?;
         }
     }
     let scratch = scratch(asks, n);
@@ -1160,7 +1160,7 @@ fn run_ask(
     let host_notes = std::cell::RefCell::new(Vec::new());
     let attempt = |resume: Option<&str>, first: Vec<String>| {
         if !first.is_empty() {
-            let _ = fsx::write_file(&steps, &first.join("\n"), false);
+            let _ = eevee_os::fs::write_atomic(&steps, first.join("\n").as_bytes(), 0o600);
         }
         // Each agent's transcript of an ask says what the run does as it goes: Devin's is the
         // messages of its ACP server (src/agent/devin.rs).
@@ -1248,7 +1248,7 @@ fn run_ask(
         && crate::agent::ask_session(agent, prefix).is_none()
         && watch.recoveries() == 0
     {
-        fsx::write_file(&prompt, &whole(), false)?;
+        eevee_os::fs::write_atomic(&prompt, whole().as_bytes(), 0o600)?;
         ended = attempt(None, vec![SESSION_LOST.into()]);
     }
     // The watchdog stopped a stalled agent, or the user asked to retry it: the agent resumes the
@@ -1313,8 +1313,8 @@ fn run_ask(
             None => format!("{why} · started again at {clock}"),
         });
         match &cut_session {
-            Some(_) => fsx::write_file(&prompt, CONTINUE, false)?,
-            None => fsx::write_file(&prompt, &whole(), false)?,
+            Some(_) => eevee_os::fs::write_atomic(&prompt, CONTINUE.as_bytes(), 0o600)?,
+            None => eevee_os::fs::write_atomic(&prompt, whole().as_bytes(), 0o600)?,
         }
         eprintln!("whooper-ask: {}", first.last().unwrap());
         ended = attempt(cut_session.as_deref(), first);
@@ -1739,13 +1739,15 @@ impl Streaming {
                 }
                 let due = last_look || last.elapsed() >= PARTIAL_EVERY;
                 if due && answer.steps.len() != stepped {
-                    if fsx::write_file(&steps, &answer.steps.join("\n"), false).is_ok() {
+                    if eevee_os::fs::write_atomic(&steps, answer.steps.join("\n").as_bytes(), 0o600)
+                        .is_ok()
+                    {
                         stepped = answer.steps.len();
                     }
                     last = std::time::Instant::now();
                 }
                 if due && !answer.text.is_empty() && answer.text != written {
-                    if fsx::write_file(&partial, &answer.text, false).is_ok() {
+                    if eevee_os::fs::write_atomic(&partial, answer.text.as_bytes(), 0o600).is_ok() {
                         written.clone_from(&answer.text);
                     }
                     last = std::time::Instant::now();

@@ -436,7 +436,7 @@ pub(super) fn once(s: &mut Start, job: &Job, folder: Option<&Path>) -> Result<On
             // of a rejected call names this file rather than holding the script.
             let script = with_suffix(prefix, ".devin-reject.pl");
             eevee::once::add_devin_reject(&mut settings, &reject, &script)?;
-            fsx::write_file(&config_file, &fsx::pretty(&settings), false)?;
+            eevee_os::fs::write_atomic(&config_file, fsx::pretty(&settings).as_bytes(), 0o600)?;
             let folder = s.empty_folder()?;
             let note = denied_as.map_or_else(String::new, |job| {
                 super::deny::note(s.whooper, "devin", job, on_provider)
@@ -518,7 +518,7 @@ pub(super) fn command(s: &mut Start, job: &Job) -> Result<Command> {
             let mut settings = config(true, &SLACK);
             settings["permissions"]["allow"] = json!(GH_READS.map(|c| format!("Exec({c})")));
             refuse_asking(&mut settings)?;
-            fsx::write_file(&config_file, &fsx::pretty(&settings), false)?;
+            eevee_os::fs::write_atomic(&config_file, fsx::pretty(&settings).as_bytes(), 0o600)?;
             let text = format!(
                 "{}\nWrite your answer to answer.md in the working directory with your file-writing tool. Write no other file.\n",
                 fs::read_to_string(prompt)?
@@ -565,7 +565,7 @@ pub(super) fn command(s: &mut Start, job: &Job) -> Result<Command> {
                 &with_suffix(prefix, ".devin-reject.pl"),
             )?;
             refuse_asking(&mut settings)?;
-            fsx::write_file(&config_file, &fsx::pretty(&settings), false)?;
+            eevee_os::fs::write_atomic(&config_file, fsx::pretty(&settings).as_bytes(), 0o600)?;
             let text = format!(
                 "{}\nThis run allows only the commands above: read files with your file-reading and search tools, and write your answer to answer.md in the working directory with your file-writing tool. Write no other file.\n",
                 fs::read_to_string(prompt)?

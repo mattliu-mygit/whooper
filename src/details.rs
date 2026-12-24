@@ -160,10 +160,10 @@ pub fn save(run: &Path, details: &mut Value, images: Images) -> Result<()> {
 
 /// Saves details without body_html, which save takes out, as the run folder's pr-details.json.
 pub fn write(run: &Path, details: &Value) -> Result<()> {
-    Ok(fsx::write_file(
+    Ok(eevee_os::fs::write_atomic(
         &run.join(FILE),
-        &(fsx::pretty(details) + "\n"),
-        false,
+        (fsx::pretty(details) + "\n").as_bytes(),
+        0o600,
     )?)
 }
 

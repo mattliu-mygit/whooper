@@ -179,10 +179,10 @@ impl Wake {
             .any(|at| at > self.through && at <= now);
         self.through = now;
         if came_due {
-            let _ = fsx::write_file(
+            let _ = eevee_os::fs::write_atomic(
                 &state.join(crate::round::RUN_NOW),
-                &format!("{now}\n"),
-                false,
+                format!("{now}\n").as_bytes(),
+                0o600,
             );
         }
     }

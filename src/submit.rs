@@ -692,7 +692,7 @@ fn change_drafts(run: &Path, change: &str, args: &[String]) -> Result<Value> {
     if change == "text" && args[1].trim().is_empty() {
         fail!("whooper-draft: the text is empty; to drop the comment, leave the finding out");
     }
-    let _lock = fsx::folder_lock(run)?;
+    let _lock = crate::lock::folder(run)?;
     let mut drafts = read_drafts(run)?;
     let findings: Value = serde_json::from_slice(&fs::read(run.join("findings.json"))?)?;
     let dropped: Vec<Value> = dropped_comments(&findings)
@@ -763,7 +763,11 @@ fn change_drafts(run: &Path, change: &str, args: &[String]) -> Result<Value> {
         "message" => drafts["message"] = json!(args[0]),
         _ => drafts["event"] = json!(change.to_uppercase()),
     }
-    fsx::write_file(&run.join("drafts.json"), &fsx::pretty(&drafts), false)?;
+    eevee_os::fs::write_atomic(
+        &run.join("drafts.json"),
+        fsx::pretty(&drafts).as_bytes(),
+        0o600,
+    )?;
     Ok(drafts)
 }
 
@@ -1451,7 +1455,7 @@ pub fn submit(state: &Path, run_id: &str, login: &str, flags: &SubmitFlags) -> R
         ));
     }
     let request_file = run.join("submit-request.json");
-    fsx::write_file(&request_file, &text, false)?;
+    eevee_os::fs::write_atomic(&request_file, text.as_bytes(), 0o600)?;
     if flags.print {
         println!(
             "printed the request to {}; nothing posted",
@@ -1465,7 +1469,13 @@ pub fn submit(state: &Path, run_id: &str, login: &str, flags: &SubmitFlags) -> R
     }
     // Only one submit can create submit.json, so of two at once only one posts.
     let claim = json!({"status": "posting", "request": request});
-    if fsx::write_file(&run.join("submit.json"), &fsx::pretty(&claim), true).is_err() {
+    if eevee_os::fs::write_new(
+        &run.join("submit.json"),
+        fsx::pretty(&claim).as_bytes(),
+        0o600,
+    )
+    .is_err()
+    {
         fail!(
             "whooper-submit: {} was already submitted; see its submit.json",
             run.display()
@@ -1726,7 +1736,11 @@ fn post_review_and_replies(p: Posting) -> Result<()> {
                     // The commits are on the PR, so submit.json stays, saying posting, which keeps a second
                     // submit from pushing them again; with GitHub's answer, which the page shows.
                     let claim = json!({"status": "posting", "request": request, "fixes": p.fixes, "error": error});
-                    fsx::write_file(&run.join("submit.json"), &fsx::pretty(&claim), false)?;
+                    eevee_os::fs::write_atomic(
+                        &run.join("submit.json"),
+                        fsx::pretty(&claim).as_bytes(),
+                        0o600,
+                    )?;
                     let run_id = fsx::name_of(run);
                     let why = match reverted {
                         Err(why) if !p.post_only => {
@@ -1806,7 +1820,11 @@ fn post_review_and_replies(p: Posting) -> Result<()> {
     if p.post_only {
         posted["posted_after_fixes"] = json!(true);
     }
-    fsx::write_file(&run.join("submit.json"), &fsx::pretty(&posted), false)?;
+    eevee_os::fs::write_atomic(
+        &run.join("submit.json"),
+        fsx::pretty(&posted).as_bytes(),
+        0o600,
+    )?;
     if posts_review {
         println!(
             "posted the review: {}",
@@ -1967,7 +1985,7 @@ pub fn post_only(
         ));
     }
     let request_file = run.join("submit-request.json");
-    fsx::write_file(&request_file, &text, false)?;
+    eevee_os::fs::write_atomic(&request_file, text.as_bytes(), 0o600)?;
     if print {
         println!(
             "printed the request to {}; nothing posted",
@@ -2012,10 +2030,10 @@ pub fn posted_by_hand(state: &Path, run_id: &str) -> Result<()> {
     let mut claim = stuck_claim(&run, "--posted-by-hand")?;
     claim.insert("status".into(), json!("posted"));
     claim.insert("by_hand".into(), json!(true));
-    fsx::write_file(
+    eevee_os::fs::write_atomic(
         &run.join("submit.json"),
-        &fsx::pretty(&Value::Object(claim)),
-        false,
+        fsx::pretty(&Value::Object(claim)).as_bytes(),
+        0o600,
     )?;
     println!(
         "recorded that you posted the review of {run_id} on GitHub yourself; Whooper won't submit it again"

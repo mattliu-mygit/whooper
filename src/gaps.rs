@@ -1774,9 +1774,17 @@ pub fn test_gaps_within(run: &Path, seconds: f64) -> Result<()> {
         "summary": {"changed_lines": ran + lines.len(), "run": ran, "not_run": lines.len()},
         "limits": unique,
     });
-    fsx::write_file(&run.join("test_gaps.json"), &fsx::pretty(&gaps), false)?;
+    eevee_os::fs::write_atomic(
+        &run.join("test_gaps.json"),
+        fsx::pretty(&gaps).as_bytes(),
+        0o600,
+    )?;
     // How long each command took, for a step that takes long; nothing reads it but a person.
-    let _ = fsx::write_file(&run.join("test-gaps.log"), &limit.timings(), false);
+    let _ = eevee_os::fs::write_atomic(
+        &run.join("test-gaps.log"),
+        limit.timings().as_bytes(),
+        0o600,
+    );
     Ok(())
 }
 
@@ -2317,10 +2325,10 @@ pub fn mutation_within(run: &Path, seconds: f64) -> Result<()> {
             .map(Value::String),
     );
     gaps.insert("limits".into(), Value::Array(all_limits));
-    fsx::write_file(
+    eevee_os::fs::write_atomic(
         &run.join("test_gaps.json"),
-        &fsx::pretty(&Value::Object(gaps)),
-        false,
+        fsx::pretty(&Value::Object(gaps)).as_bytes(),
+        0o600,
     )?;
     Ok(())
 }

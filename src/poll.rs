@@ -638,15 +638,15 @@ pub fn fetch(whooper: &Whooper) -> Result<()> {
             ),
         }
     }
-    fsx::write_file(
+    eevee_os::fs::write_atomic(
         &poll.join("github.json"),
-        &fsx::pretty(&json!(github)),
-        false,
+        fsx::pretty(&json!(github)).as_bytes(),
+        0o600,
     )?;
-    fsx::write_file(
+    eevee_os::fs::write_atomic(
         &poll.join("recheck-prs.json"),
-        &fsx::pretty(&json!(looked_up)),
-        false,
+        fsx::pretty(&json!(looked_up)).as_bytes(),
+        0o600,
     )?;
     Ok(())
 }
@@ -738,10 +738,10 @@ fn bot_ids(poll: &Path, workspace: &str, work: &Path, now: i64) -> Result<HashSe
                 .filter(|u| u["is_bot"] == true)
                 .map(|u| &u["id"])
                 .collect();
-            fsx::write_file(
+            eevee_os::fs::write_atomic(
                 &path,
-                &fsx::pretty(&json!({"read_at": now, "ids": bots})),
-                false,
+                fsx::pretty(&json!({"read_at": now, "ids": bots})).as_bytes(),
+                0o600,
             )?;
             Ok(ids(&json!(bots)))
         }
@@ -941,7 +941,11 @@ pub fn poll(whooper: &Whooper) -> Result<()> {
         .unwrap_or_default();
     carry_asked(&mut items, &previous);
     let out = poll.join(format!("{stamp}.json"));
-    fsx::write_file(&out, &fsx::pretty(&json!({"items": items})), false)?;
+    eevee_os::fs::write_atomic(
+        &out,
+        fsx::pretty(&json!({"items": items})).as_bytes(),
+        0o600,
+    )?;
     if slack {
         fs::write(poll.join("cursor"), format!("{started}\n"))?;
     }

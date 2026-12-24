@@ -1012,10 +1012,10 @@ fn save_one(
         saved.insert("branches".into(), json!({}));
     }
     saved["branches"][key(&target.repo, target.pr)] = branch;
-    fsx::write_file(
+    eevee_os::fs::write_atomic(
         &folder(state).join("last.json"),
-        &(fsx::pretty(&Value::Object(saved)) + "\n"),
-        false,
+        (fsx::pretty(&Value::Object(saved)) + "\n").as_bytes(),
+        0o600,
     )?;
     Ok(())
 }
@@ -1401,10 +1401,10 @@ pub fn sync(state: &Path, settings: &SyncSettings) -> Result<Value> {
         "prs": prs,
         "branches": branches,
     });
-    fsx::write_file(
+    eevee_os::fs::write_atomic(
         &folder(state).join("last.json"),
-        &(fsx::pretty(&saved) + "\n"),
-        false,
+        (fsx::pretty(&saved) + "\n").as_bytes(),
+        0o600,
     )?;
     Ok(saved)
 }

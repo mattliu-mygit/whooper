@@ -38,8 +38,10 @@ pub const LIMIT: Duration = Duration::from_secs(10 * 60);
 /// The last lines of a log a record shows.
 const LOG_LINES: usize = 20;
 
-fn dir() -> PathBuf {
-    config::state_dir().join(DIR)
+/// The records' folder in the state folder; None when the state folder can't be found, as with no
+/// HOME, when there are no records to read or write either.
+fn dir() -> Option<PathBuf> {
+    Some(config::state_dir().ok()?.join(DIR))
 }
 
 /// The folder of the records in a state folder.
@@ -91,18 +93,21 @@ pub fn record(failed: &Failed, why: &str) {
 /// Saves entry, a record without why, as failed for why, with its log copied beside it.
 fn save(mut entry: Value, why: &str) {
     let id = entry["id"].as_str().unwrap_or_default().to_string();
-    let _ = fs::create_dir_all(dir());
-    let log = dir().join(format!("{id}.log"));
+    let Some(dir) = dir() else {
+        return;
+    };
+    let _ = fs::create_dir_all(&dir);
+    let log = dir.join(format!("{id}.log"));
     if let Some(from) = entry["log"].as_str() {
         let _ = fs::copy(from, &log);
     }
     entry["log"] = json!(log);
     entry["why"] = json!(why);
     entry["at"] = json!(jiff::Timestamp::now().to_string());
-    let _ = fsx::write_file(
-        &dir().join(format!("{id}.json")),
-        &fsx::pretty(&entry),
-        false,
+    let _ = eevee_os::fs::write_atomic(
+        &dir.join(format!("{id}.json")),
+        fsx::pretty(&entry).as_bytes(),
+        0o600,
     );
 }
 
@@ -121,26 +126,32 @@ fn env_of(entry: &Value) -> Vec<(String, String)> {
 /// the setup script starts until the teardown script ran: <state>/cleanups/pending/<owner>-<repo>-<n>.json.
 /// It is in Whooper's state, which no review's agent may write, and not in the checkout folder: the
 /// script it names runs after the review, beyond the agent's sandbox and deny rules.
-fn pending(folder: &Path) -> PathBuf {
+fn pending(folder: &Path) -> Option<PathBuf> {
     let top = folder.parent().map(fsx::name_of).unwrap_or_default();
-    dir()
-        .join("pending")
-        .join(format!("{top}-{}.json", fsx::name_of(folder)))
+    Some(
+        dir()?
+            .join("pending")
+            .join(format!("{top}-{}.json", fsx::name_of(folder))),
+    )
 }
 
 /// Leaves failed pending for its folder, which a review holds (pending), replacing what was there.
 pub fn pend(failed: &Failed) {
-    let path = pending(failed.folder);
+    let Some(path) = pending(failed.folder) else {
+        return;
+    };
     if let Some(parent) = path.parent() {
         let _ = fs::create_dir_all(parent);
     }
-    let _ = fsx::write_file(&path, &fsx::pretty(&entry(failed)), false);
+    let _ = eevee_os::fs::write_atomic(&path, fsx::pretty(&entry(failed)).as_bytes(), 0o600);
 }
 
 /// Forgets the teardown script pending for folder, once it ran or the folder's services went to a
 /// fix conversation.
 pub fn unpend(folder: &Path) {
-    let _ = fs::remove_file(pending(folder));
+    if let Some(path) = pending(folder) {
+        let _ = fs::remove_file(path);
+    }
 }
 
 /// The runs whose teardown script is pending in state, which the sweep keeps the PR locks of
@@ -164,7 +175,7 @@ pub fn pending_list(state: &Path) -> Vec<(PathBuf, Value)> {
 
 /// The run whose teardown script is pending for folder.
 fn pending_run(folder: &Path) -> Option<String> {
-    fsx::read_json(&pending(folder))?["run_id"]
+    fsx::read_json(&pending(folder)?)?["run_id"]
         .as_str()
         .map(str::to_string)
 }
@@ -172,7 +183,7 @@ fn pending_run(folder: &Path) -> Option<String> {
 /// Runs the teardown script pending for folder, whose flock the caller holds, as run does, records
 /// it when it fails, and forgets it. Whether one was pending.
 pub fn run_pending(whooper: &config::Whooper, folder: &Path) -> bool {
-    let Some(entry) = fsx::read_json(&pending(folder)) else {
+    let Some(entry) = pending(folder).and_then(|path| fsx::read_json(&path)) else {
         return false;
     };
     let field = |key: &str| entry[key].as_str().map(PathBuf::from);
@@ -232,8 +243,10 @@ fn after_review(folder: &Path) -> Result<()> {
 
 /// Forgets the record id and its log, as once its cleanup succeeded.
 pub fn forget(id: &str) {
-    let _ = fs::remove_file(dir().join(format!("{id}.json")));
-    let _ = fs::remove_file(dir().join(format!("{id}.log")));
+    if let Some(dir) = dir() {
+        let _ = fs::remove_file(dir.join(format!("{id}.json")));
+        let _ = fs::remove_file(dir.join(format!("{id}.log")));
+    }
 }
 
 /// The failed cleanups of the state folder state, newest first, each without its variables, which can
@@ -300,7 +313,7 @@ pub fn cleanup(args: &[String]) -> Result<()> {
     if id.contains('/') || id.starts_with('.') {
         return Err(usage());
     }
-    let path = dir().join(format!("{id}.json"));
+    let path = config::state_dir()?.join(DIR).join(format!("{id}.json"));
     let Some(mut entry) = fsx::read_json(&path) else {
         return Err(Exit::new(
             1,
@@ -369,7 +382,7 @@ pub fn cleanup(args: &[String]) -> Result<()> {
         Some(why) => {
             entry["why"] = json!(why);
             entry["at"] = json!(jiff::Timestamp::now().to_string());
-            let _ = fsx::write_file(&path, &fsx::pretty(&entry), false);
+            let _ = eevee_os::fs::write_atomic(&path, fsx::pretty(&entry).as_bytes(), 0o600);
             Err(Exit::new(
                 1,
                 format!(

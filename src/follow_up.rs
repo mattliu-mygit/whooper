@@ -535,14 +535,19 @@ pub fn incremental_diff(
     let _ = fs::remove_file(run.join(BASE_EDITS));
     if let Since::Resolved(r) = &found {
         // merge-tree read these files at both merge bases, so the clone holds them.
-        let saved = diff(&r.old_base, &r.new_base, &r.files)
-            .is_some_and(|edits| fsx::write_file(&run.join(BASE_EDITS), &edits, false).is_ok());
+        let saved = diff(&r.old_base, &r.new_base, &r.files).is_some_and(|edits| {
+            eevee_os::fs::write_atomic(&run.join(BASE_EDITS), edits.as_bytes(), 0o600).is_ok()
+        });
         if !saved {
             (from, found) = (since.to_string(), Since::BaseChanges);
         }
     }
     match diff(&from, head, &[]) {
-        Some(diff) if fsx::write_file(&run.join(patch), &diff, false).is_ok() => found,
+        Some(diff)
+            if eevee_os::fs::write_atomic(&run.join(patch), diff.as_bytes(), 0o600).is_ok() =>
+        {
+            found
+        }
         _ => Since::Missing,
     }
 }
@@ -1144,7 +1149,11 @@ pub fn save(
         // a follow-up of a code change alone.
         "new_replies": follow["new_replies"],
     });
-    fsx::write_file(&run.join(FILE), &(fsx::pretty(&saved) + "\n"), false)?;
+    eevee_os::fs::write_atomic(
+        &run.join(FILE),
+        (fsx::pretty(&saved) + "\n").as_bytes(),
+        0o600,
+    )?;
     Ok(true)
 }
 
