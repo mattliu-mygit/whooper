@@ -35,7 +35,7 @@ fn on_devin(ask: bool) -> (Whooper, std::path::PathBuf) {
     let asks = if ask {
         format!(
             r#"printf '%s\n' '{permission}'
-      IFS= read -r answer
+      while IFS= read -r answer; do case "$answer" in *'"id":"perm-1"'*) break ;; esac; done
       printf '%s\n' "$answer" > "$fakes/permission""#
         )
     } else {
@@ -211,9 +211,12 @@ fn a_fix_agent_stopped_with_a_confirmation_open_leaves_no_saved_confirmation() {
     wait_for("the stopped fix agent's saved confirmation to go", || {
         !shown.exists()
     });
-    // The stop denies what the agent waits on, never approves it.
-    let answer = fs::read_to_string(w.fakes.join("permission")).unwrap_or_default();
-    assert!(!answer.contains("yes-once"), "{answer}");
+    // The stop cancels what the agent waits on, which denies it.
+    wait_for("the stopped fix agent's request to be answered", || {
+        w.fakes.join("permission").exists()
+    });
+    let answer = fs::read_to_string(w.fakes.join("permission")).unwrap();
+    assert!(answer.contains(r#""outcome":"cancelled""#), "{answer}");
 }
 
 #[test]
