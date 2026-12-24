@@ -196,6 +196,27 @@ fn a_fix_agent_at_fixes_level_ask_waits_on_your_approval_and_commits_once_you_ap
 }
 
 #[test]
+fn a_fix_agent_stopped_with_a_confirmation_open_leaves_no_saved_confirmation() {
+    let (w, _run) = on_devin(true);
+    let (ask, approval) = waiting(&w);
+    let id = approval["id"].as_str().unwrap();
+    w.ok(&["approval", RUN_ID, id, "yes-once", "--print"]);
+    let shown = w
+        .state
+        .join("approvals/.shown")
+        .join(RUN_ID)
+        .join(format!("{id}.json"));
+    assert!(shown.exists());
+    w.ok(&["ask", RUN_ID, "--stop", &ask.to_string()]);
+    wait_for("the stopped fix agent's saved confirmation to go", || {
+        !shown.exists()
+    });
+    // The stop denies what the agent waits on, never approves it.
+    let answer = fs::read_to_string(w.fakes.join("permission")).unwrap_or_default();
+    assert!(!answer.contains("yes-once"), "{answer}");
+}
+
+#[test]
 fn a_fix_agent_whose_commit_you_deny_declines_the_fix() {
     let (w, run) = on_devin(true);
     let (ask, approval) = waiting(&w);
