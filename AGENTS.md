@@ -6,6 +6,8 @@ Prompting Time runs Whooper in place from the worktree `~/whooper-public-contrac
 `whooper-contract`), as recorded in
 `~/Library/Application Support/com.promptingtime.desktop/plugins/whooper.json`. Keep that worktree
 clean and fast-forward it to `origin/master`; state lives in `~/.local/state/whooper`, not the folder.
+Install a Prompting Time signed as `com.promptingtime.desktop` by a trusted certificate first (its
+AGENTS.md's install steps): this Whooper refuses every confirmed action whose parent isn't.
 
 ```sh
 cd ~/whooper-public-contract
@@ -74,6 +76,9 @@ refuses to act when any agent Whooper starts runs it from its shell (`src/main.r
 only `--print` runs there. And every one refuses `--expect` unless Prompting Time runs it, as its
 parent process (`submit::expected`, through `prompting_time_plugin::confirm`), so an agent the user
 started in a terminal, which carries no marker, can't pass back the fingerprint `--print` showed it.
+That guards the confirmation only: `submit`, `review-message edit`/`comment`, and `review-decision`
+run with neither flag still post at once, the terminal path Matt kept on 2026-12-24, so such an
+agent could still post that way; only `approval` needs `--expect` always.
 Every agent's environment holds `eevee_os::agent::AGENT_VAR`, set by eevee-chat for a chat, an Ask conversation's and the fix agent's at `full` among them, and by `agent::marker`
 for every other job, a review's among them; a new way of starting an agent must set it too.
 
