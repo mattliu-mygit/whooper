@@ -728,7 +728,7 @@
   font-size: var(--s-size-xs);
 }
 
-/* A link in the walkthrough, such as Explain this PR, is in the page's font; one that names code, such
+/* A link in the walkthrough, such as Open in Diff, is in the page's font; one that names code, such
    as a caller's file and line or a symbol, is in the code's (.walk-link-code). */
 .walk-link,
 .decide-edit {

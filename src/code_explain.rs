@@ -533,7 +533,7 @@ fn stop_explaining(run: &Path, record: &Path) -> Result<String> {
 /// Runs agent on prompt_text with an ask's read-only tools, on its ask model with ask_model, and
 /// returns its answer. Its files go beside prefix: <prefix>.prompt.md, the transcript, the error
 /// output, and while a Claude or Codex agent works, <prefix>.steps.txt, one line per tool it called.
-/// tag starts its errors, such as whooper-explain.
+/// tag starts its errors, such as whooper-explain-code.
 fn read_agent(
     whooper: &Whooper,
     agent: &str,

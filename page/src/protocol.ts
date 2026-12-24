@@ -1475,7 +1475,7 @@ export interface Overview {
   /** About this PR, in plain words for a reader new to the codebase, which the walkthrough opens
    * with: the point, why, what changes, how, the design decisions, where it fits, and the terms it
    * uses. A review from before it has none, and one from before its point has only what, why,
-   * how_it_fits, and glossary, until whooper explain writes one. */
+   * how_it_fits, and glossary. */
   explainer?: Explainer;
   /** For a follow-up review, what became of each comment and review message the user posted that it
    * checked, by its ID in follow-up.json; a settled item has no entry. */

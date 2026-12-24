@@ -2178,10 +2178,9 @@ notes = "notes.md"
         }
     }
 
-    /// The walkthrough opens with About this PR, which a review or whooper explain writes by the same
-    /// rules, so both prompts hold prompts/explainer.md and name each of the explainer's fields and
-    /// the fields of its lists; explain's names the PR and the command that checks out its head for
-    /// the repository's docs. The review prompt no longer asks for the summary it replaced.
+    /// The walkthrough opens with About this PR, which a review writes by the rules of
+    /// prompts/explainer.md, so the review prompt holds them once and names each of the explainer's
+    /// fields and the fields of its lists. It no longer asks for the summary the explainer replaced.
     #[test]
     fn the_review_prompt_asks_for_each_explainer_field() {
         let dir = tempfile::tempdir().unwrap();

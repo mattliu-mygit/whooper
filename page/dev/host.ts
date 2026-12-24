@@ -23,8 +23,7 @@ import { approvalReviews, localReviews, NAME_RUN, HUNKS_PATCH, longFlow, manyRev
 // now, undo and can-break, and a way to check a gap; ?stack=chain the same with no areas and one PR
 // without a label, so the map shows one chain. Add ?reviews=stack so a box opens the listed review.
 // ?explainer=on gives the retry review an About this PR as reviews write it today, with three terms,
-// which the rest of its walkthrough marks; without it, the section shows the review's older summary
-// and offers Explain this PR, which the fake answers.
+// which the rest of its walkthrough marks; without it, the section shows the review's older summary.
 // ?drafts=left-out gives the retry review a draft comment of each kind: included, left out by the
 // user, and left out by Whooper.
 // ?reviews=approval runs the names review (NAME_RUN) with its agent waiting on a call Devin's smart

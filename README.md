@@ -4655,7 +4655,7 @@ or withdraws that approval, each after Prompting Time's confirmation.
 Whooper's own commands use your gh login: sync, the fetches and clones, PR details, the conversation a
 review reads (`github.json`), submit, editing the posted message, and changing its decision. No
 agent gets it, or any other GitHub login. Every program an agent job runs, and everything that
-program starts, holds no GitHub credential: reviews, asks, explain, explain code, rewrite places,
+program starts, holds no GitHub credential: reviews, asks, explain-code,
 request lookups, and the poll, with `ask-read` and `ask-setup`, and also a review's setup and
 teardown scripts and its steps, since those run the PR's code. Whooper sets this up for each of them
 (`src/agent/github.rs`):
@@ -4703,7 +4703,7 @@ sends back what it prints and its exit code as it runs. A read that runs over 10
 arguments, its result (`ok`, `failed`, `refused`, `timed out`, `too large`, `caller gone`, or
 `stopped`), its exit code, and the bytes it printed: `github-reads.jsonl` in a review's run
 directory, `asks/<n>.github-reads.jsonl` for an ask, and `<prefix>.github-reads.jsonl` beside the
-other files of a request lookup, explain, explain code, or rewrite places run.
+other files of a request lookup or explain-code run.
 
 `whooper ask-read` reads only the repos the config has a `[repos]` table for, and only these, each
 option passed to gh as one `--name=value` argument and every other word after `--`, never through a

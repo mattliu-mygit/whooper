@@ -34,7 +34,7 @@
 //!   Devin and Claude Code, denied what deny.rs lists, since their auto modes refuse or ask about the
 //!   installs, tests, and commits its fixes need, and at auto on Codex, whose sandbox runs those; at
 //!   ask as an eevee session whose approvals wait on the user (session.rs).
-//! - A run that only reads a review's record, as whooper rewrite-places's and whooper explain's, may
+//! - A run that only reads a review's record, as whooper explain-code's, may
 //!   read the record, read-only checkouts of any PR's head, any PR with gh's PR read commands and
 //!   whooper ask-read, and the web, and writes nothing but its answer.
 //! - A request's resolution may only run gh pr list, gh pr view, and gh search prs, which read GitHub
@@ -185,11 +185,10 @@ pub enum Job<'a> {
         fix: Option<&'a crate::answer::Place>,
         place: Option<&'a crate::review::env_place::Step>,
     },
-    /// A run that only reads a review's record, as whooper rewrite-places's: the prompt file, the
-    /// answer file, the prefix of its record files, and the review's run directory. It may read what an
-    /// ask read before asks got a workspace, and writes nothing but its answer. With ask_model, it runs
-    /// on the agent's ask model, as a question the user waits on does (whooper explain-code); else on its
-    /// review model.
+    /// A run that only reads a review's record, as whooper explain-code's: the prompt file, the answer
+    /// file, the prefix of its record files, and the review's run directory. It may read what an ask
+    /// read before asks got a workspace, and writes nothing but its answer. With ask_model, it runs on
+    /// the agent's ask model, as a question the user waits on does; else on its review model.
     Read {
         prompt: &'a Path,
         answer: &'a Path,
@@ -284,7 +283,7 @@ impl Start<'_> {
 }
 
 /// What a line of a run's transcript says the run did, for the steps and the answer so far that
-/// whooper ask and whooper rewrite-places show as the run goes (src/ask.rs).
+/// whooper ask and whooper explain-code show as the run goes (src/ask.rs).
 #[derive(Debug, PartialEq)]
 pub enum Event {
     /// A new message of the run's own starts, whose text replaces the last one's.
@@ -691,7 +690,7 @@ pub fn forget_session(whooper: &Whooper, agent: &str, id: &str) {
 }
 
 /// Whether the agent's transcript, <prefix>.transcript.jsonl, says what the run does as it goes, which
-/// whooper ask and whooper rewrite-places then show (events): Devin's only for an ask, the one job it
+/// whooper ask and whooper explain-code then show (events): Devin's only for an ask, the one job it
 /// runs on its ACP server (devin::converse), and not when the server does not start and the ask falls
 /// back to `devin -p`, whose transcript is exported once the run ends.
 pub fn streams(agent: &str, ask: bool) -> bool {
