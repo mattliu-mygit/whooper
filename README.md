@@ -2013,7 +2013,7 @@ Park, Rerun review, draft edits, Ask question box, Swarm, or Capture, since what
 reach the agent; the Ask panel shows the swarm's and the capture's conversations. It starts no fix
 agent, whatever `[fixes] auto` says ([Fix the comments](#fix-the-comments-fixes)). Once it ends, Remove
 on its row or in its header takes it off the list, as for a PR's review, and Restore in Past reviews
-puts it back. `review-local-work` reviews it again, and once it finished with findings, its header's
+puts it back. `review-local-work` reviews it again, and once it finished, its header's
 Review again as a follow-up starts a follow-up of it.
 
 **Follow-ups.** `--follow-up <run-id>` makes the review a follow-up of an earlier local review, as a
@@ -2024,8 +2024,8 @@ judges each `fixed`, `fixed_incorrectly` (with what is still wrong), `open`, or 
 finding was wrong itself), and reviews only what changed since the named review's head,
 `follow-up.patch`, with the whole work as context, reporting new findings as any review does. A
 finding an earlier follow-up found fixed or wrong stays settled, unchecked, until the work changes
-its file. The follow-up reviews the named review's checkout unless a path says otherwise, compared
-to the same base unless `--base` says. It refuses, before reviewing, a run that is no finished
+its file. The follow-up reviews the named review's checkout unless a path says otherwise, as the
+same repo, which needs no `--repo` again, and compared to the same base unless `--base` says. It refuses, before reviewing, a run that is no finished
 review of local work (a PR's, a failed one, or one still running), one of another repo, work with
 nothing changed since, and work whose history no longer holds the commit the named review's work
 sat on, as after a rebase or `git commit --amend`: a diff from the earlier head would hold what the

@@ -1260,6 +1260,49 @@ fn a_chain_of_follow_ups_carries_every_rounds_findings_and_keeps_a_fixed_one_set
 }
 
 #[test]
+fn a_follow_up_of_a_review_that_named_its_repo_reviews_that_repo_without_repo_again() {
+    let w = Whooper::new();
+    let top = checkout(&w);
+    // No remote of the checkout names a configured repo, so the first review needed --repo.
+    w.git(
+        &top,
+        &[
+            "remote",
+            "set-url",
+            "origin",
+            "https://github.com/unknown/elsewhere.git",
+        ],
+    );
+    following_claude(&w, &[("1", "b.txt", 2, "sting is unhandled")], None);
+    let path = top.to_str().unwrap();
+    let first = reviewed(&w, &[path, "--repo", "sample-org/plain-repo"]);
+    let first_id = first["run_id"].as_str().unwrap().to_string();
+    fs::write(top.join("b.txt"), "bee\nsting, handled\n").unwrap();
+    // The follow-up of the same checkout, as the page's --from-page starts it, takes no --repo.
+    let follow = reviewed(&w, &["--follow-up", &first_id]);
+    assert_eq!(follow["status"], "reviewed", "{follow}");
+    assert_eq!(follow["follow_up"]["of_run"], first_id.as_str());
+    // Another checkout still finds its repo from its remotes, or --repo.
+    let other = w.root().join("other");
+    w.git(
+        &w.root(),
+        &["clone", "--quiet", path, other.to_str().unwrap()],
+    );
+    let out = w.run(&[
+        "review-local-work",
+        other.to_str().unwrap(),
+        "--follow-up",
+        &first_id,
+    ]);
+    let stderr = String::from_utf8_lossy(&out.stderr);
+    assert_eq!(out.status.code(), Some(1), "{stderr}");
+    assert!(
+        stderr.contains("names a repo in Whooper's config"),
+        "{stderr}"
+    );
+}
+
+#[test]
 fn a_follow_up_is_refused_unless_it_names_a_finished_local_review_of_work_it_builds_on() {
     let w = Whooper::new();
     let top = checkout(&w);
@@ -1324,8 +1367,14 @@ fn a_follow_up_is_refused_unless_it_names_a_finished_local_review_of_work_it_bui
             .unwrap();
     ran["repo"] = json!("example-org/example-repo");
     fs::write(other.join("run.json"), ran.to_string()).unwrap();
+    // The same checkout follows up as the repo its review named, so only --repo names another.
     refused(
-        &[path, "--follow-up", "20310101T000002Z-local"],
+        &[
+            "--follow-up",
+            "20310101T000002Z-local",
+            "--repo",
+            "sample-org/plain-repo",
+        ],
         "reviewed example-org/example-repo, not sample-org/plain-repo",
     );
     // Work amended since the review is not in its history.

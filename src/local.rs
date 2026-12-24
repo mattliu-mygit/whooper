@@ -10,8 +10,8 @@
 //! With --follow-up RUN it is a follow-up of RUN, an earlier local review that finished: a review of
 //! kind follow_up, as a PR's (src/follow_up.rs), whose follow-up.patch is what changed since RUN's
 //! head and whose items are the findings of RUN and of each review RUN followed up on. Only a named
-//! run makes one, never Whooper on its own. It reviews RUN's checkout unless a path says, compares to
-//! RUN's base unless --base says, and refuses, before any review starts, a run that is no finished
+//! run makes one, never Whooper on its own. It reviews RUN's checkout, as RUN's repo, unless a path
+//! says, compares to RUN's base unless --base says, and refuses, before any review starts, a run that is no finished
 //! review of local work, one of another repo, work with no change since RUN, and work whose history
 //! lacks the commit RUN's work sat on (rebased, amended, or other work): a diff from RUN's head would
 //! then hold what the rebase brought, so the work is reviewed afresh instead. The page's "Review
@@ -481,7 +481,15 @@ pub fn review_local(args: &[String]) -> Result<()> {
         output(git(&start).args(["rev-parse", "--show-toplevel"]))
             .map_err(|_| die(format!("{} is not in a git checkout", start.display())))?,
     );
-    let repo = find_repo(&whooper, &top, o.repo.as_deref())?;
+    // A follow-up of the checkout its earlier review read is of the repo that review named, which
+    // --repo may have given: the page's --from-page can't give it again.
+    let repo = match earlier
+        .as_ref()
+        .filter(|e| o.repo.is_none() && e.path == top)
+    {
+        Some(e) => e.repo.clone(),
+        None => find_repo(&whooper, &top, o.repo.as_deref())?,
+    };
     whooper.repo(&repo)?;
     if let Some(e) = earlier.as_ref().filter(|e| e.repo != repo) {
         return Err(die(format!(
