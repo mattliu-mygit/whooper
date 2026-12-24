@@ -56,4 +56,3 @@ eevee = { git = "https://github.com/mattliu-mygit/rust-eevee", rev = "55bdc873df
 
 [profile.release]
 strip = true
-
