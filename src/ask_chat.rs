@@ -36,10 +36,9 @@
 //! mode asks about waits in the chat as an approval, which only the confirmed `answer-approval`
 //! answers (src/answer.rs).
 //!
-//! Not chats, and on today's path (src/ask.rs): a swarm agent's, a capture's, and a fix agent's
-//! conversation, each of which Whooper starts with a brief and whose end Whooper acts on (collecting
-//! frames or fixes, freeing a review's slot); a swarm agent's on a provider has a host of its own
-//! (src/ask_host.rs).
+//! A swarm agent's, a capture's, and the fix agent's conversation are chats too, each of which
+//! Whooper starts with its brief (start_job) and whose session's close Whooper acts on, collecting
+//! frames or fixes and freeing a review's slot (Asks::closed).
 //!
 //! A chat on this Mac holds its checkout folder only while a turn runs, as an ask held it while it
 //! ran: once a turn ends with no message waiting, the host closes its session (Keep::UntilTurnEnds)
@@ -1179,7 +1178,6 @@ fn instructions(
         finding: settings.finding.as_deref(),
         quote: settings.quote.as_deref(),
         from: settings.from.as_deref(),
-        conversation: &[],
     };
     let asked = crate::prompt::ask(whooper, &settings.agent, run, "", &context)?;
     let asked = asked

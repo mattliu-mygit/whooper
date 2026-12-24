@@ -326,7 +326,7 @@ enum Command {
         #[arg(long, hide = true)]
         user: bool,
     },
-    /// Answers a question about a review: <run-id> <question> [--finding <finding-id>] [--quote <text> [--from <where>]] [--thread <n>] [--json], or asks an interrupted, stopped, or failed one again: <run-id> --retry <n> [--json], or stops one that runs: <run-id> --stop <n> [--json], or starts its agent again in the same session, as for an answer that stalled: <run-id> --resume <n> [--json].
+    /// Starts an Ask conversation about a review: <run-id> <question> [--finding <finding-id>] [--quote <text> [--from <where>]] [--wait] [--json], or goes on with one: <run-id> --chat <id> (<message> [--wait] | --stop | --steer <text> | --steer-queued <queued-id> | --queue-edit <queued-id> <text> | --queue-remove <queued-id> | --queue-resume) [--json].
     Ask {
         #[arg(allow_hyphen_values = true, num_args = 0..)]
         args: Vec<String>,

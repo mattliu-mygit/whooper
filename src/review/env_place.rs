@@ -2089,7 +2089,7 @@ impl Place {
 
     /// Leaves whooper clean --run, which a stop starts, to the end of the place's use
     /// (reap_if_stopping) rather than the stop itself: for a conversation's host, whose session saves
-    /// in its environment before it deletes it (src/ask_host.rs), which the clean would cut short.
+    /// in its environment before it deletes it (src/ask_chat.rs), which the clean would cut short.
     pub fn reap_at_end(&self) {
         self.ended.store(true, Ordering::SeqCst);
     }
@@ -2266,7 +2266,7 @@ pub enum StepKind {
 }
 
 /// What a conversation's session on a provider carries across a pause, when eevee deletes its
-/// environment (src/ask_host.rs): the CLI's session, as an archive eevee saves at each checkpoint,
+/// environment (src/ask_chat.rs): the CLI's session, as an archive eevee saves at each checkpoint,
 /// pause, and stop and restores when the session resumes (eevee's SessionCarry), and what the agent
 /// changed in the checkouts, as head.patch and base.patch, which AFTER_ASK writes before each save,
 /// eevee brings back into `saved`, and BEFORE_ASK applies when the next environment starts.

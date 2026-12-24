@@ -1007,14 +1007,12 @@ pub fn explain_code(whooper: &Whooper, code: &CodeToExplain) -> Result<String> {
     Ok(text)
 }
 
-/// What an ask's question is about besides the review: a finding's ID, text the user selected in the
-/// review with where it sits, which a follow-up takes from its conversation's first ask, and for a
-/// follow-up, the conversation's answered asks so far, oldest first.
+/// What an ask's question is about besides the review: a finding's ID, and text the user selected in
+/// the review with where it sits.
 pub struct AskContext<'a> {
     pub finding: Option<&'a str>,
     pub quote: Option<&'a str>,
     pub from: Option<&'a str>,
-    pub conversation: &'a [Value],
 }
 
 /// The files of a review's record an ask may read, each with what it holds, in the order the prompt
@@ -1202,34 +1200,6 @@ pub fn ask_facts(run: &Path, question: &str, context: &AskContext) -> Result<Str
                 .lines()
                 .map(|l| format!("> {l}").trim_end().to_string()),
         );
-    }
-    if !context.conversation.is_empty() {
-        lines.extend([
-            String::new(),
-            "## The conversation so far".into(),
-            String::new(),
-            "The question below follows up these earlier questions about the review and their answers, oldest first; read it in their light.".into(),
-        ]);
-        for (i, asked) in context.conversation.iter().enumerate() {
-            lines.extend([
-                String::new(),
-                format!("### Question {}", i + 1),
-                String::new(),
-                asked["question"]
-                    .as_str()
-                    .unwrap_or_default()
-                    .trim()
-                    .to_string(),
-                String::new(),
-                format!("### Answer {}", i + 1),
-                String::new(),
-                asked["answer"]
-                    .as_str()
-                    .unwrap_or_default()
-                    .trim()
-                    .to_string(),
-            ]);
-        }
     }
     lines.extend([
         String::new(),
@@ -1773,7 +1743,6 @@ notes = "notes.md"
             finding: None,
             quote: None,
             from: None,
-            conversation: &[],
         };
         for (name, text) in [
             (
@@ -1928,7 +1897,6 @@ notes = "notes.md"
             finding: None,
             quote: None,
             from: None,
-            conversation: &[],
         };
         let loads = |run: &Path| {
             let text = ask(&w, "claude", run, "Why?", &context).unwrap();
@@ -1975,7 +1943,6 @@ notes = "notes.md"
                 finding: Some("1"),
                 quote,
                 from: quote.map(|_| "What this PR does"),
-                conversation: &[],
             };
             ask(&w, "claude", &run, question, &context).unwrap()
         };
@@ -2011,7 +1978,6 @@ notes = "notes.md"
             "## The text the question is about\n\nThe user selected this text in the review, in What this PR does:\n\n> Bad JSON now returns 500\n> instead of 422.\n"
         ));
         assert!(text.ends_with(&format!("\n{question}\n")), "{text}");
-        assert!(!text.contains("## The conversation so far"));
     }
 
     /// Agents copy the style of the text they read, so the prompts and schemas keep

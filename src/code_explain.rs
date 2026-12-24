@@ -563,7 +563,6 @@ fn read_agent(
             with(".steps.txt"),
             vec![run.to_path_buf()],
             Vec::new(),
-            None,
         )
     });
     let env = vec![("WHOOPER_RUN".to_string(), run.display().to_string())];

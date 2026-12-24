@@ -221,12 +221,6 @@
           "exclusiveMinimum": 0,
           "maximum": 60
         },
-        "stall_minutes": {
-          "title": "Call an answer stalled after (minutes without progress)",
-          "description": "An answer whose agent shows no activity this long says so, with Retry. When the agent waits on a dropped connection, Whooper resumes its session, at most twice. Any number above 0; 5 when left out.",
-          "type": "number",
-          "exclusiveMinimum": 0
-        },
         "provider_snapshot_days": {
           "title": "Keep a provider review's snapshot for its asks (days)",
           "description": "A review that ran on a provider keeps its setup snapshot there, so asks about it run there too, each conversation in an environment from the snapshot. whooper clean --yes deletes snapshots older than this, and Remove deletes a review's at once; an ask whose snapshot is gone runs on this Mac. A whole number of days, at least 1; 14 when left out.",

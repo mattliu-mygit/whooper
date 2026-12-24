@@ -91,7 +91,6 @@ pub fn ask(args: &[String]) -> Result<()> {
         finding: finding.as_deref(),
         quote: quote.as_deref(),
         from: from.as_deref(),
-        conversation: &[],
     };
     crate::prompt::ask(&whooper, &agent, &run, &question, &context)?;
     // A conversation idle past ask_workspace::IDLE lets its checkout folder go, so its services

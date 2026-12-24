@@ -175,7 +175,7 @@ pub(super) fn on_provider(mut once: Once, s: &mut Start, step: &Step) -> Result<
         || (step.kind == crate::review::env_place::StepKind::Ask
             && matches!(once.agent, eevee::spec::Agent::Claude { .. }));
     once.allow_full_locally = false;
-    // A conversation's session resumes through eevee's Session (src/ask_host.rs).
+    // A conversation's session resumes through eevee-chat's host (src/ask_chat.rs).
     once.resume = None;
     once.workdir = s.empty_folder()?;
     s.path = None;

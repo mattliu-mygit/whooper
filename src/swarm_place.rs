@@ -1,8 +1,8 @@
 //! A swarm on a provider: where eevee's config names a provider for `[whooper] swarm`, each swarm
-//! agent's ask (src/ask.rs) runs its agent in an environment of its own on that provider, made from
-//! the repo's environment file as a review's agent step is (src/review/env_place.rs), while its
-//! record, its GitHub reads, and its answer stay on this Mac. Its conversation is one eevee session
-//! there, which the conversation's host holds (src/ask_host.rs), so a follow-up goes to the same
+//! agent's chat (src/ask_chat.rs) runs its agent in an environment of its own on that provider,
+//! made from the repo's environment file as a review's agent step is (src/review/env_place.rs),
+//! while its record, its GitHub reads, and its answer stay on this Mac. Its conversation is one eevee session
+//! there, which the chat's host holds (src/ask_chat.rs), so a follow-up goes to the same
 //! environment, or resumes in a new one from the same snapshot after a pause (src/ask_place.rs).
 //!
 //! A swarm's agents share one setup snapshot: the review's, while a process that uses it, such as

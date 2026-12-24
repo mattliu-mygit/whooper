@@ -1,11 +1,10 @@
-//! The watchdog of a review or an ask: what step it is at, what command that step waits on, when it
-//! last showed activity, and what to do once it shows none for [review] or [ask] stall_minutes.
+//! The watchdog of a review: what step it is at, what command that step waits on, when it last
+//! showed activity, and what to do once it shows none for [review] stall_minutes.
 //!
-//! A thread beside the review or ask looks every few seconds (Settings::look) and counts as activity
-//! any of: a watched file that changed size or time (the run folder's files for a review), a
-//! progress stamp from the ask's transcript reader (an agent message, text, or tool call, but not a
-//! connection retry), or CPU time used by the processes the review or ask started, above
-//! CPU_ACTIVE of the time between looks. The last is a heuristic: a stalled Devin, its MCP servers
+//! A thread beside the review looks every few seconds (Settings::look) and counts as activity
+//! any of: a watched file that changed size or time (the run folder's files), a progress stamp
+//! from the agent's transcript reader (an agent message, text, or tool call, but not a connection
+//! retry), or CPU time used by the processes the review started, above CPU_ACTIVE of the time between looks. The last is a heuristic: a stalled Devin, its MCP servers
 //! included, used 0.4% CPU, and one at work about 4% (Devin 3000.11.234, 2026-12-08), so an agent
 //! that waits on a slow model without a byte for the whole stall time reads as stalled; no model
 //! call takes that long without output, since Devin itself gives up a silent stream after 4 minutes.
@@ -16,10 +15,9 @@
 //! fifth of the stall time, so it knows whether the connection dropped meanwhile. When the agent
 //! runs, the Mac is online, and either the connection dropped during the quiet spell or the agent
 //! runs no command of its own (so it waits on the model, over a connection that may be dead), it
-//! stops the agent with everything it started, and the caller starts it again (take_restart): an
-//! ask resumes its session, a review reruns its agent. At most MAX_RECOVERIES times per review or
-//! ask; a recovery the user asks for (an ask's Retry) does not count. While the Mac is offline it
-//! burns none and says "Offline". A stop the user or a signal asked for is never undone.
+//! stops the agent with everything it started, and the review reruns its agent (take_restart). At
+//! most MAX_RECOVERIES times per review. While the Mac is offline it burns none and says "Offline".
+//! A stop the user or a signal asked for is never undone.
 
 use std::collections::{BTreeMap, HashMap};
 use std::fs;
@@ -36,10 +34,10 @@ use crate::fsx;
 use crate::proc;
 use eevee_os::spawn::Spawn;
 
-/// How many times a review or an ask restarts its stalled agent on its own.
+/// How many times a review restarts its stalled agent on its own.
 pub const MAX_RECOVERIES: usize = 2;
 
-/// The share of the time between looks that the processes a review or ask started must spend on the
+/// The share of the time between looks that the processes a review started must spend on the
 /// CPU to count as activity (see the module's note).
 const CPU_ACTIVE: f64 = 0.01;
 
@@ -65,7 +63,7 @@ const COMMAND_CHARS: usize = 80;
 const OUTPUT_CHARS: usize = 160;
 
 /// The words the page and the status show for each step of a review, by its name in the progress
-/// file. An ask has only `agent`.
+/// file.
 const LABELS: [(&str, &str); 11] = [
     ("fetch", "Fetching"),
     ("prepare", "Preparing"),
@@ -114,7 +112,7 @@ impl Settings {
 }
 
 /// Whom a watchdog's notification is about: its title, "Whooper: review stalled", and the name of
-/// the review or ask, "plain-repo#12".
+/// the review, "plain-repo#12".
 pub struct Notice {
     pub title: String,
     pub name: String,
@@ -193,8 +191,6 @@ struct Inner {
     notice: Notice,
     notify: Option<PathBuf>,
     hosts: Vec<String>,
-    /// The file whose appearance asks the watchdog to restart the agent now (an ask's Retry).
-    resume: Option<PathBuf>,
 }
 
 /// A running watchdog, which stops when dropped.
@@ -204,14 +200,13 @@ pub struct Watch {
 }
 
 /// What a watchdog is set up with: the progress file it writes, its settings, whom it notifies
-/// about, the notify script, the hosts its connection check reaches, and an ask's resume file.
+/// about, the notify script, and the hosts its connection check reaches.
 pub struct Setup {
     pub file: PathBuf,
     pub settings: Settings,
     pub notice: Notice,
     pub notify: Option<PathBuf>,
     pub hosts: Vec<String>,
-    pub resume: Option<PathBuf>,
 }
 
 fn stamp(at: Timestamp) -> String {
@@ -253,7 +248,6 @@ impl Watch {
             notice: setup.notice,
             notify: setup.notify,
             hosts: setup.hosts,
-            resume: setup.resume,
         });
         let looking = inner.clone();
         let thread = std::thread::spawn(move || looking.run());
@@ -342,7 +336,7 @@ impl Watch {
     }
 
     /// Why the watchdog stopped the agent that just ended so it would start again, once: "Connection
-    /// dropped", "No progress", or "Retried"; None when it did not, or a stop was asked for since.
+    /// dropped", or "No progress"; None when it did not, or a stop was asked for since.
     pub fn take_restart(&self) -> Option<String> {
         let why = self.inner.lock().restart.take();
         why.filter(|_| !proc::stopping())
@@ -609,7 +603,7 @@ impl Inner {
         let (mut cpu_before, mut at_before): (Option<f64>, Instant) = (None, Instant::now());
         let mut seen = BTreeMap::new();
         while !self.stop.load(Ordering::SeqCst) {
-            // In short sleeps, so dropping the Watch, as a review or ask ends, waits for no look.
+            // In short sleeps, so dropping the Watch, as a review ends, waits for no look.
             let until = Instant::now() + look;
             while Instant::now() < until && !self.stop.load(Ordering::SeqCst) {
                 std::thread::sleep(Duration::from_millis(20));
@@ -670,10 +664,6 @@ impl Inner {
                     false,
                 ),
             };
-            let resume_asked = self
-                .resume
-                .as_ref()
-                .is_some_and(|f| fs::remove_file(f).is_ok());
             let mut s = self.lock();
             // The provider's process says nothing of the step it serves, which says its own name.
             let provider = s.provider.as_ref().map(|(_, program)| program.as_str());
@@ -721,16 +711,14 @@ impl Inner {
                     eprintln!("whooper: notify failed: {}", self.notice.title);
                 }
             }
-            // The recovery: on the user's Retry, or once stalled while online, when the connection
-            // dropped meanwhile or the agent only waits on the model.
+            // The recovery: once stalled while online, when the connection dropped meanwhile or the
+            // agent only waits on the model.
             let can = recoverable
                 && (root.is_some() || agent.is_some())
                 && s.restart.is_none()
                 && !proc::stopping();
             let why = if !can {
                 None
-            } else if resume_asked {
-                Some("Retried")
             } else if stalled
                 && !s.offline
                 && s.automatic < MAX_RECOVERIES
@@ -746,9 +734,7 @@ impl Inner {
                 None
             };
             if let Some(why) = why {
-                if why != "Retried" {
-                    s.automatic += 1;
-                }
+                s.automatic += 1;
                 s.recoveries.push((now, why.to_string()));
                 s.restart = Some(why.to_string());
                 s.stalled_since = None;
@@ -825,7 +811,7 @@ fn waiting(
     }
 }
 
-/// The progress a review or an ask saved, for the status and the page, or null when it saved none.
+/// The progress a review saved, for the status and the page, or null when it saved none.
 pub fn read(file: &Path) -> Value {
     fsx::read_json(file)
         .filter(Value::is_object)

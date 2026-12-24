@@ -40,7 +40,7 @@ pub const MAX_ASK_MINUTES: f64 = 60.0;
 /// asks there, when the config's [ask] leaves out provider_snapshot_days (src/clean.rs).
 pub const PROVIDER_SNAPSHOT_DAYS: i64 = 14;
 /// How long an ask conversation's session on a provider waits for its next message before eevee
-/// pauses it, deleting its environment (src/ask_host.rs), when the config's [ask] leaves out
+/// pauses it, deleting its environment (src/ask_chat.rs), when the config's [ask] leaves out
 /// provider_idle_minutes.
 pub const PROVIDER_IDLE_MINUTES: f64 = 15.0;
 /// How long a review's sandbox on a provider stays after the review for its follow-ups, without
@@ -634,7 +634,6 @@ const KNOWN: &[(&str, Known)] = &[
         "ask",
         Known::Table(&[
             ("timeout_minutes", V),
-            ("stall_minutes", V),
             ("provider_snapshot_days", V),
             ("provider_idle_minutes", V),
         ]),
@@ -928,19 +927,16 @@ pub fn check(values: &Object) -> Result<Limits> {
             config_path().display()
         )
     };
-    let stall = |section: &str, default: f64| -> Result<f64> {
-        let given = match table(values, section).get("stall_minutes") {
-            None => Some(default),
-            Some(v) if v.is_number() => v.as_f64(),
-            Some(_) => None,
-        };
-        match given.filter(|&n| n > 0.0) {
-            Some(n) => Ok(n),
-            None => fail!(
-                "whooper: [{section}] stall_minutes takes a number of minutes above 0; see {}",
-                config_path().display()
-            ),
-        }
+    let review_stall = match table(values, "review").get("stall_minutes") {
+        None => Some(REVIEW_STALL_MINUTES),
+        Some(v) if v.is_number() => v.as_f64(),
+        Some(_) => None,
+    };
+    let Some(review_stall) = review_stall.filter(|&n| n > 0.0) else {
+        fail!(
+            "whooper: [review] stall_minutes takes a number of minutes above 0; see {}",
+            config_path().display()
+        )
     };
     // Fractions of a minute let a test stop the step in seconds.
     let test_gaps = match table(values, "review").get("test_gaps_minutes") {
@@ -954,10 +950,6 @@ pub fn check(values: &Object) -> Result<Limits> {
             config_path().display()
         )
     };
-    let review_stall = stall("review", REVIEW_STALL_MINUTES)?;
-    // An ask's stall watchdog is gone with the asks, whose chats end a silent turn at [ask]
-    // timeout_minutes; a config that still sets [ask] stall_minutes loads, if the value fits.
-    stall("ask", 1.0)?;
     read_sync(values)?;
     crate::skills::check(values)?;
     crate::skill_source::check(values)?;

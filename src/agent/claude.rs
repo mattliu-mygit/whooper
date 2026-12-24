@@ -179,8 +179,7 @@ pub(super) fn once(s: &mut Start, job: &Job, folder: Option<&Path>) -> Result<On
             Ok(Once {
                 // A resumed session runs on the model given here, so a follow-up also moves a session
                 // that started on another model to ask_model. Partial messages put the answer in the
-                // transcript as it is written, which whooper ask copies to asks/<n>.partial.md for the
-                // page.
+                // transcript as it is written, so the chat shows it grow.
                 agent: eevee::spec::Agent::Claude {
                     model: Some(whooper.ask_model("claude")?),
                     options: ClaudeOptions {
@@ -279,8 +278,8 @@ pub(super) fn command(s: &mut Start, job: &Job) -> Result<Command> {
                 .arg(run)
                 .arg(&skills)
                 .arg(&trees)
-                // Partial messages put the answer in the transcript as it is written, which whooper
-                // ask copies to asks/<n>.partial.md for the page.
+                // Partial messages put the answer in the transcript as it is written, which the
+                // run copies to its answer so far for the page (src/streaming.rs).
                 .args([
                     "--no-session-persistence",
                     "--output-format",

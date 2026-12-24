@@ -1141,7 +1141,6 @@ impl Review {
                 "api.github.com".into(),
                 agent::host(&self.whooper.agent("review")).into(),
             ],
-            resume: None,
         }
     }
 

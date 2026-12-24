@@ -10,11 +10,10 @@ use serde_json::Value;
 
 use crate::agent::Event;
 
-/// How often an ask rewrites its answer so far at most, asks/<n>.partial.md, while its agent writes
-/// the answer. Prompting Time tells the page a file changed 250 ms after the first change it hears
+/// How often a run rewrites its answer so far at most, while its agent writes the answer. Prompting Time tells the page a file changed 250 ms after the first change it hears
 /// of, so the page shows the answer grow every half second or so.
 const PARTIAL_EVERY: Duration = Duration::from_millis(200);
-/// How often the ask looks for new lines in the agent's transcript.
+/// How often the run looks for new lines in the agent's transcript.
 const PARTIAL_LOOK: Duration = Duration::from_millis(50);
 
 /// The answer so far of a run whose transcript says what it does as it goes (agent::events): the
@@ -32,8 +31,6 @@ pub(crate) struct AnswerSoFar {
     pub(crate) steps: Vec<String>,
     /// Bytes of the transcript after its last whole line.
     rest: Vec<u8>,
-    /// Whether a line other than a connection retry came since the last look (Streaming's clock).
-    progressed: bool,
 }
 
 /// The step an ask shows while its agent tries to reach the model again (Event::Retry).
@@ -55,8 +52,6 @@ impl AnswerSoFar {
                 continue;
             };
             let events = crate::agent::events(agent, &line);
-            // Any line but a connection retry shows the agent at work.
-            self.progressed |= !events.contains(&Event::Retry);
             for event in events {
                 match event {
                     Event::Message => {
@@ -126,8 +121,8 @@ fn step(tool: &str, input: &Value, roots: &[PathBuf]) -> String {
 /// The most characters a step shows of a tool call's argument.
 const STEP_CHARS: usize = 100;
 
-/// The thread that keeps asks/<n>.partial.md, the answer so far, and asks/<n>.steps.txt, one line
-/// per tool call so far, while the agent writes its transcript.
+/// The thread that keeps a run's answer so far and its steps file, one line per tool call so far,
+/// while the agent writes its transcript.
 pub(crate) struct Streaming {
     stop: std::sync::Arc<std::sync::atomic::AtomicBool>,
     thread: std::thread::JoinHandle<()>,
@@ -138,8 +133,7 @@ impl Streaming {
     /// with the steps so far, at most every PARTIAL_EVERY. A new message's text replaces the last
     /// message's only once it has some, so the answer so far never goes blank. roots are the folders
     /// the steps name files in by their paths there (AnswerSoFar::take); first are steps Whooper took
-    /// before the agent's, which the list starts with; clock, when given, gets the time of each read
-    /// that found the agent at work (watch::Watch::progress_clock).
+    /// before the agent's, which the list starts with.
     pub(crate) fn start(
         agent: &str,
         transcript: PathBuf,
@@ -147,7 +141,6 @@ impl Streaming {
         steps: PathBuf,
         roots: Vec<PathBuf>,
         first: Vec<String>,
-        clock: Option<std::sync::Arc<std::sync::atomic::AtomicI64>>,
     ) -> Streaming {
         use std::io::{Read, Seek, SeekFrom};
         let stop = std::sync::Arc::new(std::sync::atomic::AtomicBool::new(false));
@@ -171,14 +164,6 @@ impl Streaming {
                     {
                         read += bytes.len() as u64;
                         answer.take(&agent, &bytes, &roots);
-                        if std::mem::take(&mut answer.progressed)
-                            && let Some(clock) = &clock
-                        {
-                            clock.store(
-                                jiff::Timestamp::now().as_millisecond(),
-                                std::sync::atomic::Ordering::SeqCst,
-                            );
-                        }
                     }
                 }
                 let due = last_look || last.elapsed() >= PARTIAL_EVERY;
