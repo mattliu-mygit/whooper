@@ -15,6 +15,7 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "3019c0b8d883a8a17df3129e417ef463c087807d245e8881a31d583dee1c0519"
 dependencies = [
  "cfg-if",
+ "getrandom 0.3.4",
  "getrandom 0.4.3",
  "once_cell",
  "serde",
@@ -297,7 +298,7 @@ version = "0.1.0"
 source = "git+https://github.com/mattliu-mygit/rust-eevee?rev=55bdc873df69f3f07566a70d1b1d457cc9549ef6#55bdc873df69f3f07566a70d1b1d457cc9549ef6"
 dependencies = [
  "base64",
- "eevee-os 0.1.0 (git+https://github.com/mattliu-mygit/rust-eevee?rev=55bdc873df69f3f07566a70d1b1d457cc9549ef6)",
+ "eevee-os",
  "eevee-sandbox",
  "flate2",
  "jsonschema 0.65.0",
@@ -315,7 +316,7 @@ version = "0.1.0"
 source = "git+https://github.com/mattliu-mygit/rust-eevee?rev=55bdc873df69f3f07566a70d1b1d457cc9549ef6#55bdc873df69f3f07566a70d1b1d457cc9549ef6"
 dependencies = [
  "eevee",
- "eevee-os 0.1.0 (git+https://github.com/mattliu-mygit/rust-eevee?rev=55bdc873df69f3f07566a70d1b1d457cc9549ef6)",
+ "eevee-os",
  "jsonschema 0.65.0",
  "libc",
  "serde",
@@ -329,7 +330,7 @@ name = "eevee-env"
 version = "0.1.0"
 source = "git+https://github.com/mattliu-mygit/rust-eevee?rev=55bdc873df69f3f07566a70d1b1d457cc9549ef6#55bdc873df69f3f07566a70d1b1d457cc9549ef6"
 dependencies = [
- "eevee-os 0.1.0 (git+https://github.com/mattliu-mygit/rust-eevee?rev=55bdc873df69f3f07566a70d1b1d457cc9549ef6)",
+ "eevee-os",
  "eevee-sandbox",
  "libc",
  "regex",
@@ -337,19 +338,6 @@ dependencies = [
  "serde_json",
  "sha2",
  "tar",
-]
-
-[[package]]
-name = "eevee-os"
-version = "0.1.0"
-source = "git+https://github.com/mattliu-mygit/rust-eevee?rev=52795641ef7633a2e21c13e84946fd3a93733512#52795641ef7633a2e21c13e84946fd3a93733512"
-dependencies = [
- "etcetera",
- "libc",
- "serde_json",
- "signal-hook",
- "tempfile",
- "toml_edit",
 ]
 
 [[package]]
@@ -371,7 +359,7 @@ version = "0.1.0"
 source = "git+https://github.com/mattliu-mygit/rust-eevee?rev=55bdc873df69f3f07566a70d1b1d457cc9549ef6#55bdc873df69f3f07566a70d1b1d457cc9549ef6"
 dependencies = [
  "base64",
- "eevee-os 0.1.0 (git+https://github.com/mattliu-mygit/rust-eevee?rev=55bdc873df69f3f07566a70d1b1d457cc9549ef6)",
+ "eevee-os",
  "jsonschema 0.65.0",
  "libc",
  "serde",
@@ -997,11 +985,13 @@ dependencies = [
 [[package]]
 name = "prompting-time-plugin"
 version = "0.1.0"
-source = "git+https://github.com/mattliu-mygit/prompting-time?rev=37198a5b8879541dcaffd49917d02e717b568d85#37198a5b8879541dcaffd49917d02e717b568d85"
+source = "git+https://github.com/mattliu-mygit/prompting-time?rev=4eddc6e906253eb1f6f182d0b6e4786aa2dc7642#4eddc6e906253eb1f6f182d0b6e4786aa2dc7642"
 dependencies = [
- "eevee-os 0.1.0 (git+https://github.com/mattliu-mygit/rust-eevee?rev=52795641ef7633a2e21c13e84946fd3a93733512)",
+ "eevee-os",
+ "jsonschema 0.65.0",
  "security-framework",
  "serde",
+ "serde_json",
  "sha2",
 ]
 
@@ -1329,7 +1319,7 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "32497e9a4c7b38532efcdebeef879707aa9f794296a4f0244f6f69e9bc8574bd"
 dependencies = [
  "fastrand",
- "getrandom 0.4.3",
+ "getrandom 0.3.4",
  "once_cell",
  "rustix",
  "windows-sys",
@@ -1561,7 +1551,7 @@ dependencies = [
  "eevee",
  "eevee-chat",
  "eevee-env",
- "eevee-os 0.1.0 (git+https://github.com/mattliu-mygit/rust-eevee?rev=55bdc873df69f3f07566a70d1b1d457cc9549ef6)",
+ "eevee-os",
  "eevee-sandbox",
  "flate2",
  "jiff",

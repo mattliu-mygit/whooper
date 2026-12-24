@@ -385,10 +385,10 @@ fn each_agents_cli_is_needed_only_when_a_job_runs_on_it_and_the_page_speaks_the_
         json!({"slack_poll": "slackdump", "slack_search": "sqlite3"})
     );
     assert!(root.join("page/index.html").exists());
-    // The page takes the protocol from solid-ditto/plugin-page, whose version page/src/protocol.test.ts
-    // checks against the manifest's page.protocol.
-    let protocol = fs::read_to_string(root.join("page/src/protocol.ts")).unwrap();
-    assert!(protocol.contains("from \"solid-ditto/plugin-page\""));
+    // The page speaks to Prompting Time through solid-ditto/plugin-page's connectHost, whose protocol
+    // version page/src/protocol.test.ts checks against the manifest's page.protocol.
+    let store = fs::read_to_string(root.join("page/src/store.ts")).unwrap();
+    assert!(store.contains("connectHost") && store.contains("from \"solid-ditto/plugin-page\""));
     let checked = fs::read_to_string(root.join("page/src/protocol.test.ts")).unwrap();
     assert!(checked.contains("expect(PROTOCOL_VERSION).toBe(manifest.page.protocol)"));
 }
