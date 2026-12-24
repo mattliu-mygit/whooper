@@ -2053,6 +2053,10 @@ a coherent change, not after every edit, since a review is a paid 10 to 30 minut
 the result, and to check each finding, fix what holds, and say why it left the rest. Link it where
 your agents load skills, such as `ln -s ~/whooper-public/skills/whooper-review-local-work ~/.agents/skills/`
 and the same into `~/.claude/skills/`.
+`skills/use-whooper/SKILL.md` teaches an agent the rest of Whooper: reading reviews with `status`,
+`reviews`, and `show`, asking about one, swarms, captures, fixes, drafts, and settings, and that it
+runs `submit`, `approval`, and the other confirmed commands only with `--print`, for you to confirm.
+Link it the same way, into `~/.agents/skills/` or `~/.claude/skills/`.
 
 ## Request a review
 

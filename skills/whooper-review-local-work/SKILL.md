@@ -50,12 +50,16 @@ Useful options (each overrides the user's `[local]`, `[review]`, or `[swarm]` se
 
 | Option | Use |
 | --- | --- |
+| `--repo owner/repo` | Name the repo when no remote of the checkout names one Whooper reviews |
 | `--base REF` | Compare to another branch, such as the parent of a stacked branch |
 | `--committed` | Leave uncommitted changes out, and untracked files such as scratch notes, which the review otherwise takes in |
 | `--skip gaps,mutation` | Finish sooner; steps: setup, gaps, connections, examples, mutation |
 | `--sessions 1` | One review session instead of the user's setting |
+| `--skills a,b` | Load only these review skills |
+| `--timeout MIN` | The review's time limit in minutes |
 | `--swarm N` | Then start N agents (up to 6) that try to break the change, and wait for them |
 | `--swarm-angles trust,inputs` | Pick the swarm's angles: inputs, failures, concurrency, callers, trust, tests |
+| `--swarm-timeout MIN` | Each swarm agent's time limit |
 | `--capture` | Then run the change at base and head and save what it shows; useful for UI, CLI, and API changes |
 | `--ai`, `--model`, `--swarm-ai`, `--swarm-model` | Run on another AI or model |
 
@@ -68,12 +72,18 @@ work"; you are the one who acts on it.
 `--json` prints `status` (`reviewed`, `skipped`, or `failed` with `failure`), `verdict`
 (`approve_once_ci_passes` or `look_first`) with `verdict_reason`, `findings` (each `path`, `line`,
 `kind`, `title`, and `draft`, the comment as the user would post it), and `swarm` (each agent's
-`angle`, `status`, and `answer`, which lists the breaks it reproduced with the command that shows
-each), or `swarm_error` when the swarm couldn't start, and with `--capture`, `capture`: its `status` (`captured`, `not_showable` with why in
+`chat`, `angle`, `title`, `status` (`answered`, `stopped`, or `failed` with `error`), and `answer`,
+which lists the breaks it reproduced with the command that shows each), or `swarm_error` when the
+swarm couldn't start, and with `--capture`, `capture`: its `status` (`captured`, `not_showable` with why in
 `summary`, or `failed` with `problem`), `folder`, and `frames`. Each frame's `base` and `head` are
 files in `folder`: PNG screenshots, with `boxes` (x, y, width, height in pixels) around what differs,
 or text outputs, with `base_changed` and `head_changed` line numbers counted from 0. Open the files to
 check what changed matches what the change meant to do. The command exits 1 when the review failed.
+Without `--wait`, `--json` prints only `run_id`, `status` `reviewing`, and `run`, the run folder.
+
+Each swarm agent and the capture is an Ask conversation. To ask a swarm agent about a break, or the
+review about a finding, use `whooper ask` as the [`use-whooper`](../use-whooper/SKILL.md) skill
+says, such as `whooper ask <run-id> --chat <chat> 'Does this break on an empty list too?' --wait`.
 
 ## Act on it
 
