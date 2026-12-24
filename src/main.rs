@@ -57,7 +57,6 @@ mod rereview;
 mod review;
 mod review_decision;
 mod review_message;
-mod rewrite;
 mod round;
 mod sandbox_check;
 mod schema;
@@ -187,18 +186,13 @@ enum Command {
     },
     /// Queues another review of each PR, by a run ID or owner/repo#123, and asks whooper run to start
     /// it now; it unparks the PR, and unmarks it as done or removed.
-    // retry, its old name, still works for scripts and for a Prompting Time that read the manifest
-    // before the rename.
-    #[command(alias = "retry")]
     Rerun {
         #[arg(long = "item")]
         item: Vec<String>,
         pr_ref: Option<String>,
         /// Asks for a full review, of the whole PR rather than what changed since its earlier review,
         /// which the review agent may not skip, as Review anyway does.
-        // --force-full, its old name, still works for a Prompting Time that read the manifest before
-        // the rename.
-        #[arg(long, alias = "force-full")]
+        #[arg(long)]
         full: bool,
     },
     /// Stops running reviews, by a run ID or owner/repo#123, which then show as stopped by you, and
@@ -370,24 +364,9 @@ enum Command {
         #[arg(allow_hyphen_values = true, num_args = 0..)]
         args: Vec<String>,
     },
-    /// Rewrites a finished review's places to look in plain words with the agent that answers asks,
-    /// keeping each place's lines: <run-id>, or --item <run-id> for each of several, at most [review]
-    /// parallel at once; <run-id> --stop stops one. Reads the review's record; posts nothing.
-    #[command(name = "rewrite-places")]
-    RewritePlaces {
-        #[arg(allow_hyphen_values = true, num_args = 0..)]
-        args: Vec<String>,
-    },
-    /// Writes a finished review's About this PR, in plain words for a reader new to the
-    /// codebase, with the agent that rewrites places: <run-id>, or --item <run-id> for each of
-    /// several; <run-id> --stop stops one. Reads the review's record and the PR's head; posts nothing.
-    Explain {
-        #[arg(allow_hyphen_values = true, num_args = 0..)]
-        args: Vec<String>,
-    },
     /// Explains one changed function, or hunk, of a finished review for the page's explain button:
     /// what it does, what the PR changed in it and why, its callers, and questions to ask next, with
-    /// the agent that rewrites places on its ask model, reading the review's head read-only; saves it
+    /// the AI [jobs] rewrite_places names, on its ask model, reading the review's head read-only; saves it
     /// in the run's folder, and prints a saved one at once: <run-id> --file <path> --name <name>
     /// --lines <first>-<last>; --stop instead of --lines stops one. Posts nothing.
     #[command(name = "explain-code")]
@@ -766,7 +745,6 @@ fn run(cli: Cli) -> Result<()> {
             agent.to_string_lossy()
         )
     }
-    intent::migrate(&config::state_dir())?;
     match cli.command {
         Command::Settings { args } => {
             let config = config::load()?;
@@ -837,8 +815,6 @@ fn run(cli: Cli) -> Result<()> {
             let e = std::process::Command::new(&args[0]).args(&args[1..]).exec();
             fail!("whooper-provider-serve: can't start {}: {e}", args[0])
         }
-        Command::RewritePlaces { args } => return rewrite::rewrite_places(&args),
-        Command::Explain { args } => return rewrite::explain(&args),
         Command::ExplainCode { args } => return code_explain::explain_code(&args),
         Command::CheckOverview { path } => return diff::check_command(&path),
         Command::Approval {
@@ -1272,7 +1248,7 @@ fn usage(command: &str) -> Option<&'static str> {
         "review-message" => {
             "usage: whooper review-message show <run-id> | edit <run-id> (<text> | --file <path>) [--was <sha256>] [--print] [--expect <fingerprint>] | comment <run-id> (<text> | --file <path>) [--print] [--expect <fingerprint>]"
         }
-        "rerun" | "retry" => {
+        "rerun" => {
             "usage: whooper rerun (<ref> | --item <ref>...) [--full], a ref being a run ID or owner/repo#123"
         }
         "stop" => {

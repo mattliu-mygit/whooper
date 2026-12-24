@@ -1,5 +1,5 @@
 //! whooper explain-code: explains one changed function, or one hunk, of a finished review, on the
-//! page's click, with the agent that rewrites places, on the agent's ask model: what the code does for
+//! page's click, with the AI [jobs] rewrite_places names, on the agent's ask model: what the code does for
 //! its caller or user, what the PR changed in it and why, who calls it and what the change does there,
 //! and two or three questions to ask next.
 //!
@@ -21,7 +21,7 @@ use sha2::{Digest, Sha256};
 
 use crate::config::Whooper;
 use crate::fsx::{self, Exit, Result};
-use crate::proc;
+use crate::proc::{self, Ended};
 
 const TAG: &str = "whooper-explain-code";
 const USAGE: &str = "usage: whooper explain-code <run-id> --file <path> --name <name> --lines <first>-<last>, or whooper explain-code <run-id> --file <path> --name <name> --stop";
@@ -209,8 +209,7 @@ fn explain(
     unit: &Unit,
     patch: &str,
 ) -> Result<String> {
-    let reviewed_by = fsx::str_of(ran, "agent").unwrap_or("null").to_string();
-    let agent = whooper.agent_on_review("rewrite_places", &reviewed_by);
+    let agent = whooper.agent("rewrite_places");
     if crate::agent::Agent::from_name(&agent).is_none() {
         return Err(die(format!(
             "{} ran on {agent}, which Whooper cannot run",
@@ -331,8 +330,8 @@ fn write_explanation(
             callers: &callers,
         },
     )?;
-    let text = crate::rewrite::read_agent(whooper, agent, run, prefix, true, TAG, &prompt)?;
-    let answer = crate::rewrite::json_in(&text).map_err(die)?;
+    let text = read_agent(whooper, agent, run, prefix, true, TAG, &prompt)?;
+    let answer = json_in(&text).map_err(die)?;
     check(&answer, tree.as_deref().ok()).map_err(die)
 }
 
@@ -525,6 +524,88 @@ fn stop_explaining(run: &Path, record: &Path) -> Result<String> {
     }
     let _ = fs::remove_file(&marker);
     Ok("stopped the explanation; nothing was saved".into())
+}
+
+/// Runs agent on prompt_text with an ask's read-only tools, on its ask model with ask_model, and
+/// returns its answer. Its files go beside prefix: <prefix>.prompt.md, the transcript, the error
+/// output, and while a Claude or Codex agent works, <prefix>.steps.txt, one line per tool it called.
+/// tag starts its errors, such as whooper-explain.
+fn read_agent(
+    whooper: &Whooper,
+    agent: &str,
+    run: &Path,
+    prefix: &Path,
+    ask_model: bool,
+    tag: &str,
+    prompt_text: &str,
+) -> Result<String> {
+    let die = |message: String| Exit::new(1, format!("{tag}: {message}"));
+    let with = |suffix: &str| PathBuf::from(format!("{}{suffix}", prefix.display()));
+    let prompt = with(".prompt.md");
+    fsx::write_file(&prompt, prompt_text, false)?;
+    let work = tempfile::tempdir()?;
+    let answer = work.path().join("answer.md");
+    // Claude's and Codex's transcripts name each tool the agent calls as it calls it; Devin's has
+    // them only at the end.
+    let streaming = crate::agent::streams(agent, false).then(|| {
+        crate::ask::Streaming::start(
+            agent,
+            with(".transcript.jsonl"),
+            work.path().join("partial.md"),
+            with(".steps.txt"),
+            vec![run.to_path_buf()],
+            Vec::new(),
+            None,
+        )
+    });
+    let env = vec![("WHOOPER_RUN".to_string(), run.display().to_string())];
+    let minutes = whooper.limits.ask;
+    let ended = crate::agent::run(
+        whooper,
+        agent,
+        &crate::agent::Job::Read {
+            prompt: &prompt,
+            answer: &answer,
+            prefix,
+            run,
+            ask_model,
+        },
+        Duration::from_secs_f64(minutes * 60.0),
+        None,
+        &env,
+    );
+    if let Some(streaming) = streaming {
+        streaming.stop();
+    }
+    let code = match ended? {
+        Ended::Stopped => return Err(proc::stopped()),
+        Ended::TimedOut => {
+            return Err(die(format!(
+                "the agent passed its {}-minute limit, [ask] timeout_minutes; see {}.*",
+                fsx::number(minutes),
+                prefix.display()
+            )));
+        }
+        Ended::Exited(code) => code,
+    };
+    let text = fsx::read_text(&answer).unwrap_or_default();
+    if code != 0 || text.trim().is_empty() {
+        return Err(die(format!(
+            "the agent exited {code} without an answer; see {}.*",
+            prefix.display()
+        )));
+    }
+    Ok(text)
+}
+
+/// The JSON object in an agent's answer, around which it may have put a Markdown fence or a line of
+/// text, or why there is none.
+fn json_in(text: &str) -> std::result::Result<Value, String> {
+    let (Some(start), Some(end)) = (text.find('{'), text.rfind('}')) else {
+        return Err("the agent's answer holds no JSON object".into());
+    };
+    serde_json::from_str(&text[start..=end.max(start)])
+        .map_err(|e| format!("the agent's answer is not JSON: {e}"))
 }
 
 #[cfg(test)]

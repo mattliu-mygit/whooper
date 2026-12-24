@@ -43,14 +43,16 @@ describe("the page's layout around code", () => {
   }, 30_000);
 });
 
-// The walkthrough's links, such as Explain this PR, were in the code's font, as if they were code.
+// The walkthrough's links were in the code's font, as if they were code.
 describe("the walkthrough's links", () => {
   it("are in the page's font, and only a link that names code, such as a file and line, is in the code's", async () => {
     openReview(RETRY_RUN);
     await walkthrough();
-    const explain = await screen.findByRole("button", { name: "Explain this PR" }, SLOW);
-    const links = [explain, ...document.querySelectorAll<HTMLElement>(".walk-link:not(.walk-more)")];
-    expect(links.length).toBeGreaterThan(1);
+    const links = await waitFor(() => {
+      const found = [...document.querySelectorAll<HTMLElement>(".walk-link:not(.walk-more)")];
+      expect(found.length).toBeGreaterThan(0);
+      return found;
+    }, SLOW);
     for (const link of links) expect(getComputedStyle(link).fontFamily, link.textContent!).toBe("var(--s-font-body)");
     const code = document.createElement("button");
     code.className = "walk-link walk-link-code";

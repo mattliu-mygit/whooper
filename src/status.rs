@@ -427,9 +427,6 @@ fn summarize(run: &Path, schema: &Value) -> Value {
         "ended_at": modified_unix(&run.join("failure.txt")).or_else(|| modified_unix(&run.join("findings.json"))).or_else(|| modified_unix(&run.join(NOT_REVIEWED))),
         "rebased": rebased(run),
         "follow_up": follow_up_counts(run),
-        // Whether the overview's places are from before does, risk, and check, which whooper
-        // rewrite-places rewrites in plain words.
-        "old_places": fsx::read_json(&run.join("overview.json")).is_some_and(|o| crate::rewrite::old_places(&o)),
         "unposted": !unposted(run).is_null(),
     })
 }
@@ -1528,7 +1525,7 @@ impl<'a> Reader<'a> {
             }
             let (start, ahead) = self.user_start(repo, pr);
             let (group, actions, words) = if parked {
-                ("parked", json!(["retry"]), "parked".to_string())
+                ("parked", json!(["rerun"]), "parked".to_string())
             } else {
                 let words = start_words("Review", start, ahead, self.held());
                 ("reviewing", json!(["park", "unqueue"]), words)
@@ -1757,7 +1754,6 @@ impl<'a> Reader<'a> {
             } else {
                 Value::Null
             },
-            "old_places": ended_review("old_places") == true,
             "rerun_queued_at": rerun_at.map(|at| local_time(at as i64)),
             "rerun_runs_now": runs_now,
             "rerun_requested": request.as_ref().is_some_and(|l| str_of(l, "source") == Some("request")),
@@ -2486,12 +2482,12 @@ fn review_item(review: &Object, group: &str, now: &Zoned) -> Value {
         actions.push(if group == "not-reviewed" {
             "review-anyway"
         } else {
-            "retry"
+            "rerun"
         });
     }
     // A stalled review offers Stop, and Rerun review, which stops it first (work::rerun).
     if stalled {
-        actions.extend(["stop", "retry"]);
+        actions.extend(["stop", "rerun"]);
     }
     if review["submitted"].is_null() && group != "parked" && !nothing && repo.is_some() {
         actions.push("park");
@@ -2512,10 +2508,6 @@ fn review_item(review: &Object, group: &str, now: &Zoned) -> Value {
     let next_review = review.get("next_review").unwrap_or(&Value::Null);
     if next_review["can_start"] == true {
         actions.push("start-now");
-    }
-    // A review the user still decides on whose places are from before does, risk, and check.
-    if !running && review.get("old_places") == Some(&json!(true)) && review["submitted"].is_null() {
-        actions.push("rewrite-places");
     }
     let mut detail = vec![name];
     if let Some(author) = review["author"].as_str() {
@@ -3426,10 +3418,6 @@ pub fn show_review(state: &Path, run_id: &str, login: &str) -> Result<Value> {
         // A review with several sessions: which found each comment, the disputes and their checks, and
         // each other session's overview, examples, and places for the page's switch (src/sessions.rs).
         "sessions": if ended { crate::sessions::read(&run) } else { Value::Null },
-        // The rewrite of the places in plain words (whooper rewrite-places), while it runs and after.
-        "places_rewrite": crate::rewrite::read_record(crate::rewrite::Job::Places, &run),
-        // The writing of About this PR (whooper explain), while it runs and after.
-        "explain": crate::rewrite::read_record(crate::rewrite::Job::Explain, &run),
         // The explanations of changed functions the page asked for (whooper explain-code), oldest first.
         "code_explains": crate::code_explain::records(&run),
         "description": description,
@@ -3788,7 +3776,7 @@ mod tests {
             json!({"outcome": "running", "verdict": null, "needs_you": false, "ended_at": null});
         for (fields, actions) in [
             (running.clone(), json!(["park"])),
-            (json!({}), json!(["retry", "park", "done", "remove"])),
+            (json!({}), json!(["rerun", "park", "done", "remove"])),
             // Review anyway takes Rerun's place for a review the agent declined.
             (
                 json!({"skipped": true, "needs_you": false}),
@@ -3796,26 +3784,20 @@ mod tests {
             ),
             (
                 json!({"hold": "parked", "needs_you": false}),
-                json!(["retry", "done", "remove"]),
+                json!(["rerun", "done", "remove"]),
             ),
             // Done, it has no Mark done.
             (
                 json!({"hold": "done", "needs_you": false}),
-                json!(["retry", "park", "remove"]),
+                json!(["rerun", "park", "remove"]),
             ),
             (
                 with_fields(running.clone(), json!({"hold": "parked"})),
                 json!([]),
             ),
-            // Places from before does, risk, and check offer their rewrite, until the review is
-            // submitted.
             (
-                json!({"old_places": true}),
-                json!(["retry", "park", "done", "remove", "rewrite-places"]),
-            ),
-            (
-                json!({"old_places": true, "submitted": {"event": "COMMENT", "at": "x"}, "needs_you": false}),
-                json!(["retry", "remove"]),
+                json!({"submitted": {"event": "COMMENT", "at": "x"}, "needs_you": false}),
+                json!(["rerun", "remove"]),
             ),
         ] {
             let status = v2(vec![v2_review(5, 12, fields.clone())], json!({}));

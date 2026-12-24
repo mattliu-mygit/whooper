@@ -20,12 +20,11 @@ import { ConnectionsSummary } from "./Connections";
 import { DecideBar } from "./DecideBar";
 import { CaptureLine } from "./Capture";
 import { ExamplesLine } from "./Examples";
-import { AboutBody, aboutGist, aboutIsOld, aboutOf, aboutShows, ExplainRun, NO_EXPLAINER } from "./Explainer";
+import { AboutBody, aboutGist, aboutOf, aboutShows, NO_EXPLAINER } from "./Explainer";
 import { FlowDiagram } from "./FlowDiagram";
 import type { ReviewMemory } from "./memory";
 import { OverviewProblems } from "./OverviewProblems";
 import { PlaceText } from "./PlaceText";
-import { PlacesRewrite } from "./PlacesRewrite";
 import { DescriptionText, FoldSection } from "./Sections";
 import { StackMap, stackEntries } from "./StackMap";
 import { addressedText, YourComments, yourComments } from "./YourComments";
@@ -1034,7 +1033,6 @@ function WalkthroughView(props: Props) {
                   onOpen={(button) => openView("capture", button)}
                 />
               </Show>
-              <ExplainRun store={props.store} missing={aboutIsOld(overview())} />
             </FoldSection>
             <Show when={props.store.state.shown?.follow_up}>
               <FoldSection
@@ -1113,7 +1111,6 @@ function WalkthroughView(props: Props) {
               open={sectionOpen("places")}
               onToggle={(open) => setSectionOpen("places", open)}
             >
-              <PlacesRewrite store={props.store} />
               <Show when={places().length > 0} fallback={<p class="walk-muted">{TITLE} named no places to look.</p>}>
                 <div class="places-step" ref={stack.observe} data-places={runId} data-stacked={stack.narrow() ? "" : undefined}>
                   <div class="places-list" role="tablist" aria-orientation="vertical" aria-label="Places to look">

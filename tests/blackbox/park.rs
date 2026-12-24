@@ -68,7 +68,7 @@ fn a_parked_request_with_no_review_shows_in_parked_until_unparked_or_rerun() {
 
     // Parked, it shows in Parked, which reruns it or unparks it, as its group says.
     w.ok(&["park", pr]);
-    assert_eq!(request(&w), (json!("parked"), json!(["retry"])));
+    assert_eq!(request(&w), (json!("parked"), json!(["rerun"])));
     w.ok(&["park", pr, "--undo"]);
     assert_eq!(
         request(&w),

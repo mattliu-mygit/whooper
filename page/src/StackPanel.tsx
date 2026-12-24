@@ -118,7 +118,7 @@ function reviewMember(review: ListedReview, own: boolean, list: StackList, posit
     reason: review.not_reviewed_reason || review.verdict_reason || review.cause?.summary || null,
     drafts: reviewed ? commentsWords(review.findings, review.carried_drafts ?? 0) : null,
     selectable: own && (list === "past" || actions.length > 0 || review.hold === "parked"),
-    rerun: own && actions.includes("retry"),
+    rerun: own && actions.includes("rerun"),
     running: review.outcome === "running",
     own,
     request: null,
@@ -313,7 +313,7 @@ export function StackPanel(props: { store: PageStore; panel: StackPanelState; fi
     await feedback.run(action.pending(whatOf(fit), fit.length), async () => {
       let outcomes: Outcome[];
       try {
-        outcomes = await store.actOn("retry", fit.map((member) => member.key), action.flags);
+        outcomes = await store.actOn("rerun", fit.map((member) => member.key), action.flags);
       } finally {
         setActing(null);
       }

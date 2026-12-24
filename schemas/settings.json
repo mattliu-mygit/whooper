@@ -33,7 +33,7 @@
             "review": { "title": "Reviews", "enum": ["Same as above", "Claude Code", "Devin", "Codex CLI"] },
             "ask": { "title": "Ask", "enum": ["Same as above", "Claude Code", "Devin", "Codex CLI"] },
             "poll": { "title": "Slack poll", "description": "Reads the ask channel's posts and picks the review asks.", "enum": ["Same as above", "Claude Code", "Devin", "Codex CLI"] },
-            "rewrite_places": { "title": "Rewriting places", "enum": ["Same as above", "Claude Code", "Devin", "Codex CLI"] },
+            "rewrite_places": { "title": "Explaining code", "enum": ["Same as above", "Claude Code", "Devin", "Codex CLI"] },
             "swarm": { "title": "Swarm agents", "description": "The agents Swarm starts to try to break a PR. Same as above runs them on the AI Ask uses.", "enum": ["Same as above", "Claude Code", "Devin", "Codex CLI"] }
           }
         }
@@ -129,7 +129,7 @@
           "type": "object",
           "additionalProperties": false,
           "properties": {
-            "review_model": { "title": "Review model", "description": "Also looks up requests and rewrites places, and answers Ask unless the model for Ask is set.", "type": "string" },
+            "review_model": { "title": "Review model", "description": "Also looks up requests and explains code, and answers Ask unless the model for Ask is set.", "type": "string" },
             "ask_model": { "title": "Model for Ask (optional; defaults to the review model)", "type": "string" },
             "swarm_model": { "title": "Model for swarm agents (optional; defaults to the model for Ask)", "type": "string" },
             "fixes_model": { "title": "Model for the fix agent (optional; defaults to the model for swarm agents)", "description": "The model automatic fixes and Generate fixes run on, follow-ups in the fix conversation too.", "type": "string" },
@@ -216,7 +216,7 @@
       "properties": {
         "timeout_minutes": {
           "title": "Stop an answer after (minutes)",
-          "description": "whooper-ask stops a run that takes longer to answer a question about a review, and saves no answer. Any number above 0, such as 2.5, up to 60. It also bounds each run that rewrites places, explains a PR or its code, or finds the pull requests a request names.",
+          "description": "whooper-ask stops a run that takes longer to answer a question about a review, and saves no answer. Any number above 0, such as 2.5, up to 60. It also bounds each run that explains a changed function or finds the pull requests a request names.",
           "type": "number",
           "exclusiveMinimum": 0,
           "maximum": 60

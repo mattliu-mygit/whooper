@@ -499,7 +499,7 @@ describe("Whooper's page with the fake host", () => {
     expect(rerun).toBeDisabled();
     fireEvent.click(rerun);
     await enabled(() => screen.getByRole("button", { name: "Rerun review" }));
-    expect(host.calls("retry")).toEqual([]);
+    expect(host.calls("rerun")).toEqual([]);
   });
 
   it("parks a review that still runs, which stops it", async () => {
@@ -573,7 +573,7 @@ describe("Whooper's page with the fake host", () => {
     expect(screen.queryByRole("button", { name: "Check now" })).not.toBeInTheDocument();
     expect(await screen.findByText("Rerun queued · starts next")).toBeInTheDocument();
     expect(host.calls("check")).toEqual([]);
-    expect(host.calls("retry")).toEqual([[failed]]);
+    expect(host.calls("rerun")).toEqual([[failed]]);
   });
 
   it("shows a failed setup script's last lines and where its whole log is", async () => {

@@ -286,13 +286,6 @@ pub fn load_checked() -> Result<(Config, Limits)> {
         lay_over(&mut config.values, &overlay);
     }
     let limits = check(&config.values)?;
-    // Once per process, which may load the config for each review it runs.
-    static WARNED: std::sync::Once = std::sync::Once::new();
-    WARNED.call_once(|| {
-        for warning in &limits.warnings {
-            eprintln!("{warning}");
-        }
-    });
     Ok((config, limits))
 }
 
@@ -369,10 +362,6 @@ pub struct Limits {
     pub node_modules_gb: f64,
     pub history_days: i64,
     pub clone_gb: f64,
-    /// What the config's settings risk, which load_checked prints once, such as a review at full on a
-    /// provider. A run at full on this Mac warns as it starts instead (once::spec), so the page's
-    /// status reads don't print it.
-    pub warnings: Vec<String>,
 }
 
 /// How much a review's agent may do without asking, [agents.<agent>] review_level, and a fix
@@ -613,21 +602,15 @@ pub fn check(values: &Object) -> Result<Limits> {
             config_path().display()
         )
     };
-    // [review] parallel, local_parallel's old name, counts while local_parallel is absent.
     let review_table = table(values, "review");
-    let key = if review_table.contains_key("local_parallel") {
-        "local_parallel"
-    } else {
-        "parallel"
-    };
-    let local_parallel = match review_table.get(key) {
+    let local_parallel = match review_table.get("local_parallel") {
         None => Some(REVIEW_PARALLEL),
         given => whole(given),
     };
     let Some(local_parallel) = local_parallel.filter(|n| (1..=MAX_REVIEW_PARALLEL).contains(n))
     else {
         fail!(
-            "whooper: [review] {key} takes a whole number of reviews from 1 to {MAX_REVIEW_PARALLEL}; see {}",
+            "whooper: [review] local_parallel takes a whole number of reviews from 1 to {MAX_REVIEW_PARALLEL}; see {}",
             config_path().display()
         )
     };
@@ -854,13 +837,6 @@ pub fn check(values: &Object) -> Result<Limits> {
             config_path().display()
         )
     }
-    let mut warnings = Vec::new();
-    if review_table.contains_key("parallel") {
-        warnings.push(format!(
-            "whooper: warning: [review] parallel is now named local_parallel; rename it in {}",
-            config_path().display()
-        ));
-    }
     let review_skip = steps("review", table(values, "review").get("skip"), &REVIEW_SKIP)?;
     for (table, agents) in [
         ("[swarm] agents", swarm_agents as usize),
@@ -899,7 +875,6 @@ pub fn check(values: &Object) -> Result<Limits> {
         node_modules_gb,
         history_days,
         clone_gb,
-        warnings,
     })
 }
 
@@ -1246,48 +1221,34 @@ pub fn next_round(schedule: &Schedule, earliest: DateTime) -> DateTime {
     unreachable!("a schedule names at least one day")
 }
 
-/// The AI every job runs on unless [jobs] names another for it: the config's `ai`, else, for a config
-/// from before `ai`, the one [jobs] review names, else Claude Code.
+/// The AI every job runs on unless [jobs] names another for it: the config's `ai`, else Claude Code.
 fn ai(values: &Object) -> String {
     values
         .get("ai")
         .and_then(Value::as_str)
-        .or_else(|| table(values, "jobs").get("review").and_then(Value::as_str))
         .unwrap_or("claude")
         .to_string()
 }
 
-/// The AI job runs on (Whooper::agent and Whooper::agent_on_review), where reviewed_by is the AI of the
-/// review an ask or a rewrite of places is of.
-fn job_agent(values: &Object, job: &str, reviewed_by: Option<&str>) -> String {
-    let jobs = table(values, "jobs");
-    let named = |job: &str| jobs.get(job).and_then(Value::as_str);
-    if let Some(agent) = named(job) {
-        return agent.to_string();
+/// The AI job runs on (Whooper::agent): the one [jobs] names for it, else `ai`'s.
+fn job_agent(values: &Object, job: &str) -> String {
+    match table(values, "jobs").get(job).and_then(Value::as_str) {
+        Some(agent) => agent.to_string(),
+        // A swarm's agents are asks, so without a [jobs] swarm they run on the ask's AI.
+        None if job == "swarm" => job_agent(values, "ask"),
+        None => ai(values),
     }
-    // A swarm's agents are asks, so without a [jobs] swarm they run on the ask's AI.
-    if job == "swarm" {
-        return job_agent(values, "ask", reviewed_by);
-    }
-    let before_ai = match job {
-        _ if values.contains_key("ai") => None,
-        "ask" => reviewed_by,
-        "rewrite_places" => named("ask").or(reviewed_by),
-        _ => None,
-    };
-    before_ai.map_or_else(|| ai(values), str::to_string)
 }
 
 /// The settings form's AI choices for values: `use`, the AI every job runs on, and under advanced each
-/// of JOBS's own AI, or "Same as above". A job [jobs] leaves out that a config from before `ai` runs
-/// on another AI, as a rewrite of places runs on [jobs] ask's, shows that AI.
+/// of JOBS's own AI, or "Same as above".
 fn ai_settings(values: &Object) -> Value {
     let label = |name: &str| Agent::from_name(name).map_or(name.to_string(), |a| a.label().into());
     let every = ai(values);
     let advanced: Map<String, Value> = JOBS
         .iter()
         .map(|&job| {
-            let agent = job_agent(values, job, None);
+            let agent = job_agent(values, job);
             let named = table(values, "jobs").contains_key(job);
             // A swarm without [jobs] swarm follows the ask's AI, which "Same as above" says for it.
             let shown = if named || (job != "swarm" && agent != every) {
@@ -1304,8 +1265,7 @@ fn ai_settings(values: &Object) -> Value {
 /// Saves the settings form's AI choices, change, in config.toml's own words: `use` as `ai`, and each
 /// job's choice under advanced as [jobs] <job>, or no [jobs] <job> for "Same as above". A choice the
 /// form already showed for the config as it was, before (ai_settings), changes nothing, so saving
-/// back what settings get printed rewrites no line. The first save of `ai` in a config from before it
-/// also writes each job the form showed on an AI of its own, so each job keeps the AI the form showed.
+/// back what settings get printed rewrites no line.
 fn save_ai(document: &mut DocumentMut, before: &Object, change: &Object) {
     let shown = ai_settings(before);
     let name = |label: &Value| {
@@ -1328,17 +1288,6 @@ fn save_ai(document: &mut DocumentMut, before: &Object, change: &Object) {
         .filter(|label| **label != shown["use"])
         .and_then(name)
     {
-        if !before.contains_key("ai") {
-            for job in JOBS {
-                let label = &shown["advanced"][job];
-                if !advanced.contains_key(job)
-                    && !table(before, "jobs").contains_key(job)
-                    && label != SAME_AI
-                {
-                    jobs.extend(name(label).map(|n| (job.to_string(), n)));
-                }
-            }
-        }
         let new = !document.contains_key("ai");
         merge(
             document.as_table_mut(),
@@ -1412,14 +1361,14 @@ pub fn read_settings(values: &Object) -> Result<Value> {
     );
     with(
         "review",
-        json!({"timeout_minutes": REVIEW_TIMEOUT_MINUTES, "local_parallel": table(values, "review").get("parallel").cloned().unwrap_or(json!(REVIEW_PARALLEL)),
+        json!({"timeout_minutes": REVIEW_TIMEOUT_MINUTES, "local_parallel": REVIEW_PARALLEL,
                "provider_parallel": PROVIDER_PARALLEL, "sessions": REVIEW_SESSIONS,
                "sandbox_keep_minutes": SANDBOX_KEEP_MINUTES,
                "stall_minutes": REVIEW_STALL_MINUTES, "test_gaps_minutes": TEST_GAPS_MINUTES,
                "skip": REVIEW_SKIP})
-            .as_object()
-            .cloned()
-            .unwrap(),
+        .as_object()
+        .cloned()
+        .unwrap(),
     );
     with(
         "ask",
@@ -1481,7 +1430,7 @@ pub fn read_settings(values: &Object) -> Result<Value> {
     // installed (the manifest's prerequisites' only_when).
     settings["runs_on"] = JOBS
         .iter()
-        .map(|&job| (job.to_string(), json!(job_agent(values, job, None))))
+        .map(|&job| (job.to_string(), json!(job_agent(values, job))))
         .collect::<Map<String, Value>>()
         .into();
     // Not a setting either: the programs the config's work runs besides the AIs, for the manifest's
@@ -1531,14 +1480,6 @@ pub fn write_settings(values: &Value) -> Result<()> {
         .expect("the schema takes an object")
         .clone();
     let ai = values.remove("ai");
-    // A saved local_parallel takes the place of its old name, parallel.
-    if values
-        .get("review")
-        .is_some_and(|r| r.get("local_parallel").is_some())
-        && let Some(review) = document.get_mut("review").and_then(Item::as_table_mut)
-    {
-        review.remove("parallel");
-    }
     merge(document.as_table_mut(), &values);
     if let Some(Value::Object(ai)) = ai {
         save_ai(&mut document, &parse(&before, &path)?, &ai);
@@ -1674,8 +1615,7 @@ pub struct Repo {
     pub setup: Option<PathBuf>,
     pub teardown: Option<PathBuf>,
     /// The environment file a review of the repo on a provider makes its environments by
-    /// (src/environment_file.rs): eevee's for the repo, else one the table's `environment` names,
-    /// relative to the config's folder, from before eevee kept them.
+    /// (src/environment_file.rs), eevee's for the repo, when there is one.
     pub environment: Option<PathBuf>,
 }
 
@@ -1771,17 +1711,9 @@ impl Whooper {
         required(&self.values, section, key).map(str::to_string)
     }
 
-    /// The AI job runs on, review or poll: the one [jobs] names for it, else `ai`'s (ai).
+    /// The AI job runs on, such as review, ask, or swarm: the one [jobs] names for it, else `ai`'s.
     pub fn agent(&self, job: &str) -> String {
-        job_agent(&self.values, job, None)
-    }
-
-    /// The AI an ask or a rewrite of places (job, ask or rewrite_places) of a review reviewed_by did
-    /// runs on: the one [jobs] names for it, else the config's `ai`. A config from before `ai` keeps
-    /// what Whooper did then: an ask runs on the review's AI, and a rewrite of places on the one [jobs]
-    /// ask names, else the review's.
-    pub fn agent_on_review(&self, job: &str, reviewed_by: &str) -> String {
-        job_agent(&self.values, job, Some(reviewed_by))
+        job_agent(&self.values, job)
     }
 
     /// One of an agent's settings, such as [agents.claude] review_model, as text, or None.
@@ -1925,16 +1857,12 @@ impl Whooper {
                 .and_then(Value::as_str)
                 .map(|s| self.dir.join(s))
         };
-        // eevee's file for the repo, else, for one release, the one the table names.
-        let eevee = crate::environment_file::path_of(repo)?;
+        let environment = crate::environment_file::path_of(repo)?;
         Ok(Repo {
             clone: repo_clone(repo),
             setup: script("setup"),
             teardown: script("teardown"),
-            environment: match eevee.is_file() {
-                true => Some(eevee),
-                false => script("environment"),
-            },
+            environment: environment.is_file().then_some(environment),
         })
     }
 
@@ -2093,15 +2021,17 @@ mod tests {
     /// The AI each of JOBS runs on for config, for a review Devin did.
     fn runs_on(config: Value) -> Vec<String> {
         let config = values(config);
-        JOBS.map(|job| job_agent(&config, job, Some("devin")))
-            .to_vec()
+        JOBS.map(|job| job_agent(&config, job)).to_vec()
     }
 
     #[test]
-    fn each_job_runs_on_its_own_ai_else_on_ai_else_where_a_config_from_before_ai_ran_it() {
+    fn each_job_runs_on_its_own_ai_else_on_ai() {
         // review, ask, poll, rewrite_places, swarm
         for (config, want) in [
-            (json!({}), ["claude", "devin", "claude", "devin", "devin"]),
+            (
+                json!({}),
+                ["claude", "claude", "claude", "claude", "claude"],
+            ),
             (
                 json!({"ai": "codex"}),
                 ["codex", "codex", "codex", "codex", "codex"],
@@ -2114,23 +2044,9 @@ mod tests {
                 json!({"ai": "claude", "jobs": {"rewrite_places": "codex"}}),
                 ["claude", "claude", "claude", "codex", "claude"],
             ),
-            // A config from before ai: an ask runs on the review's AI, unless [jobs] ask names one, and
-            // a rewrite of places on [jobs] ask's, else the review's, as they did.
-            (
-                json!({"jobs": {"review": "devin", "poll": "devin", "ask": "claude", "summary": "devin"}}),
-                ["devin", "claude", "devin", "claude", "claude"],
-            ),
-            (
-                json!({"jobs": {"review": "claude", "poll": "claude"}}),
-                ["claude", "devin", "claude", "devin", "devin"],
-            ),
         ] {
             assert_eq!(runs_on(config.clone()), want, "{config}");
         }
-        // With no review to go by, as for settings get, an ask runs on the reviews' AI.
-        let before_ai = values(json!({"jobs": {"review": "devin", "poll": "claude"}}));
-        assert_eq!(job_agent(&before_ai, "ask", None), "devin");
-        assert_eq!(job_agent(&before_ai, "rewrite_places", None), "devin");
     }
 
     #[test]
@@ -2142,14 +2058,6 @@ mod tests {
         assert_eq!(
             ai_settings(&values(json!({"ai": "codex", "jobs": {"ask": "codex"}}))),
             json!({"use": "Codex CLI", "advanced": {"review": SAME_AI, "ask": "Codex CLI", "poll": SAME_AI, "rewrite_places": SAME_AI, "swarm": SAME_AI}})
-        );
-        // A config from before ai: the reviews' AI is the one above, and a rewrite of places shows the
-        // AI [jobs] ask names, which it runs on.
-        assert_eq!(
-            ai_settings(&values(
-                json!({"jobs": {"review": "devin", "poll": "devin", "ask": "claude"}})
-            )),
-            json!({"use": "Devin", "advanced": {"review": "Devin", "ask": "Claude Code", "poll": "Devin", "rewrite_places": "Claude Code", "swarm": SAME_AI}})
         );
     }
 
@@ -2292,9 +2200,9 @@ mod tests {
     #[test]
     fn a_swarm_runs_on_the_asks_ai_unless_jobs_names_its_own() {
         let config = values(json!({"ai": "claude", "jobs": {"ask": "devin"}}));
-        assert_eq!(job_agent(&config, "swarm", None), "devin");
+        assert_eq!(job_agent(&config, "swarm"), "devin");
         let config = values(json!({"ai": "claude", "jobs": {"ask": "devin", "swarm": "codex"}}));
-        assert_eq!(job_agent(&config, "swarm", None), "codex");
+        assert_eq!(job_agent(&config, "swarm"), "codex");
     }
 
     #[test]
@@ -2383,12 +2291,10 @@ mod tests {
         let with = |agent: &str, level: Value| {
             let v = values(json!({"review": {"timeout_minutes": 45},
                                   "agents": {agent: {"review_level": level}}}));
-            check(&v)
-                .map(|limits| limits.warnings)
-                .map_err(|e| e.message)
+            check(&v).map(|_| ()).map_err(|e| e.message)
         };
         for agent in ["claude", "devin", "codex"] {
-            assert_eq!(with(agent, json!("auto")), Ok(vec![]), "{agent}");
+            assert_eq!(with(agent, json!("auto")), Ok(()), "{agent}");
             assert_eq!(
                 with(agent, json!("always")).unwrap_err(),
                 format!(
@@ -2405,7 +2311,7 @@ mod tests {
             ("devin", "full"),
             ("codex", "full"),
         ] {
-            assert_eq!(with(agent, json!(level)), Ok(vec![]), "{agent} {level}");
+            assert_eq!(with(agent, json!(level)), Ok(()), "{agent} {level}");
         }
         for level in ["ask", "full"] {
             assert_eq!(
@@ -2429,14 +2335,12 @@ mod tests {
         let with = |agent: &str, level: Value| {
             let v = values(json!({"review": {"timeout_minutes": 45},
                                   "agents": {agent: {"fixes_level": level}}}));
-            check(&v)
-                .map(|limits| limits.warnings)
-                .map_err(|e| e.message)
+            check(&v).map(|_| ()).map_err(|e| e.message)
         };
         // Claude too: a fix agent answers in text, so it runs as a session at any level.
         for agent in ["claude", "devin", "codex"] {
             for level in ["auto", "ask", "full"] {
-                assert_eq!(with(agent, json!(level)), Ok(vec![]), "{agent} {level}");
+                assert_eq!(with(agent, json!(level)), Ok(()), "{agent} {level}");
             }
             assert_eq!(
                 with(agent, json!(true)).unwrap_err(),
@@ -2571,10 +2475,8 @@ mod tests {
         };
         let limits = with("local_parallel", None).unwrap();
         assert_eq!((limits.local_parallel, limits.provider_parallel), (3, 5));
-        assert!(limits.warnings.is_empty(), "{:?}", limits.warnings);
         for (key, most) in [
             ("local_parallel", MAX_REVIEW_PARALLEL),
-            ("parallel", MAX_REVIEW_PARALLEL),
             ("provider_parallel", MAX_PROVIDER_PARALLEL),
         ] {
             for good in [1, 2, most] {
@@ -2603,26 +2505,12 @@ mod tests {
                 );
             }
             // The settings form's schema gives the same bounds.
-            if key != "parallel" {
-                let schema = &settings_schema().unwrap()["properties"]["review"]["properties"][key];
-                assert_eq!(
-                    (&schema["minimum"], &schema["maximum"], &schema["type"]),
-                    (&json!(1), &json!(most), &json!("integer"))
-                );
-            }
+            let schema = &settings_schema().unwrap()["properties"]["review"]["properties"][key];
+            assert_eq!(
+                (&schema["minimum"], &schema["maximum"], &schema["type"]),
+                (&json!(1), &json!(most), &json!("integer"))
+            );
         }
-        // parallel, local_parallel's old name, still counts with a warning to rename it, and gives
-        // way to local_parallel.
-        let old = with("parallel", Some(json!(2))).unwrap();
-        assert!(
-            old.warnings[0].contains("[review] parallel is now named local_parallel"),
-            "{:?}",
-            old.warnings
-        );
-        let both = check(&values(json!({"jobs": {"review": "claude", "poll": "claude"},
-                                       "review": {"timeout_minutes": 45, "parallel": 2, "local_parallel": 4}})))
-        .unwrap();
-        assert_eq!(both.local_parallel, 4);
         let read = |review: Value| read_settings(&values(json!({ "review": review }))).unwrap();
         let defaults = read(json!({"timeout_minutes": 45}));
         assert_eq!(
@@ -2631,11 +2519,6 @@ mod tests {
                 &defaults["review"]["provider_parallel"]
             ),
             (&json!(REVIEW_PARALLEL), &json!(PROVIDER_PARALLEL))
-        );
-        assert_eq!(read(json!({"parallel": 2}))["review"]["local_parallel"], 2);
-        assert_eq!(
-            read(json!({"parallel": 2, "local_parallel": 4}))["review"]["local_parallel"],
-            4
         );
     }
 
@@ -2896,7 +2779,6 @@ mod tests {
                 fixes_timeout: FIXES_TIMEOUT_MINUTES,
                 local: Default::default(),
                 review_skip: Vec::new(),
-                warnings: Vec::new(),
             },
             state: PathBuf::new(),
             login: String::new(),
@@ -2957,7 +2839,6 @@ mod tests {
                 fixes_timeout: FIXES_TIMEOUT_MINUTES,
                 local: Default::default(),
                 review_skip: Vec::new(),
-                warnings: Vec::new(),
             },
             state: PathBuf::new(),
             login: String::new(),

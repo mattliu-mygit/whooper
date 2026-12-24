@@ -339,9 +339,7 @@ pub fn review_local(args: &[String]) -> Result<()> {
     // A swarm on a provider whose repo or AI can't run there is refused now too. When the review runs
     // on the same provider, the swarm starts from the setup snapshot the review keeps.
     if o.wait && agents > 0 {
-        let ai = o.swarm.ai.clone().unwrap_or_else(|| {
-            whooper.agent_on_review("swarm", &o.ai.clone().unwrap_or(whooper.agent("review")))
-        });
+        let ai = o.swarm.ai.clone().unwrap_or_else(|| whooper.agent("swarm"));
         crate::swarm_place::for_repo(&whooper, &repo, &ai)?;
     }
     // A revision that names no branch, such as HEAD~1 or @{u}, goes to the review as its commit,

@@ -296,7 +296,7 @@ function groupStacks(sections: Section[], whole: (id: string) => StackPr[] | nul
   });
 }
 
-export type RowAction = "park" | "unpark" | "done" | "undone" | "stop" | "remove" | "restore" | "retry" | "anyway" | "start" | "unqueue" | "rewrite";
+export type RowAction = "park" | "unpark" | "done" | "undone" | "stop" | "remove" | "restore" | "retry" | "anyway" | "start" | "unqueue";
 
 /** What each row action calls, and how its notice words what it did: `what` is the review's quoted
  * title, or "3 reviews". Park and Remove offer Undo, which is Unpark and Restore. `counted` puts how
@@ -314,7 +314,7 @@ export const ACTIONS: Record<
     asks: string;
     /** What `asks` says instead when every review it runs on is of local work, which has no PR. */
     asksLocal?: string;
-    command: "park" | "done" | "stop" | "remove" | "retry" | "review-anyway" | "start-now" | "unqueue" | "rewrite-places";
+    command: "park" | "done" | "stop" | "remove" | "rerun" | "review-anyway" | "start-now" | "unqueue";
     flags: string[];
     done(what: string, outcomes: Outcome[]): string;
     /** What the list's line says the moment the action is pressed, for `what` of `count` reviews. */
@@ -404,7 +404,7 @@ export const ACTIONS: Record<
     counted: (count) => `Rerun ${count}`,
     verb: "Rerun",
     asks: "Whooper reviews each of their pull requests again now, at the head it has now, as many at once as it runs, and each new review replaces the one it reruns. A rerun has no Undo.",
-    command: "retry",
+    command: "rerun",
     flags: [],
     done: (what, outcomes) => startedText(outcomes.map((outcome) => startOf(outcome.printed!)), "rerun", what),
     pending: (what, count) => (count === 1 ? `Starting a rerun of ${what}…` : `Starting ${plural(count, "rerun")}…`),
@@ -447,20 +447,6 @@ export const ACTIONS: Record<
     done: (what) => `Took ${what} off the queue.`,
     pending: (what) => `Taking ${what} off the queue…`,
     row: "taking off the queue…",
-  },
-  // Rewrite places, for a review whose places to look are from before each said what the code is
-  // for, what could go wrong, and what to check. whooper rewrite-places runs as many at once as
-  // reviews run and queues the rest; it takes the agent a minute or more for each.
-  rewrite: {
-    label: "Rewrite places",
-    counted: (count) => `Rewrite places of ${count}`,
-    verb: "Rewrite places of",
-    asks: "Whooper's agent rewrites each review's places to look in plain words, keeping their lines.",
-    command: "rewrite-places",
-    flags: [],
-    done: (what) => `Rewrote the places of ${what} in plain words.`,
-    pending: (what, count) => (count === 1 ? `Rewriting the places of ${what}…` : `Rewriting the places of ${plural(count, "review")}, a few at a time…`),
-    row: "rewriting places…",
   },
   // Remove, which takes reviews off the lists, comes last in each menu and bar, after the actions
   // that keep them there.
@@ -595,10 +581,9 @@ export function ReviewsTab(props: { store: PageStore; filters: ListFilters; stac
     if (actions.includes("done")) menu.push("done");
     else if (review.hold === "done") menu.push("undone");
     if (actions.includes("stop")) menu.push("stop");
-    if (actions.includes("retry")) menu.push("retry");
+    if (actions.includes("rerun")) menu.push("retry");
     if (actions.includes("review-anyway")) menu.push("anyway");
     if (actions.includes("start-now")) menu.push("start");
-    if (actions.includes("rewrite-places")) menu.push("rewrite");
     if (actions.includes("remove")) menu.push("remove");
     // A review whose submit the user confirmed says so, and offers nothing, until it posted.
     const sending = store.state.sending.includes(review.run_id);
@@ -656,7 +641,7 @@ export function ReviewsTab(props: { store: PageStore; filters: ListFilters; stac
     if (actions.includes("park")) menu.push("park");
     else if (group === "parked") menu.push("unpark");
     if (actions.includes("unqueue")) menu.push("unqueue");
-    if (actions.includes("retry")) menu.push("retry");
+    if (actions.includes("rerun")) menu.push("retry");
     return {
       at: request.queued_at ? Date.parse(request.queued_at) : 0,
       pr: `${request.repo}#${request.pr}`,
@@ -1237,12 +1222,6 @@ function RowList(props: {
   onCleanup(() => clearInterval(ticking));
   /** Whether the action controls are disabled: while an action runs, and the store's hold after it. */
   const busy = () => store.held() || feedback.pending();
-  // Rewrite places takes minutes, so it has a line of its own and leaves the other actions free while
-  // it runs; only another rewrite waits for it.
-  const rewrites = createFeedback();
-  const [rewriting, setRewriting] = createSignal<ReadonlySet<string>>(new Set());
-  /** Whether action's controls are disabled. */
-  const blocked = (action: RowAction) => busy() || (action === "rewrite" && rewrites.pending());
   // The action that waits for the user to confirm it: the rows it runs on, and the rows it leaves alone.
   const [confirming, setConfirming] = createSignal<{ action: RowAction; rows: Row[]; left: Row[] } | null>(null);
 
@@ -1253,7 +1232,6 @@ function RowList(props: {
    * it did in place of the action's own words, as a drag says where its row landed. Runs nothing while
    * another action runs or is held. */
   async function apply(rows: Row[], action: RowAction, left: Row[] = [], said?: () => string | undefined) {
-    if (action === "rewrite") return rewrite(rows, left);
     if (store.heldNow() || feedback.busy()) return;
     const { command, flags, done, undo, pending, row } = ACTIONS[action];
     // The list's own action takes its line from an approval's word.
@@ -1271,7 +1249,7 @@ function RowList(props: {
         outcomes =
           rows.length > 0
             ? await store.actOn(
-                command as Exclude<typeof command, "rewrite-places">,
+                command,
                 rows.map((r) => (action === "unqueue" ? r.queuedPr! : (r.runId ?? r.id))),
                 flags,
                 progress,
@@ -1296,34 +1274,11 @@ function RowList(props: {
     });
   }
 
-  /** Rewrites the places of rows on its own line, as apply runs the other actions, while they stay free. */
-  async function rewrite(rows: Row[], left: Row[]) {
-    if (store.heldNow() || rewrites.busy()) return;
-    const { done, pending } = ACTIONS.rewrite;
-    const before = checked();
-    setRewriting(new Set(rows.map((r) => r.id)));
-    await rewrites.run(pending(whatOf(rows), rows.length), async () => {
-      let outcomes: Outcome[];
-      try {
-        outcomes = rows.length > 0 ? await store.rewriteAll(rows.map((r) => r.id)) : [];
-      } finally {
-        setRewriting(new Set<string>());
-      }
-      const worked = rows.filter((_, i) => outcomes[i].error === undefined);
-      const ids = new Set(worked.map((r) => r.id));
-      setChecked(new Set([...checked()].filter((id) => !(ids.has(id) && before.has(id)))));
-      return {
-        text: [worked.length > 0 ? done(whatOf(worked), outcomes) : "", leftWords("rewrite", left)].filter(Boolean).join(" "),
-        failed: failedWords(rows, outcomes),
-      };
-    });
-  }
-
   /** Runs action on the rows it fits, the checked rows', a section's, or a row's. When it fits more than
    * one, it asks first for a removal and for Review anyway, which starts full reviews, and for any
    * action with `ask`, as a section's link passes. */
   async function run(action: RowAction, rows: Row[], ask = false) {
-    if (store.heldNow() || (action === "rewrite" ? rewrites.busy() : feedback.busy())) return;
+    if (store.heldNow() || feedback.busy()) return;
     const fit = fitting(rows, action);
     const left = rows.filter((row) => !row.menu.includes(action));
     if (fit.length > 1 && (ask || action === "remove" || action === "anyway" || action === "unqueue")) setConfirming({ action, rows: fit, left });
@@ -1337,7 +1292,7 @@ function RowList(props: {
     const now = acting();
     const said = row.progress ? row.detail.replace(row.progress.words, progressWords(row.progress.value, clock())) : row.detail;
     const detail = said.split(" · ").filter((part) => !(byline && row.author && part === `@${row.author}`));
-    return [...detail, ...(row.size?.split(" · ") ?? []), row.day, now?.ids.has(row.id) ? now.words : null, rewriting().has(row.id) ? ACTIONS.rewrite.row : null].filter(Boolean);
+    return [...detail, ...(row.size?.split(" · ") ?? []), row.day, now?.ids.has(row.id) ? now.words : null].filter(Boolean);
   };
 
   const selectedWords = () => {
@@ -1355,7 +1310,7 @@ function RowList(props: {
   const sectionItems = (section: Section): MenuItem[] =>
     actionsFor(section.rows)
       .filter((action) => action !== linkOf(section))
-      .map((action) => ({ value: action, label: sectionLabel(section, action), disabled: blocked(action) }));
+      .map((action) => ({ value: action, label: sectionLabel(section, action), disabled: busy() }));
   /** The moves a row's ⋯ menu offers in the queue, where it can go (spotsOf): Move to top, Move up,
    * and Move down, with the keys that do the same. A row of a later round moves up into the running
    * round's queue. */
@@ -1373,7 +1328,7 @@ function RowList(props: {
     { value: "open", label: "Open" },
     ...(selectable(row) ? [{ value: "select", label: "Select" }] : []),
     ...moveItems(section, row),
-    ...row.menu.map((action) => ({ value: action, label: ACTIONS[action].label, disabled: blocked(action) })),
+    ...row.menu.map((action) => ({ value: action, label: ACTIONS[action].label, disabled: busy() })),
   ];
   const onMenu = (row: Row, value: string, section?: ShownSection) => {
     if (value === "open") openRow(row);
@@ -1673,7 +1628,7 @@ function RowList(props: {
       ...actionsFor(p.group.rows).map((action) => ({
         value: action,
         label: countedLabel(action, fitting(p.group.rows, action).length, count()),
-        disabled: blocked(action),
+        disabled: busy(),
       })),
       ...(p.group.others.length > 0 ? [{ value: "whole-stack", label: "Select whole stack" }] : []),
     ];
@@ -1769,7 +1724,7 @@ function RowList(props: {
             <span class="w-bulk-count">{selectedWords()}</span>
             <For each={actionsFor(checkedRows())}>
               {(action) => (
-                <Button disabled={blocked(action)} onClick={() => void run(action, checkedRows())}>
+                <Button disabled={busy()} onClick={() => void run(action, checkedRows())}>
                   {countedLabel(action, fitting(checkedRows(), action).length, checkedRows().length)}
                 </Button>
               )}
@@ -1780,7 +1735,6 @@ function RowList(props: {
         </Show>
         <LineView line={props.store.state.notice} held={busy()} />
         <FeedbackLine feedback={feedback} held={busy()} />
-        <FeedbackLine feedback={rewrites} held={busy()} />
         <LineView line={moveLine()} held={busy()} />
       </div>
       <Show when={sections().length > 0} fallback={<p class="w-empty w-list-empty">{props.empty}</p>}>

@@ -60,9 +60,8 @@ pub fn bot_list(bots: &Value, key: &str) -> String {
 }
 
 /// The values every prompt takes from the config, with prompts/writing.md filled in from the rest as
-/// how_to_write; prompts/purpose.md, asking what the task is for, as purpose; prompts/places.md, how to write a place to look, as place_rules, which the review
-/// and rewrite-places prompts share; and prompts/explainer.md, how to write About this PR, as
-/// explainer_rules, which the review and explain prompts share.
+/// how_to_write; prompts/purpose.md, asking what the task is for, as purpose; prompts/places.md, how to write a place to look, as place_rules; and
+/// prompts/explainer.md, how to write About this PR, as explainer_rules.
 fn common(whooper: &Whooper) -> Result<BTreeMap<&'static str, String>> {
     let mut values = names(whooper)?;
     values.insert("how_to_write", how_to_write_from(&values)?);
@@ -920,101 +919,6 @@ pub fn ask(
     Ok(fill(&template("ask")?, &values)? + &ask_facts(run, question, context)?)
 }
 
-/// The files of a review's record that whooper rewrite-places's agent reads, each with what it holds.
-const REWRITE_RECORD: [(&str, &str); 7] = [
-    (
-        "places.patch",
-        "the diff of the files the places name, with 6 unchanged lines around each change",
-    ),
-    (
-        "diff.patch",
-        "the pull request's whole change, git diff <merge base> HEAD",
-    ),
-    (
-        "findings.json",
-        "the review's findings, each with its draft comment, and the candidates it dropped",
-    ),
-    (
-        "log.md",
-        "the review's log: what the change does, the evidence for each finding, and what it ran",
-    ),
-    (
-        "overview.json",
-        "the review's overview: what the PR does, the places, and what the review checked and did not",
-    ),
-    ("github.json", "the PR's title, body, reviews, and comments"),
-    (
-        "test_gaps.json",
-        "which changed lines no test ran, as Whooper measured before the review",
-    ),
-];
-
-/// whooper rewrite-places's prompt: prompts/rewrite-places.md filled in, then the review's record
-/// files and the places to rewrite, as the review wrote them.
-pub fn rewrite_places(whooper: &Whooper, run: &Path, places: &[Value]) -> Result<String> {
-    let mut text = fill(&template("rewrite-places")?, &common(whooper)?)?;
-    text.push_str(&format!(
-        "\n\n## The review's record\n\nThe review's run directory is {}. You may read these files:\n\n",
-        run.display()
-    ));
-    for (name, what) in REWRITE_RECORD {
-        if run.join(name).exists() {
-            text.push_str(&format!("- {}: {what}\n", run.join(name).display()));
-        }
-    }
-    text.push_str(&format!(
-        "\n## The places\n\nThe review wrote these {} places, most important first:\n\n```json\n{}\n```\n",
-        places.len(),
-        crate::fsx::pretty(&Value::Array(places.to_vec())).trim_end()
-    ));
-    Ok(text)
-}
-
-/// The files of a review's record that whooper explain's agent reads, each with what it holds.
-const EXPLAIN_RECORD: [(&str, &str); 5] = [
-    ("github.json", "the PR's title, body, reviews, and comments"),
-    (
-        "overview.json",
-        "the review's overview: its explainer or summary, places, and layers",
-    ),
-    (
-        "stack.json",
-        "the PRs of the PR's stack, bottom first, with their titles",
-    ),
-    (
-        "diff.patch",
-        "the pull request's whole change, git diff <merge base> HEAD",
-    ),
-    (
-        "log.md",
-        "the review's log: what the change does and what it ran",
-    ),
-];
-
-/// whooper explain's prompt: prompts/explain.md filled in, then the review's record files, the PR,
-/// and the command that checks out its head read-only.
-pub fn explain(whooper: &Whooper, run: &Path, ran: &Value) -> Result<String> {
-    let mut text = fill(&template("explain")?, &common(whooper)?)?;
-    text.push_str(&format!(
-        "\n\n## The review's record\n\nThe review's run directory is {}. You may read these files:\n\n",
-        run.display()
-    ));
-    for (name, what) in EXPLAIN_RECORD {
-        if run.join(name).exists() {
-            text.push_str(&format!("- {}: {what}\n", run.join(name).display()));
-        }
-    }
-    let repo = ran["repo"].as_str().unwrap_or_default();
-    text.push_str(&format!(
-        "\n## The PR\n\n{repo}#{}, reviewed at head `{}`.\n\n`{} ask-read pr {repo} {}` checks out the PR's head read-only in Whooper's clone, and prints the head's commit on its first line and the folder on its second. Read the key code and the repository's docs there.\n",
-        ran["pr"],
-        ran["head_sha"].as_str().unwrap_or_default(),
-        crate::fsx::me()?.display(),
-        ran["pr"],
-    ));
-    Ok(text)
-}
-
 /// What whooper explain-code explains: the review's run directory, repo, PR, and head; the head's
 /// read-only checkout, or why Whooper has none; the code's file, name, and lines; its file's part of
 /// the diff; and the callers connections.json found, one line each.
@@ -1763,7 +1667,6 @@ notes = "notes.md"
                 fixes_timeout: config::FIXES_TIMEOUT_MINUTES,
                 local: Default::default(),
                 review_skip: Vec::new(),
-                warnings: Vec::new(),
             },
             state: dir.join("state"),
             login: "sam-example".into(),
@@ -1836,7 +1739,7 @@ notes = "notes.md"
             fs::write(
                 &path,
                 format!(
-                    r#"{{"image": "i", "setup": "make deps", "review_network": {network}, "review_resources": {{"cpu": "6", "memory": "12Gi"}}}}"#
+                    r#"{{"image": "i", "setup": "make deps", "work_network": {network}, "work_resources": {{"cpu": "6", "memory": "12Gi"}}}}"#
                 ),
             )
             .unwrap();
@@ -1954,28 +1857,22 @@ notes = "notes.md"
                 "resolve",
                 crate::request::resolve_prompt(&w, "my open PRs").unwrap(),
             ),
-            ("rewrite-places", rewrite_places(&w, &run, &[]).unwrap()),
-            ("explain", explain(&w, &run, &json!({})).unwrap()),
         ] {
             assert_eq!(text.matches(&section).count(), 1, "{name}");
             assert_eq!(text.matches(&purpose).count(), 1, "{name}");
         }
-        // The review and the rewrite of its places write a place by the same rules.
+        // The review writes a place by prompts/places.md.
         let rules = fill(&template("places").unwrap(), &names(&w).unwrap()).unwrap();
-        for text in [
-            review(
-                &w,
-                "example-org/example-repo",
-                "claude",
-                &default_skills(&w),
-                Path::new(SKILLS),
-                None,
-            )
-            .unwrap(),
-            rewrite_places(&w, &run, &[]).unwrap(),
-        ] {
-            assert!(text.contains(rules.trim_end()));
-        }
+        let review_text = review(
+            &w,
+            "example-org/example-repo",
+            "claude",
+            &default_skills(&w),
+            Path::new(SKILLS),
+            None,
+        )
+        .unwrap();
+        assert!(review_text.contains(rules.trim_end()));
         // A review session and a check of a disputed finding run tests by the same rules.
         let test_runs = test_runs(&w, None).unwrap();
         let dispute = crate::sessions::Dispute {
@@ -2286,13 +2183,9 @@ notes = "notes.md"
     /// the fields of its lists; explain's names the PR and the command that checks out its head for
     /// the repository's docs. The review prompt no longer asks for the summary it replaced.
     #[test]
-    fn the_review_and_explain_prompts_ask_for_each_explainer_field_by_the_same_rules() {
+    fn the_review_prompt_asks_for_each_explainer_field() {
         let dir = tempfile::tempdir().unwrap();
         let w = whooper(dir.path());
-        let run = dir.path().join("run");
-        fs::create_dir(&run).unwrap();
-        fs::write(run.join("github.json"), "{}").unwrap();
-        let ran = json!({"repo": "example-org/example-repo", "pr": 12, "head_sha": "a1b2c3"});
         let rules = fill(&template("explainer").unwrap(), &names(&w).unwrap()).unwrap();
         let schema: serde_json::Value = serde_json::from_str(
             &fs::read_to_string(config::root().join("schemas").join("overview.json")).unwrap(),
@@ -2323,28 +2216,14 @@ notes = "notes.md"
             None,
         )
         .unwrap();
-        let explain_text = explain(&w, &run, &ran).unwrap();
-        for text in [&review_text, &explain_text] {
-            assert_eq!(text.matches(rules.trim_end()).count(), 1);
-            for key in &named {
-                assert!(text.contains(&format!("`{key}`")), "{key}");
-            }
+        assert_eq!(review_text.matches(rules.trim_end()).count(), 1);
+        for key in &named {
+            assert!(review_text.contains(&format!("`{key}`")), "{key}");
         }
         assert!(review_text.contains("`explainer`"));
         // The explainer replaced Whooper's summary, so the review asks for none of its fields.
         assert!(!review_text.contains("- `summary`"));
         assert!(!review_text.contains("- `before_after`"));
-        assert!(explain_text.contains(&format!(
-            "{}: the PR's title, body",
-            run.join("github.json").display()
-        )));
-        assert!(!explain_text.contains("log.md:"));
-        let ask_read = format!(
-            "`{} ask-read pr example-org/example-repo 12`",
-            crate::fsx::me().unwrap().display()
-        );
-        assert!(explain_text.contains(&ask_read), "{explain_text}");
-        assert!(explain_text.contains("example-org/example-repo#12, reviewed at head `a1b2c3`"));
     }
 
     /// A follow-up lists the posted review's message as item m, first, with the comments in the PR's

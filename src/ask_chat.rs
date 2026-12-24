@@ -115,7 +115,7 @@ pub fn store(state: &Path) -> Result<FileStore> {
 #[derive(Clone, Debug, PartialEq)]
 pub struct Settings {
     pub run_id: String,
-    /// The AI the conversation runs on, chosen as it starts (Whooper::agent_on_review).
+    /// The AI the conversation runs on, chosen as it starts (Whooper::agent).
     pub agent: String,
     pub quote: Option<String>,
     pub from: Option<String>,

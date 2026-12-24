@@ -536,16 +536,6 @@
   font-weight: var(--s-weight-normal);
 }
 
-/* An agent job on a finished review: Rewrite in plain words, above the places of a review from
-   before each place said what could go wrong and what to check, and Explain this PR, in What this PR
-   does of a review without it. A quiet line, with the agent's last steps while it runs. */
-.places-rewrite,
-.explain-run {
-  margin-block-end: var(--s-space-12);
-  color: var(--s-text-secondary);
-  font-size: var(--s-size-sm);
-}
-
 .agent-job-line {
   display: flex;
   flex-wrap: wrap;

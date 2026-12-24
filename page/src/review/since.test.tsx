@@ -88,7 +88,7 @@ describe("what the new commits change of a review", () => {
       return button;
     }, SLOW);
     fireEvent.click(rerun);
-    await waitFor(() => expect(host.calls("retry")).toEqual([[RUN]]));
+    await waitFor(() => expect(host.calls("rerun")).toEqual([[RUN]]));
     await waitFor(async () => expect(within(await notice()).getByRole("status")).toHaveTextContent("Queued a rerun"), SLOW);
   }, 30_000);
 
@@ -114,7 +114,7 @@ describe("what the new commits change of a review", () => {
       return button;
     }, SLOW);
     fireEvent.click(rerun);
-    await waitFor(() => expect(host.calls("retry")).toEqual([[RUN]]));
+    await waitFor(() => expect(host.calls("rerun")).toEqual([[RUN]]));
   }, 30_000);
 });
 

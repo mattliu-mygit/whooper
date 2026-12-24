@@ -61,7 +61,7 @@ describe("instant feedback on actions", () => {
     const held = gate();
     const host = renderWithFakeHost({
       openOnReady: "/",
-      wait: (action) => (action === "retry" ? held.promise : undefined),
+      wait: (action) => (action === "rerun" ? held.promise : undefined),
       userStart: { start: "started" },
     });
     const ready = await screen.findByRole("list", { name: "Ready to approve" });
@@ -81,12 +81,12 @@ describe("instant feedback on actions", () => {
     const reviewing = screen.getByRole("list", { name: "Reviewing" });
     expect(reviewing.querySelector(`[data-row="${RUN}"] .w-row-detail`)).toHaveTextContent(/^widgets#101 · @alex · Rerun starting… · Jul 26, 2031$/);
     expect(ready.querySelector(`[data-row="${RUN}"]`)).toBeNull();
-    expect(host.calls("retry")).toEqual([[RUN]]);
+    expect(host.calls("rerun")).toEqual([[RUN]]);
   });
 
   it("sends one call for a double click on the selection bar, says how many it starts, then that they wait for slots", async () => {
     const held = gate();
-    const host = renderWithFakeHost({ openOnReady: "/", wait: (action) => (action === "retry" ? held.promise : undefined) });
+    const host = renderWithFakeHost({ openOnReady: "/", wait: (action) => (action === "rerun" ? held.promise : undefined) });
     const sections = await waitFor(() => {
       const found = document.querySelector<HTMLElement>(".w-sections");
       expect(found).not.toBeNull();
@@ -106,7 +106,7 @@ describe("instant feedback on actions", () => {
 
     held.open();
     await said("Queued 2 reruns; they start as slots free.");
-    expect(host.calls("retry")).toHaveLength(1);
+    expect(host.calls("rerun")).toHaveLength(1);
   });
 
   it("moves failed and waiting rows to Reviewing as queued reruns, without their old cause or the pending words, and keeps the failure as the previous attempt", async () => {
@@ -117,7 +117,7 @@ describe("instant feedback on actions", () => {
     let holdReads = false;
     renderWithFakeHost({
       openOnReady: "/",
-      wait: (action) => (action === "retry" ? held.promise : action === "reviews" && holdReads ? reads.promise : undefined),
+      wait: (action) => (action === "rerun" ? held.promise : action === "reviews" && holdReads ? reads.promise : undefined),
       userStart: { start: "waits", ahead: 2 },
     });
     const detail = (id: string) => document.querySelector(`[data-row="${id}"] .w-row-detail`);

@@ -307,16 +307,15 @@ pub fn ask(args: &[String]) -> Result<()> {
         }
         None => question,
     };
-    let reviewed_by = match fsx::read_object(&run.join("run.json")) {
-        Some(ran) => {
+    match fsx::read_object(&run.join("run.json")) {
+        Some(_) => {
             if let Some(pid) = crate::status::running_runs(&state).get(&run_id) {
                 return Err(die(format!(
                     "the review is still running, in process {pid}; ask again once it ends"
                 )));
             }
-            fsx::str_of(&ran, "agent").unwrap_or("null").to_string()
         }
-        None if run.join("failure.txt").is_file() => whooper.agent("review"),
+        None if run.join("failure.txt").is_file() => {}
         None => {
             return Err(die(format!(
                 "no run {run_id} in {}",
@@ -324,7 +323,7 @@ pub fn ask(args: &[String]) -> Result<()> {
             )));
         }
     };
-    // The ask's AI (Whooper::agent_on_review) answers every ask, a follow-up or retry too, even in a
+    // The ask's AI (Whooper::agent) answers every ask, a follow-up or retry too, even in a
     // conversation another agent started, where it starts a session of its own whose prompt carries
     // the conversation so far. A swarm's agent runs on the swarm's AI, model, and time limit, and its
     // conversation's follow-ups and retries on those its first ask recorded.
@@ -342,12 +341,11 @@ pub fn ask(args: &[String]) -> Result<()> {
         )));
     }
     let agent = match (swarm, &root) {
-        (Some(_), _) => whooper.agent_on_review("swarm", &reviewed_by),
-        (None, Some(root)) => root["swarm"]["ai"].as_str().map_or_else(
-            || whooper.agent_on_review("ask", &reviewed_by),
-            str::to_string,
-        ),
-        (None, None) => whooper.agent_on_review("ask", &reviewed_by),
+        (Some(_), _) => whooper.agent("swarm"),
+        (None, Some(root)) => root["swarm"]["ai"]
+            .as_str()
+            .map_or_else(|| whooper.agent("ask"), str::to_string),
+        (None, None) => whooper.agent("ask"),
     };
     let (swarm_model, swarm_minutes) = match (swarm, &root) {
         (Some(_), _) if fixes.is_some() => (

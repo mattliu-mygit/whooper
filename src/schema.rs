@@ -498,11 +498,10 @@ mod tests {
         assert!(check(&no_page, &schema, "manifest").is_err());
     }
 
-    /// The actions that run until their work ends, which can't be bounded: rewrite-places and explain
-    /// run a batch of --items in waves of [review] local_parallel agents. Prompting Time gives them its
-    /// 6-hour backstop. check returns once its round started its reviews, and a kill leaves the round,
-    /// whooper run's, going.
-    const UNBOUNDED: [&str; 2] = ["rewrite-places", "explain"];
+    /// The actions that run until their work ends, which can't be bounded; Prompting Time gives them
+    /// its 6-hour backstop. None does now: check returns once its round started its reviews, and a
+    /// kill leaves the round, whooper run's, going.
+    const UNBOUNDED: [&str; 0] = [];
 
     /// The actions that run an agent for up to [ask] timeout_minutes (Limits::ask).
     const ASK_AGENTS: [&str; 3] = ["ask", "explain-code", "request"];

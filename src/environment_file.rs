@@ -22,11 +22,6 @@
 //! /workspace but the head's checkout, its `.git`, eevee's folders, and Whooper's own, which a
 //! review's checkouts need left alone.
 //!
-//! Before eevee kept them, the file was the one `[repos."org/name"] environment` names, relative to
-//! Whooper's config folder, under Whooper's names for those keys, `review_network` and
-//! `review_resources`. For one release Whooper still reads such a file when eevee has none for the
-//! repo (LEGACY_FORMAT), with a warning to move it to eevee's folder in eevee's names.
-//!
 //! A file Whooper wrote (src/env_init.rs) holds `generated`, notes saying so and what to check,
 //! which eevee-env takes out before it reads the rest. Its failures of setup name the file as one
 //! Whooper wrote until you delete the key.
@@ -41,13 +36,6 @@ pub use eevee_env::file::default_resources;
 pub const FORMAT: eevee_env::Format = eevee_env::Format {
     work_network: "work_network",
     work_resources: "work_resources",
-    archive_allowed,
-};
-
-/// Whooper's names for those keys in a file from before eevee kept them.
-pub const LEGACY_FORMAT: eevee_env::Format = eevee_env::Format {
-    work_network: "review_network",
-    work_resources: "review_resources",
     archive_allowed,
 };
 
@@ -73,27 +61,9 @@ pub struct EnvironmentFile {
     pub generated: bool,
 }
 
-/// Reads the environment file at path, refusing one that isn't as eevee-env says: in eevee's names
-/// when it is in eevee's folder, else in Whooper's old ones, saying once per process that it should
-/// move.
+/// Reads the environment file at path, refusing one that isn't as eevee-env says.
 pub fn read(path: &Path) -> Result<EnvironmentFile> {
-    let folder = crate::stores::shared()?.environments().to_path_buf();
-    let legacy = !path.starts_with(&folder);
-    if legacy {
-        static WARNED: std::sync::Once = std::sync::Once::new();
-        WARNED.call_once(|| {
-            eprintln!(
-                "whooper: warning: {} is an environment file from before eevee kept them; move it to {}, renaming review_network and review_resources to work_network and work_resources",
-                path.display(),
-                folder.display()
-            )
-        });
-    }
-    let format = match legacy {
-        true => &LEGACY_FORMAT,
-        false => &FORMAT,
-    };
-    let environment = eevee_env::shared::read_environment(path, format)
+    let environment = eevee_env::shared::read_environment(path, &FORMAT)
         .map_err(|e| Exit::new(1, format!("whooper: {e}")))?;
     Ok(EnvironmentFile {
         path: path.to_path_buf(),
@@ -111,26 +81,6 @@ mod tests {
         let path = dir.path().join("environment.json");
         std::fs::write(&path, text).unwrap();
         read(&path)
-    }
-
-    #[test]
-    fn a_file_from_before_eevee_kept_them_names_whoopers_keys_and_refuses_eevees() {
-        let env = read_text(
-            r#"{"image": "i", "review_network": {"mode": "allow", "hosts": ["pypi.org"]},
-                "review_resources": {"cpu": "4", "memory": "8Gi"}}"#,
-        )
-        .unwrap();
-        assert_eq!(env.file.work_hosts, ["pypi.org"]);
-        assert_eq!(env.file.work_resources.cpu, "4");
-        let e = read_text(r#"{"image": "i", "work_network": {"mode": "off"}}"#).unwrap_err();
-        assert!(e.message.starts_with("whooper: "), "{}", e.message);
-        assert!(e.message.contains("holds work_network"), "{}", e.message);
-        let e = read_text(r#"{"image": "i", "review_network": {"mode": "open"}}"#).unwrap_err();
-        assert!(
-            e.message.contains("review_network can't be open"),
-            "{}",
-            e.message
-        );
     }
 
     #[test]

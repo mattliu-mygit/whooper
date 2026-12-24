@@ -5,10 +5,8 @@
 //! its refs/whooper/<run-id>/ refs in the repo's clone when it ends (src/review.rs), and puts its
 //! worktrees back as committed in its checkout folder, which later reviews reuse (src/checkouts.rs). A
 //! review killed before then, as by the SIGKILL of a stop, leaves them all; the next review to take its
-//! checkout folder cleans that. A review from before checkout folders kept its worktrees head/ and base/
-//! in its run folder, each as big as the repo's files (about 840 MB for example-org/widgets), with the clone's
-//! entries for them under .git/worktrees. sweep removes such folders for each run whose review no
-//! longer runs, and runs git worktree prune on each clone in the cache. whooper run sweeps when it
+//! checkout folder cleans that. sweep removes the run folder's scratch folders for each run whose
+//! review no longer runs, and runs git worktree prune on each clone in the cache. whooper run sweeps when it
 //! starts, a restart in place included, and each round sweeps before its sync. A run's review runs
 //! while one of the PR locks under <state>/locks names the run in run_id and its pid is a live whooper
 //! review, so a sweep never touches the files of a review that runs, whoever started it.
@@ -84,8 +82,8 @@ const KEPT_FOLDERS: [&str; 7] = [
 /// file deleted under it.
 const IN_USE: Duration = Duration::from_secs(2 * 3600);
 
-/// The folders in run that only its review uses, which go when the review ends: its tmp/, the worktrees
-/// head/ and base/ of a review from before checkout folders, and whatever folders its agent made there
+/// The folders in run that only its review uses, which go when the review ends: its tmp/, and whatever
+/// folders its agent made there
 /// for scratch, such as the Terraform provider caches (tfcache/, tfdata/) that three reviews of
 /// Terraform changes left, 5.2 GB, or a probe's clone; and the same folders of each of its sessions,
 /// sessions/<n>/ (src/sessions.rs), such as sessions/1/tmp. Its files stay: they are the review's

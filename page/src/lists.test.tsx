@@ -31,7 +31,7 @@ function review(pr: number, when: Date, fields: Partial<StatusReview> = {}, item
       safe_to_approve: false, submitted: null, needs_you: true, cause: null, head_sha: "1111111", pr_head_sha: "1111111",
       hold: null, removed_by_user: false, ...fields },
     { id: runId, group: "look", title, detail: `widgets#${pr} · @alex · 1 finding`, dot: "attention", project: null, updated_at: ended,
-      route: `/reviews/${runId}`, actions: ["retry", "park", "remove"], ...item },
+      route: `/reviews/${runId}`, actions: ["rerun", "park", "remove"], ...item },
   ];
 }
 
@@ -49,7 +49,7 @@ const queued = (pr: number) =>
   review(pr, morning(pr), { outcome: "waiting", ended_at: null, needs_you: false, verdict: null },
     { group: "reviewing", dot: "idle", detail: `widgets#${pr} · @alex · waiting for the next round` });
 const parked = (pr: number) =>
-  review(pr, morning(pr), { hold: "parked", needs_you: false }, { group: "parked", dot: "idle", actions: ["retry", "remove"], detail: `widgets#${pr} · @alex · parked` });
+  review(pr, morning(pr), { hold: "parked", needs_you: false }, { group: "parked", dot: "idle", actions: ["rerun", "remove"], detail: `widgets#${pr} · @alex · parked` });
 
 /** count reviews of one kind, PR numbers from first up. */
 const many = (kind: (pr: number) => [StatusReview, StatusItem], first: number, count: number) => Array.from({ length: count }, (_, i) => kind(first + i));
@@ -137,7 +137,7 @@ describe("the span the lists show, and their counts", () => {
   it("shows today's reviews first, counts the older ones that still wait on you, and widens to 7 days, 30 days, or all time", async () => {
     const waits = review(41, at(24, 10));
     const old = review(42, at(20, 9), { outcome: "failed", verdict: null }, { group: "failed", dot: "error", detail: "widgets#42 · @alex · The review ran past its time limit" });
-    const skipped = review(43, at(23, 10), { hold: "parked", needs_you: false }, { group: "parked", dot: "idle", actions: ["retry", "remove"] });
+    const skipped = review(43, at(23, 10), { hold: "parked", needs_you: false }, { group: "parked", dot: "idle", actions: ["rerun", "remove"] });
     const host = renderWithFakeHost({ openOnReady: "/", status: statusOf(...today(3), waits, old, skipped) });
     await list("Needs a look");
     expect(host.calls("reviews")).toEqual([["--since", new Date(2031, 6, 27).toISOString()]]);
@@ -337,11 +337,11 @@ describe("the sections, one per status", () => {
     );
     press("Escape");
     await waitFor(() => expect(screen.queryByRole("alertdialog")).not.toBeInTheDocument());
-    expect(host.calls("retry")).toEqual([]);
+    expect(host.calls("rerun")).toEqual([]);
     click(link("failed")!);
     click(within(await screen.findByRole("alertdialog")).getByRole("button", { name: "Rerun 3 reviews" }));
     await said(/^Queued 3 reruns; they start as slots free\.$/);
-    expect(host.calls("retry")).toEqual([["--item", expect.stringMatching(/Z-12$/), "--item", expect.stringMatching(/Z-11$/), "--item", expect.stringMatching(/Z-10$/)]]);
+    expect(host.calls("rerun")).toEqual([["--item", expect.stringMatching(/Z-12$/), "--item", expect.stringMatching(/Z-11$/), "--item", expect.stringMatching(/Z-10$/)]]);
 
     // The reruns wait for slots, so their reviews move to Reviewing.
     await waitFor(() => expect(headings()).not.toContain("Review failed · 3"));
@@ -382,7 +382,7 @@ describe("the sections, one per status", () => {
     expect(rerun).toHaveTextContent("1 other review stays, since Rerun doesn't apply to it.");
     click(within(rerun).getByRole("button", { name: "Rerun 2 reviews" }));
     await said("Queued 2 reruns; they start as slots free. Left “Change number 10” alone: Rerun doesn't apply.");
-    expect(host.calls("retry")).toEqual([["--item", expect.stringMatching(/Z-12$/), "--item", expect.stringMatching(/Z-11$/)]]);
+    expect(host.calls("rerun")).toEqual([["--item", expect.stringMatching(/Z-12$/), "--item", expect.stringMatching(/Z-11$/)]]);
 
     // The two reruns wait in Reviewing beside the three reviews that wait for the next round.
     await waitFor(() => expect(headings()).toEqual(["Review failed · 1", "Reviewing · 5 queued", "Parked · 1"]));
@@ -409,7 +409,7 @@ describe("the sections, one per status", () => {
     const host = renderWithFakeHost({
       openOnReady: "/",
       status: statusOf(ready(1), ready(2), look(3), look(4), running(90)),
-      refuse: (action, [run]) => (action === "retry" && run.endsWith("Z-3") ? "whooper-rerun: gh can't reach GitHub" : null),
+      refuse: (action, [run]) => (action === "rerun" && run.endsWith("Z-3") ? "whooper-rerun: gh can't reach GitHub" : null),
     });
     await list("Ready to approve");
     press("j");
@@ -421,7 +421,7 @@ describe("the sections, one per status", () => {
     click(await enabled(() => within(bar()!).getByRole("button", { name: "Rerun 3 of 4" })));
     await said("Queued 2 reruns; they start as slots free. Left “Change number 90” alone: still running.");
     expect(screen.getByRole("alert")).toHaveTextContent("“Change number 3”: whooper-rerun: gh can't reach GitHub");
-    expect(host.calls("retry")).toEqual([["--item", expect.stringMatching(/Z-2$/), "--item", expect.stringMatching(/Z-4$/), "--item", expect.stringMatching(/Z-3$/)]]);
+    expect(host.calls("rerun")).toEqual([["--item", expect.stringMatching(/Z-2$/), "--item", expect.stringMatching(/Z-4$/), "--item", expect.stringMatching(/Z-3$/)]]);
     // The one that failed and the one Rerun left alone stay selected; the others don't.
     expect(bar()).toHaveTextContent("2 selected in 2 sections");
     expect([rowBox("Change number 2"), rowBox("Change number 3"), rowBox("Change number 4"), rowBox("Change number 90")].map((box) => (box as HTMLInputElement).checked)).toEqual([
@@ -442,36 +442,6 @@ describe("the sections, one per status", () => {
     // The reruns of 2 and 4 wait in Reviewing beside 90.
     await waitFor(() => expect(headings()).toEqual(["Reviewing · 1 · 2 queued"]));
     expect(bar()).toHaveTextContent("1 selected in Reviewing");
-  });
-
-  it("rewrites the places of the selected reviews that have old ones on a line of its own, leaving the other actions free while it runs", async () => {
-    let finish!: () => void;
-    const finished = new Promise<void>((resolve) => (finish = resolve));
-    const old = (pr: number) => review(pr, morning(pr), {}, { actions: ["retry", "park", "remove", "rewrite-places"] });
-    const host = renderWithFakeHost({
-      openOnReady: "/",
-      status: statusOf(ready(1), old(3), old(4)),
-      wait: (action) => (action === "rewrite-places" ? finished : undefined),
-      refuse: (action, [run]) => (action === "rewrite-places" && run.endsWith("Z-3") ? "whooper-rewrite-places: the agent passed its 10-minute limit" : null),
-    });
-    await list("Needs a look");
-    for (const title of ["Change number 1", "Change number 3", "Change number 4"]) click(rowBox(title));
-    expect(barButtons()).toEqual(["Park all 3", "Rerun all 3", "Rewrite places of 2 of 3", "Remove all 3", "Clear"]);
-
-    click(await enabled(() => within(bar()!).getByRole("button", { name: "Rewrite places of 2 of 3" })));
-    await waitFor(() => expect(host.calls("rewrite-places")).toEqual([["--item", expect.stringMatching(/Z-4$/), "--item", expect.stringMatching(/Z-3$/)]]));
-    await waitFor(() => expect(screen.getByText("Rewriting the places of 2 reviews, a few at a time…")).toBeInTheDocument());
-    expect(section("look")).toHaveTextContent("rewriting places…");
-    // The rewrite takes minutes: the other actions stay free, and only another rewrite waits.
-    await enabled(() => within(bar()!).getByRole("button", { name: "Park all 3" }));
-    expect(within(bar()!).getByRole("button", { name: "Rewrite places of 2 of 3" })).toBeDisabled();
-
-    finish();
-    await waitFor(() =>
-      expect(screen.getByText("Rewrote the places of “Change number 4” in plain words. Left “Change number 1” alone: Rewrite places doesn't apply.")).toBeInTheDocument(),
-    );
-    expect(screen.getByRole("alert")).toHaveTextContent("“Change number 3”: whooper-rewrite-places: the agent passed its 10-minute limit");
-    expect(section("look")).not.toHaveTextContent("rewriting places…");
   });
 
   it("selects one review from its ⋯ menu, and parks one without asking first", async () => {

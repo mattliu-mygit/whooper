@@ -78,16 +78,16 @@ describe("moving reviews between sections", () => {
   // Each cell of the table: the row, the section it drops on, and the call that sends.
   it.each([
     ["Ready to approve to Parked", fixtures.NAME_RUN, "parked", "park", [fixtures.NAME_RUN]],
-    ["Ready to approve to the queue", fixtures.NAME_RUN, "reviewing", "retry", [fixtures.NAME_RUN]],
+    ["Ready to approve to the queue", fixtures.NAME_RUN, "reviewing", "rerun", [fixtures.NAME_RUN]],
     ["Needs a look to Done", LOOK, "done", "done", [LOOK]],
     ["queued to Parked, by its PR's review", `queued:${PR(107)}`, "parked", "park", [LOOK]],
     ["queued to Needs a look", `queued:${PR(150)}`, "look", "unqueue", [PR(150)]],
     ["queued to Done", `queued:${PR(150)}`, "done", "unqueue", [PR(150)]],
-    ["Parked to the queue", PARKED, "reviewing", "retry", [PARKED]],
+    ["Parked to the queue", PARKED, "reviewing", "rerun", [PARKED]],
     ["Parked to Needs a look", PARKED, "look", "park", [PARKED, "--undo"]],
     ["Parked to Done", PARKED, "done", "done", [PARKED]],
     ["Done to Parked", DONE, "parked", "park", [DONE]],
-    ["Done to the queue", DONE, "reviewing", "retry", [DONE]],
+    ["Done to the queue", DONE, "reviewing", "rerun", [DONE]],
     ["running to Parked", RUNNING, "parked", "park", [RUNNING]],
   ])("drops %s", async (_, row, to, action, args) => {
     const host = await open();
@@ -109,7 +109,7 @@ describe("moving reviews between sections", () => {
     expect(document.querySelector("[data-drop]")).toBeNull();
     release();
     await new Promise((go) => setTimeout(go, 50));
-    for (const action of ["park", "retry", "done", "unqueue", "queue-move"]) expect(host.calls(action)).toEqual([]);
+    for (const action of ["park", "rerun", "done", "unqueue", "queue-move"]) expect(host.calls(action)).toEqual([]);
   });
 
   it("shows the empty sections a row can go to only while it drags, and Escape sends nothing", async () => {
@@ -188,7 +188,7 @@ describe("moving reviews between sections", () => {
     expect(document.querySelector("[data-drop]")).toBeNull();
     release();
     drag(request, "reviewing")();
-    await waitFor(() => expect(host.calls("retry")).toEqual([[PR(302)]]));
+    await waitFor(() => expect(host.calls("rerun")).toEqual([[PR(302)]]));
     await waitFor(() => expect(sectionOf("reviewing").querySelector(`[data-row="${request}"]`)).not.toBeNull());
     expect(host.calls("park")).toEqual([[PR(302)], [PR(302), "--undo"], [PR(302)]]);
   });

@@ -239,45 +239,6 @@ fn a_jobs_ai_is_optional_and_takes_only_an_ai_whooper_can_run() {
 }
 
 #[test]
-fn choosing_the_ai_in_a_config_from_before_ai_keeps_each_job_on_the_ai_the_form_showed() {
-    // The user's config before ai: reviews and polls on Devin, asks on Claude, and so rewrites of
-    // places on Claude too, which the form shows.
-    let w = Whooper::new();
-    let before = CONFIG.replacen(
-        "[jobs]\nreview = \"claude\"\npoll = \"claude\"\n",
-        "[jobs]\nreview = \"devin\"\npoll = \"devin\"\nask = \"claude\"\n",
-        1,
-    );
-    use_config(&w, &before);
-    assert_eq!(
-        settings(&w)["ai"],
-        json!({"use": "Devin", "advanced": {"review": "Devin", "ask": "Claude Code", "poll": "Devin", "rewrite_places": "Claude Code", "swarm": SAME}})
-    );
-    w.ok(&["settings", "set", r#"{"ai": {"use": "Codex CLI"}}"#]);
-    let text = config_text(&w);
-    assert!(text.starts_with("ai = \"codex\"\n"), "{text}");
-    assert!(text.contains("[jobs]\nreview = \"devin\"\npoll = \"devin\"\nask = \"claude\"\nrewrite_places = \"claude\"\n"), "{text}");
-    assert_eq!(
-        settings(&w)["runs_on"],
-        json!({"review": "devin", "ask": "claude", "poll": "devin", "rewrite_places": "claude", "swarm": "claude"})
-    );
-    // Same as above for reviews and polls moves them to the AI above.
-    w.ok(&[
-        "settings",
-        "set",
-        r#"{"ai": {"advanced": {"review": "Same as above", "poll": "Same as above"}}}"#,
-    ]);
-    assert_eq!(
-        settings(&w)["ai"],
-        json!({"use": "Codex CLI", "advanced": {"review": SAME, "ask": "Claude Code", "poll": SAME, "rewrite_places": "Claude Code", "swarm": SAME}})
-    );
-    assert_eq!(
-        settings(&w)["runs_on"],
-        json!({"review": "codex", "ask": "claude", "poll": "codex", "rewrite_places": "claude", "swarm": "claude"})
-    );
-}
-
-#[test]
 fn a_config_that_still_names_the_removed_summary_job_loads() {
     // Whooper ran a Slack summary job until it was removed; a config written for it keeps working.
     let w = Whooper::new();
@@ -547,34 +508,6 @@ fn a_save_takes_1_to_8_reviews_at_once_and_every_command_refuses_the_rest() {
             );
         }
     }
-}
-
-#[test]
-fn the_old_parallel_key_still_sets_reviews_at_once_here_with_a_warning_until_a_save_renames_it() {
-    let w = Whooper::new();
-    let line = "local_parallel = 3                 # how many";
-    use_config(
-        &w,
-        &example().replacen(line, "parallel = 2                       # how many", 1),
-    );
-    let out = w.run(&["status"]);
-    assert!(out.status.success(), "{}", err(&out));
-    assert!(
-        err(&out).contains(&format!(
-            "whooper: warning: [review] parallel is now named local_parallel; rename it in {}",
-            w.config.display()
-        )),
-        "{}",
-        err(&out)
-    );
-    assert_eq!(settings(&w)["review"]["local_parallel"], 2);
-    // A save of local_parallel takes the old line's place, and the warning goes.
-    w.ok(&["settings", "set", r#"{"review": {"local_parallel": 4}}"#]);
-    let text = config_text(&w);
-    assert!(!text.contains("\nparallel ="), "{text}");
-    assert!(text.contains("local_parallel = 4"), "{text}");
-    let out = w.run(&["status"]);
-    assert!(!err(&out).contains("warning"), "{}", err(&out));
 }
 
 #[test]

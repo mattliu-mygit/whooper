@@ -866,15 +866,6 @@ fn checked_explainer(
     Some(written)
 }
 
-/// Checks an explainer that whooper explain wrote, as check_overview checks a review's: the
-/// explainer to save, None when nothing of it is left, and each part Whooper left out, with why.
-pub fn check_written_explainer(written: Value) -> Result<(Option<Value>, Vec<Value>), String> {
-    let schema = overview_schema()?;
-    let mut problems = Vec::new();
-    let kept = checked_explainer(written, &schema["properties"]["explainer"], &mut problems);
-    Ok((kept, problems))
-}
-
 /// Checks a follow-up's follow_up, as check_overview does a place: all of it goes when the review is no
 /// follow-up, as follow_up, the IDs of the comments it checks, is None, or when its summary does not
 /// fit; and each of its comments that does not fit, names no ID of follow_up, names one an earlier
@@ -1054,43 +1045,6 @@ fn overview_schema() -> Result<Value, String> {
         .ok()
         .and_then(|t| serde_json::from_str(&t).ok())
         .ok_or_else(|| "schemas/overview.json cannot be read".to_string())
-}
-
-/// Checks one place that whooper rewrite-places wrote, at `at`, such as places[2], as check_overview
-/// checks a review's place against patch: Err with why Whooper keeps the old place instead, or Ok with
-/// the place to save, as written, so its lines are trimmed only where Whooper shows it, as for a
-/// review's own place; and why its suggested comment was left out, when that alone breaks a rule.
-pub fn check_rewritten_place(
-    place: &Value,
-    at: &str,
-    patch: &str,
-) -> Result<(Value, Option<String>), String> {
-    let schema = overview_schema()?;
-    let schema = &schema["properties"]["places"]["items"];
-    let files = diff_files(patch);
-    let spans: Spans = files.iter().map(|f| (f.path.as_str(), &f.spans)).collect();
-    let mut place = place.clone();
-    let suggestion = place
-        .as_object_mut()
-        .and_then(|fields| fields.remove("suggested_comment"));
-    let mut shown = place.clone();
-    check_place(&mut shown, schema, at, &spans)?;
-    let Some(suggestion) = suggestion else {
-        return Ok((place, None));
-    };
-    let at = format!("{at}.suggested_comment");
-    match check_suggestion(
-        &suggestion,
-        &schema["properties"]["suggested_comment"],
-        &at,
-        span_of(&shown),
-    ) {
-        Ok(()) => {
-            place["suggested_comment"] = suggestion;
-            Ok((place, None))
-        }
-        Err(reason) => Ok((place, Some(reason))),
-    }
 }
 
 /// The JSON in the file at path: None without the file, else Err with why Whooper cannot use it and

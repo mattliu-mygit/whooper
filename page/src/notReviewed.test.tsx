@@ -27,7 +27,7 @@ function review(pr: number, fields: Partial<StatusReview> = {}, item: Partial<St
       safe_to_approve: false, submitted: null, needs_you: true, cause: null, head_sha: "1111111", pr_head_sha: "1111111",
       hold: null, removed_by_user: false, ...fields },
     { id: runId, group: "look", title, detail: `widgets#${pr} · @alex · 1 finding`, dot: "attention", project: null, updated_at: ended,
-      route: `/reviews/${runId}`, actions: ["retry", "park", "remove"], ...item },
+      route: `/reviews/${runId}`, actions: ["rerun", "park", "remove"], ...item },
   ];
 }
 const look = (pr: number) => review(pr);

@@ -401,10 +401,8 @@ CLI's syntax, such as `review_deny = ["Exec(terraform apply)"]`, on this Mac and
 stays denied either way.
 
 To run one job on another AI, name it in `[jobs]`: `review`, `ask` (answers your questions about a
-review), `poll` (reads the Slack ask channel), or `rewrite_places` (which also runs `whooper explain`). The settings form shows these
-under **Advanced**, each "Same as above" until you pick one. A config from before `ai` keeps
-working as it did: its `[jobs] review` is the AI above, asks run on the review's AI unless
-`[jobs] ask` names one, and rewriting places runs on the ask's AI.
+review), `poll` (reads the Slack ask channel), or `rewrite_places` (which runs `whooper explain-code`). The settings form shows these
+under **Advanced**, each "Same as above" until you pick one.
 
 What differs between them:
 
@@ -430,7 +428,7 @@ What differs between them:
 ## Run it
 
 `bin/whooper run` runs Whooper until you stop it. Each round is `bin/whooper round`, which runs the
-steps below: a sync ([Sync with GitHub](#sync-with-github)), fetch, poll, and select, then for each selected item a dry-run review, and it prints what each step prints. The round runs `[review] local_parallel` reviews at once (3 by default, at most 8; `parallel`, its old name, still counts, and the config check warns to rename it), or `[review] provider_parallel` (5 by default, at most 32) when reviews run on a provider ([Reviews on a provider](#reviews-on-a-provider)), starting them in the order select chose them, but on this Mac starts the next only while fewer than 2 run when the Mac's 1-minute load average is above `[review] busy_load_per_cpu` (2.5 by default; set it in the config file, as the settings form does not show it) times its CPU cores, and says so, as do the queued reviews' rows ("starts next · held: the Mac is busy (load 29.5)"), and prints each review's error output once the review ends, each line marked with its PR. A fix agent a review started on its own ([Fix the comments](#fix-the-comments-fixes)) counts as a review toward `local_parallel` while it runs, and while one runs and a review waits, the queued reviews' rows say so ("held: an automatic fix agent runs"), even when reviews alone fill the slots; with reviews on a provider it takes none of `provider_parallel`, since it runs on this Mac, where the 6 swarm checkout folders per repo bound how many run. The config's
+steps below: a sync ([Sync with GitHub](#sync-with-github)), fetch, poll, and select, then for each selected item a dry-run review, and it prints what each step prints. The round runs `[review] local_parallel` reviews at once (3 by default, at most 8), or `[review] provider_parallel` (5 by default, at most 32) when reviews run on a provider ([Reviews on a provider](#reviews-on-a-provider)), starting them in the order select chose them, but on this Mac starts the next only while fewer than 2 run when the Mac's 1-minute load average is above `[review] busy_load_per_cpu` (2.5 by default; set it in the config file, as the settings form does not show it) times its CPU cores, and says so, as do the queued reviews' rows ("starts next · held: the Mac is busy (load 29.5)"), and prints each review's error output once the review ends, each line marked with its PR. A fix agent a review started on its own ([Fix the comments](#fix-the-comments-fixes)) counts as a review toward `local_parallel` while it runs, and while one runs and a review waits, the queued reviews' rows say so ("held: an automatic fix agent runs"), even when reviews alone fill the slots; with reviews on a provider it takes none of `provider_parallel`, since it runs on this Mac, where the 6 swarm checkout folders per repo bound how many run. The config's
 `[schedule]` sets when: a round starts `interval_minutes` after the last poll started, the first at
 once, or as the last round ends when that time passed, but only between `start` and `end` on the
 listed `days`, and otherwise whooper-run waits for the next start. The defaults are 15 minutes, 10:00
@@ -1314,11 +1312,6 @@ manifest's `park` action, adding the run ID, and `--undo` after it to undo; a re
 there adds `--item` before the run ID, which works too. `--item` given more than once parks each
 review's PR, as [Act on several reviews](#act-on-several-reviews) says.
 
-Whooper before park had skip, which left the empty file `skipped-by-user` in a run directory, and a
-sync left one with `merged` or `closed` in it. The first command of a Whooper with park turns each
-PR whose newest run has an empty one into a parked PR, deletes every such file, and leaves
-`<state>/migrations/intent-v1` so it does this once.
-
 ## Mark a review done
 
 `bin/whooper done <run-id>`, or `bin/whooper done owner/repo#12` for the PR's newest run, marks the
@@ -1378,14 +1371,6 @@ runs it as the manifest's `remove` action, adding the run ID, and `--undo` after
 review's row menu there adds `--item` before the run ID, which works too. `--item` given more than
 once removes each review ([Act on several reviews](#act-on-several-reviews)).
 
-Whooper before done and remove kept removals as the empty file `removed-by-user` in a run directory,
-and `queue remove` wrote the record status `unqueued` at a PR's head. The first command of a Whooper
-with done turns each PR whose newest run has the file into a PR removed at that run's head, and each
-PR with `unqueued` records into a PR removed at the newest one's head, unless the PR has an intent
-already, such as parked, or that head is the one its newest run reviewed, whose review the old
-unqueue never hid, as after a rerun at the same head; it deletes every such file and record, and leaves
-`<state>/migrations/intent-v2` so it does this once.
-
 ## Ask about a review
 
 `bin/whooper ask <run-id> '<question>' [--finding <finding-id>] [--quote <text> [--from <where>]]
@@ -1395,10 +1380,7 @@ that did not finish; `--wait` prints the answer. The page's Ask panel runs it wi
 selected and where it sits, such as a draft comment's file and line. A new run of the ask's AI
 answers ([Choosing the AI](#choosing-the-ai)), with the review's skills, since Whooper ends each
 review's session. The skills are the ones `run.json` records as `review_skills`, or `[review] skills`
-for a review from before Whooper recorded them. In a config from before `ai` without `[jobs] ask`, the AI that did the review
-answers, and a review whooper-review stopped before it wrote `run.json`, such as when the fetch
-failed or the skills could not be hashed, recorded no AI, so the reviews' AI answers about it; an
-empty or unreadable `run.json` counts as none. The ask's AI answers follow-ups and retries too, even
+for a review from before Whooper recorded them. The ask's AI answers follow-ups and retries too, even
 in a conversation another AI started, where it starts a session of its own whose prompt carries the
 conversation; each ask's record names the AI that answered it, which the Ask panel shows as
 "AI: Devin". Its
@@ -1954,22 +1936,6 @@ Enter, or Space shows its definition after it. A term in lower case, such as "sa
 any case and with a plural s; one with a capital, such as "Case", only as written, so "in this case"
 is no use of it.
 
-`bin/whooper explain <run-id>` writes the explainer for a finished review without running the review
-again, as for a review from before reviews wrote all of it. The AI for rewriting places runs with an
-ask's read-only tools on `prompts/explain.md` and the review's record (`github.json`,
-`overview.json`, `stack.json`, `diff.patch`, `log.md`), checks out the PR's head read-only with
-`whooper ask-read pr` to read the key code and the repository's docs, and answers with the explainer
-as JSON. Whooper saves what keeps the rules as the overview's `explainer`, in place of any older one,
-reading `overview.json` again under the run folder's lock so a rewrite of places that ends at the
-same time keeps its part, and prints "Wrote About this PR, with 3 design decisions and 6 terms.",
-with each part it left out and why; it fails, changing nothing, when neither a `point` nor a `what`
-keeps the rules or the answer is not JSON. Its record is `explain.json`, as `places-rewrite.json` is
-for a rewrite, with `explaining` and `explained` for `rewriting` and `rewritten`, and each part left
-out as `problems`; whooper show prints it as `explain`. `--item` and `--stop` work as for
-`rewrite-places`. On Whooper's page, About this PR of a review whose explainer has no point offers
-"Explain this PR", then "Explaining this PR in plain words…" with the agent's last three steps and
-Stop, and the new section in place once it ends.
-
 ## Explain a changed function
 
 Each changed function, class, and test in the Diff and in the walkthrough's code has a quiet row under
@@ -2004,51 +1970,6 @@ once. `--stop` with `--file` and `--name` stops one as `whooper ask --stop` stop
 lists them, oldest first, as `code_explains`, `interrupted` once the process an `explaining` record
 names is gone, and with `steps` while a Claude or Codex agent works. The prompt, transcript, and error
 output sit beside each record as `code-explain/<key>.*`.
-
-## Rewrite a review's places in plain words
-
-Reviews from before 2026-12-01's plain-words change wrote each place to look as a title and a
-`reason`, such as "RunRow repeats RunSummary fields" and "Five identical fields in two types can
-drift once either adds a field such as tags.", which a reader new to the code can't follow.
-`bin/whooper rewrite-places <run-id>` rewrites such a review's places as today's reviews write them,
-without running the review again: a title that says what's at stake, then what the code is for, what
-the PR changes, what could go wrong with one example, and what to check (`prompts/places.md`, which
-`prompts/review.md` includes too). The AI for rewriting places ([Choosing the AI](#choosing-the-ai)) runs with an
-ask's read-only tools and permissions on `prompts/rewrite-places.md`, the review's places, and its
-record (`places.patch`, `diff.patch`, `findings.json`, `log.md`, `overview.json`, `github.json`,
-`test_gaps.json`), and answers with each place's new words as JSON. It took about 40 seconds for a
-review of 4 places on 2026-12-01.
-
-Whooper takes only the words from the answer: `title`, `context`, `does`, `risk`, `check`, and
-`suggested_comment`. Each place keeps its `id`, `path`, lines, and `evidence`, so a rewrite can't move
-it, and loses its `reason`. Whooper checks each rewritten place as it checks a review's
-(`check-overview`), and keeps the old words of a place whose new words break a rule, that the answer
-leaves out, or that it names twice; a bad suggested comment goes alone. It prints "Rewrote 4 places in
-plain words.", or which places kept their old words and why, and fails, changing nothing, when no place
-keeps the rules or the answer is not JSON. Before it replaces `overview.json`, the first rewrite saves
-the places as the review wrote them in `overview.places-before-rewrite.json`; a later rewrite keeps
-that file. It refuses a review that still runs and one with no places or no overview Whooper keeps.
-
-The rewrite's record is `places-rewrite.json` in the run's folder: `queued`, `rewriting` with its
-`pid`, then `rewritten` with how many places it rewrote, each it did not as `problems`, and its `line`;
-`failed` with `error`; or `stopped`. Each has `agent`, `started_at`, and `ended_at`. whooper show
-prints it as `places_rewrite`, `interrupted` once the process a queued or rewriting record names is
-gone, and while a Claude or Codex agent works, `steps`, from `places-rewrite.steps.txt`, one line per tool call
-as for an ask. The prompt, transcript, and error output are `places-rewrite.prompt.md`,
-`.transcript.jsonl` (Claude, Codex) or `.transcript.json` (Devin), and `.stderr.log`.
-
-`bin/whooper rewrite-places --item <run-id> ...` rewrites several, each in a whooper rewrite-places of
-its own, as many at once as `[review] local_parallel` lets reviews run, the rest queued, and prints one
-result for each, as other commands that take `--item` do. `bin/whooper rewrite-places <run-id> --stop`
-marks a queued rewrite stopped, so its batch skips it, and stops a running one as `whooper ask --stop`
-stops an ask: a marker file, TERM, and SIGKILL with the agent's process tree 8 seconds later. Either
-way the places stay as they were.
-
-whooper status offers the `rewrite-places` row action for a finished review that is not submitted and
-whose places include one without `does`. On Whooper's page, Places to look shows "Rewrite in plain
-words" above such places, then "Rewriting in plain words…" with the agent's last three steps and
-Stop, and the new places in place once it ends. The lists offer "Rewrite places" for the reviews you
-select, on a line of its own that leaves the other actions free while it runs.
 
 ## Rerun a review
 
@@ -2088,14 +2009,14 @@ item a request put on the recheck list, as for a request you parked before it ra
 without one. Rerun review works on any review that isn't running,
 reviewed, failed, or parked, and on a removed one in Past reviews, which it puts back in the list;
 it unparks a parked PR first and says so, as `unparked owner/repo#12, and started …`. Prompting Time runs it as
-the manifest's `retry` action, titled Rerun review, adding the run ID; a review's row menu there adds
+the manifest's `rerun` action, titled Rerun review, adding the run ID; a review's row menu there adds
 `--item` before it. `--item` given more than once queues each review
 ([Act on several reviews](#act-on-several-reviews)).
 
 `bin/whooper rerun --full <run-id>` is Review anyway, for a review the review agent declined: the
 recheck list's item also says `force_full`, the review reads the whole PR rather than what changed since
 its earlier review ([Re-reviews](#re-reviews)), and its prompt says you asked for a full review of the
-PR at that head, which the agent may not skip. `--force-full`, its old name, still works. It holds
+PR at that head, which the agent may not skip. It holds
 at that head only: a poll's item at that head keeps it, a poll's item at a new head or a later plain rerun drops it. Until the review starts, its
 line says `Full review starting…` or `Full review queued · …`, and whooper-status gives it
 `rerun_forced` true. Prompting
@@ -2638,10 +2559,8 @@ process group: 120 for the actions that read or write only Whooper's files, 300 
 call GitHub or stop reviews, and 5400 for `ask`, `explain-code`, and `request`, which run an agent for
 up to `[ask] timeout_minutes`, at most 60. Those agents run in sessions of their own, which Prompting
 Time's kill misses, so Whooper stops each itself first. `check` declares 1800: it returns once its
-round started its reviews, and a kill leaves the round, whooper-run's, going. `rewrite-places` and
-`explain` declare none and get Prompting Time's 6 hours: a batch of `--item`s runs a wave of up to
-`[review] local_parallel` agents after another. The tests check the manifest against the schema and the
-checkout, and that each action declares a limit or is one of those two.
+round started its reviews, and a kill leaves the round, whooper-run's, going. The tests check the
+manifest against the schema and the checkout, and that each action declares a limit.
 
 ### Whooper's page
 
@@ -3961,10 +3880,7 @@ this Mac at `environments/<owner>/<name>.json` beside its config, such as
   that said, such as "Claude Code isn't in the review image `<image>`": the setup environment
   checks before its checkouts and setup, and each agent's environment before its CLI starts.
 eevee-env reads the file (eevee's README, "Environments (eevee-env)", says what each key takes).
-Before eevee kept them, the file was the one `[repos."<owner>/<name>"] environment` names, relative
-to Whooper's config folder, with `review_network` and `review_resources` for `work_network` and
-`work_resources`; Whooper still reads such a file, with a warning to move it to eevee's folder in
-eevee's names, when eevee has none for the repo. `whooper env init
+`whooper env init
 <owner/name>` writes a starter file to eevee's folder for a repo from the lockfiles in Whooper's clone of it, naming
 `[review] default_image`, or a placeholder without it; and a review writes one itself (below). It
 leaves out lockfiles, and the `node_modules` and `.venv` folders they fill, under vendored folders
@@ -4700,7 +4616,7 @@ approvals wait in Whooper's state, `~/.local/state/whooper/approvals/<run-id>/`,
 outside every folder the agent's file tools may write. An agent at `"full"`, which asks nothing, can
 still write there with a shell command, so it could answer another review's waiting approval; keep
 `"full"` off when you rely on approvals of other reviews.
-whooper rewrite-places's and whooper explain's runs only read: Claude gets its Read, Grep, Glob, Skill, Bash, WebFetch, and
+whooper explain-code's runs only read: Claude gets its Read, Grep, Glob, Skill, Bash, WebFetch, and
 WebSearch tools in `dontAsk` mode, which denies any call that would wait for an approval, with only
 `gh pr view`, `gh pr diff`, `gh pr list`, `gh pr checks`, `whooper ask-read`, and the web tools
 allowed by name, git and every Slack tool denied, from an empty folder with `--setting-sources
@@ -5129,11 +5045,6 @@ the recheck list while the commands above write to it.
   <Unix seconds>}` while you parked it ([Park a review](#park-a-review)), or `{"state": "done" |
   "removed", "head": <commit>, "at": <Unix seconds>}` while you marked it done or removed it at that
   head ([Mark a review done](#mark-a-review-done), [Remove a review](#remove-a-review)).
-- `migrations/intent-v1`: says the first command of a Whooper with park turned the old
-  `skipped-by-user` files into intents ([Park a review](#park-a-review)).
-- `migrations/intent-v2`: says the first command of a Whooper with done turned the old
-  `removed-by-user` files of PR reviews and `unqueued` records into intents
-  ([Remove a review](#remove-a-review)).
 - `rechecks/<owner>-<repo>-<pr>.json`: the recheck list: a PR whose head whooper-review or
   whooper-submit found moved since its review, as the work item for the new head, or whose review
   you asked for again with whooper-rerun, as the run's work item at the head the PR has now, or whose

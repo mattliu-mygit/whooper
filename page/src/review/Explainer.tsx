@@ -3,7 +3,6 @@ import type { JSX } from "@solidjs/web";
 import type { Explainer, Overview } from "../protocol";
 import type { PageStore } from "../store";
 import { GlossaryProvider, Inline, TITLE } from "../text";
-import { AgentJob } from "./AgentJob";
 
 /** No glossary inside About this PR, whose terms its own list defines just below them. */
 const NO_TERMS = () => [];
@@ -57,10 +56,6 @@ export const aboutShows = (about: About) => Boolean(about.point || about.what ||
 
 /** The words a folded About this PR shows after its title. */
 export const aboutGist = (about: About) => about.point ?? about.what ?? null;
-
-/** Whether the review lacks the parts a review writes today, so Explain this PR is offered: an
- * explainer without a point, or none. */
-export const aboutIsOld = (overview: Overview) => !overview.explainer?.point;
 
 /** One part of About this PR under its small heading. */
 function Part(props: { name: string; label: string; children: JSX.Element }) {
@@ -190,34 +185,5 @@ export function AboutBody(props: {
   );
 }
 
-/**
- * Explain this PR, in About this PR of a review whose overview lacks the point, how, and design
- * decisions a review writes today, such as one from before reviews wrote them: runs whooper explain,
- * which reads the review's record and the PR's head with the agent that rewrites places, in about a
- * minute. While it runs, the line says so with the agent's last steps and Stop; once it ends, the
- * section shows the new explainer as the review is read again, or the line says why it failed or
- * stopped.
- */
-export function ExplainRun(props: { store: PageStore; missing: boolean }) {
-  const record = () => props.store.state.review?.explain ?? null;
-  return (
-    <AgentJob
-      class="explain-run"
-      record={record()}
-      working="explaining"
-      offer={props.missing}
-      startLabel="Explain this PR"
-      workingText="Explaining this PR in plain words…"
-      queuedText="Waiting to explain this PR…"
-      failedText="Couldn't explain the PR"
-      stoppedText="Stopped. The walkthrough is as it was."
-      interruptedText="The explanation ended before it finished. The walkthrough is as it was."
-      tag="whooper-explain"
-      start={props.store.explain}
-      stop={props.store.stopExplain}
-    />
-  );
-}
-
-/** What About this PR says of a review with nothing to show, above Explain this PR. */
+/** What About this PR says of a review with nothing to show. */
 export const NO_EXPLAINER = `${TITLE}'s review didn't explain this PR in plain words.`;

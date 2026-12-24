@@ -214,7 +214,7 @@ impl Reviews {
             "ended_at": local(start + 20 * MIN), "outcome": "reviewed", "verdict": "look_first", "skipped": false,
             "findings": 0, "carried_drafts": 0, "safe_to_approve": false, "submitted": null, "needs_you": true, "cause": null,
             "head_sha": "h1", "pr_head_sha": null, "hold": null,
-            "removed_by_user": false, "pr_state": null, "new_commits": null, "rebased": null, "follow_up": null, "old_places": false,
+            "removed_by_user": false, "pr_state": null, "new_commits": null, "rebased": null, "follow_up": null,
             "rerun_queued_at": null, "rerun_runs_now": false, "rerun_requested": false, "rerun_forced": false,
             "rerun_start": null, "rerun_ahead": null, "rerun_words": null,
             "stack_words": null, "retry": null, "next_review": null, "not_reviewed_reason": null,
@@ -411,7 +411,7 @@ fn status_lists_each_prs_newest_review_as_an_item_of_status_format_2() {
     assert_eq!(items[2]["detail"], "example-repo#12 · @alice · 1 finding");
     assert_eq!(
         items[2]["actions"],
-        json!(["retry", "park", "done", "remove"])
+        json!(["rerun", "park", "done", "remove"])
     );
     assert_eq!(
         items[2]["route"],
@@ -424,7 +424,7 @@ fn status_lists_each_prs_newest_review_as_an_item_of_status_format_2() {
         "example-repo#14 · @alice · The review ran past its time limit · won't retry on its own"
     );
     assert_eq!(items[4]["updated_at"], local(started(&failed) + 2 * MIN));
-    assert_eq!(items[5]["actions"], json!(["retry", "remove"]));
+    assert_eq!(items[5]["actions"], json!(["rerun", "remove"]));
     assert!(
         items[5]["detail"]
             .as_str()
@@ -660,7 +660,7 @@ fn a_review_whose_fixes_pushed_but_whose_post_failed_waits_in_needs_a_look_and_s
             &json!("example-repo#12 · @alice · fixes pushed, review not posted")
         )
     );
-    assert_eq!(item["actions"], json!(["retry", "park", "done", "remove"]));
+    assert_eq!(item["actions"], json!(["rerun", "park", "done", "remove"]));
     let listed = r.listed(&[]);
     assert_eq!(
         listed_groups(&listed),
@@ -1061,7 +1061,7 @@ fn show_prints_a_finished_review() {
             "safe_to_approve": false, "drafts": {"event": "COMMENT", "message": "", "findings": {"1": {"included": true}}},
             "diff": DIFF, "failure": null, "failure_log": null, "asks": [], "ask_queue": {}, "submitted": null, "cause": null, "head_sha": "h1",
             "rebased": null, "hold": null, "removed_by_user": false, "overview": null, "overview_problems": [],
-            "overview_dropped": null, "dropped_problems": [], "commits_since_review": null, "since_impact": null, "co_change": [], "connections": null, "test_gaps": null, "examples": null, "places_patch": null, "places_rewrite": null, "explain": null, "code_explains": [],
+            "overview_dropped": null, "dropped_problems": [], "commits_since_review": null, "since_impact": null, "co_change": [], "connections": null, "test_gaps": null, "examples": null, "places_patch": null, "code_explains": [],
             "description": "", "description_html": null, "description_images": [], "pr_details": null, "stack": null, "follow_up": null, "sessions": null})
     );
     let drafts: Value =
@@ -1074,7 +1074,7 @@ fn show_prints_a_review_that_failed_stopped_early_or_still_runs() {
     let r = Reviews::new();
     let mut nothing = json!({"nothing_to_review": null, "findings": null, "safe_to_approve": false, "drafts": null, "failure_log": null, "asks": [], "ask_queue": {}, "captures": [], "fixes": {"jobs": [], "comments": {}}, "submitted": null, "rebased": null,
         "overview": null, "overview_problems": [], "overview_dropped": null, "dropped_problems": [], "commits_since_review": null, "since_impact": null, "co_change": [], "connections": null,
-        "test_gaps": null, "examples": null, "places_patch": null, "places_rewrite": null, "explain": null, "code_explains": [], "description": "", "description_html": null, "description_images": [], "pr_details": null, "stack": null, "follow_up": null, "sessions": null, "activity": [], "setup_tail": null});
+        "test_gaps": null, "examples": null, "places_patch": null, "code_explains": [], "description": "", "description_html": null, "description_images": [], "pr_details": null, "stack": null, "follow_up": null, "sessions": null, "activity": [], "setup_tail": null});
     // Past json!'s limit of keys in one object.
     nothing["own_pr"] = json!(false);
     nothing["unposted"] = Value::Null;
@@ -1444,7 +1444,7 @@ fn parking_a_review_moves_its_pr_to_parked_without_submitting_it_until_unparked(
     assert_eq!(
         actions,
         vec![
-            json!([id, ["retry", "park", "done", "remove"]]),
+            json!([id, ["rerun", "park", "done", "remove"]]),
             json!([sid, ["remove"]])
         ]
     );
@@ -1925,7 +1925,7 @@ fn a_pr_lists_as_one_review_its_newest_run_and_its_earlier_failed_attempts_are_n
     // The run without run.json offers Rerun review, which reruns its PR from the run that names it,
     // and its line, without the head it reviewed, says nothing of retries.
     let item = item_of(&status, &cut).unwrap();
-    assert_eq!(item["actions"], json!(["retry", "park", "done", "remove"]));
+    assert_eq!(item["actions"], json!(["rerun", "park", "done", "remove"]));
     assert_eq!(
         item["detail"],
         "example-repo#21 · The review stopped unexpectedly"
@@ -2104,7 +2104,7 @@ fn a_failed_reviews_line_says_whether_a_later_round_retries_it() {
     for run in [&once, &thrice, &asked, &moved, &killed] {
         assert_eq!(
             item_of(&status, run).unwrap()["actions"],
-            json!(["retry", "park", "done", "remove"])
+            json!(["rerun", "park", "done", "remove"])
         );
     }
 }

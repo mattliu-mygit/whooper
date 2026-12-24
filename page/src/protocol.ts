@@ -857,12 +857,6 @@ export interface Shown {
    * each change where diff.patch has 3; null while the review runs and for a review from before
    * whooper-review saved it, and left out by an older Whooper. */
   places_patch?: string | null;
-  /** places-rewrite.json: the rewrite of the review's places in plain words, while it runs and after;
-   * null when its places were never rewritten, and left out by an older Whooper. */
-  places_rewrite?: PlacesRewrite | null;
-  /** explain.json: the writing of the review's About this PR, while it runs and after; null when
-   * never asked for, and left out by an older Whooper. */
-  explain?: ExplainRecord | null;
   /** code-explain/*.json: the explanations of changed functions the page asked for, oldest first; left
    * out by an older Whooper. */
   code_explains?: CodeExplainRecord[];
@@ -1646,10 +1640,6 @@ export interface Review {
   /** places.patch, which shows each place's lines with 3 lines around them; null for a review from
    * before whooper-review saved it, whose places show from `patch`. */
   places_patch: string | null;
-  /** The rewrite of the places in plain words, while it runs and after; null when never asked for. */
-  places_rewrite: PlacesRewrite | null;
-  /** The writing of About this PR, while it runs and after; null when never asked for. */
-  explain: ExplainRecord | null;
   /** The explanations of changed functions the page asked for, oldest first. */
   code_explains: CodeExplainRecord[];
   /** The review's head commit, run.json's head_sha; null when it has none. */
@@ -1688,21 +1678,6 @@ export interface Explainer {
   glossary?: { term: string; definition: string }[];
 }
 
-/** explain.json, as whooper show reads it: whooper explain's writing of a review's About this PR.
- * queued while a batch waits to start it, explaining with the steps its agent took so far (Claude's
- * and Codex's only), then explained with each part Whooper left out and why and the line it printed;
- * failed with why; stopped by the user; or interrupted when its process went away. */
-export interface ExplainRecord {
-  status: "queued" | "explaining" | "explained" | "failed" | "stopped" | "interrupted";
-  agent?: string;
-  started_at?: string;
-  ended_at?: string;
-  steps?: string[];
-  problems?: OverviewProblem[];
-  line?: string;
-  error?: string;
-}
-
 /** One code-explain/<key>.json, as whooper show reads it: whooper explain-code's explanation of one
  * changed function, or hunk, `name` in `path`, at the review's head. explaining with the steps its
  * agent took so far (Claude's and Codex's only), then explained with the explanation and each part
@@ -1731,23 +1706,6 @@ export interface CodeExplanation {
   changed?: string;
   callers: { path: string; line: number; name: string; effect: string }[];
   questions: string[];
-}
-
-/** places-rewrite.json, as whooper show reads it: whooper rewrite-places's rewrite of a review's
- * places to look in plain words. queued while a batch waits to start it, rewriting with the steps
- * its agent took so far (Claude's only), then rewritten with how many places it rewrote, each place it
- * kept the old words of and why, and the line it printed; failed with why; stopped by the user; or
- * interrupted when its process went away. */
-export interface PlacesRewrite {
-  status: "queued" | "rewriting" | "rewritten" | "failed" | "stopped" | "interrupted";
-  agent?: string;
-  started_at?: string;
-  ended_at?: string;
-  steps?: string[];
-  rewritten?: number;
-  problems?: { id: string; title: string | null; reason: string }[];
-  line?: string;
-  error?: string;
 }
 
 /** One whooper-draft change: include <id>, leave-out <id>, text <id> <text>, add <path> <side> <line>

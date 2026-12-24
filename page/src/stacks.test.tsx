@@ -52,7 +52,7 @@ function review(pr: number, kind: Kind, minute: number, fields: Partial<StatusRe
   };
   if (r.removed_by_user) return [r, null];
   return [r, { id: runId, title, detail: `widgets#${pr} · @alex`, project: null, updated_at: when.toISOString(), route: `/reviews/${runId}`,
-    actions: ["retry", "park", "remove"], dot: "idle", group: "look", ...ITEMS[kind] }];
+    actions: ["rerun", "park", "remove"], dot: "idle", group: "look", ...ITEMS[kind] }];
 }
 
 function statusOf(...pairs: [StatusReview, StatusItem | null][]): Partial<WhooperStatus> {
@@ -211,7 +211,7 @@ describe("stacks in the lists", () => {
     await waitFor(() => expect(rerun).not.toHaveAttribute("data-disabled"));
     click(rerun);
     await said("Queued 2 reruns; they start as slots free.");
-    expect(host.calls("retry")).toEqual([["--item", expect.stringMatching(/Z-12$/), "--item", expect.stringMatching(/Z-14$/)]]);
+    expect(host.calls("rerun")).toEqual([["--item", expect.stringMatching(/Z-12$/), "--item", expect.stringMatching(/Z-14$/)]]);
   });
 
   it("walks the sections in order with j and k, each group's header before its rows, and x selects the group", async () => {

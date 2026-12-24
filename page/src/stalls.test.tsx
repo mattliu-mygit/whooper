@@ -41,7 +41,7 @@ function runningStatus(p: Progress, words: string): Partial<WhooperStatus> {
     items: base.items.map((item) =>
       item.id === NAME_RUN
         ? { ...item, group: "reviewing", dot: stalled ? "attention" : "running", detail: `widgets#133 · @ana · ${words}`, progress_words: words,
-            actions: stalled ? ["stop", "retry", "park"] : ["park"] }
+            actions: stalled ? ["stop", "rerun", "park"] : ["park"] }
         : item,
     ),
   };
@@ -107,7 +107,7 @@ describe("a running review's progress", () => {
     // The bar's own Rerun review leaves the warning's alone.
     expect(screen.getAllByRole("button", { name: "Rerun review" })).toHaveLength(1);
     fireEvent.click(within(warning).getByRole("button", { name: "Rerun review" }));
-    await waitFor(() => expect(host.calls("retry")).toEqual([[NAME_RUN]]));
+    await waitFor(() => expect(host.calls("rerun")).toEqual([[NAME_RUN]]));
     await waitFor(() => expect(within(warning).getByRole("button", { name: "Stop" })).toBeEnabled(), { timeout: 3_000 });
     fireEvent.click(within(warning).getByRole("button", { name: "Stop" }));
     await waitFor(() => expect(host.calls("stop")).toEqual([[NAME_RUN]]));

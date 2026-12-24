@@ -161,7 +161,7 @@ describe("a stack's panel", () => {
     expect(within(panel()!).getByRole("status")).toHaveTextContent("Starting 4 reruns…");
     expect(members()[0].querySelector(".stack-member-meta")).toHaveTextContent("starting rerun…");
     await said("Queued 4 reruns; they start as slots free. Left “feat(api): page the orders list” alone: still running.");
-    expect(host.calls("retry")).toEqual([
+    expect(host.calls("rerun")).toEqual([
       ["--item", "20310727T010246Z-101", "--item", "20310727T011502Z-107", "--item", RETRY_RUN, "--item", NAME_RUN],
     ]);
   });

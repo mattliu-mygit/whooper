@@ -12,7 +12,6 @@ function deferred() {
   return { promise, resolve };
 }
 const section = (part: string) => document.querySelector<HTMLElement>(`[data-part="${part}"]`)!;
-const explainButton = () => within(section("explainer")).queryByRole("button", { name: "Explain this PR" });
 
 function explained(): Overview {
   return { ...retryOverview(), explainer: retryExplainer() };
@@ -65,7 +64,6 @@ describe("About this PR, which opens the walkthrough", () => {
     expect([...terms.querySelectorAll("dt")].map((dt) => dt.textContent)).toEqual(["upload", "retry policy", "503"]);
     // The section's own words mark no term: its list defines them just below.
     expect(about.querySelector(".walk-term")).toBeNull();
-    expect(explainButton()).toBeNull();
     // Folded, its title says the point.
     fireEvent.click(sectionFold("explainer"));
     expect(sectionFold("explainer")).toHaveTextContent(/^About this PR Makes the upload client ride out/);
@@ -87,7 +85,7 @@ describe("About this PR, which opens the walkthrough", () => {
     expect(host.opened[0]).toMatch(/\/src\/config\.rs#L40$/);
   }, 30_000);
 
-  it("shows an older review's summary, before and now, code line, and explainer in place of the parts it lacks, and offers Explain this PR", async () => {
+  it("shows an older review's summary, before and now, code line, and explainer in place of the parts it lacks", async () => {
     // A review from before the explainer: its summary said what the PR is for.
     openReview(RUN, { overview: retryOverviewWithExtras() });
     await walkthrough();
@@ -97,7 +95,6 @@ describe("About this PR, which opens the walkthrough", () => {
     expect(part("what")).toHaveTextContent("Before this PR, an upload that failed tried twice more at once");
     expect(within(part("what")).getByRole("table")).toHaveTextContent("tries 5 times, waiting longer each time");
     expect(part("how")).toHaveTextContent("RetryPolicy in src/retry.rs says how long send in src/client.rs waits before each try.");
-    expect(explainButton()).toBeInTheDocument();
   }, 30_000);
 
   it("shows a review whose explainer predates the point with its what first and its summary as How it works", async () => {
@@ -110,7 +107,6 @@ describe("About this PR, which opens the walkthrough", () => {
     expect(part("what")).toHaveTextContent(/^What it doesA failed upload, one file sent to the server/);
     expect(part("what")).toHaveTextContent("Before this PR, an upload that failed tried twice more at once");
     expect(part("how")).toHaveTextContent("Uploads retry with a RetryPolicy instead of a fixed loop. RetryPolicy in src/retry.rs says how long");
-    expect(explainButton()).toBeInTheDocument();
     fireEvent.click(sectionFold("explainer"));
     expect(sectionFold("explainer")).toHaveTextContent(/^About this PR A failed upload, one file/);
   }, 30_000);
@@ -137,51 +133,5 @@ describe("About this PR, which opens the walkthrough", () => {
     expect(within(place).queryByRole("note")).toBeNull();
     fireEvent.keyDown(term, { key: "Enter" });
     expect(within(place).getByRole("note")).toBeInTheDocument();
-  }, 30_000);
-
-  it("offers Explain this PR on a review with nothing to show, shows the agent's steps while it runs, and then the new section in place", async () => {
-    const done = deferred();
-    const host = openReview(RUN, { overview: bare() }, { wait: (action) => (action === "explain" ? done.promise : undefined) });
-    await walkthrough();
-    const explainer = await waitFor(() => section("explainer"), SLOW);
-    expect(explainer).toHaveTextContent("Whooper's review didn't explain this PR in plain words.");
-    fireEvent.click(await waitFor(() => explainButton()!, SLOW));
-    await waitFor(() => expect(host.calls("explain")).toEqual([[RUN]]));
-    const busy = await within(explainer).findByText("Explaining this PR in plain words…");
-    // A status screen readers announce, never marked busy, which would hold its words back, and without Stop.
-    expect(busy.closest("[role=status]")).not.toHaveAttribute("aria-busy");
-    expect(busy.closest("[role=status]")).not.toContainElement(within(explainer).getByRole("button", { name: "Stop" }));
-    expect(explainButton()).toBeNull();
-    host.stepExplain(RUN, ["Reading github.json", "Reading overview.json", "Running whooper ask-read pr 131", "Searching docs for upload"]);
-    await waitFor(() =>
-      expect(within(explainer).getByRole("list", { name: "What the agent did so far" }).textContent).toBe("Reading overview.jsonRunning whooper ask-read pr 131Searching docs for upload"),
-    );
-    done.resolve();
-    await waitFor(() => expect(section("explainer")).toHaveTextContent("Makes the upload client ride out a short server outage"));
-    await within(section("explainer")).findByText("Wrote About this PR, with 2 design decisions and 3 terms.");
-    expect(partNames()).toContain("Design decisions");
-    expect(explainButton()).toBeNull();
-    expect(screen.queryByText("Whooper's review didn't explain this PR in plain words.")).toBeNull();
-  }, 30_000);
-
-  it("stops Explain this PR, which keeps the walkthrough as it was and offers it again", async () => {
-    const done = deferred();
-    const host = openReview(RUN, { overview: bare() }, { wait: (action, args) => (action === "explain" && !args.includes("--stop") ? done.promise : undefined) });
-    await walkthrough();
-    fireEvent.click(await waitFor(() => explainButton()!, SLOW));
-    await within(section("explainer")).findByText("Explaining this PR in plain words…");
-    fireEvent.click(await within(section("explainer")).findByRole("button", { name: "Stop" }));
-    await waitFor(() => expect(host.calls("explain")).toEqual([[RUN], [RUN, "--stop"]]));
-    await within(section("explainer")).findByText("Stopped. The walkthrough is as it was.");
-    done.resolve();
-    await waitFor(() => expect(explainButton()).toBeInTheDocument());
-    expect(section("explainer")).toHaveTextContent("Whooper's review didn't explain this PR in plain words.");
-  }, 30_000);
-
-  it("says why the last explanation failed, and offers it again", async () => {
-    openReview(RUN, { explain: { status: "failed", error: "the agent exited 1 without an answer" } });
-    await walkthrough();
-    await within(await waitFor(() => section("explainer"), SLOW)).findByText("Couldn't explain the PR: the agent exited 1 without an answer", undefined, SLOW);
-    expect(explainButton()).toBeInTheDocument();
   }, 30_000);
 });

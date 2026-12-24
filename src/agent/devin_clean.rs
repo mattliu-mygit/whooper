@@ -30,7 +30,7 @@ use eevee_os::spawn::Spawn;
 
 /// The opening words of each prompt Whooper starts a session with, by the job that sends it, before
 /// the first value it fills in.
-const OPENINGS: [(&str, &str); 7] = [
+const OPENINGS: [(&str, &str); 5] = [
     ("review", "You review one pull request for the GitHub user "),
     (
         "poll",
@@ -40,14 +40,6 @@ const OPENINGS: [(&str, &str); 7] = [
     (
         "explain-code",
         "You explain one piece of changed code in a pull request that Whooper reviewed earlier.",
-    ),
-    (
-        "explain",
-        "You write About this PR for a pull request review that Whooper ran earlier",
-    ),
-    (
-        "rewrite-places",
-        "You rewrite the places to look of a pull request review that Whooper ran earlier",
     ),
     (
         "request",
@@ -91,8 +83,6 @@ fn recorded(state: &Path) -> HashMap<String, &'static str> {
     for run in fsx::entries(&state.join("runs")) {
         scan(&run, &|name| match name.split('.').next() {
             Some("transcript") => "review",
-            Some("explain") => "explain",
-            Some("places-rewrite") => "rewrite-places",
             _ => "other",
         });
         scan(&run.join("asks"), &|_| "ask");

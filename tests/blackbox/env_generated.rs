@@ -1,8 +1,7 @@
 //! A review on a provider of a repo that has no environment file, while [review] default_image names
 //! an image (src/env_init.rs): the review clones the repo when Whooper has no clone, writes its
 //! starter environment file to eevee's folder, adds the repo's table when it has none, and sets up by
-//! it; a later review reads the file as the user left it. A file a table names from before eevee kept
-//! them is still read.
+//! it; a later review reads the file as the user left it.
 
 use std::fs;
 use std::path::{Path, PathBuf};
@@ -274,24 +273,18 @@ fn a_review_that_waited_while_another_wrote_the_repos_file_sets_up_by_it() {
             .unwrap_or(false)
     });
     std::thread::sleep(std::time::Duration::from_millis(500));
-    fs::write(
-        p.w.config.with_file_name("by-the-other.json"),
-        serde_json::json!({"image": IMAGE, "review_network": {"mode": "off"}}).to_string(),
-    )
-    .unwrap();
+    let theirs = serde_json::json!({"image": IMAGE, "work_network": {"mode": "off"}}).to_string();
+    fs::create_dir_all(environment_file(&p.w).parent().unwrap()).unwrap();
+    fs::write(environment_file(&p.w), &theirs).unwrap();
     let config = fs::read_to_string(&p.w.config).unwrap();
-    fs::write(
-        &p.w.config,
-        format!("{config}\n[repos.\"{REPO}\"]\nenvironment = \"by-the-other.json\"\n"),
-    )
-    .unwrap();
+    fs::write(&p.w.config, format!("{config}\n[repos.\"{REPO}\"]\n")).unwrap();
     drop(held);
     let out = review.wait_with_output().unwrap();
     let run = reviewed(&out);
     let ran = read_json(&run.join("run.json"));
     assert!(ran["environment_generated"].is_null(), "{ran}");
     assert_eq!(ran["place"]["provider"], "fake", "{ran}");
-    assert!(!environment_file(&p.w).exists());
+    assert_eq!(fs::read_to_string(environment_file(&p.w)).unwrap(), theirs);
 }
 
 /// The PRs whooper select picks, in order, as a round with p's provider would.

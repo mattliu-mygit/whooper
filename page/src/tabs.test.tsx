@@ -179,7 +179,7 @@ describe("the page's tabs", () => {
     const rerun = screen.getByRole("menuitem", { name: "Rerun" });
     await waitFor(() => expect(rerun).not.toHaveAttribute("data-disabled"), { timeout: 2_000 });
     fireEvent.click(rerun);
-    await waitFor(() => expect(host.calls("retry")).toEqual([[RUN]]));
+    await waitFor(() => expect(host.calls("rerun")).toEqual([[RUN]]));
     await waitFor(() => expect(within(removed).queryByRole("button", { name: CACHE })).not.toBeInTheDocument());
   });
 
@@ -213,7 +213,7 @@ describe("the page's tabs", () => {
     await list("Ready to approve");
     await choose(TITLE, "Rerun");
     await said("Queued a rerun of “refactor(cache): separate the cache configuration”; it starts as a slot frees.");
-    expect(host.calls("retry")).toEqual([[RUN]]);
+    expect(host.calls("rerun")).toEqual([[RUN]]);
 
     await choose(TITLE, "Open");
     expect(await screen.findByRole("button", { name: "Back to the list" })).toBeInTheDocument();
@@ -504,13 +504,13 @@ describe("selecting rows to act on several reviews at once", () => {
     for (const id of [first, second]) fireEvent.click(again.querySelector(`[data-row="${id}"] .w-row-check`)!);
     fireEvent.click(await barButton("Rerun all 2"));
     await said("Queued 2 reruns; they start as slots free.");
-    expect(host.calls("retry")).toEqual([["--item", first, "--item", second]]);
+    expect(host.calls("rerun")).toEqual([["--item", first, "--item", second]]);
   }, 30_000);
 
   it("keeps the reviews whose call failed selected, beside why, and says what the others did", async () => {
     const host = renderWithFakeHost({
       openOnReady: "/",
-      refuse: (action, [run]) => (action === "retry" && run === refused ? "whooper-rerun: gh can't reach GitHub" : null),
+      refuse: (action, [run]) => (action === "rerun" && run === refused ? "whooper-rerun: gh can't reach GitHub" : null),
     });
     const reviews = await sections();
     const [first, refused] = runs(reviews);
@@ -521,7 +521,7 @@ describe("selecting rows to act on several reviews at once", () => {
     expect(screen.getByRole("alert")).toHaveTextContent(`“${titleOf(refused)}”: whooper-rerun: gh can't reach GitHub`);
     expect(checkedRuns(reviews)).toEqual([refused]);
     expect(bar()).toHaveTextContent("1 selected in Ready to approve");
-    expect(host.calls("retry")).toEqual([["--item", first, "--item", refused]]);
+    expect(host.calls("rerun")).toEqual([["--item", first, "--item", refused]]);
   });
 });
 

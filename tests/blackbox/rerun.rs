@@ -190,28 +190,6 @@ fn a_rows_menu_reruns_a_review_with_item() {
 }
 
 #[test]
-fn retry_the_old_name_of_rerun_still_queues_a_review() {
-    let r = Rerun::new();
-    let result = r.w.run(&["retry", "--item", RUN_ID]);
-    assert_eq!(
-        (result.status.code(), text(&result).1),
-        (Some(0), QUEUED.into())
-    );
-    assert_eq!(read_json(&r.record("h1"))["status"], "retry");
-    for args in [vec!["retry"], vec!["retry", "--undo"]] {
-        assert_eq!(
-            text(&r.w.run(&args)),
-            (
-                Some(1),
-                String::new(),
-                "usage: whooper rerun (<ref> | --item <ref>...) [--full], a ref being a run ID or owner/repo#123\n".into()
-            ),
-            "{args:?}"
-        );
-    }
-}
-
-#[test]
 fn a_review_that_left_its_record_running_is_reviewed_again_once_no_live_review_holds_its_lock() {
     let r = Rerun::new();
     let mut running = failed();
@@ -690,7 +668,7 @@ fn a_review_that_stops_before_it_prepares_still_names_its_pr_and_offers_rerun() 
         .find(|i| i["id"] == run_id.as_str())
         .unwrap();
     assert!(
-        row["actions"].as_array().unwrap().contains(&json!("retry")),
+        row["actions"].as_array().unwrap().contains(&json!("rerun")),
         "{row}"
     );
 }
@@ -711,7 +689,7 @@ fn a_run_that_stopped_before_it_wrote_run_json_reruns_its_pr_from_another_run_of
         .find(|i| i["id"] == "20310727T020000Z-12")
         .unwrap();
     assert!(
-        row["actions"].as_array().unwrap().contains(&json!("retry")),
+        row["actions"].as_array().unwrap().contains(&json!("rerun")),
         "{row}"
     );
     let (code, _, stderr) = text(&r.rerun(&["20310727T020000Z-12"]));

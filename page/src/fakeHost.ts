@@ -28,8 +28,6 @@ import {
   type HostUpdate,
   type ListedReview,
   type Overview,
-  type PlacesRewrite,
-  type ExplainRecord,
   type CodeExplainRecord,
   type CodeExplanation,
   type PageMessage,
@@ -377,11 +375,6 @@ export function createFakeHost(send: (message: HostMessage) => void, options: Fa
   const fixes = new Map<string, Fixes>();
   /** Each run's Ask queues once the page saved one, as whooper ask --queue keeps asks/queue.json. */
   const queues = new Map<string, Record<string, string[]>>();
-  // whooper rewrite-places's records by run, and the overviews it rewrote.
-  const rewrites = new Map<string, PlacesRewrite>();
-  const rewritten = new Map<string, Overview>();
-  // whooper explain's records by run.
-  const explains = new Map<string, ExplainRecord>();
   // whooper explain-code's records by run, oldest first.
   const codeExplains = new Map<string, CodeExplainRecord[]>();
   /** Each run's Ask conversations on eevee-chat, which whooper ask starts with options.askChats. */
@@ -662,7 +655,7 @@ export function createFakeHost(send: (message: HostMessage) => void, options: Fa
       // As whooper reviews lists them: a parked one in Parked, which reruns it or unparks it.
       requests: [...requested.values()].map((r) => {
         const { start, ahead } = userStart();
-        if (parked.has(prOf(r))) return { ...r, runs_now: false, start, ahead, words: "parked", group: "parked" as const, actions: ["retry"] };
+        if (parked.has(prOf(r))) return { ...r, runs_now: false, start, ahead, words: "parked", group: "parked" as const, actions: ["rerun"] };
         return { ...r, runs_now: roundStep !== null, start, ahead, words: startWords("Review", start, ahead), group: "reviewing" as const, actions: ["park", "unqueue"] };
       }),
       queued: all.queued ?? [],
@@ -737,7 +730,7 @@ export function createFakeHost(send: (message: HostMessage) => void, options: Fa
       item.group = "reviewing";
       item.dot = review.rerun_start === "starting" ? "running" : "idle";
       item.updated_at = review.rerun_queued_at;
-      item.actions = item.actions?.map((action) => (action === "review-anyway" ? "retry" : action));
+      item.actions = item.actions?.map((action) => (action === "review-anyway" ? "rerun" : action));
       const named = (item.detail ?? "").split(" · ").filter((part, i) => i === 0 || part === `@${review.author}`);
       item.detail = [...named, review.rerun_words].join(" · ");
     }
@@ -820,7 +813,6 @@ export function createFakeHost(send: (message: HostMessage) => void, options: Fa
       test_gaps: null,
       examples: null,
       places_patch: null,
-      places_rewrite: null,
       ...structuredClone(r.extras),
       ...structuredClone(options.shown?.[runId]),
       ...(asks.has(runId) ? { asks: structuredClone(asks.get(runId)!) } : {}),
@@ -829,9 +821,6 @@ export function createFakeHost(send: (message: HostMessage) => void, options: Fa
       ...(captures.has(runId) ? { captures: structuredClone(captures.get(runId)!) } : {}),
       ...fixesShown(runId),
       ...(queues.has(runId) ? { ask_queue: structuredClone(queues.get(runId)!) } : {}),
-      ...(rewritten.has(runId) ? { overview: structuredClone(rewritten.get(runId)!) } : {}),
-      ...(rewrites.has(runId) ? { places_rewrite: structuredClone(rewrites.get(runId)!) } : {}),
-      ...(explains.has(runId) ? { explain: structuredClone(explains.get(runId)!) } : {}),
       ...(codeExplains.has(runId) ? { code_explains: structuredClone(codeExplains.get(runId)!) } : {}),
       ...(readDetails.has(runId) ? { pr_details: structuredClone(readDetails.get(runId)!) } : {}),
       ...structuredClone(headFound.get(runId)),
@@ -1141,7 +1130,7 @@ export function createFakeHost(send: (message: HostMessage) => void, options: Fa
       default: {
         // A request with no review yet, by its PR: a rerun unparks it, and it stays queued.
         const request = requested.get(runId);
-        if (request && action === "retry") {
+        if (request && action === "rerun") {
           const was = parked.delete(runId);
           changed([`rechecks/${request.repo.replace("/", "-")}-${request.pr}.json`]);
           const how = startedLine();
@@ -1458,89 +1447,6 @@ export function createFakeHost(send: (message: HostMessage) => void, options: Fa
     return { run_id: runId, capture: id, ask };
   }
 
-  /** whooper rewrite-places: on the one run ID, or on each --item, says rewriting, waits for
-   * options.wait, then gives each place from before does, risk, and check plain words, unless --stop
-   * stopped it meanwhile; prints its line, or each run's line or refusal. */
-  async function rewritePlaces(args: string[]): Promise<string | BatchResults> {
-    const refusal = options.refuse?.("rewrite-places", args);
-    if (refusal) throw new CallError(refusal);
-    if (args.includes("--stop")) {
-      const runId = args[0];
-      const now = rewrites.get(runId);
-      if (now?.status !== "rewriting" && now?.status !== "queued")
-        throw new CallError(`whooper-rewrite-places: the rewrite is not running; it is ${now?.status ?? "unknown"}`);
-      rewrites.set(runId, { status: "stopped", agent: "claude", started_at: now.started_at, ended_at: "2031-07-27T15:41:00Z" });
-      changed([`runs/${runId}/places-rewrite.json`]);
-      return "stopped the rewrite; the places are as they were";
-    }
-    const items = args[0] === "--item" ? args.filter((_, i) => i % 2 === 1) : [args[0]];
-    for (const id of items) rewrites.set(id, { status: "rewriting", agent: "claude", started_at: "2031-07-27T15:40:00Z", steps: [] });
-    changed(items.map((id) => `runs/${id}/places-rewrite.json`));
-    await options.wait?.("rewrite-places", args);
-    const results = items.map((id): { item: string; result: string } | { item: string; error: string } => {
-      if (rewrites.get(id)?.status === "stopped") return { item: id, error: "whooper-rewrite-places: stopped; its places are as they were" };
-      const refused = args[0] === "--item" ? options.refuse?.("rewrite-places", [id]) : null;
-      if (refused) {
-        rewrites.set(id, { status: "failed", error: refused });
-        return { item: id, error: refused };
-      }
-      // A review a test's status lists without a record of its own has 3 places, which it rewrites.
-      if (!records.has(id)) {
-        rewrites.set(id, { status: "rewritten", agent: "claude", rewritten: 3, problems: [], line: "Rewrote 3 places in plain words." });
-        return { item: id, result: "Rewrote 3 places in plain words." };
-      }
-      const overview = show(id).overview;
-      if (!overview) {
-        const error = `${id} has no overview.json Whooper can read`;
-        rewrites.set(id, { status: "failed", error });
-        changed([`runs/${id}/places-rewrite.json`]);
-        return { item: id, error: `whooper-rewrite-places: ${error}` };
-      }
-      overview.places = overview.places.map((place) => {
-        if (place.does !== undefined) return place;
-        const { reason: _reason, context: _context, ...kept } = place;
-        return { ...kept, title: `${place.title}, in plain words`, context: `What ${place.id} is for.`, does: `What the PR changes at ${place.id}.`, risk: `What could go wrong at ${place.id}.`, check: `What to check at ${place.id}?` };
-      });
-      rewritten.set(id, overview);
-      const line = `Rewrote ${overview.places.length} places in plain words.`;
-      rewrites.set(id, { status: "rewritten", agent: "claude", rewritten: overview.places.length, problems: [], line });
-      changed([`runs/${id}/overview.json`, `runs/${id}/places-rewrite.json`]);
-      return { item: id, result: line };
-    });
-    if (args[0] !== "--item") {
-      const [only] = results;
-      if ("error" in only) throw new CallError(only.error);
-      return only.result;
-    }
-    return { format: 1, results };
-  }
-
-  /** whooper explain <run-id>: says explaining, waits for options.wait, then gives the review's
-   * overview the retry review's explainer, unless --stop stopped it meanwhile; prints its line. */
-  async function explain(args: string[]): Promise<string> {
-    const refusal = options.refuse?.("explain", args);
-    if (refusal) throw new CallError(refusal);
-    const runId = args[0];
-    if (args.includes("--stop")) {
-      const now = explains.get(runId);
-      if (now?.status !== "explaining") throw new CallError(`whooper-explain: the explanation is not running; it is ${now?.status ?? "unknown"}`);
-      explains.set(runId, { status: "stopped", agent: "claude", started_at: now.started_at, ended_at: "2031-07-27T15:41:00Z" });
-      changed([`runs/${runId}/explain.json`]);
-      return "stopped the explanation; the walkthrough is as it was";
-    }
-    explains.set(runId, { status: "explaining", agent: "claude", started_at: "2031-07-27T15:40:00Z", steps: [] });
-    changed([`runs/${runId}/explain.json`]);
-    await options.wait?.("explain", args);
-    if (explains.get(runId)?.status === "stopped") throw new CallError("whooper-explain: stopped; its walkthrough is as it was");
-    const overview = show(runId).overview!;
-    overview.explainer = fixtures.retryExplainer();
-    rewritten.set(runId, overview);
-    const line = "Wrote About this PR, with 2 design decisions and 3 terms.";
-    explains.set(runId, { status: "explained", agent: "claude", problems: [], line });
-    changed([`runs/${runId}/overview.json`, `runs/${runId}/explain.json`]);
-    return line;
-  }
-
   /** whooper explain-code <run-id> --file <path> --name <name> --lines <a>-<b>: prints a saved
    * explanation at once; else says explaining, waits for options.wait, then saves
    * options.codeExplanation's explanation, or a canned one, unless --stop stopped it meanwhile. */
@@ -1633,12 +1539,10 @@ export function createFakeHost(send: (message: HostMessage) => void, options: Fa
     if (action === "swarm") return swarm(args);
     if (action === "capture") return capture(args);
     if (action === "fixes") return startFixes(args);
-    if (action === "rewrite-places") return rewritePlaces(args);
-    if (action === "explain") return explain(args);
     if (action === "explain-code") return explainCode(args);
     if (action === "check") return check();
     await options.wait?.(action, args);
-    if (action === "park" || action === "done" || action === "stop" || action === "remove" || action === "retry" || action === "review-anyway" || action === "start-now" || action === "unqueue")
+    if (action === "park" || action === "done" || action === "stop" || action === "remove" || action === "rerun" || action === "review-anyway" || action === "start-now" || action === "unqueue")
       return actOnRuns(action, args);
     const refusal = options.refuse?.(action, args);
     if (refusal) throw new Error(refusal);
@@ -2029,20 +1933,6 @@ export function createFakeHost(send: (message: HostMessage) => void, options: Fa
     stepAsk(runId: string, id: number, steps: string[]) {
       asks.set(runId, asksOf(runId).map((a) => (a.id === id ? { ...a, steps } : a)));
       changed([`runs/${runId}/asks/${id}.steps.txt`]);
-    },
-    /** Writes what the rewrite of run `runId`'s places did so far, as whooper rewrite-places rewrites
-     * places-rewrite.steps.txt while Claude calls tools, and says that file changed. */
-    stepRewrite(runId: string, steps: string[]) {
-      const now = rewrites.get(runId);
-      if (now) rewrites.set(runId, { ...now, steps });
-      changed([`runs/${runId}/places-rewrite.steps.txt`]);
-    },
-    /** Writes what whooper explain on run `runId` did so far, as it rewrites explain.steps.txt while
-     * Claude calls tools, and says that file changed. */
-    stepExplain(runId: string, steps: string[]) {
-      const now = explains.get(runId);
-      if (now) explains.set(runId, { ...now, steps });
-      changed([`runs/${runId}/explain.steps.txt`]);
     },
     /** How many times the page asked Prompting Time to start whooper-run. */
     starts: () => received.filter((m) => m.type === "start").length,
