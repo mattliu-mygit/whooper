@@ -154,7 +154,7 @@ pub fn shown(request: &Value, option: &str, guidance: Option<&str>) -> Option<(S
         shown["guidance"] = json!(guidance);
     }
     let text = fsx::pretty(&shown);
-    let fingerprint = crate::review_message::digest(&text);
+    let fingerprint = prompting_time_plugin::confirm::fingerprint(&text);
     Some((text, fingerprint))
 }
 

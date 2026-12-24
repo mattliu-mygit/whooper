@@ -5,6 +5,7 @@ use std::fs;
 use std::path::{Path, PathBuf};
 use std::sync::LazyLock;
 
+use prompting_time_plugin::confirm;
 use regex::Regex;
 use serde_json::{Value, json};
 use sha2::{Digest, Sha256};
@@ -16,11 +17,12 @@ use crate::push::Pushed;
 use crate::status::{findings_schema, run_dir, running_runs};
 use crate::{gh, work};
 
-/// whooper-submit's exit codes for the refusals Prompting Time handles each its own way.
+/// whooper-submit's exit codes for the refusals Prompting Time handles each its own way; a request that
+/// changed after its confirmation exits with the contract's CHANGED_EXIT.
 pub const NEW_COMMITS_EXIT: i32 = 10;
 pub const NOT_SAFE_EXIT: i32 = 11;
 pub const MENTIONS_EXIT: i32 = 12;
-pub const CHANGED_EXIT: i32 = 13;
+pub use prompting_time_plugin::confirm::CHANGED_EXIT;
 pub const OUTSIDE_DIFF_EXIT: i32 = 14;
 /// Each comment whooper-submit posts from a finding, from an answer to an ask (added with whooper
 /// draft add --from-ask), or from a place to look's suggested comment (--from-place), starts with this
@@ -1443,7 +1445,7 @@ pub fn submit(state: &Path, run_id: &str, login: &str, flags: &SubmitFlags) -> R
     // The fingerprint names these exact bytes, so the submit Prompting Time runs after its
     // confirmation, with --expect, posts nothing the user did not see.
     let text = fsx::pretty(&request);
-    let fingerprint = format!("{:x}", Sha256::digest(text.as_bytes()));
+    let fingerprint = confirm::fingerprint(&text);
     if let Some(expect) = &flags.expect
         && *expect != fingerprint
     {
@@ -1973,7 +1975,7 @@ pub fn post_only(
     }
     // As for a submit, the fingerprint names these exact bytes.
     let text = fsx::pretty(&shown);
-    let fingerprint = format!("{:x}", Sha256::digest(text.as_bytes()));
+    let fingerprint = confirm::fingerprint(&text);
     if let Some(expect) = expect
         && expect != fingerprint
     {

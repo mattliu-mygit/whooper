@@ -635,8 +635,8 @@ its row says `0 new findings · 8 drafts still apply` where another review's say
 review's page and its notification say the same.
 
 Beside those fields, whooper-status prints the same status in Prompting Time's status format 2,
-which `schemas/prompting-time-status.json` describes, a copy of Prompting Time's
-`docs/plugin-status-v2.schema.json`: `agent`, Whooper's row in Prompting Time, such as `Running ·
+which Prompting Time's `docs/plugin-status-v2.schema.json` describes (the tests read it from the
+`prompting-time-plugin` crate): `agent`, Whooper's row in Prompting Time, such as `Running ·
 next poll 3:45 PM`; `blockers`, each cause that stops every review; and `items`, the newest review of
 each PR you did not remove, at most 50, with `truncated` saying whether any were left out. Each item
 names its group among those `prompting-time-plugin.json` declares, the ones Prompting Time showed
@@ -2540,7 +2540,8 @@ Whooper's page acts on the reviews you select this way, with one call for all of
 
 ## Whooper in Prompting Time
 
-Prompting Time reads `prompting-time-plugin.json`, which fits `schemas/prompting-time-plugin.json`:
+Prompting Time reads `prompting-time-plugin.json`, which fits `schemas/prompting-time-plugin.json`,
+Prompting Time's manifest schema with the `forge_key` need its own schema doesn't name yet:
 Whooper's name and version, the command it starts (`bin/whooper run`), the programs it checks for
 first (`gh`, the CLI of each AI a job runs on, which `settings get` prints as `runs_on`, and, with
 `[slack]`, slackdump and sqlite3, which it prints as `programs`), the page,

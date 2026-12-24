@@ -30,6 +30,10 @@ eevee-env = { git = "https://github.com/mattliu-mygit/rust-eevee", rev = "aef17f
 eevee-chat = { git = "https://github.com/mattliu-mygit/rust-eevee", rev = "aef17f324e4df531fc3f7bb38aa1ebe90c7f8373" }
 # The spawn lock every child process starts under, and the stop flag eevee-env's store sync reads.
 eevee-os = { git = "https://github.com/mattliu-mygit/rust-eevee", rev = "aef17f324e4df531fc3f7bb38aa1ebe90c7f8373" }
+# The plugin side of Prompting Time's contract: confirm actions' fingerprints and exit code, progress
+# lines, and the schemas of the manifest and status. Its eevee-os is eevee's rev above, so the build has
+# one eevee-os.
+prompting-time-plugin = { git = "https://github.com/mattliu-mygit/prompting-time", rev = "0d133297dc0bc06060cae3f5c57232447d4827e7" }
 # The gzip of an ask's workspace archive on a provider (src/ask_place.rs); the version eevee's
 # session carry already brought into Cargo.lock.
 flate2 = "=1.1.11"

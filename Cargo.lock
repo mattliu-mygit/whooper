@@ -966,6 +966,16 @@ dependencies = [
 ]
 
 [[package]]
+name = "prompting-time-plugin"
+version = "0.1.0"
+source = "git+https://github.com/mattliu-mygit/prompting-time?rev=0d133297dc0bc06060cae3f5c57232447d4827e7#0d133297dc0bc06060cae3f5c57232447d4827e7"
+dependencies = [
+ "eevee-os",
+ "serde",
+ "sha2",
+]
+
+[[package]]
 name = "quote"
 version = "1.0.47"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -1505,6 +1515,7 @@ dependencies = [
  "jsonschema 0.63.2",
  "libc",
  "png",
+ "prompting-time-plugin",
  "regex",
  "serde_json",
  "sha2",

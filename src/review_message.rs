@@ -7,8 +7,8 @@
 use std::fs;
 use std::path::{Path, PathBuf};
 
+use prompting_time_plugin::confirm;
 use serde_json::{Value, json};
-use sha2::{Digest, Sha256};
 
 use crate::fail;
 use crate::fsx::{self, Exit, Object, Result, read_object, str_of};
@@ -48,11 +48,6 @@ pub fn message_now(submit: &Object) -> Option<&str> {
 fn same(a: &str, b: &str) -> bool {
     let plain = |s: &str| s.replace("\r\n", "\n").trim_end().to_string();
     plain(a) == plain(b)
-}
-
-/// The SHA-256 of a message as GitHub has it, which show prints as `was` and edit --was compares.
-pub(crate) fn digest(text: &str) -> String {
-    format!("{:x}", Sha256::digest(text.as_bytes()))
 }
 
 /// The review run_id's submit posted, or why there is none to edit: no submit.json, a submit still
@@ -136,7 +131,7 @@ pub fn show(state: &Path, run_id: &str) -> Result<Value> {
         "body": body,
         "posted": posted,
         "changed_on_github": !same(body, posted),
-        "was": digest(body),
+        "was": confirm::fingerprint(body),
         "edits": p.submit.get("message_edits").cloned().unwrap_or(json!([])),
     }))
 }
@@ -204,7 +199,7 @@ pub(crate) fn confirmed(
     command: &str,
 ) -> Result<bool> {
     let printed = fsx::pretty(request);
-    let fingerprint = digest(&printed);
+    let fingerprint = confirm::fingerprint(&printed);
     if let Some(expect) = &message.expect
         && *expect != fingerprint
     {
@@ -266,7 +261,7 @@ pub fn edit(state: &Path, run_id: &str, message: &Message, was: Option<&str>) ->
     let review = on_github(&p, command)?;
     let current = review["body"].as_str().unwrap_or_default().to_string();
     if let Some(was) = was
-        && was != digest(&current)
+        && was != confirm::fingerprint(&current)
     {
         return Err(Exit::new(
             CHANGED_EXIT,

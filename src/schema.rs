@@ -312,7 +312,8 @@ mod tests {
 
     #[test]
     fn it_checks_the_keywords_of_prompting_times_status_schema() {
-        let schema = schema("prompting-time-status.json");
+        let schema: Value =
+            serde_json::from_str(prompting_time_plugin::schemas::STATUS_V2).unwrap();
         let item = json!({"id": "r1", "group": "look", "title": "T", "detail": null, "dot": "attention",
             "project": null, "updated_at": "2031-07-30T15:00:00-07:00", "route": "/reviews/r1",
             "actions": ["park"]});
@@ -377,6 +378,8 @@ mod tests {
                 .unwrap(),
         )
         .unwrap();
+        // Whooper's copy of Prompting Time's manifest schema, which names the forge_key need that
+        // prompting_time_plugin::schemas::MANIFEST lacks; it goes once the crate's schema has it.
         let schema = schema("prompting-time-plugin.json");
         check(&manifest, &schema, "manifest").unwrap();
         let unflagged: Vec<Value> = manifest["actions"]

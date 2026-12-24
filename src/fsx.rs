@@ -40,12 +40,10 @@ macro_rules! fail {
 pub type Object = Map<String, Value>;
 
 /// Says what an action does now, such as "Committing fix 2 of 4", to Prompting Time, which shows it in
-/// the action's confirmation while the action runs: the file $PROMPTING_TIME_PROGRESS names, written
-/// whole. Nothing without the variable, or when the write fails.
+/// the action's confirmation while the action runs (prompting_time_plugin::progress). Nothing without
+/// the variable, or when the write fails.
 pub fn progress(text: &str) {
-    if let Some(path) = std::env::var_os("PROMPTING_TIME_PROGRESS") {
-        let _ = eevee_os::fs::write_atomic(Path::new(&path), text.as_bytes(), 0o600);
-    }
+    let _ = prompting_time_plugin::progress::report(text);
 }
 
 /// The file's text, or None when it does not exist or cannot be read. Bytes that are not UTF-8
