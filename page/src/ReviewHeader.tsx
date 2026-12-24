@@ -2,7 +2,8 @@ import { createMemo, createSignal, For, onCleanup, Show } from "solid-js";
 import { ArrowLeftIcon, Button, Menu, type MenuItem, createFeedback, FeedbackLine, type FeedbackResult } from "solid-ditto";
 import { Details, providerName } from "./Details";
 import { readPatch } from "./patch";
-import { CallError, type Approval, type Review, type StatusReview } from "./protocol";
+import { CallError } from "solid-ditto/plugin-page";
+import type { Approval, Review, StatusReview } from "./protocol";
 import type { ReviewMode } from "./review/OverviewReview";
 import { REVIEW_VIEWS, viewHasData, viewListed, type ReviewViews } from "./review/views";
 import type { PageStore } from "./store";
@@ -307,7 +308,7 @@ export function ReviewHeader(props: {
         // agent asks waits in its chat (src/fixes.rs), which the Ask panel shows.
         const approvals = () => (earlier() ? [] : running() ? (review().progress?.approvals ?? []) : []);
         const rerun = () =>
-          run("Starting a rerun…", store.retry, (printed) => ({ text: startedText([startOf(printed)], "rerun") }));
+          run("Starting a rerun…", store.rerun, (printed) => ({ text: startedText([startOf(printed)], "rerun") }));
         // A merged or closed PR takes no review, so its unposted banner offers only I posted it.
         const prOpen = () => review().pr_state !== "merged" && review().pr_state !== "closed";
         // Post review…: Prompting Time shows the review and confirms it first; a cancel says nothing.

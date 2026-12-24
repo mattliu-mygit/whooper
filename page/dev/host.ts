@@ -1,4 +1,4 @@
-import { createFakeHost } from "../src/fakeHost";
+import { createFakeWhooper } from "../src/fakeHost";
 import { approvalReviews, localReviews, HUNKS_PATCH, longFlow, manyReviews, MEDIA_DESCRIPTION, MEDIA_DESCRIPTION_HTML, mediaDescriptionImages, ownStack, queuedReviews, REGIONS_PATCH, RETRY_RUN, retryExplainer, retryLeftOut, retryOverview, retryOverviewWithExtras, stackedReviews, widgetsStack, wrapFlow } from "../src/fixtures";
 
 // Shows the page as Prompting Time will: in an iframe sandboxed to scripts only, so the page has an
@@ -64,7 +64,7 @@ const TABLE_ANSWER = [
   "",
   "Nothing else reads `slugify` after this PR.",
 ].join("\n");
-const host = createFakeHost((message) => frame.contentWindow?.postMessage(message, "*"), {
+const host = createFakeWhooper({
   confirmSubmit: (text) => window.confirm(text),
   confirmEdit: (text) => window.confirm(text),
   confirmComment: (text) => window.confirm(text),
@@ -115,8 +115,9 @@ const host = createFakeHost((message) => frame.contentWindow?.postMessage(messag
     return undefined;
   },
 });
+host.link.listen((message) => frame.contentWindow?.postMessage(message, "*"));
 window.addEventListener("message", (event) => {
-  if (event.source === frame.contentWindow) host.receive(event.data);
+  if (event.source === frame.contentWindow) host.link.post(event.data);
 });
 // For check:webkit, which changes a review's drafts as a terminal would while the user types.
 Object.assign(window, { whooperHost: host });

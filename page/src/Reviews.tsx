@@ -285,7 +285,7 @@ function groupStacks(sections: Section[], whole: (id: string) => StackPr[] | nul
   });
 }
 
-export type RowAction = "park" | "unpark" | "done" | "undone" | "stop" | "remove" | "restore" | "retry" | "anyway" | "start" | "unqueue";
+export type RowAction = "park" | "unpark" | "done" | "undone" | "stop" | "remove" | "restore" | "rerun" | "anyway" | "start" | "unqueue";
 
 /** What each row action calls, and how its notice words what it did: `what` is the review's quoted
  * title, or "3 reviews". Park and Remove offer Undo, which is Unpark and Restore. `counted` puts how
@@ -385,10 +385,9 @@ export const ACTIONS: Record<
     pending: (what) => `Restoring ${what} to the list…`,
     row: "restoring…",
   },
-  // Rerun calls the manifest's retry action, which keeps its name from before the rename. whooper
-  // rerun queues each review and asks whooper run to start it now; its lines say which started and
-  // which wait for a free slot or a resume.
-  retry: {
+  // whooper rerun queues each review and asks whooper run to start it now; its lines say which
+  // started and which wait for a free slot or a resume.
+  rerun: {
     label: "Rerun",
     counted: (count) => `Rerun ${count}`,
     verb: "Rerun",
@@ -458,7 +457,7 @@ const ORDER = Object.keys(ACTIONS) as RowAction[];
 
 /** The action a section's header shows as a link, with how many reviews it runs on, "Rerun all 4",
  * beside its ⋯ menu, which holds the rest. Ready to approve and Needs a look have none. */
-const LINKED: Record<string, RowAction> = { failed: "retry", "not-reviewed": "anyway", reviewing: "park", waiting: "park", parked: "remove", done: "remove", local: "remove", removed: "restore" };
+const LINKED: Record<string, RowAction> = { failed: "rerun", "not-reviewed": "anyway", reviewing: "park", waiting: "park", parked: "remove", done: "remove", local: "remove", removed: "restore" };
 
 /** What a drag of a row from one section to another runs, by where the row is, Reviewing's split into
  * its running and its queued rows, and the section it is dropped on: Reviewing's queue reruns it, Parked
@@ -466,17 +465,17 @@ const LINKED: Record<string, RowAction> = { failed: "retry", "not-reviewed": "an
  * done. Which of Ready to approve and Needs a look a review lands in comes from its review, not the
  * drop. A drop the table, or the row's ⋯ menu, has no action for does nothing. */
 const MOVES: Record<string, Partial<Record<string, RowAction>>> = {
-  ready: { parked: "park", reviewing: "retry", done: "done" },
-  look: { parked: "park", reviewing: "retry", done: "done" },
+  ready: { parked: "park", reviewing: "rerun", done: "done" },
+  look: { parked: "park", reviewing: "rerun", done: "done" },
   queued: { parked: "park", ready: "unqueue", look: "unqueue", done: "unqueue" },
-  parked: { reviewing: "retry", ready: "unpark", look: "unpark", done: "done" },
-  done: { parked: "park", reviewing: "retry" },
+  parked: { reviewing: "rerun", ready: "unpark", look: "unpark", done: "done" },
+  done: { parked: "park", reviewing: "rerun" },
   running: { parked: "park" },
-  failed: { parked: "park", reviewing: "retry" },
+  failed: { parked: "park", reviewing: "rerun" },
   "not-reviewed": { parked: "park", reviewing: "anyway" },
-  waiting: { parked: "park", reviewing: "retry" },
+  waiting: { parked: "park", reviewing: "rerun" },
   // A parked request with no review: unparked, it goes back to the queue, not to Ready or Needs a look.
-  "parked request": { reviewing: "retry" },
+  "parked request": { reviewing: "rerun" },
 };
 
 /** An action's label for the `fit` of `total` reviews it runs on: its plain label for one review,
@@ -570,7 +569,7 @@ export function ReviewsTab(props: { store: PageStore; filters: ListFilters; stac
     if (actions.includes("done")) menu.push("done");
     else if (review.hold === "done") menu.push("undone");
     if (actions.includes("stop")) menu.push("stop");
-    if (actions.includes("rerun")) menu.push("retry");
+    if (actions.includes("rerun")) menu.push("rerun");
     if (actions.includes("review-anyway")) menu.push("anyway");
     if (actions.includes("start-now")) menu.push("start");
     if (actions.includes("remove")) menu.push("remove");
@@ -630,7 +629,7 @@ export function ReviewsTab(props: { store: PageStore; filters: ListFilters; stac
     if (actions.includes("park")) menu.push("park");
     else if (group === "parked") menu.push("unpark");
     if (actions.includes("unqueue")) menu.push("unqueue");
-    if (actions.includes("rerun")) menu.push("retry");
+    if (actions.includes("rerun")) menu.push("rerun");
     return {
       at: request.queued_at ? Date.parse(request.queued_at) : 0,
       pr: `${request.repo}#${request.pr}`,
@@ -801,7 +800,7 @@ export function PastTab(props: { store: PageStore; filters: ListFilters; stackPa
       day: null,
       text: searchText(title, detail, review),
       // Rerun review reruns a removed PR's review too, which puts it back in the list.
-      menu: !review.local && review.repo && review.outcome !== "running" && review.outcome !== "not_reviewed" ? ["restore", "retry"] : ["restore"],
+      menu: !review.local && review.repo && review.outcome !== "running" && review.outcome !== "not_reviewed" ? ["restore", "rerun"] : ["restore"],
       running: review.outcome === "running",
       provider: review.provider,
     };

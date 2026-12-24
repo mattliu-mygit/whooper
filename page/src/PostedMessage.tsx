@@ -1,6 +1,7 @@
 import { createSignal, For, Show } from "solid-js";
 import { Button, Markdown, createFeedback, FeedbackLine } from "solid-ditto";
-import { CallError, type Decision, type DecisionChange, type Submitted } from "./protocol";
+import { CallError } from "solid-ditto/plugin-page";
+import type { Decision, DecisionChange, Submitted } from "./protocol";
 import type { PageStore } from "./store";
 import { shortSha, whenText } from "./text";
 

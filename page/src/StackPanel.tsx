@@ -307,7 +307,7 @@ export function StackPanel(props: { store: PageStore; panel: StackPanelState; fi
     const all = untrack(members).filter((member) => member.own);
     const fit = all.filter((member) => member.rerun);
     const left = all.filter((member) => !member.rerun);
-    const action = ACTIONS.retry;
+    const action = ACTIONS.rerun;
     setActing(new Set(fit.map((member) => member.key)));
     await feedback.run(action.pending(whatOf(fit), fit.length), async () => {
       let outcomes: Outcome[];
@@ -318,7 +318,7 @@ export function StackPanel(props: { store: PageStore; panel: StackPanelState; fi
       }
       const worked = fit.filter((_, i) => outcomes[i].error === undefined);
       const did = worked.length > 0 ? action.done(whatOf(worked), outcomes.filter((outcome) => outcome.error === undefined)) : "";
-      return { text: [did, leftWords("retry", left)].filter(Boolean).join(" "), failed: failedWords(fit, outcomes) };
+      return { text: [did, leftWords("rerun", left)].filter(Boolean).join(" "), failed: failedWords(fit, outcomes) };
     });
   }
 
@@ -387,7 +387,7 @@ export function StackPanel(props: { store: PageStore; panel: StackPanelState; fi
                     member().author ? `@${member().author}` : null,
                     member().size_words,
                     member().drafts,
-                    acting()?.has(member().key) ? ACTIONS.retry.row : null,
+                    acting()?.has(member().key) ? ACTIONS.rerun.row : null,
                   ].filter(Boolean);
                 return (
                   <li class="stack-member" data-member={member().key} data-current={isCurrent() ? "" : undefined} aria-current={isCurrent() ? "true" : undefined}>

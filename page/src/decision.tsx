@@ -1,6 +1,6 @@
 import { createSignal, For, Show, untrack } from "solid-js";
 import { Button } from "solid-ditto";
-import { CallError } from "./protocol";
+import { CallError } from "solid-ditto/plugin-page";
 import type { Review } from "./protocol";
 import { countedDrafts, draftFindings, includedFixes, leftOutByWhooper, safeToApprove, threadReplies, type PageStore } from "./store";
 import { concernWords, isConcern, TITLE } from "./text";

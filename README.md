@@ -1935,10 +1935,8 @@ line says `Full review starting…` or `Full review queued · …`, and whooper-
 `rerun_forced` true. Prompting
 Time runs it as the manifest's `review-anyway` action, a row action of Not reviewed reviews.
 
-Before Whooper's buttons said Rerun, the command was `bin/whooper retry`, and that name still works.
-The manifest's action keeps the name `retry`, since Prompting Time goes on using the manifest it read
-when it started or installed Whooper, and the record keeps the word `retry`, so a record an older
-Whooper wrote still counts.
+The command and the manifest's action are both `rerun`; `retry` is only the status word
+whooper-rerun writes in the head's record.
 
 Without a rerun, a review that fails is retried on its own, whatever brought its PR in, a Slack ask
 too: whooper-review puts its work item on the recheck list unless the list holds the PR already, and
@@ -3609,8 +3607,7 @@ command, so a row that went stale since the tab read it does nothing:
 Each prints one line saying what it did, or exits 1 saying why it refused, which the row's feedback
 line shows.
 `whooper status` lists failed cleanups under `cleanups` and `whooper processes` under `stuck`, both
-without the variables, which can hold the setup script's passwords. `/cleanups`, the route of the
-Cleanups tab the Processes tab replaced, opens it.
+without the variables, which can hold the setup script's passwords.
 
 A run that passes
 `[review] timeout_minutes` (a number of minutes from 0.05 to 100000) is stopped, or kept from starting when the limit passes before it starts,

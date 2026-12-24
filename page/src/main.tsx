@@ -3,8 +3,9 @@ import "./app.css";
 import "./review/review.css";
 import { onSettled } from "solid-js";
 import { render } from "@solidjs/web";
+import { parentLink } from "solid-ditto/plugin-page";
 import { App } from "./App";
-import { createPageStore, parentLink } from "./store";
+import { createPageStore } from "./store";
 
 render(() => {
   const store = createPageStore(parentLink());

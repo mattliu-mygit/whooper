@@ -93,7 +93,7 @@ function SinceNotice(props: NoticeProps) {
   const busy = () => props.store.held() || feedback.pending();
   const rerun = () => {
     if (props.store.heldNow()) return;
-    void feedback.run("Starting a rerun…", async () => ({ text: startedText([startOf(await props.store.retry())], "rerun") }));
+    void feedback.run("Starting a rerun…", async () => ({ text: startedText([startOf(await props.store.rerun())], "rerun") }));
   };
   const sinceLook = () => (props.look ? commitsAfter(props.commits, props.look.head).length : props.commits.length);
   const fresh = (commit: CommitSinceReview) => props.look !== null && commitsAfter(props.commits, props.look.head).includes(commit);
