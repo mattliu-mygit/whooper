@@ -681,8 +681,11 @@ impl Product for Asks {
     /// A capture's session first moves the frames its agent saved into the capture's folder
     /// (capture::collect), and the fix agent's its fixes into the newest generation's
     /// (fixes::collect), however the session ended, and the fix agent lets the review slot it took go
-    /// (fixing::ended); then the chat no longer reads as busy (jobs).
+    /// (fixing::ended); then the chat no longer reads as busy (jobs). What --print saved for the
+    /// confirmations of the chat's requests goes too, as nothing waits on them any more
+    /// (answer::forget_chat_shown).
     fn closed(&self, chat: &ChatId, why: Closed) {
+        crate::answer::forget_chat_shown(&self.state, chat);
         let Some(mut held) = self
             .equipped
             .lock()

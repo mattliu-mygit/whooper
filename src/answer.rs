@@ -1,11 +1,11 @@
 //! The approvals an agent Whooper starts waits on, and `whooper approval`, which answers them.
 //!
-//! An Ask conversation's agent is a chat's: what its mode asks about waits in the chat, in
-//! eevee-chat's store, `<state>/chats/<id>/` (src/ask_chat.rs). A review's agent at
-//! [agents.<agent>] review_level ask, or at auto on Devin, whose smart mode asks about the calls it
-//! won't run on its own, and a fix agent at fixes_level ask, are jobs that aren't chats: theirs wait
-//! in `<state>/approvals/<run-id>/` as eevee_chat::approvals keeps a job's (src/agent/session.rs
-//! holds them). Both are eevee-chat's code, so both keep its guarantees: each request's id is 128
+//! An Ask conversation's agent, a fix agent's among them, is a chat's: what its mode asks about
+//! waits in the chat, in eevee-chat's store, `<state>/chats/<id>/` (src/ask_chat.rs). A review's
+//! agent at [agents.<agent>] review_level ask, or at auto on Devin, whose smart mode asks about the
+//! calls it won't run on its own, is a job that isn't a chat: its approvals wait in
+//! `<state>/approvals/<run-id>/` as eevee_chat::approvals keeps a job's (src/agent/session.rs holds
+//! them). Both are eevee-chat's code, so both keep its guarantees: each request's id is 128
 //! random bits; an approval offers no option that would allow such calls from then on; the user
 //! confirms the answer as a text naming the chat or the review's run, its context, what the agent
 //! asks, and the answer, guidance included; and the process running the agent sends an answer only
@@ -13,8 +13,7 @@
 //! Both folders are in Whooper's state, which deny.rs refuses every agent writes to.
 //!
 //! whooper status lists a job's approvals (waiting) in the running review's progress, for the queue
-//! and the review's page, and whooper show a fix agent's in its fix job (src/fixes.rs), which runs
-//! once the review ended, in the same folder.
+//! and the review's page; whooper show --asks lists a chat's in the chat.
 
 use std::path::{Path, PathBuf};
 
@@ -29,13 +28,12 @@ use crate::fsx::{Exit, Result};
 
 const COMMAND: &str = "whooper approval";
 
-/// Where the approvals of a review's agent, or of its fix agent, wait, and how they are named: the
-/// review's run, the line the confirmation names the job by, and the command the session's log
-/// lines name.
+/// Where the approvals of a review's agent wait, and how they are named: the review's run, the line
+/// the confirmation names the job by, and the command the session's log lines name.
 pub struct Place {
     pub state: PathBuf,
     pub run_id: String,
-    /// "Whooper review: owner/repo#12", or "Whooper fix agent: owner/repo#12".
+    /// "Whooper review: owner/repo#12".
     pub context: String,
     /// whooper-review, or whooper-ask for a fix agent.
     pub command: &'static str,
@@ -75,7 +73,7 @@ impl Place {
     }
 
     /// Removes the text --print saved for the confirmation of each request one session asked, once
-    /// that session ended, so a fix agent stopped with a dialog open leaves none behind; the other
+    /// that session ended, so a session stopped with a dialog open leaves none behind; the other
     /// sessions of the job keep theirs.
     pub fn forget_shown(&self, requests: &[String]) {
         for request in requests {
@@ -93,7 +91,28 @@ impl Place {
     }
 }
 
-/// The approvals review run_id's agent, or its fix agent, waits on, oldest first, as the page shows
+/// Removes the text --print saved for the confirmations of chat's requests, once its session
+/// closed: what its agent asked waits no more, a stop having cancelled it, so a chat stopped with a
+/// dialog open, the fix agent's among them, leaves none behind.
+pub fn forget_chat_shown(state: &Path, chat: &ChatId) {
+    let shown = state.join("approvals").join(".shown");
+    let mine = format!("chat-{}-", chat.as_str());
+    for run in std::fs::read_dir(&shown).into_iter().flatten().flatten() {
+        for entry in std::fs::read_dir(run.path())
+            .into_iter()
+            .flatten()
+            .flatten()
+        {
+            if entry.file_name().to_string_lossy().starts_with(&mine) {
+                let _ = std::fs::remove_file(entry.path());
+            }
+        }
+        let _ = std::fs::remove_dir(run.path());
+    }
+    let _ = std::fs::remove_dir(&shown);
+}
+
+/// The approvals review run_id's agent waits on, oldest first, as the page shows
 /// them: {id, title, detail, options, asked_at} with asked_at in UTC. A folder that can't be read
 /// lists none.
 pub fn waiting(state: &Path, run_id: &str) -> Vec<Value> {
@@ -293,8 +312,8 @@ mod tests {
         let place = Place::new(
             state.path(),
             "run-1",
-            "Whooper fix agent: o/r#1".into(),
-            "whooper-ask",
+            "Whooper review: o/r#1".into(),
+            "whooper-review",
         );
         let mine = shown_file(state.path(), "run-1", None, "abc");
         let another = shown_file(state.path(), "run-1", None, "def");
@@ -305,5 +324,27 @@ mod tests {
         place.forget_shown(&["abc".to_string()]);
         assert!(!mine.exists());
         assert!(another.exists());
+    }
+
+    #[test]
+    fn a_chats_close_forgets_its_saved_confirmations_alone() {
+        let state = tempfile::tempdir().unwrap();
+        let chat: ChatId = "0123456789abcdef0123456789abcdef".parse().unwrap();
+        let mine = shown_file(state.path(), "run-1", Some(chat.as_str()), "abc");
+        let another = shown_file(
+            state.path(),
+            "run-1",
+            Some("fedcba9876543210fedcba9876543210"),
+            "def",
+        );
+        let a_jobs = shown_file(state.path(), "run-2", None, "ghi");
+        for file in [&mine, &another, &a_jobs] {
+            std::fs::create_dir_all(file.parent().unwrap()).unwrap();
+            std::fs::write(file, "{}").unwrap();
+        }
+        forget_chat_shown(state.path(), &chat);
+        assert!(!mine.exists());
+        assert!(another.exists());
+        assert!(a_jobs.exists());
     }
 }

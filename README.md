@@ -1220,7 +1220,7 @@ agent's next message is `I rejected the call you asked to make (<title>). My gui
 your words, sent as a steer that ends the agent's turn and starts the next,
 or as a turn of its own when the turn already ended. Prompting Time confirms it as it confirms a
 submit: `--print` writes what the confirmation shows (the run ID as `job`, the review as its
-`context`, such as `Whooper review: owner/repo#12` or `Whooper fix agent: owner/repo#12`, the
+`context`, such as `Whooper review: owner/repo#12`, the
 request's id, what the agent asks to run and its detail, the answer with its option ID and kind,
 and the `guidance`) to `approvals/.shown/<run-id>/` in Whooper's state and prints its fingerprint,
 answering nothing, and the answer after the confirmation passes `--expect <fingerprint>`, without
@@ -2460,9 +2460,9 @@ its items in and the actions their rows offer ([See reviews](#see-reviews)), and
 as actions. An action with `confirm: true` waits for the user's yes in Prompting Time; the actions
 that post to GitHub have it, `submit`, `post-review`, `edit-review-message`, `comment-on-pr`,
 `approve-review`, and `withdraw-approval`, and so does `answer-approval`. Every agent Whooper starts, on this Mac or a
-provider, runs with `EEVEE_CHAT_AGENT` set: an Ask conversation's to its chat's id, and a review's,
-fix agent's, swarm agent's, capture's, or other ask's to its job, such as `review:<run-id>` or
-`fix:<run-id>/<n>`. The commands it runs inherit it, so it can run these actions' `--print` but not
+provider, runs with `EEVEE_CHAT_AGENT` set: a chat's, an Ask conversation's or the fix agent's,
+a swarm agent's, or a capture's, to its chat's id, and every other job's to the job, such as
+`review:<run-id>`. The commands it runs inherit it, so it can run these actions' `--print` but not
 the run that posts or answers: that exits 1 with the reason, so no agent can confirm them itself.
 
 Each action's `timeout_seconds` says how long Prompting Time lets it run before it kills the action's

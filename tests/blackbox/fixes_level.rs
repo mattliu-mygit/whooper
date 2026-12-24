@@ -188,3 +188,51 @@ fn a_devin_fix_agent_runs_in_bypass_mode_by_default_and_in_smart_mode_at_auto() 
         );
     }
 }
+
+#[test]
+fn a_fix_agent_stopped_with_a_confirmation_open_denies_it_and_leaves_none_saved() {
+    let (w, _) = review();
+    w.set_config("fixes_level = \"auto\"\n", "fixes_level = \"ask\"\n");
+    w.session_stand_in("claude", "");
+    let chat = start(&w);
+    fixed(&w);
+    // eevee's stand-in asks to write a file when a message says "approve".
+    w.ok(&["ask", RUN_ID, "--chat", &chat, "approve"]);
+    wait_for("the fix agent to wait on you", || {
+        fixes(&w)["jobs"][0]["needs_you"] == true
+    });
+    let approval = |w: &Whooper| {
+        fixer(w)["chat"]["items"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .find(|i| i["kind"] == "approval")
+            .cloned()
+            .unwrap()
+    };
+    let asked = approval(&w);
+    let request = asked["id"].as_str().unwrap();
+    let allow = asked["options"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|o| o["kind"] == "allow_once")
+        .unwrap()["option_id"]
+        .as_str()
+        .unwrap()
+        .to_string();
+    // Prompting Time's dialog is open: --print saved what it shows.
+    w.ok(&[
+        "approval", RUN_ID, request, &allow, "--chat", &chat, "--print",
+    ]);
+    let shown = w.state.join("approvals/.shown");
+    assert!(shown.exists());
+    w.ok(&["ask", RUN_ID, "--chat", &chat, "--stop"]);
+    wait_for("the stopped fix agent's saved confirmation to go", || {
+        !shown.exists()
+    });
+    // The stop cancels what the agent waited on, which denies it, and nothing approved it.
+    let asked = approval(&w);
+    assert_eq!(asked["status"], "cancelled", "{asked}");
+    assert_eq!(asked["answer"], Value::Null, "{asked}");
+}
