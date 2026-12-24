@@ -509,21 +509,228 @@ fn shown(value: &Value) -> String {
     }
 }
 
+/// A setting Whooper reads, as the known-keys check (known) walks the config.
+enum Known {
+    /// A value, whatever its type, which check's own checks judge.
+    Value,
+    /// A table holding only these keys.
+    Table(&'static [(&'static str, Known)]),
+    /// A list of tables, each holding only these keys, such as [[review.skill_sets]].
+    Tables(&'static [(&'static str, Known)]),
+    /// A table of tables keyed by name, each holding only these keys, such as [repos."owner/repo"].
+    Each(&'static [(&'static str, Known)]),
+}
+
+use Known::Value as V;
+
+/// The keys of the model and level settings every agent's table may hold.
+macro_rules! agent_keys {
+    ($($extra:literal),*) => {
+        &[
+            ("review_model", V),
+            ("ask_model", V),
+            ("swarm_model", V),
+            ("fixes_model", V),
+            ("poll_model", V),
+            ("review_level", V),
+            ("fixes_level", V),
+            $(($extra, V),)*
+        ]
+    };
+}
+
+/// Every key the config may hold: each one some part of Whooper reads. Anything else, such as a key
+/// an older Whooper read, a typo, or a setting that moved to eevee's config, fails the check, naming
+/// the key and the file, rather than reading as left out. schemas/settings.json, the settings form's
+/// part of it, holds none outside this (tests::the_settings_schema_names_only_known_keys).
+const KNOWN: &[(&str, Known)] = &[
+    ("ai", V),
+    ("user", Known::Table(&[("name", V), ("github_login", V)])),
+    (
+        "github",
+        Known::Table(&[
+            ("orgs", V),
+            ("review_bots", Known::Tables(&[("login", V), ("label", V)])),
+        ]),
+    ),
+    (
+        "slack",
+        Known::Table(&[
+            ("workspace_url", V),
+            ("user_id", V),
+            ("ask_channel", V),
+            ("slackdump_workspace", V),
+        ]),
+    ),
+    (
+        "jobs",
+        Known::Table(&[
+            ("review", V),
+            ("ask", V),
+            ("poll", V),
+            ("rewrite_places", V),
+            ("swarm", V),
+        ]),
+    ),
+    (
+        "agents",
+        Known::Table(&[
+            (
+                "claude",
+                Known::Table(agent_keys!(
+                    "effort",
+                    "budget_usd",
+                    "fixes_deny",
+                    "fixes_deny_replace"
+                )),
+            ),
+            (
+                "devin",
+                Known::Table(agent_keys!(
+                    "sessions",
+                    "review_allow",
+                    "review_allow_replace",
+                    "review_deny",
+                    "review_deny_replace",
+                    "fixes_deny",
+                    "fixes_deny_replace"
+                )),
+            ),
+            ("codex", Known::Table(agent_keys!("effort"))),
+        ]),
+    ),
+    ("poll", Known::Table(&[("timeout_minutes", V)])),
+    (
+        "review",
+        Known::Table(&[
+            ("timeout_minutes", V),
+            ("stall_minutes", V),
+            ("test_gaps_minutes", V),
+            ("local_parallel", V),
+            ("provider_parallel", V),
+            ("sessions", V),
+            ("sandbox_keep_minutes", V),
+            ("busy_load_per_cpu", V),
+            ("go_cache", V),
+            ("go_cache_gb", V),
+            ("node_modules_gb", V),
+            ("default_image", V),
+            ("auto_environment", V),
+            ("skip", V),
+            ("skills", V),
+            ("skill_sets", Known::Tables(&[("paths", V), ("skills", V)])),
+        ]),
+    ),
+    (
+        "check",
+        Known::Table(&[("resources", Known::Table(&[("cpu", V), ("memory", V)]))]),
+    ),
+    (
+        "cache",
+        Known::Table(&[("history_days", V), ("clone_gb", V)]),
+    ),
+    (
+        "skills",
+        Known::Table(&[("repo", V), ("ref", V), ("local_dir", V)]),
+    ),
+    (
+        "ask",
+        Known::Table(&[
+            ("timeout_minutes", V),
+            ("stall_minutes", V),
+            ("provider_snapshot_days", V),
+            ("provider_idle_minutes", V),
+        ]),
+    ),
+    (
+        "swarm",
+        Known::Table(&[("agents", V), ("angles", V), ("timeout_minutes", V)]),
+    ),
+    (
+        "local",
+        Known::Table(&[("base", V), ("uncommitted", V), ("skip", V), ("swarm", V)]),
+    ),
+    (
+        "fixes",
+        Known::Table(&[("auto", V), ("timeout_minutes", V)]),
+    ),
+    (
+        "schedule",
+        Known::Table(&[
+            ("interval_minutes", V),
+            ("start", V),
+            ("end", V),
+            ("days", V),
+            ("notify", V),
+        ]),
+    ),
+    (
+        "sync",
+        Known::Table(&[("interval_minutes", V), ("settle_minutes", V)]),
+    ),
+    (
+        "repos",
+        Known::Each(&[("setup", V), ("teardown", V), ("notes", V)]),
+    ),
+];
+
+/// Fails at the first key of values, the config's, that isn't one of KNOWN, naming it as the file
+/// does, such as [repos."owner/repo"] environment, and the file. A key known as a table that holds
+/// something else is left to the check of what it holds.
+fn known(values: &Object) -> Result<()> {
+    fn table(given: &Object, keys: &[(&str, Known)], at: &str) -> Result<()> {
+        for (key, value) in given {
+            let Some((_, kind)) = keys.iter().find(|(name, _)| name == key) else {
+                let named = match at {
+                    "" => key.clone(),
+                    _ => format!("[{at}] {key}"),
+                };
+                fail!(
+                    "whooper: {} has {named}, which is no setting Whooper reads; delete it",
+                    config_path().display()
+                )
+            };
+            let inner = |name: &str| match at {
+                "" => name.to_string(),
+                _ => format!("{at}.{name}"),
+            };
+            match (kind, value) {
+                (Known::Table(keys), Value::Object(given)) => table(given, keys, &inner(key))?,
+                (Known::Tables(keys), Value::Array(list)) => {
+                    for given in list.iter().filter_map(Value::as_object) {
+                        table(given, keys, &format!("[{}]", inner(key)))?;
+                    }
+                }
+                (Known::Each(keys), Value::Object(each)) => {
+                    for (name, given) in each {
+                        if let Value::Object(given) = given {
+                            table(given, keys, &format!("{}.{name:?}", inner(key)))?;
+                        }
+                    }
+                }
+                _ => {}
+            }
+        }
+        Ok(())
+    }
+    table(values, KNOWN, "")
+}
+
 /// Fails unless the config's `ai`, when it has one, and each AI its [jobs] names for one of JOBS, is
 /// one Whooper runs, and each of [poll],
 /// [review], and [ask] timeout_minutes is a time limit its command can use, [review] local_parallel
-/// (or parallel, its old name, which the check warns to rename) a whole number from 1 to
+/// a whole number from 1 to
 /// MAX_REVIEW_PARALLEL, [review] provider_parallel one from 1 to MAX_PROVIDER_PARALLEL, [review]
 /// busy_load_per_cpu a number, 0 or more,
 /// [review] test_gaps_minutes a number of minutes above 0, at most MAX_TEST_GAPS_MINUTES,
 /// [review] go_cache a folder's path, [review] go_cache_gb and node_modules_gb numbers above 0,
 /// [cache] history_days a
 /// whole number, 0 or more, [cache] clone_gb a number above 0, each [[review.skill_sets]] a
-/// rule Whooper can use (skills::check), and [skills] a source Whooper can use (skill_source::check).
-/// Other keys in [jobs], such
-/// as the summary job Whooper no longer runs, are ignored. A whole-number setting typed as a float,
+/// rule Whooper can use (skills::check), and [skills] a source Whooper can use (skill_source::check);
+/// and that the config holds no key Whooper doesn't read (known). A whole-number setting typed as a float,
 /// such as 45.0, is refused: the page sends whole numbers, so only a hand edit writes one.
 pub fn check(values: &Object) -> Result<Limits> {
+    known(values)?;
     let runs = |value: &Value| value.as_str().and_then(Agent::from_name).is_some();
     if let Some(ai) = values.get("ai").filter(|ai| !runs(ai)) {
         fail!(
@@ -703,18 +910,6 @@ pub fn check(values: &Object) -> Result<Limits> {
             config_path().display()
         )
     };
-    if table(values, "review").contains_key("store_budget_gb") {
-        // For one release it warns rather than fail, as a config from before eevee kept the stores
-        // names it.
-        static WARNED: std::sync::Once = std::sync::Once::new();
-        WARNED.call_once(|| {
-            eprintln!(
-                "whooper: warning: [review] store_budget_gb moved to eevee's config as [stores] budget_gb, since eevee keeps the dependency stores for every product now, and Whooper no longer reads it; set it there in {}, then delete it from {}",
-                eevee_config_path().display(),
-                config_path().display()
-            )
-        });
-    }
     let history_days = match table(values, "cache").get("history_days") {
         None => Some(HISTORY_DAYS),
         given => whole(given),
@@ -1315,7 +1510,6 @@ pub fn settings_schema() -> Result<Value> {
 
 /// The config's values for the settings in the schema, with Whooper's defaults for what it leaves
 /// out, and the AI choices as the form shows them (ai_settings). A setting with neither is left out.
-/// [review] parallel, local_parallel's old name, shows as local_parallel while that is absent.
 /// runs_on, which is no setting, gives the CLI each of JOBS runs on, and programs, no setting either,
 /// the other programs the config's work runs.
 pub fn read_settings(values: &Object) -> Result<Value> {
@@ -1992,7 +2186,15 @@ mod tests {
             check(&v).map(|_| ()).map_err(|e| e.message)
         };
         assert!(with("ai", json!("codex")).is_ok());
-        assert!(with("jobs", json!({"rewrite_places": "codex", "summary": "gpt"})).is_ok());
+        assert!(with("jobs", json!({"rewrite_places": "codex"})).is_ok());
+        // A job Whooper no longer runs is no key of [jobs], so it fails rather than reading as unset.
+        assert_eq!(
+            with("jobs", json!({"summary": "gpt"})).unwrap_err(),
+            format!(
+                "whooper: {} has [jobs] summary, which is no setting Whooper reads; delete it",
+                config_path().display()
+            )
+        );
         let see = format!("; see {}", config_path().display());
         assert_eq!(
             with("ai", json!("gpt")).unwrap_err(),
@@ -2609,8 +2811,12 @@ mod tests {
             );
         }
         assert!(with(json!({"go_cache": "~/go-build"})).is_ok());
-        // It moved to eevee's config: a warning, for one release.
-        assert!(with(json!({"store_budget_gb": 20})).is_ok());
+        // It moved to eevee's config, so it is no key of Whooper's.
+        let e = with(json!({"store_budget_gb": 20})).err().expect("refused");
+        assert!(
+            e.message
+                .contains("has [review] store_budget_gb, which is no setting")
+        );
         assert!(with(json!({"default_image": "registry.example.com/tools:1"})).is_ok());
         for bad in [json!(""), json!(" "), json!(1)] {
             let e = with(json!({"default_image": bad})).err().expect("refused");
@@ -2774,5 +2980,91 @@ mod tests {
             error.contains("[agents.codex] has no review_model"),
             "{error}"
         );
+    }
+
+    #[test]
+    fn a_key_whooper_doesnt_read_fails_naming_it_and_the_file() {
+        let refused = |v: Value| check(&values(v)).map(|_| ()).unwrap_err().message;
+        let says = |named: &str| {
+            format!(
+                "whooper: {} has {named}, which is no setting Whooper reads; delete it",
+                config_path().display()
+            )
+        };
+        // A key renamed or dropped since reads as nothing at all, never as the new key's default.
+        assert_eq!(
+            refused(json!({"review": {"parallel": 1}})),
+            says("[review] parallel")
+        );
+        assert_eq!(
+            refused(json!({"repos": {"o/r": {"setup": "s.sh", "environment": "e.json"}}})),
+            says("[repos.\"o/r\"] environment")
+        );
+        assert_eq!(refused(json!({"summary": {}})), says("summary"));
+        assert_eq!(
+            refused(json!({"slack": {"summary_channel": "C1"}})),
+            says("[slack] summary_channel")
+        );
+        assert_eq!(
+            refused(json!({"agents": {"codex": {"review_allow": []}}})),
+            says("[agents.codex] review_allow")
+        );
+        assert_eq!(
+            refused(json!({"agents": {"gpt": {}}})),
+            says("[agents] gpt")
+        );
+        assert_eq!(
+            refused(json!({"review": {"skill_sets": [{"paths": ["a/**"], "skils": ["x"]}]}})),
+            says("[[review.skill_sets]] skils")
+        );
+        assert_eq!(
+            refused(json!({"check": {"resources": {"gpu": "1"}}})),
+            says("[check.resources] gpu")
+        );
+        // No config at all, as before the first settings set, has nothing to refuse.
+        assert!(check(&Map::new()).is_ok());
+        // Every key the example config sets or shows commented out is one Whooper reads.
+        let example = fs::read_to_string(root().join("examples/config.example.toml")).unwrap();
+        let uncommented: String = example
+            .lines()
+            .map(|l| match l.strip_prefix("# ") {
+                Some(rest)
+                    if (rest.starts_with('[') && rest.ends_with(']'))
+                        || rest.split_once(" = ").is_some_and(|(key, _)| {
+                            key.bytes().all(|b| b.is_ascii_lowercase() || b == b'_')
+                        }) =>
+                {
+                    rest
+                }
+                _ => l,
+            })
+            .collect::<Vec<_>>()
+            .join("\n");
+        let path = Path::new("config.example.toml");
+        known(&parse(&uncommented, path).unwrap()).unwrap();
+    }
+
+    #[test]
+    fn the_settings_schema_names_only_known_keys() {
+        // The form's `ai` is the config's `ai` and [jobs] (save_ai), so its keys are the form's own.
+        fn walk(schema: &Value, keys: &[(&str, Known)], at: &str) {
+            let Some(properties) = schema.get("properties").and_then(Value::as_object) else {
+                return;
+            };
+            for (key, sub) in properties {
+                if at.is_empty() && key == "ai" {
+                    continue;
+                }
+                let Some((_, kind)) = keys.iter().find(|(name, _)| name == key) else {
+                    panic!(
+                        "the settings schema names {at}.{key}, which the config's check refuses"
+                    );
+                };
+                if let Known::Table(inner) = kind {
+                    walk(sub, inner, &format!("{at}.{key}"));
+                }
+            }
+        }
+        walk(&settings_schema().unwrap(), KNOWN, "");
     }
 }

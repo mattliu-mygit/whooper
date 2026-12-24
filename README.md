@@ -141,7 +141,9 @@ name search. A package's TypeScript 7, which has no JavaScript API, gets name se
    that identifies you, your company, or your repos lives there: your GitHub login and name, the
    GitHub orgs, the Slack workspace and channels, the bots on both sides, the AI the jobs run
    on and each AI's models, the skills a review loads, and one table per repo
-   ([Choosing the AI](#choosing-the-ai)).
+   ([Choosing the AI](#choosing-the-ai)). Every command refuses a config with a key Whooper
+   doesn't read, such as a typo or a setting an older Whooper read, naming the key and the file,
+   so a stale key never silently reads as its default.
 2. For each repo, optionally copy `examples/setup.example.sh`, `teardown.example.sh`, and
    `repo-notes.example.md` next to the config and name them in the repo's table. Setup prepares
    what a review needs beyond the two checkouts, such as dependencies or a database; teardown

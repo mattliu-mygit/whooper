@@ -103,9 +103,7 @@ pub fn on(whooper: &Whooper, run: &Path, name: &str, later: bool) -> Result<Wher
         return away("the review's run.json names no repo".into());
     };
     let Some(path) = whooper.repo(repo)?.environment else {
-        return away(format!(
-            "[repos.\"{repo}\"] environment names no environment file"
-        ));
+        return away(format!("eevee has no environment file for {repo}"));
     };
     let environment = match crate::environment_file::read(&path) {
         Ok(environment) => environment,

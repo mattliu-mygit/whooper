@@ -248,15 +248,48 @@ fn a_jobs_ai_is_optional_and_takes_only_an_ai_whooper_can_run() {
 }
 
 #[test]
-fn a_config_that_still_names_the_removed_summary_job_loads() {
-    // Whooper ran a Slack summary job until it was removed; a config written for it keeps working.
+fn a_key_whooper_doesnt_read_stops_every_command_naming_it_and_the_file() {
+    // A key an older Whooper read, such as the removed summary job or [review] parallel, fails loudly
+    // rather than reading as unset, which would run on the default instead of what it said.
     let w = Whooper::new();
     w.set_config(
         "poll = \"claude\"\n",
         "poll = \"claude\"\nsummary = \"claude\"\n",
     );
+    let out = w.run(&["status"]);
+    let said = String::from_utf8_lossy(&out.stderr);
+    assert!(!out.status.success());
+    assert!(
+        said.contains(&format!(
+            "whooper: {} has [jobs] summary, which is no setting Whooper reads; delete it",
+            w.config.display()
+        )),
+        "{said}"
+    );
+    w.set_config("summary = \"claude\"\n", "");
+    w.set_config("[review]\n", "[review]\nparallel = 1\n");
+    let out = w.run(&["status"]);
+    let said = String::from_utf8_lossy(&out.stderr);
+    assert!(!out.status.success());
+    assert!(
+        said.contains("has [review] parallel, which is no setting"),
+        "{said}"
+    );
+    // Settings can't save one, and a save to a config that holds one fails too, writing nothing.
+    let before = config_text(&w);
+    let out = w.run(&["settings", "set", r#"{"review": {"sessions": 1}}"#]);
+    assert!(!out.status.success());
+    assert!(
+        String::from_utf8_lossy(&out.stderr).contains("has [review] parallel"),
+        "{}",
+        String::from_utf8_lossy(&out.stderr)
+    );
+    assert_eq!(config_text(&w), before);
+    w.set_config("parallel = 1\n", "");
+    let out = w.run(&["settings", "set", r#"{"review": {"parallel": 1}}"#]);
+    assert!(!out.status.success());
+    assert!(!config_text(&w).contains("parallel = 1"));
     w.ok(&["status"]);
-    assert_eq!(settings(&w)["runs_on"]["poll"], "claude");
 }
 
 #[test]

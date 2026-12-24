@@ -15,8 +15,8 @@
 //! asks on a provider among them (start_ask): each adds itself before it reads or makes the
 //! snapshot and takes itself out as it ends (release), the last deleting the review's own snapshot
 //! when the review ended meanwhile (ENDED_REVIEWS). A snapshot an ask or an agent made stays for the
-//! run's later asks until the review is removed or cleaned (src/clean.rs), or [review]
-//! store_budget_gb's eviction deletes it (src/stores.rs), each of which leaves it alone while a
+//! run's later asks until the review is removed or cleaned (src/clean.rs), or eevee's [stores]
+//! budget_gb eviction deletes it (src/stores.rs), each of which leaves it alone while a
 //! process uses it; a process that is gone, as one a SIGKILL ended, no longer counts.
 //!
 //! Each agent runs as a review's agent step does: from the snapshot, holding only its CLI's login
