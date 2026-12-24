@@ -2541,9 +2541,8 @@ Whooper's page acts on the reviews you select this way, with one call for all of
 
 ## Whooper in Prompting Time
 
-Prompting Time reads `prompting-time-plugin.json`, which fits `schemas/prompting-time-plugin.json`,
-Prompting Time's manifest schema with the `forge_key` need its own schema doesn't name yet:
-Whooper's name and version, the command it starts (`bin/whooper run`), the programs it checks for
+Prompting Time reads `prompting-time-plugin.json`, which fits Prompting Time's manifest schema
+(`prompting_time_plugin::schemas::MANIFEST`, which a unit test checks it against): Whooper's name and version, the command it starts (`bin/whooper run`), the programs it checks for
 first (`gh`, the CLI of each AI a job runs on, which `settings get` prints as `runs_on`, and, with
 `[slack]`, slackdump and sqlite3, which it prints as `programs`), the page,
 the settings schema (`schemas/settings.json`), the groups whooper-status's status format 2 puts

@@ -378,9 +378,7 @@ mod tests {
                 .unwrap(),
         )
         .unwrap();
-        // Whooper's copy of Prompting Time's manifest schema, which names the forge_key need that
-        // prompting_time_plugin::schemas::MANIFEST lacks; it goes once the crate's schema has it.
-        let schema = schema("prompting-time-plugin.json");
+        let schema: Value = serde_json::from_str(prompting_time_plugin::schemas::MANIFEST).unwrap();
         check(&manifest, &schema, "manifest").unwrap();
         let unflagged: Vec<Value> = manifest["actions"]
             .as_array()

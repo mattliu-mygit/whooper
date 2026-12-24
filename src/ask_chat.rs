@@ -708,7 +708,7 @@ fn serve(state: &Path, stop: &AtomicBool) {
         concurrency: CONCURRENCY,
         ..eevee_chat::Host::default()
     };
-    if let Err(e) = host::run(&store, &asks, &config, stop) {
+    if let Err(e) = host::run(&store, &asks, &config, host::Until::Stopped, stop) {
         eprintln!("whooper-run: Ask conversations stopped: {}", e.message);
     }
 }
