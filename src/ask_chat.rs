@@ -1,6 +1,7 @@
 //! Ask conversations on eevee-chat: each conversation the user starts from a review's Ask panel is a
-//! chat in eevee-chat's store, `<state>/chats/<id>/`, which the host in `whooper run` keeps on an
-//! eevee session between messages, on this Mac, or on the provider the review ran on.
+//! chat in eevee-chat's store, `<state>/chats/<id>/`, which a host keeps on an eevee session between
+//! messages, on this Mac, or on the provider the review ran on: `whooper run`'s while it runs, else
+//! the one the command that wrote the message starts (host_now).
 //!
 //! ```text
 //! whooper ask <run-id> <question> [--quote …] [--finding …]   new_chat + send; runs/<id>/chats.json lists it
@@ -10,6 +11,7 @@
 //! whooper show <run-id> --asks                                 each chat in eevee-chat's format 1 (chats)
 //! whooper approval <run-id> <request> <option> --chat <id>     answer_text / answer_apply, confirmed (src/answer.rs)
 //! whooper run                                                  Host: eevee_chat::host::run, CONCURRENCY at once
+//! whooper chat-host                                            the same until no chat has work (host_now)
 //!   Asks::open, as a chat's session opens, a Plan of, on this Mac (equip):
 //!     the conversation's checkout folder (src/ask_workspace.rs, key chat-<id>)
 //!     the review's instructions (prompts/ask.md, its record, the quote, the finding, the stack)
@@ -81,6 +83,7 @@ use serde_json::{Value, json};
 
 use crate::config::Whooper;
 use crate::fsx::{self, Exit, Result};
+use crate::proc;
 
 /// The name the agent knows Whooper's tools by: mcp__whooper__github_read.
 pub const SERVER: &str = "whooper";
@@ -97,6 +100,10 @@ pub const READER: &str = "github-reader";
 /// folder; a fifth waits for one to end its turn. Raise it should several conversations at once
 /// ever wait on each other.
 const CONCURRENCY: usize = 4;
+
+/// The file in Whooper's state that the host a command starts appends what it prints to
+/// (host_now): the chats' own errors are in each chat.
+const HOST_LOG: &str = "chat-host.log";
 
 fn die(message: impl Into<String>) -> Exit {
     Exit::new(1, format!("whooper-ask: {}", message.into()))
@@ -233,6 +240,7 @@ pub fn start(
     let chat = actions::new_chat(&store, settings, Some(&context(run, run_id))).map_err(failed)?;
     list(run, &chat)?;
     actions::send(&store, &chat, question).map_err(failed)?;
+    host_now(state)?;
     told(&store, &chat, wait, as_json)
 }
 
@@ -261,7 +269,8 @@ fn read(store: &FileStore, chat: &ChatId) -> Result<Value> {
 
 /// Waits until the turn of the chat's last message ends, and prints its answer, the agent's last
 /// message, or the chat with as_json. A turn that failed or was stopped fails with why, and one that
-/// waits on the user's answer fails saying so. Needs whooper run, whose host runs the turn.
+/// waits on the user's answer fails saying so. whooper run's host, or the one host_now started,
+/// runs the turn.
 fn waited(store: &FileStore, chat: &ChatId, as_json: bool) -> Result<()> {
     let sent = actions::read(store, chat).map_err(failed)?.items.len();
     loop {
@@ -354,6 +363,7 @@ pub fn command(state: &Path, run_id: &str, args: &[String]) -> Result<()> {
         _ => return Err(usage()),
     };
     done.map_err(failed)?;
+    host_now(state)?;
     let sent = matches!(&rest[..], [message] if !message.starts_with("--"));
     told(&store, &chat, wait && sent, as_json)
 }
@@ -681,15 +691,38 @@ pub fn stop_host() {
     drop(host);
 }
 
-/// The thread's body: runs the chats, CONCURRENCY at once, with Whooper's tools, until stop.
+/// The thread's body: runs the chats, CONCURRENCY at once, with Whooper's tools, once no command's
+/// host serves them (host_now), until stop.
 fn serve(state: &Path, stop: &AtomicBool) {
-    let store = match store(state) {
-        Ok(store) => store,
-        Err(e) => {
-            eprintln!("whooper-run: Ask conversations can't run: {}", e.message);
-            return;
-        }
-    };
+    if let Err(e) = serve_until(state, host::Until::Stopped, stop) {
+        eprintln!("whooper-run: Ask conversations stopped: {}", e.message);
+    }
+}
+
+/// Has the store's chats served now, as a command that just wrote to a chat must, since whooper run
+/// may not run: starts `whooper chat-host` apart from this command (proc::spawn_apart), which serves
+/// them until none has work, unless a host, whooper run's or another command's, serves them already
+/// (eevee_chat::host::run with Until::Idle). It runs apart so that the command returns at once and a
+/// stop of the command doesn't stop the turns; a command that waits for the answer reads the store
+/// meanwhile (waited).
+pub fn host_now(state: &Path) -> Result<()> {
+    proc::spawn_apart(&["chat-host"], &state.join(HOST_LOG))?;
+    Ok(())
+}
+
+/// whooper chat-host: serves the store's chats until none has work, or a signal stops it, unless
+/// another process hosts them (host_now).
+pub fn chat_host() -> Result<()> {
+    let state = Whooper::load()?.state;
+    let stop = eevee_os::signals::catch();
+    serve_until(&state, host::Until::Idle, stop)?;
+    Ok(())
+}
+
+/// Serves the store's chats, CONCURRENCY at once, with Whooper's tools, for as long as until says,
+/// once this process holds the store's host lock (eevee_chat::host::run).
+fn serve_until(state: &Path, until: host::Until, stop: &AtomicBool) -> Result<host::Hosted> {
+    let store = store(state)?;
     let asks = Asks {
         state: state.to_path_buf(),
         store: store.clone(),
@@ -708,9 +741,7 @@ fn serve(state: &Path, stop: &AtomicBool) {
         concurrency: CONCURRENCY,
         ..eevee_chat::Host::default()
     };
-    if let Err(e) = host::run(&store, &asks, &config, host::Until::Stopped, stop) {
-        eprintln!("whooper-run: Ask conversations stopped: {}", e.message);
-    }
+    host::run(&store, &asks, &config, until, stop).map_err(failed)
 }
 
 /// The spec of chat's session, with settings, and what it holds while it lives: takes the

@@ -54,8 +54,7 @@ fn die(message: impl Into<String>) -> Exit {
 const ASKING_AT_MOST: i64 = 24 * 60 * 60;
 
 /// whooper ask <run-id> <question> [--finding <finding-id>] [--quote <text> [--from <where>]]
-/// [--wait] [--json] starts an Ask conversation, a chat that whooper run's host keeps
-/// (src/ask_chat.rs), and whooper ask <run-id> --chat <id> ... goes on with it. --quote is text the
+/// [--wait] [--json] starts an Ask conversation, a chat that a host keeps (src/ask_chat.rs), and whooper ask <run-id> --chat <id> ... goes on with it. --quote is text the
 /// user selected in the review, and --from where it sits, such as a section's name or path:line.
 ///
 /// The rest is the asks Whooper starts with a brief, whose end it acts on: a swarm agent's

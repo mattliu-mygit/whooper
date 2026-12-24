@@ -10,7 +10,7 @@
 //!
 //! On a provider a conversation is one eevee Session in an environment from the review's setup
 //! snapshot, which the review keeps for its asks (src/review/env_place.rs), at level full, the
-//! environment being the boundary: a chat's, which whooper run's host holds between messages
+//! environment being the boundary: a chat's, which a host holds between messages
 //! (src/ask_chat.rs), or a swarm agent's, which a host process of its conversation's own holds
 //! (src/ask_host.rs). Its follow-ups go to the live session; after [ask] provider_idle_minutes
 //! without a message the session closes, its environment deleted, and the next message resumes it,

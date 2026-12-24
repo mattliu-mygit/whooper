@@ -1576,8 +1576,11 @@ runs this.
 
 A new question about a review starts an Ask conversation: a chat in
 [eevee-chat](https://github.com/mattliu-mygit/rust-eevee)'s store in Whooper's state folder,
-`~/.local/state/whooper/chats/<id>/`, which the run folder's `chats.json` lists, and which
-`whooper run` keeps on an eevee session between messages (`src/ask_chat.rs`). The page's Ask panel
+`~/.local/state/whooper/chats/<id>/`, which the run folder's `chats.json` lists, and which a host
+keeps on an eevee session between messages (`src/ask_chat.rs`): `whooper run`'s while it runs, else
+one the command that sent the message starts apart from itself, which serves every chat of the
+store until none has a turn running or a message waiting, then exits. One host at a time serves the
+store, the one holding `chats/.host`'s lock; `whooper run`'s waits for a command's to end. The page's Ask panel
 draws it with solid-ditto's AgentChat; on the command line,
 
 ```sh
@@ -1590,7 +1593,7 @@ bin/whooper show <run-id> --asks                            # "chats": each in e
 ```
 
 `--wait` prints the answer once the turn ends, and fails when the turn failed, was stopped, or waits
-on your answer. Without `whooper run` a message waits until it starts.
+on your answer.
 
 About a review that ran on a provider, the chat runs there, as [Asks on a provider](#asks-on-a-provider)
 says. On this Mac, the conversation runs exactly as an ask on this Mac did, on the same AI and model

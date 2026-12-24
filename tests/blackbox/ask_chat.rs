@@ -20,7 +20,7 @@ const RUN_ID: &str = "20310727T010246Z-12";
 /// The fields drop in order: whooper run stops before the Whooper checks that nothing it started
 /// is left.
 struct Chat {
-    _host: Started,
+    _host: Option<Started>,
     w: Whooper,
     log: PathBuf,
 }
@@ -29,6 +29,19 @@ impl Chat {
     /// A finished Claude review of sample-org/plain-repo#12 that a conversation can check out, and
     /// whooper run, outside the schedule's hours, so it runs no round.
     fn new() -> Chat {
+        let mut chat = Chat::without_run();
+        let host = chat.w.start(&["run"], &chat.log);
+        wait_for("whooper run to wait for the next round", || {
+            fs::read_to_string(&chat.log)
+                .unwrap_or_default()
+                .contains("outside the [schedule] hours")
+        });
+        chat._host = Some(host);
+        chat
+    }
+
+    /// The same review with no whooper run, so the commands' own hosts run the turns.
+    fn without_run() -> Chat {
         let w = Whooper::new();
         let (_, base) = w.pull_request(&[("a.txt", "one\n")], &[("a.txt", "one\ntwo\n")]);
         let head = w.git(&w.root().join("origin"), &["rev-parse", "pr-12"]);
@@ -58,14 +71,8 @@ impl Chat {
         stand_in(&w, "devin", &stand_ins.acp_agent);
         crate::run_now::outside_hours(&w);
         let log = w.root().join("run.log");
-        let host = w.start(&["run"], &log);
-        wait_for("whooper run to wait for the next round", || {
-            fs::read_to_string(&log)
-                .unwrap_or_default()
-                .contains("outside the [schedule] hours")
-        });
         Chat {
-            _host: host,
+            _host: None,
             w,
             log,
         }
@@ -273,6 +280,23 @@ fn a_question_runs_as_a_chat_whose_follow_ups_resume_its_session_in_its_checkout
     // A chat of another review is refused.
     let out = c.w.run(&["ask", "20310727T010246Z-13", "--chat", &id, "x"]);
     assert!(!out.status.success());
+}
+
+#[test]
+fn without_whooper_run_the_command_hosts_the_chat_until_it_has_no_work() {
+    let c = Chat::without_run();
+    let answer = c.ok(&["hi there", "--wait"]);
+    assert_eq!(answer, "Hello.\n");
+    let id = c.chats()[0]["id"].as_str().unwrap().to_string();
+    // A follow-up that doesn't wait is answered too, by the host its command started.
+    c.ok(&["--chat", &id, "and then?"]);
+    c.until(&id, "idle");
+    wait_for("the answer", || c.kinds(&id).len() == 6);
+    // That host lets the store's lock go once no chat has work, and exits.
+    let lock = c.w.state.join("chats/.host");
+    wait_for("the command's host to end", || {
+        fs::File::open(&lock).is_ok_and(|f| f.try_lock().is_ok())
+    });
 }
 
 #[test]

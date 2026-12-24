@@ -434,6 +434,10 @@ enum Command {
         #[arg(long)]
         expect: Option<String>,
     },
+    /// Serves the Ask conversations' turns until none has work, unless whooper run or another
+    /// command already does; the commands that write to a conversation start it (src/ask_chat.rs).
+    #[command(name = "chat-host", hide = true)]
+    ChatHost,
     /// Serves Whooper's tools to an Ask conversation's agent over MCP (src/ask_tools.rs); its CLI
     /// starts it: --state <state folder>.
     #[command(hide = true)]
@@ -796,6 +800,7 @@ fn run(cli: Cli) -> Result<()> {
         Command::Env { args } => return env_init::command(&args),
         Command::Round { user } => return round::round(user),
         Command::Ask { args } => return ask::ask(&args),
+        Command::ChatHost => return ask_chat::chat_host(),
         Command::Swarm { args } => return swarm::swarm(&args),
         Command::Capture { args } => return capture::capture(&args),
         Command::Fixes { args } => return fixes::fixes(&args),
