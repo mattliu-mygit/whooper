@@ -11,7 +11,8 @@ become draft comments that only the user posts. Everything its page does is a co
 program, `bin/whooper` in Whooper's folder (`whooper` when it is on `PATH`); `whooper --help` lists
 them and `whooper <command> --help` gives the flags. Most print JSON.
 
-To review your own work before a PR, use the
+To review your own work before a PR, and to review it again after fixing what that review found
+(`review-local-work --follow-up <run-id>`), use the
 [`whooper-review-local-work`](../whooper-review-local-work/SKILL.md) skill instead.
 
 ## The rules that keep the user safe

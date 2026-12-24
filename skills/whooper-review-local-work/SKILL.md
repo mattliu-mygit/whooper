@@ -61,6 +61,7 @@ Useful options (each overrides the user's `[local]`, `[review]`, or `[swarm]` se
 | `--swarm-angles trust,inputs` | Pick the swarm's angles: inputs, failures, concurrency, callers, trust, tests |
 | `--swarm-timeout MIN` | Each swarm agent's time limit |
 | `--capture` | Then run the change at base and head and save what it shows; useful for UI, CLI, and API changes |
+| `--follow-up RUN` | Review again after fixing what review RUN found: judge each of its findings and review only what changed since (see below) |
 | `--ai`, `--model`, `--swarm-ai`, `--swarm-model` | Run on another AI or model |
 
 Run it with `--wait` and a long tool timeout (45 minutes, or 75 with `--swarm` or `--capture`, which
@@ -101,7 +102,7 @@ says, such as `whooper ask <run-id> --chat <chat> 'Does this break on an empty l
 After fixing findings, review again with `--follow-up <run-id>`, the run ID of the review you
 fixed, rather than a fresh review: it checks each earlier finding, of that review and of the reviews
 it followed up on, and reviews only what changed since that review's head. Without a path it
-reviews the same checkout.
+reviews the same checkout, as the same repo, so it needs no `--repo` again.
 
 ```sh
 whooper review-local-work --follow-up 20310726T120000Z-local --wait --json
