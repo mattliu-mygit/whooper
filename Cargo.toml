@@ -20,20 +20,20 @@ path = "src/bin/whooper-fake-provider.rs"
 clap = { version = "4", features = ["derive"] }
 # A git dependency pinned by rev; bump the rev to take a new eevee. Feature `fake` builds the fake
 # provider into the whooper-fake-provider test binary; bins can't use dev-dependencies.
-eevee = { git = "https://github.com/mattliu-mygit/rust-eevee", rev = "e031dca7452bd1e9b3a499fa31278471caa7b54c" }
-eevee-sandbox = { git = "https://github.com/mattliu-mygit/rust-eevee", rev = "e031dca7452bd1e9b3a499fa31278471caa7b54c", features = ["fake"] }
+eevee = { git = "https://github.com/mattliu-mygit/rust-eevee", rev = "52795641ef7633a2e21c13e84946fd3a93733512" }
+eevee-sandbox = { git = "https://github.com/mattliu-mygit/rust-eevee", rev = "52795641ef7633a2e21c13e84946fd3a93733512", features = ["fake"] }
 # Environment files, setup secrets and steps, dependency stores, and the scripts that prepare an
 # environment.
-eevee-env = { git = "https://github.com/mattliu-mygit/rust-eevee", rev = "e031dca7452bd1e9b3a499fa31278471caa7b54c" }
+eevee-env = { git = "https://github.com/mattliu-mygit/rust-eevee", rev = "52795641ef7633a2e21c13e84946fd3a93733512" }
 # The chat layer Ask conversations run on (src/ask_chat.rs): its host in whooper run, its file store
 # in <state>/chats/, and the format the page reads.
-eevee-chat = { git = "https://github.com/mattliu-mygit/rust-eevee", rev = "e031dca7452bd1e9b3a499fa31278471caa7b54c" }
+eevee-chat = { git = "https://github.com/mattliu-mygit/rust-eevee", rev = "52795641ef7633a2e21c13e84946fd3a93733512" }
 # The spawn lock every child process starts under, and the stop flag eevee-env's store sync reads.
-eevee-os = { git = "https://github.com/mattliu-mygit/rust-eevee", rev = "e031dca7452bd1e9b3a499fa31278471caa7b54c" }
+eevee-os = { git = "https://github.com/mattliu-mygit/rust-eevee", rev = "52795641ef7633a2e21c13e84946fd3a93733512" }
 # The plugin side of Prompting Time's contract: confirm actions' fingerprints and exit code, progress
 # lines, and the schemas of the manifest and status. Its eevee-os is eevee's rev above, so the build has
 # one eevee-os.
-prompting-time-plugin = { git = "https://github.com/mattliu-mygit/prompting-time", rev = "cda667618dfaf48760a48c97c41f25b6c6482380" }
+prompting-time-plugin = { git = "https://github.com/mattliu-mygit/prompting-time", rev = "6f33b55a03bd822dca681147e499a0a184ad6937" }
 # The gzip of an ask's workspace archive on a provider (src/ask_place.rs); the version eevee's
 # session carry already brought into Cargo.lock.
 flate2 = "=1.1.11"
@@ -52,7 +52,7 @@ toml_edit = "0.25"
 [dev-dependencies]
 assert_cmd = "2"
 # eevee's stand-in CLIs (eevee::fake), which the Ask conversation tests run as claude, devin, and codex.
-eevee = { git = "https://github.com/mattliu-mygit/rust-eevee", rev = "e031dca7452bd1e9b3a499fa31278471caa7b54c", features = ["fake"] }
+eevee = { git = "https://github.com/mattliu-mygit/rust-eevee", rev = "52795641ef7633a2e21c13e84946fd3a93733512", features = ["fake"] }
 
 [profile.release]
 strip = true
