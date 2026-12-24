@@ -1188,7 +1188,7 @@ fn submit_with_fixes_says_each_step_in_prompting_times_progress_file() {
     fs::write(
         &hook,
         format!(
-            "#!/bin/sh\ncat \"$PROMPTING_TIME_PROGRESS\" >> {0}\necho >> {0}\n",
+            "#!/bin/sh\ncat \"$PROMPTING_TIME_PROGRESS\" >> {0}\n",
             seen.display()
         ),
     )
@@ -1200,10 +1200,7 @@ fn submit_with_fixes_says_each_step_in_prompting_times_progress_file() {
     .unwrap();
     fs::write(
         w.fakes.join("on-post"),
-        format!(
-            "cat \"$PROMPTING_TIME_PROGRESS\" >> {0}\necho >> {0}\n",
-            seen.display()
-        ),
+        format!("cat \"$PROMPTING_TIME_PROGRESS\" >> {0}\n", seen.display()),
     )
     .unwrap();
     let printed_out = |args: &[&str]| {

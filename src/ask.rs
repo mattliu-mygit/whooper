@@ -74,11 +74,7 @@ const ASKING_AT_MOST: i64 = 24 * 60 * 60;
 /// [--json] stops ask n while its agent answers (stop_ask), and --resume <n> starts its agent again
 /// in the same session, as its watchdog does on its own for an answer that stalled (resume_ask).
 /// whooper ask <run-id> --queue <n> [--queued <question>]... [--json] saves the follow-ups the page
-/// queued in conversation n (save_queue). A follow-up or retry in a conversation from before Ask
-/// conversations were chats, which whooper run converts as it next starts (src/ask_convert.rs), is
-/// refused. A review a live whooper review still runs gets no ask. A review stopped before it wrote
-/// run.json left failure.txt and recorded no agent, so in a config from before `ai` without [jobs]
-/// ask, the reviews' AI answers about it. The run works as a review's does, in a writable checkout of
+/// queued in conversation n (save_queue). A review a live whooper review still runs gets no ask. The run works as a review's does, in a writable checkout of
 /// the review's head and merge base that its conversation keeps for its follow-ups
 /// (src/ask_workspace.rs), where it may build, run tests and scripts, and edit; it reads any PR's code
 /// with whooper ask-read. It runs like the user's own session, but in Claude's auto mode, Devin's
@@ -328,18 +324,6 @@ pub fn ask(args: &[String]) -> Result<()> {
     // the conversation so far. A swarm's agent runs on the swarm's AI, model, and time limit, and its
     // conversation's follow-ups and retries on those its first ask recorded.
     let root = swarm_root(&run, thread.as_deref(), retry.as_deref());
-    // Only a swarm agent's, a capture's, or a fix agent's conversation goes on here; any other is a
-    // chat, but for one from before chats that whooper run hasn't converted yet (src/ask_convert.rs).
-    let named = (thread.as_deref().or(retry.as_deref())).and_then(|n| n.parse::<u64>().ok());
-    if let Some(n) = named
-        && root.is_none()
-        && let Some(asked) = read_ask(&run.join("asks").join(format!("{n}.json")))
-        && (retry.is_some() || asked["thread"].as_u64().is_none_or(|t| t == n))
-    {
-        return Err(die(format!(
-            "ask {n} is in an Ask conversation from before they were chats, which whooper run makes a chat as it next starts; go on with it there"
-        )));
-    }
     let agent = match (swarm, &root) {
         (Some(_), _) => whooper.agent("swarm"),
         (None, Some(root)) => root["swarm"]["ai"]

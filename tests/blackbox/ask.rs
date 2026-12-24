@@ -32,6 +32,12 @@ struct Ask {
 }
 
 impl Ask {
+    /// Has asks run on agent, as [jobs] ask names it.
+    fn ask_on(&self, agent: &str) {
+        self.w
+            .set_config("[jobs]\n", &format!("[jobs]\nask = \"{agent}\"\n"));
+    }
+
     fn new() -> Ask {
         let w = Whooper::new();
         fs::write(
@@ -527,6 +533,7 @@ fn a_devin_ask_runs_on_its_acp_server_with_the_users_config_and_streams_its_step
     let mut ran = read_json(&a.run.join("run.json"));
     ran["agent"] = json!("devin");
     fs::write(a.run.join("run.json"), ran.to_string()).unwrap();
+    a.ask_on("devin");
     let config = a.w.home.join(".config/devin/config.json");
     fs::create_dir_all(config.parent().unwrap()).unwrap();
     fs::write(
@@ -654,6 +661,7 @@ fn devin_sessions_delete_and_keep_use_the_users_store() {
         let mut ran = read_json(&a.run.join("run.json"));
         ran["agent"] = json!("devin");
         fs::write(a.run.join("run.json"), ran.to_string()).unwrap();
+        a.ask_on("devin");
         acp_devin(&a);
         fs::write(a.w.fakes.join("go"), "").unwrap();
         a.w.set_config(
@@ -692,6 +700,7 @@ fn no_github_credential_in_whoopers_environment_reaches_an_asks_agent_on_any_cli
         let mut ran = read_json(&a.run.join("run.json"));
         ran["agent"] = json!(cli);
         fs::write(a.run.join("run.json"), ran.to_string()).unwrap();
+        a.ask_on(cli);
         let env = a.w.root().join("env");
         let saved = env.display().to_string();
         let body = match cli {
@@ -748,6 +757,7 @@ fn a_devin_ask_runs_devin_p_when_the_acp_server_does_not_start() {
     let mut ran = read_json(&a.run.join("run.json"));
     ran["agent"] = json!("devin");
     fs::write(a.run.join("run.json"), ran.to_string()).unwrap();
+    a.ask_on("devin");
     acp_devin(&a);
     fs::write(a.w.fakes.join("acp-fails"), "").unwrap();
     let out = a.agent(&[]);
@@ -801,7 +811,7 @@ fn a_devin_ask_runs_devin_p_when_the_acp_server_does_not_start() {
 }
 
 #[test]
-fn a_review_stopped_before_it_wrote_run_json_is_asked_about_on_the_configs_review_agent() {
+fn a_review_stopped_before_it_wrote_run_json_is_asked_about_on_the_configs_ask_agent() {
     let a = Ask::new();
     let stopped = a.run.parent().unwrap().join("20310727T020000Z-12");
     let name = stopped.file_name().unwrap().to_str().unwrap().to_string();
@@ -815,7 +825,7 @@ fn a_review_stopped_before_it_wrote_run_json_is_asked_about_on_the_configs_revie
         text(&fetching).2
     );
     // The fetch failed, so whooper review saved why before it wrote run.json, and no agent ran. The
-    // agent the config's [jobs] review names answers: Devin, whose fake writes the answer.
+    // agent the config's [jobs] ask names answers: Devin, whose fake writes the answer.
     fs::write(
         stopped.join("failure.txt"),
         "the review stopped at an unexpected error; see whooper review's error output\n",
@@ -824,7 +834,10 @@ fn a_review_stopped_before_it_wrote_run_json_is_asked_about_on_the_configs_revie
     let config = fs::read_to_string(&a.w.config).unwrap();
     fs::write(
         &a.w.config,
-        config.replace("review = \"claude\"", "review = \"devin\""),
+        config.replace(
+            "review = \"claude\"",
+            "review = \"claude\"\nask = \"devin\"",
+        ),
     )
     .unwrap();
     // Its conversation, which ran on no provider, is a chat (src/ask_chat.rs), on that agent.
@@ -944,14 +957,6 @@ fn ask_refuses_a_follow_up_or_quote_it_cannot_place() {
         (
             vec![RUN_ID, "Q", "--thread", "1", "--finding", "1"],
             "--thread takes neither",
-        ),
-        (
-            vec![RUN_ID, "Q", "--thread", "3"],
-            "ask 3 is in an Ask conversation from before they were chats",
-        ),
-        (
-            vec![RUN_ID, "--retry", "3"],
-            "ask 3 is in an Ask conversation from before they were chats",
         ),
         (vec![RUN_ID, "Q", "--from", "Verdict"], "needs --quote"),
         (vec![RUN_ID, "Q", "--quote", " "], "--quote text is empty"),
@@ -2383,6 +2388,7 @@ fn a_devin_conversation_resumes_its_session_on_its_ask_model_and_deletes_it_once
     let mut ran = read_json(&a.run.join("run.json"));
     ran["agent"] = json!("devin");
     fs::write(a.run.join("run.json"), ran.to_string()).unwrap();
+    a.ask_on("devin");
     acp_devin(&a);
     fs::write(a.w.fakes.join("go"), "").unwrap();
     let removed = || fs::read_to_string(a.w.fakes.join("removed")).unwrap_or_default();
@@ -2510,6 +2516,7 @@ fn stop_ends_a_devin_asks_acp_server_with_its_tree_and_keeps_its_answer_so_far_a
     let mut ran = read_json(&a.run.join("run.json"));
     ran["agent"] = json!("devin");
     fs::write(a.run.join("run.json"), ran.to_string()).unwrap();
+    a.ask_on("devin");
     acp_devin(&a);
     let child = a.start(&[RUN_ID, "--swarm", ANGLE, "--json"]);
     a.partials_while(1, |t| !t.starts_with("They "));

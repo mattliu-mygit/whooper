@@ -704,13 +704,12 @@ pub struct Host {
 }
 
 impl Host {
-    /// Converts the old asks once (src/ask_convert.rs), then runs the store's chats.
+    /// Runs the store's chats.
     pub fn start(state: &Path) -> Host {
         let stop = Arc::new(AtomicBool::new(false));
         let state = state.to_path_buf();
         let flag = Arc::clone(&stop);
         let thread = std::thread::spawn(move || {
-            crate::ask_convert::convert_all(&state);
             serve(&state, &flag);
         });
         Host {

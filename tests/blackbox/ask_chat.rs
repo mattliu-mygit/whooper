@@ -130,12 +130,15 @@ impl Chat {
             .collect()
     }
 
-    /// Makes the review's agent agent, which its new conversations run on.
+    /// Makes the review's agent agent, and [jobs] ask the same, which its new conversations run on.
     fn on(&self, agent: &str) {
         let run = self.w.state.join("runs").join(RUN_ID);
         let mut ran = read_json(&run.join("run.json"));
         ran["agent"] = json!(agent);
         fs::write(run.join("run.json"), ran.to_string()).unwrap();
+        // An ask runs on [jobs] ask's AI, not the review's.
+        self.w
+            .set_config("[jobs]\n", &format!("[jobs]\nask = \"{agent}\"\n"));
     }
 
     /// Sets [ask] timeout_minutes, which whooper run reads as each session opens.
@@ -482,126 +485,6 @@ fn the_confirmed_actions_refuse_a_chats_agent() {
     // The user's own run, from Prompting Time's confirmation, answers it.
     c.w.ok(&[&answer[..], &expect[..]].concat());
     c.until(&id, "idle");
-}
-
-#[test]
-fn a_reviews_old_asks_convert_once_into_chats_and_a_swarms_stay() {
-    let w = Whooper::new();
-    let run = w.state.join("runs").join(RUN_ID);
-    let asks = run.join("asks");
-    fs::create_dir_all(&asks).unwrap();
-    fs::write(
-        run.join("run.json"),
-        json!({"repo": "sample-org/plain-repo", "pr": 12, "run_id": RUN_ID, "agent": "claude"})
-            .to_string(),
-    )
-    .unwrap();
-    let write = |n: u64, record: Value| {
-        fs::write(asks.join(format!("{n}.json")), record.to_string()).unwrap();
-        fs::write(asks.join(format!("{n}.prompt.md")), "the prompt").unwrap();
-    };
-    write(
-        1,
-        json!({"id": 1, "thread": 1, "question": "Why?", "answer": "Because.", "status": "answered",
-               "agent": "claude", "quote": "two", "from": "a.txt:2",
-               "started_at": "2031-07-27T01:10:00Z"}),
-    );
-    write(
-        2,
-        json!({"id": 2, "thread": 1, "question": "And?", "status": "failed", "error": "no answer",
-               "agent": "claude", "started_at": "2031-07-27T01:11:00Z"}),
-    );
-    write(
-        3,
-        json!({"id": 3, "thread": 3, "question": "Break it.", "answer": "Broke.", "status": "answered",
-               "agent": "claude", "swarm": {"angle": "tests"}}),
-    );
-    fs::write(
-        asks.join("queue.json"),
-        json!({"1": ["Later?"]}).to_string(),
-    )
-    .unwrap();
-    crate::run_now::outside_hours(&w);
-    let log = w.root().join("run.log");
-    let _host = w.start(&["run"], &log);
-    let shown = || -> Value { serde_json::from_str(&w.ok(&["show", RUN_ID, "--asks"])).unwrap() };
-    wait_for("the old asks to convert", || {
-        shown()["chats"].as_array().is_some_and(|c| !c.is_empty())
-    });
-    let shown = shown();
-    let chat = &shown["chats"][0];
-    assert_eq!(
-        (chat["quote"].clone(), chat["from"].clone()),
-        (json!("two"), json!("a.txt:2"))
-    );
-    let items = chat["chat"]["items"].as_array().unwrap();
-    let said: Vec<(String, String)> = items
-        .iter()
-        .map(|i| {
-            let kind = i["kind"].as_str().unwrap().to_string();
-            let text = i["text"]
-                .as_str()
-                .or(i["reason"].as_str())
-                .unwrap_or("")
-                .to_string();
-            (kind, text)
-        })
-        .collect();
-    assert_eq!(
-        said[..6],
-        [
-            ("user".to_string(), "Why?".to_string()),
-            ("assistant".into(), "Because.".into()),
-            ("ended".into(), "completed".into()),
-            ("user".into(), "And?".into()),
-            ("ended".into(), "failed".into()),
-            ("note".into(), said[5].1.clone()),
-        ]
-    );
-    assert!(said[5].1.contains("Later?"), "{}", said[5].1);
-    // The swarm's conversation stays as it was; the converted asks' files leave asks/, and a copy of
-    // the whole folder stays beside it.
-    let asks_left: Vec<i64> = shown["asks"]
-        .as_array()
-        .unwrap()
-        .iter()
-        .map(|a| a["id"].as_i64().unwrap())
-        .collect();
-    assert_eq!(asks_left, [3]);
-    assert!(!asks.join("1.json").exists() && !asks.join("2.json").exists());
-    let backup = fs::read_dir(&run)
-        .unwrap()
-        .flatten()
-        .find(|e| e.file_name().to_string_lossy().starts_with("asks.bak-"))
-        .unwrap()
-        .path();
-    assert!(backup.join("1.json").is_file() && backup.join("3.json").is_file());
-    assert_eq!(shown["ask_queue"], json!({}));
-
-    // The converted asks' numbers stay taken: a swarm agent started now is ask 4, after the swarm's
-    // ask 3, not ask 1 again, which a draft comment added from the old ask 1 still names; and the
-    // prompts that keep them taken show as no ask.
-    w.fake(
-        "claude",
-        r#"printf '{"type": "result", "subtype": "success", "result": "Nothing broke."}\n'"#,
-    );
-    let out = w.run(&["ask", RUN_ID, "--swarm", "inputs", "--json"]);
-    assert!(
-        out.status.success(),
-        "{}",
-        String::from_utf8_lossy(&out.stderr)
-    );
-    let swarm: Value = serde_json::from_slice(&out.stdout).unwrap();
-    assert_eq!(swarm["id"], 4, "{swarm}");
-    let shown: Value = serde_json::from_str(&w.ok(&["show", RUN_ID, "--asks"])).unwrap();
-    let ids: Vec<&Value> = shown["asks"]
-        .as_array()
-        .unwrap()
-        .iter()
-        .map(|a| &a["id"])
-        .collect();
-    assert_eq!(ids, [&json!(3), &json!(4)]);
-    assert_eq!(shown["chats"].as_array().unwrap().len(), 1);
 }
 
 #[test]
