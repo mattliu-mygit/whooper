@@ -441,7 +441,7 @@ export interface Progress {
   recoveries: { at: string; why: string }[];
   recoveries_left: number;
   /** A running review's approvals its agent waits on, at [agents.<agent>] review_level ask or at auto
-   * on Devin, oldest first (src/approvals.rs), which whooper-status adds; an ask's progress and an
+   * on Devin, oldest first (src/answer.rs), which whooper-status adds; an ask's progress and an
    * older Whooper leave it out. */
   approvals?: Approval[];
 }

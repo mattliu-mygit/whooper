@@ -138,9 +138,9 @@ fn a_fix_agent_at_fixes_level_ask_waits_on_your_approval_and_commits_once_you_ap
         .unwrap();
     let text = fs::read_to_string(
         w.state
-            .join("approvals")
+            .join("approvals/.shown")
             .join(RUN_ID)
-            .join(format!("{id}.request.json")),
+            .join(format!("{id}.json")),
     )
     .unwrap();
     assert_eq!(
@@ -149,8 +149,8 @@ fn a_fix_agent_at_fixes_level_ask_waits_on_your_approval_and_commits_once_you_ap
     );
     assert_eq!(
         serde_json::from_str::<Value>(&text).unwrap(),
-        json!({"review": "sample-org/plain-repo#12 fix agent", "run_id": RUN_ID,
-               "agent_asks": "Run git commit", "detail": "git commit -qam Fix",
+        json!({"job": RUN_ID, "context": "Whooper fix agent: sample-org/plain-repo#12",
+               "request": id, "agent_asks": "Run git commit", "detail": "git commit -qam Fix",
                "answer": "Yes", "option_id": "yes-once", "kind": "allow_once"})
     );
     assert!(!w.fakes.join("permission").exists(), "--print answered");

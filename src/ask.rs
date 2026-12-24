@@ -1111,14 +1111,11 @@ fn run_ask(
     let approvals = ask.fix.then(|| {
         let ran = fsx::read_json(&run.join("run.json")).unwrap_or_default();
         let review = format!(
-            "{}#{} fix agent",
+            "Whooper fix agent: {}#{}",
             ran["repo"].as_str().unwrap_or_default(),
             ran["pr"]
         );
-        crate::approvals::Place {
-            command: "whooper-ask",
-            ..crate::approvals::Place::of(&whooper.state, ask.run_id, review)
-        }
+        crate::answer::Place::new(&whooper.state, ask.run_id, review, "whooper-ask")
     });
     // The watchdog, which stops an agent that shows no activity for [ask] stall_minutes so it resumes
     // below, or at the user's Retry (whooper ask --resume), and keeps asks/<n>.progress.json.

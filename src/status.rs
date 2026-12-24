@@ -1724,15 +1724,14 @@ impl<'a> Reader<'a> {
         // What a running review's watchdog says: its step, the command it waits on, its last
         // activity, and whether it stalled (src/watch.rs).
         let mut progress = crate::watch::read(&run.path.join(PROGRESS));
-        // And the approvals its agent waits on (src/approvals.rs).
+        // And the approvals its agent waits on (src/answer.rs).
         if running && progress.is_object() {
             let state = run
                 .path
                 .parent()
                 .and_then(Path::parent)
                 .unwrap_or(&run.path);
-            progress["approvals"] =
-                json!(crate::approvals::waiting(state, &fsx::name_of(&run.path)));
+            progress["approvals"] = json!(crate::answer::waiting(state, &fsx::name_of(&run.path)));
         }
         let mut record = json!({
             "run_id": fsx::name_of(&run.path),
@@ -2464,7 +2463,7 @@ fn review_item(review: &Object, group: &str, now: &Zoned) -> Value {
         && review
             .get("progress")
             .is_some_and(|p| p["stalled_since"].is_string());
-    // Its agent waits on the user's approval (src/approvals.rs).
+    // Its agent waits on the user's approval (src/answer.rs).
     let asks_you = outcome == "running"
         && review
             .get("progress")

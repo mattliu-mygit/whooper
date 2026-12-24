@@ -450,7 +450,7 @@ export function ReviewHeader(props: {
               )}
             </Show>
             {/* Each approval the review's agent waits on, or its fix agent at fixes_level ask
-                (src/approvals.rs): Approve, Reject, or Guide answers it, and the agent goes on. */}
+                (src/answer.rs): Approve, Reject, or Guide answers it, and the agent goes on. */}
             <For each={approvals()}>
               {(approval) => (
                 <ApprovalBanner

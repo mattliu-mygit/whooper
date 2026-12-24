@@ -10,13 +10,15 @@
 //! A fix agent's ask at [agents.<agent>] fixes_level ask or full (Devin's and Claude's default) runs
 //! the same way, on Claude's session too, and its answer is the last message of its last turn.
 //!
-//! Each approval the agent asks for waits in Whooper's state (src/approvals.rs), which whooper status
-//! shows on the review's page and in the queue, until the user answers it there and Prompting Time
-//! confirms the answer. The session keeps each request in memory and sends an answer through
-//! Turn::respond only when it names one of that request's options and the fingerprint of that request
-//! with it, so an answer the agent planted, or one confirmed for a request rewritten since the session
-//! wrote it, approves nothing. An answer with the user's guidance rejects the call once and then gives
-//! the agent the guidance as its next message: Turn::steer, which ends the turn and sends it as the
+//! Each approval the agent asks for waits in Whooper's state, <state>/approvals/<run-id>/, as
+//! eevee_chat::approvals keeps a job's (src/answer.rs), which whooper status shows on the review's
+//! page and in the queue, until the user answers it there and Prompting Time confirms the answer. The
+//! session's Job keeps each request in memory and sends an answer through Turn::respond only when its
+//! fingerprint is that of the text made from that request with the answer, guidance included, so an
+//! answer the agent planted, or one confirmed for a request rewritten since the session wrote it,
+//! approves nothing. An approval offers no option that would allow such calls from then on. An answer
+//! with the user's guidance rejects the call once and then gives the agent the guidance as its next
+//! message, in the user's words: Turn::steer, which ends the turn and sends it as the
 //! next, or, when the turn ended before the steer, a turn of its own once it has. Once the turn is
 //! interrupted, by a stop, the watchdog, or the time limit, no answer is read, and eevee cancels what
 //! still waits. A question is cancelled: a review's prompt asks
@@ -59,7 +61,9 @@ use std::time::{Duration, Instant};
 
 use eevee::error::{Error, Kind};
 use eevee::events::{EndReason, Event};
-use eevee::session::{Answer, Session};
+use eevee::session::{Answer, Session, Turn};
+use eevee_chat::approvals::{Answered, Job};
+use eevee_chat::format::Item;
 
 use super::Start;
 use super::broker::Broker;
@@ -96,7 +100,7 @@ pub(super) fn run(
     s: &Start,
     name: &str,
     mut once: Once,
-    approvals: &crate::approvals::Place,
+    approvals: &crate::answer::Place,
     limit: Duration,
     broker: Option<&Broker>,
     watch: Option<&crate::watch::Watch>,
@@ -197,12 +201,13 @@ pub(super) fn run(
         answer: String::new(),
     };
     let mut prompt = Some(once.prompt.clone());
+    let mut asked = Approvals::new(approvals);
     // The job's turn, then a turn for guidance that came after a turn ended.
     while let Some(text) = prompt.take() {
         let (ended, answer, guidance) = turn(
             &session,
             &text,
-            approvals,
+            &mut asked,
             place.is_some(),
             &cancel,
             &active,
@@ -223,10 +228,12 @@ pub(super) fn run(
         && ran.ended == Ended::Exited(0)
     {
         from_message = recover(
-            &session, run, head, since, place, &mut ran, approvals, &cancel, &active, name,
+            &session, run, head, since, place, &mut ran, &mut asked, &cancel, &active, name,
             deadline,
         );
     }
+    drop(asked);
+    approvals.tidy();
     // On a provider, finish brings back the step's files, through the redaction, as run_once's end.
     let finished = match place {
         Some(_) => match session.finish() {
@@ -280,14 +287,14 @@ fn recover(
     since: std::time::SystemTime,
     place: Option<&Step>,
     ran: &mut Ran,
-    approvals: &crate::approvals::Place,
+    approvals: &mut Approvals,
     cancel: &AtomicBool,
     active: &dyn Fn(),
     name: &str,
     deadline: Instant,
 ) -> Option<serde_json::Value> {
     use super::recover;
-    let command = approvals.command;
+    let command = approvals.place.command;
     // Unknown on a provider that couldn't say counts as there, so the agent isn't asked for nothing.
     let there = || match place {
         Some(step) => step.findings_there().unwrap_or(true),
@@ -405,6 +412,108 @@ enum Asked {
     Fix,
 }
 
+/// The approvals of one session, held as its agent asked them (eevee_chat::approvals::Job), whose
+/// folder in Whooper's state is made as the agent first asks, so a session asked nothing leaves none.
+struct Approvals<'a> {
+    place: &'a crate::answer::Place,
+    job: Option<Job>,
+    /// How many requests the agent waits on.
+    held: usize,
+}
+
+impl<'a> Approvals<'a> {
+    fn new(place: &'a crate::answer::Place) -> Approvals<'a> {
+        Approvals {
+            place,
+            job: None,
+            held: 0,
+        }
+    }
+
+    /// Shows the user the approval event asks for, holding it as asked; one that can't be saved is
+    /// cancelled, which denies it.
+    fn ask(&mut self, turn: &Turn, event: &Event, request_id: &str) {
+        let command = self.place.command;
+        if self.job.is_none() {
+            match self.place.job() {
+                Ok(job) => self.job = Some(job),
+                Err(e) => {
+                    eprintln!(
+                        "{command}: could not save the approval, so it is cancelled: {}",
+                        e.message
+                    );
+                    let _ = turn.respond(request_id, Answer::Cancel);
+                    return;
+                }
+            }
+        }
+        let job = self.job.as_mut().expect("a job");
+        match job.ask(turn, event) {
+            Ok(Some(_)) => self.held += 1,
+            Ok(None) => {}
+            // The job denied it already.
+            Err(e) => eprintln!(
+                "{command}: could not save the approval, so it is cancelled: {}",
+                e.message
+            ),
+        }
+    }
+
+    /// Sends the agent each answer the user confirmed for a request it holds, and returns the
+    /// guidance of those answered with some, each the message that gives it to the agent.
+    fn answer(&mut self, turn: &Turn) -> Vec<String> {
+        let command = self.place.command;
+        let Some(job) = self.job.as_mut().filter(|_| self.held > 0) else {
+            return Vec::new();
+        };
+        let answered = match job.answer(turn) {
+            Ok(answered) => answered,
+            Err(e) => {
+                eprintln!(
+                    "{command}: could not read the answers to approvals: {}",
+                    e.message
+                );
+                return Vec::new();
+            }
+        };
+        let mut guidance = Vec::new();
+        for outcome in answered {
+            match outcome {
+                Answered::Sent {
+                    item,
+                    guidance: guided,
+                } => {
+                    self.held -= 1;
+                    let option = match &item {
+                        Item::Approval { answer, .. } => answer.clone().unwrap_or_default(),
+                        _ => String::new(),
+                    };
+                    eprintln!("{command}: you answered approval {}: {option}", item.id());
+                    guidance.extend(guided);
+                }
+                Answered::NotTaken { item, why } => {
+                    self.held -= 1;
+                    eprintln!("{command}: approval {} took no answer: {why}", item.id());
+                }
+                // Only an answer to the request the session holds, with one of its options and the
+                // guidance the user confirmed.
+                Answered::NotConfirmed { request } | Answered::NotAsked { request } => eprintln!(
+                    "{command}: ignored an answer to approval {request} that is not the request it asked; it waits for yours"
+                ),
+            }
+        }
+        guidance
+    }
+
+    /// The turn ended, which denied every request still waiting.
+    fn end_turn(&mut self) {
+        if let Some(job) = &mut self.job {
+            job.end_turn();
+        }
+        self.held = 0;
+    }
+}
+
 /// Runs a turn of the session with prompt, and those steered after it, answering its approvals from
 /// the approvals folder until deadline, and says how it ended, with its last message and the
 /// guidance the user gave once it could no longer be steered in, which the next turn sends. On a
@@ -414,7 +523,7 @@ enum Asked {
 fn turn(
     session: &Session,
     prompt: &str,
-    place: &crate::approvals::Place,
+    approvals: &mut Approvals,
     remote: bool,
     cancel: &AtomicBool,
     active: &dyn Fn(),
@@ -428,10 +537,8 @@ fn turn(
     // Guidance the user gave after the turn ended, for a turn of its own.
     let mut later: Option<String> = None;
     let mut timed_out = false;
-    let (approvals, command) = (place.folder.as_path(), place.command);
+    let command = approvals.place.command;
     let mut answer = String::new();
-    // The approvals that wait: Whooper's id, eevee's request id, and the request the session showed.
-    let mut waiting: Vec<(String, String, serde_json::Value)> = Vec::new();
     let mut interrupted = false;
     // Whether Devin's ACP server gave up reaching the model, as it does after about 9 minutes offline.
     let mut gave_up = false;
@@ -439,56 +546,32 @@ fn turn(
         match turn.events().recv_timeout(LOOK) {
             Ok(event) => {
                 active();
-                match event {
+                match &event {
                     Event::ApprovalRequested {
                         request_id, title, ..
                     } if remote => {
                         eprintln!(
                             "{command}: the agent asked to run what its mode doesn't on its own, which nobody answers on a provider, so it is declined: {title}"
                         );
-                        let _ = turn.respond(&request_id, Answer::Cancel);
+                        let _ = turn.respond(request_id, Answer::Cancel);
                     }
                     Event::ApprovalRequested {
-                        request_id,
-                        title,
-                        detail,
-                        options,
-                        ..
+                        request_id, title, ..
                     } => {
                         eprintln!("{command}: the agent waits on your approval: {title}");
-                        let asked = crate::approvals::new_id().and_then(|id| {
-                            let request = crate::approvals::request(
-                                place,
-                                &id,
-                                &title,
-                                detail.as_deref(),
-                                &options,
-                            );
-                            crate::approvals::ask(approvals, &request)?;
-                            Ok((id, request))
-                        });
-                        match asked {
-                            Ok((id, request)) => waiting.push((id, request_id, request)),
-                            Err(e) => {
-                                eprintln!(
-                                    "{command}: could not save the approval, so it is cancelled: {}",
-                                    e.message
-                                );
-                                let _ = turn.respond(&request_id, Answer::Cancel);
-                            }
-                        }
+                        approvals.ask(&turn, &event, request_id);
                     }
                     // Neither a review's prompt nor a fix agent's asks the user anything.
                     Event::QuestionAsked { request_id, .. } => {
-                        let _ = turn.respond(&request_id, Answer::Cancel);
+                        let _ = turn.respond(request_id, Answer::Cancel);
                     }
-                    Event::Message { text, .. } => answer = text,
+                    Event::Message { text, .. } => answer = text.clone(),
                     // A turn's end, a steered one's too, cancelled what still waited.
                     Event::TurnEnded { error, .. } => {
-                        gave_up = error.is_some_and(|e| e.contains(super::devin::GAVE_UP));
-                        for (id, _, _) in waiting.drain(..) {
-                            crate::approvals::done(approvals, &id);
-                        }
+                        gave_up = error
+                            .as_deref()
+                            .is_some_and(|e| e.contains(super::devin::GAVE_UP));
+                        approvals.end_turn();
                     }
                     _ => {}
                 }
@@ -496,48 +579,23 @@ fn turn(
             Err(RecvTimeoutError::Timeout) => {}
             Err(RecvTimeoutError::Disconnected) => break,
         }
-        if !waiting.is_empty() {
+        if approvals.held > 0 {
             // Waiting on the user is no stall.
             active();
         }
         if !interrupted {
-            waiting.retain(|(id, request_id, request)| {
-                let Some(answer) = crate::approvals::take_answer(approvals, id) else {
-                    return true;
-                };
-                // Only an answer to the request the session holds, with one of its options and the
-                // guidance the user confirmed.
-                if !crate::approvals::answers(request, &answer) {
-                    eprintln!(
-                        "{command}: ignored an answer to approval {id} that is not the request it asked; it waits for yours"
-                    );
-                    if let Err(e) = crate::approvals::ask(approvals, request) {
-                        eprintln!("{command}: could not write approval {id} back: {}", e.message);
-                    }
-                    return true;
-                }
-                let option = &answer.option;
-                let responded = turn.respond(request_id, Answer::Option(option.clone()));
-                match &responded {
-                    Ok(()) => eprintln!("{command}: you answered approval {id}: {option}"),
-                    Err(e) => eprintln!("{command}: approval {id} took no answer: {e}"),
-                }
-                if let Some(guidance) = answer.guidance.as_deref().filter(|_| responded.is_ok()) {
-                    let text = guided(request["title"].as_str().unwrap_or_default(), guidance);
-                    match turn.steer(&text) {
-                        Ok(()) => eprintln!("{command}: the agent gets your guidance next"),
-                        // The turn ended first: the guidance goes as a turn of its own.
-                        Err(_) => {
-                            later = Some(match later.take() {
-                                Some(held) => format!("{held}\n\n{text}"),
-                                None => text,
-                            })
-                        }
+            for text in approvals.answer(&turn) {
+                match turn.steer(&text) {
+                    Ok(()) => eprintln!("{command}: the agent gets your guidance next"),
+                    // The turn ended first: the guidance goes as a turn of its own.
+                    Err(_) => {
+                        later = Some(match later.take() {
+                            Some(held) => format!("{held}\n\n{text}"),
+                            None => text,
+                        })
                     }
                 }
-                crate::approvals::done(approvals, id);
-                false
-            });
+            }
         }
         if !interrupted && Instant::now() >= deadline {
             interrupted = true;
@@ -550,9 +608,7 @@ fn turn(
         }
     }
     // The turn ended, which cancelled what still waited.
-    for (id, _, _) in &waiting {
-        crate::approvals::done(approvals, id);
-    }
+    approvals.end_turn();
     let ended = match turn.wait() {
         _ if timed_out && !proc::stopping() => Ended::TimedOut,
         Ok(EndReason::Completed) => Ended::Exited(0),
@@ -573,14 +629,6 @@ fn turn(
         Err(e) => ended_by(name, &e, cancel),
     };
     (ended, answer, later)
-}
-
-/// The message that gives the agent the user's guidance about the call titled title, which the user
-/// rejected.
-fn guided(title: &str, guidance: &str) -> String {
-    format!(
-        "The user rejected the call you just tried ({title}). Their guidance about the call you just tried: {guidance}"
-    )
 }
 
 /// How a session that failed with e ended, said on the error output as once.rs says a run's.

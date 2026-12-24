@@ -394,9 +394,9 @@ fn what_the_mode_asks_about_waits_for_the_confirmed_answer() {
         .find_map(|l| l.strip_prefix("fingerprint: "))
         .unwrap()
         .to_string();
-    let file =
-        c.w.state
-            .join(format!("approvals/{RUN_ID}/chat-{request}.request.json"));
+    let file = c.w.state.join(format!(
+        "approvals/.shown/{RUN_ID}/chat-{id}-{request}.json"
+    ));
     let shown = fs::read_to_string(&file).unwrap();
     assert!(
         shown.contains("Whooper review: sample-org/plain-repo#12"),

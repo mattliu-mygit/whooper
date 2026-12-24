@@ -139,7 +139,7 @@ pub fn names() -> String {
 pub enum Job<'a> {
     /// A review: the prompt file, the run directory, the merge base's worktree, the review's work
     /// folder, which goes with its lock, where its ask-read script goes, and the folder of the
-    /// approvals its agent waits on (src/approvals.rs), the review's own for each of
+    /// approvals its agent waits on (src/answer.rs), the review's own for each of
     /// its sessions; it starts in the head's worktree, or, on a provider, in an environment of its
     /// own (once::on_provider).
     Review {
@@ -147,7 +147,7 @@ pub enum Job<'a> {
         run: &'a Path,
         base: &'a Path,
         work: &'a Path,
-        approvals: &'a crate::approvals::Place,
+        approvals: &'a crate::answer::Place,
         /// On a provider, the environment the agent runs in (src/review/env_place.rs).
         place: Option<&'a crate::review::env_place::Step>,
     },
@@ -171,7 +171,7 @@ pub enum Job<'a> {
     /// An ask: the prompt file, the answer file, the prefix of its record files, the review's run
     /// directory, the checkout folder it works in, when it has one (src/ask_workspace.rs), the
     /// session of its conversation it resumes, when it has one (ask_session), and, for a fix agent's
-    /// (src/fixes.rs), the folder of the approvals it waits on at fixes_level ask (src/approvals.rs).
+    /// (src/fixes.rs), the folder of the approvals it waits on at fixes_level ask (src/answer.rs).
     /// An ask on a provider runs in an environment of its own there, as a review's agent step does
     /// (once::on_provider): a swarm agent's at its AI's review_level (src/swarm_place.rs), any other at
     /// full (src/ask_place.rs), each resuming its conversation's carried session.
@@ -182,7 +182,7 @@ pub enum Job<'a> {
         run: &'a Path,
         workspace: Option<&'a Path>,
         resume: Option<&'a str>,
-        fix: Option<&'a crate::approvals::Place>,
+        fix: Option<&'a crate::answer::Place>,
         place: Option<&'a crate::review::env_place::Step>,
     },
     /// A run that only reads a review's record, as whooper rewrite-places's: the prompt file, the

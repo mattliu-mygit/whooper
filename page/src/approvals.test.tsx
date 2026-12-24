@@ -5,7 +5,7 @@ import type { Approval, WhooperStatus } from "./protocol";
 import { renderWithFakeHost } from "./test/connect";
 import { openReview, SLOW } from "./test/review";
 
-// A review whose agent waits on the user's approval (src/approvals.rs), at [agents.<agent>]
+// A review whose agent waits on the user's approval (src/answer.rs), at [agents.<agent>]
 // review_level ask or at auto on Devin: the queue's row says so, and the review's header shows the
 // request with Approve, Reject, and Guide, which answer it with whooper approval once Prompting Time
 // confirms the answer.
@@ -51,8 +51,9 @@ describe("a review that waits on an approval", () => {
     // The confirmation shows the review, what the agent asks to run, and the answer.
     await waitFor(() => expect(confirmApproval).toHaveBeenCalledTimes(1));
     expect(JSON.parse(confirmApproval.mock.calls[0][0] as string)).toEqual({
-      review: "example-org/widgets#133",
-      run_id: NAME_RUN,
+      job: NAME_RUN,
+      context: "Whooper review: example-org/widgets#133",
+      request: "1",
       agent_asks: "Run make test",
       detail: "make test",
       answer: "Yes",
@@ -99,8 +100,9 @@ describe("a review that waits on an approval", () => {
     );
     await waitFor(() => expect(confirmApproval).toHaveBeenCalledTimes(1));
     expect(JSON.parse(confirmApproval.mock.calls[0][0] as string)).toEqual({
-      review: "example-org/widgets#133",
-      run_id: NAME_RUN,
+      job: NAME_RUN,
+      context: "Whooper review: example-org/widgets#133",
+      request: "1",
       agent_asks: "Run make test",
       detail: "make test",
       answer: "No",

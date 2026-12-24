@@ -8,7 +8,7 @@
 //!                     --chat <id> --stop | --steer <text> | --steer-queued <qid>
 //!                     --chat <id> --queue-edit <qid> <text> | --queue-remove <qid> | --queue-resume
 //! whooper show <run-id> --asks                                 each chat in eevee-chat's format 1 (chats)
-//! whooper approval <run-id> <request> <option> --chat <id>     answer_text / answer_apply, confirmed
+//! whooper approval <run-id> <request> <option> --chat <id>     answer_text / answer_apply, confirmed (src/answer.rs)
 //! whooper run                                                  Host: eevee_chat::host::run, CONCURRENCY at once
 //!   Asks::open, as a chat's session opens, a Plan of, on this Mac (equip):
 //!     the conversation's checkout folder (src/ask_workspace.rs, key chat-<id>)
@@ -32,7 +32,7 @@
 //! request the user didn't make from running anything; on a provider, at full, in an environment
 //! that holds only the CLI's login and reaches only the environment file's work_network. What the
 //! mode asks about waits in the chat as an approval, which only the confirmed `answer-approval`
-//! answers (answer).
+//! answers (src/answer.rs).
 //!
 //! Not chats, and on today's path (src/ask.rs): a swarm agent's, a capture's, and a fix agent's
 //! conversation, each of which Whooper starts with a brief and whose end Whooper acts on (collecting
@@ -74,7 +74,7 @@ use std::time::Duration;
 
 use eevee::events::EndReason;
 use eevee_chat::format::{Item, Status};
-use eevee_chat::store::{FileStore, Reply, Steer, Store};
+use eevee_chat::store::{FileStore, Steer, Store};
 use eevee_chat::tools::ToolServer;
 use eevee_chat::{ChatId, Closed, Keep, Opening, Plan, Product, actions, host};
 use serde_json::{Value, json};
@@ -379,77 +379,6 @@ pub fn show(state: &Path, run: &Path) -> Vec<Value> {
             Some(shown)
         })
         .collect()
-}
-
-/// whooper approval <run-id> <request> <option> --chat <id> [--guide <text>] [--answer <text>]...
-/// [--print | --expect <sha256>]: answers the approval or question `request` the chat's turn waits
-/// on, as approvals::command answers a review's: --print writes the text the confirmation shows
-/// (eevee_chat::actions::answer_text: the chat, its review, what the agent asks, the answer, and the
-/// guidance) to Whooper's approvals folder of the review, prints its fingerprint, and answers
-/// nothing; --expect answers only with that fingerprint, which the host checks again against the
-/// request it holds. A question is answered with `answers` as the option and an --answer for each of
-/// its questions.
-#[allow(clippy::too_many_arguments)]
-pub fn answer(
-    state: &Path,
-    run_id: &str,
-    chat: &str,
-    request: &str,
-    option: &str,
-    guidance: Option<&str>,
-    answers: &[String],
-    print: bool,
-    expect: Option<&str>,
-) -> Result<()> {
-    let command = "whooper approval";
-    let run = crate::status::run_dir(state, run_id, command)?;
-    let chat: ChatId = chat
-        .parse()
-        .map_err(|e: eevee_chat::Error| Exit::new(1, format!("{command}: {}", e.message)))?;
-    if !chats_of(&run).contains(&chat) {
-        crate::fail!("{command}: nothing answered: review {run_id} has no chat {chat}")
-    }
-    let reply = match (option, answers) {
-        ("answers", [_, ..]) if guidance.is_none() => Reply::Answers(answers.to_vec()),
-        (_, []) => Reply::Option {
-            option: option.to_string(),
-            guidance: guidance.map(str::to_string),
-        },
-        _ => crate::fail!(
-            "{command}: a question is answered with the option `answers` and an --answer for each of its questions, and an approval with one of its options and no --answer"
-        ),
-    };
-    let store = store(state)?;
-    let refused = |e: eevee_chat::Error| Exit::new(1, format!("{command}: {}", e.message));
-    let text = actions::answer_text(&store, &chat, request, &reply).map_err(refused)?;
-    let fingerprint = actions::fingerprint(&text);
-    if let Some(expect) = expect.filter(|e| *e != fingerprint) {
-        return Err(Exit::new(
-            crate::submit::CHANGED_EXIT,
-            format!(
-                "{command}: nothing answered: the request changed since --print showed it, so its fingerprint is now {fingerprint}, not {expect}. Run with --print to show it again."
-            ),
-        ));
-    }
-    if print {
-        let file =
-            crate::approvals::folder(state, run_id).join(format!("chat-{request}.request.json"));
-        crate::approvals::write_private(&file, &text)?;
-        println!(
-            "printed the request to {}; nothing answered",
-            file.display()
-        );
-        println!("fingerprint: {fingerprint}");
-        return Ok(());
-    }
-    if expect.is_none() {
-        crate::fail!(
-            "{command}: nothing answered: an answer needs --expect with the fingerprint --print showed, which Prompting Time's confirmation gives"
-        )
-    }
-    actions::answer_apply(&store, &chat, request, reply, &fingerprint).map_err(refused)?;
-    println!("Answered request {request} of chat {chat}");
-    Ok(())
 }
 
 /// What a chat's open session holds while a turn may run: its checkout folder on this Mac, or its
@@ -860,7 +789,7 @@ fn equip(
         },
     )?;
     keep_out_of_state(&mut spec, &state.join("chats"));
-    crate::approvals::write_private(&folder.join(READER), &kept.reader())?;
+    crate::fsx::write_private(&folder.join(READER), &kept.reader())?;
     Ok((
         spec,
         Equipment {

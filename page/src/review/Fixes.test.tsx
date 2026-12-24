@@ -159,7 +159,7 @@ describe("fixes", () => {
     fireEvent.click(within(banner).getByRole("button", { name: "Approve" }));
     await waitFor(() => expect(host.calls("answer-approval")).toEqual([[RUN, "1", "yes-once"]]));
     await waitFor(() => expect(confirmApproval).toHaveBeenCalledTimes(1));
-    expect(JSON.parse(confirmApproval.mock.calls[0][0] as string)).toMatchObject({ review: expect.stringMatching(/ fix agent$/), agent_asks: "Run git commit", option_id: "yes-once" });
+    expect(JSON.parse(confirmApproval.mock.calls[0][0] as string)).toMatchObject({ context: expect.stringMatching(/^Whooper fix agent: /), agent_asks: "Run git commit", option_id: "yes-once" });
     await waitFor(() => expect(screen.queryByRole("alert", { name: "The fix agent asks: Run git commit" })).toBeNull(), SLOW);
     expect(await fixesLine()).toHaveTextContent("Fixing the included comments…");
   }, 30_000);

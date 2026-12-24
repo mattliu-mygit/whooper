@@ -4,7 +4,7 @@
 
 mod activity;
 mod agent;
-mod approvals;
+mod answer;
 mod ask;
 mod ask_chat;
 mod ask_host;
@@ -821,39 +821,20 @@ fn run(cli: Cli) -> Result<()> {
             run_id,
             id,
             option,
-            chat: Some(chat),
+            chat,
             answers,
             guide,
             print,
             expect,
         } => {
-            return ask_chat::answer(
+            return answer::command(
                 &config::state_dir()?,
                 &run_id,
-                &chat,
+                chat.as_deref(),
                 &id,
                 &option,
                 guide.as_deref(),
                 &answers,
-                print,
-                expect.as_deref(),
-            );
-        }
-        Command::Approval {
-            run_id,
-            id,
-            option,
-            guide,
-            print,
-            expect,
-            ..
-        } => {
-            return approvals::command(
-                &config::state_dir()?,
-                &run_id,
-                &id,
-                &option,
-                guide.as_deref(),
                 print,
                 expect.as_deref(),
             );

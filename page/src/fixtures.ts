@@ -1149,7 +1149,7 @@ export function queuedReviews(): Pick<WhooperStatus, "reviews" | "items" | "queu
   };
 }
 
-/** An approval as Devin's smart mode asks for one (src/approvals.rs): a long command, and Devin's
+/** An approval as Devin's smart mode asks for one (src/answer.rs): a long command, and Devin's
  * options, three of which would allow the call for the session or always. */
 export function devinApproval(): Approval {
   return {

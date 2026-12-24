@@ -840,7 +840,7 @@ pub fn read(file: &Path) -> Value {
 /// What a step's progress says in words that do not change by the minute, for Prompting Time's
 /// sidebar, which reads the status only now and then: "Agent since 3:42", "No progress since 3:42 ·
 /// waiting on git fetch", "· setup: <its last line>", or "· test-gaps on coreweave" (waiting), "Offline · will retry when back", or, while the agent waits on an approval
-/// the status added (src/approvals.rs), "Waiting on your approval since 3:42 · Run make test".
+/// the status added (src/answer.rs), "Waiting on your approval since 3:42 · Run make test".
 pub fn words(progress: &Value, now: &jiff::Zoned) -> Option<String> {
     if let Some(approval) = progress["approvals"].as_array().and_then(|a| a.first()) {
         let since = approval["asked_at"]

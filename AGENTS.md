@@ -78,8 +78,10 @@ for an Ask conversation and by `agent::marker` for every other job, a review's a
 
 The approval files live in Whooper's state (`<state>/approvals/<run-id>/`), never in the run folder
 or any other folder a review's agent may write, under 128-bit random ids, and the session sends only
-an answer that matches the request it holds in memory, guidance included (`src/approvals.rs`). Keep them there: an agent
-that could write an answer file could approve itself. An Ask conversation's approvals and questions
+an answer that matches the request it holds in memory, guidance included: eevee-chat's
+`approvals::Job`, one per session (`src/agent/session.rs`), and `approvals::Folder` for
+`whooper approval` and the status (`src/answer.rs`). Keep them there: an agent that could write an
+answer file could approve itself. An Ask conversation's approvals and questions
 wait in eevee-chat's store, `<state>/chats/<id>/`, and the same confirmed action answers them
 (`whooper approval ... --chat <id>`, eevee-chat's `answer_text` and `answer_apply`), whose
 confirmation names the chat by its context, `Whooper review: owner/repo#123`; the chat's agent's

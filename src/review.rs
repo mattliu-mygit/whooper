@@ -778,7 +778,7 @@ fn run_agent(
     watch: Option<&crate::watch::Watch>,
     deadline: std::time::Instant,
     overview: Option<&str>,
-    approvals: &crate::approvals::Place,
+    approvals: &crate::answer::Place,
     place: Option<&env_place::Step>,
     activity: Option<(&std::sync::Arc<Activity>, &str)>,
 ) -> Result<Ended> {
@@ -1094,15 +1094,21 @@ impl Review {
 
     /// What a watchdog of the review is set up with: its progress file, and whether it notifies of a
     /// stall, as the review's own does and a session's does not.
-    /// Where the approvals of the review's agent wait (src/approvals.rs), in Whooper's state, and the
-    /// review as their confirmation names it: owner/repo#12, or owner/repo and the branch of local work.
-    fn approvals(&self) -> crate::approvals::Place {
+    /// Where the approvals of the review's agent wait (src/answer.rs), in Whooper's state, and the
+    /// review as their confirmation names it: "Whooper review: owner/repo#12", or owner/repo and the
+    /// branch of local work.
+    fn approvals(&self) -> crate::answer::Place {
         let repo = str_of(&self.item, "repo").unwrap_or_default();
         let review = match &self.local {
             Some(local) => format!("{repo} {}", local.branch),
             None => format!("{repo}#{}", self.item["pr"]),
         };
-        crate::approvals::Place::of(&self.whooper.state, &self.run_id, review)
+        crate::answer::Place::new(
+            &self.whooper.state,
+            &self.run_id,
+            format!("Whooper review: {review}"),
+            "whooper-review",
+        )
     }
 
     fn watch_setup(&self, file: PathBuf, notify: bool) -> crate::watch::Setup {
@@ -2749,7 +2755,7 @@ impl Review {
             }
         }
         // The agents ended, and what waits in their approvals' folder is no request of theirs.
-        let _ = fs::remove_dir_all(&approvals.folder);
+        approvals.remove();
         match ends.as_slice() {
             [Ended::TimedOut] => {
                 self.act(|a| a.fail("agent", Some("passed its time limit".into())))

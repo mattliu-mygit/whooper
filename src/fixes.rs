@@ -13,7 +13,7 @@
 //! runs every command, such as installing dependencies, running tests, or committing, without asking
 //! but those Whooper's deny list names (src/agent/deny.rs), and auto on Codex, whose sandbox runs
 //! them in the fix's checkout; at ask each command its mode wouldn't run on its own waits on the
-//! review's page for the user's answer, as a review's does at review_level ask (src/approvals.rs);
+//! review's page for the user's answer, as a review's does at review_level ask (src/answer.rs);
 //! auto on Devin and Claude, the mode every other ask runs in, refuses those.
 
 use std::collections::BTreeMap;
@@ -656,10 +656,10 @@ pub fn read_all(run: &Path) -> Value {
                 ),
             ),
         };
-        // The approvals a fixing agent waits on at fixes_level ask (src/approvals.rs), in the
+        // The approvals a fixing agent waits on at fixes_level ask (src/answer.rs), in the
         // review's folder of them, since the review has ended.
         let approvals = match (status, run.parent().and_then(Path::parent)) {
-            ("fixing", Some(state)) => crate::approvals::waiting(state, &fsx::name_of(run)),
+            ("fixing", Some(state)) => crate::answer::waiting(state, &fsx::name_of(run)),
             _ => Vec::new(),
         };
         jobs.push(json!({"id": n, "ask": ask["id"], "status": status, "problem": problem, "dropped": result.as_ref().map(|r| r["dropped"].clone()), "approvals": approvals}));

@@ -241,3 +241,17 @@ pub fn number(value: f64) -> String {
 pub fn me() -> std::io::Result<PathBuf> {
     fs::canonicalize(std::env::current_exe()?)
 }
+
+/// Writes text to file, readable and writable by the user alone, in a folder only the user may open,
+/// such as what a confirmation shows in Whooper's approvals folder.
+pub fn write_private(file: &Path, text: &str) -> Result<()> {
+    use std::os::unix::fs::DirBuilderExt;
+    let folder = file.parent().unwrap_or(Path::new("."));
+    fs::DirBuilder::new()
+        .recursive(true)
+        .mode(0o700)
+        .create(folder)?;
+    fs::set_permissions(folder, fs::Permissions::from_mode(0o700))?;
+    eevee_os::fs::write_atomic(file, text.as_bytes(), 0o600)?;
+    Ok(())
+}

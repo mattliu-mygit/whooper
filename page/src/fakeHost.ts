@@ -1813,16 +1813,18 @@ export function createFakeHost(send: (message: HostMessage) => void, options: Fa
         // Or one its fix agent waits on, which whooper show lists in its fixing job.
         const fixing = fixesShown(runId).fixes?.jobs.find((job) => job.approvals?.some((a) => a.id === id));
         const approval = review?.progress?.approvals?.find((a) => a.id === id) ?? fixing?.approvals?.find((a) => a.id === id);
-        if (!approval) throw new CallError(`whooper approval: nothing answered: review ${runId} waits on no approval ${id}`, { stage: "preview", exit_code: 1 });
+        if (!approval) throw new CallError(`whooper approval: nothing answered: no request ${id} waits`, { stage: "preview", exit_code: 1 });
         const chosen = approval.options.find((o) => o.option_id === option);
-        if (!chosen) throw new CallError(`whooper approval: nothing answered: approval ${id} has no option ${option}`, { stage: "preview", exit_code: 1 });
+        if (!chosen) throw new CallError(`whooper approval: nothing answered: ${option} isn't one of ${approval.options.map((o) => o.option_id).join(", ")}`, { stage: "preview", exit_code: 1 });
         if (guidance !== undefined && !guidance.trim())
-          throw new CallError("whooper approval: nothing answered: --guide needs the text the agent gets", { stage: "preview", exit_code: 1 });
+          throw new CallError("whooper approval: nothing answered: guidance needs the text the agent gets", { stage: "preview", exit_code: 1 });
         if (guidance !== undefined && chosen.kind !== "reject_once")
-          throw new CallError(`whooper approval: nothing answered: --guide answers with the option of kind reject_once, which rejects the call once, and ${option} is not it`, { stage: "preview", exit_code: 1 });
+          throw new CallError(`whooper approval: nothing answered: guidance goes with the option that rejects the call once, and ${option} doesn't`, { stage: "preview", exit_code: 1 });
+        // eevee-chat's text for a job's answer: the review's run, its context, the request, and the answer.
         const request = {
-          review: `${review!.repo}#${review!.pr}${fixing ? " fix agent" : ""}`,
-          run_id: runId,
+          job: runId,
+          context: `Whooper ${fixing ? "fix agent" : "review"}: ${review!.repo}#${review!.pr}`,
+          request: id,
           agent_asks: approval.title,
           detail: approval.detail,
           answer: chosen.label,
