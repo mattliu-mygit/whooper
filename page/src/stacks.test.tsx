@@ -5,6 +5,7 @@ import type { GithubReview, ListStack, StatusItem, StatusReview, WhooperStatus }
 import { githubWords } from "./stacks";
 import * as fixtures from "./fixtures";
 import { renderWithFakeHost } from "./test/connect";
+import { getStatus } from "./test/status";
 
 // The Reviews and Past reviews lists show the reviews of one stack of pull requests as one group in
 // each section that holds some of them, on invented reviews dated in the machine's own zone.
@@ -86,7 +87,7 @@ const shownIn = (id: string) =>
   [...section(id).querySelectorAll<HTMLElement>(":scope > .w-rows > li")].map((li) => (li.dataset.stack ? "stack" : li.querySelector(".w-row-title")!.textContent));
 const details = (id: string) => [...group(id).querySelectorAll(".w-row-detail")].map((detail) => detail.textContent);
 const bar = () => screen.queryByRole("region", { name: "Selected reviews" });
-const said = (text: string | RegExp) => waitFor(() => expect(screen.getByRole("status")).toHaveTextContent(text));
+const said = (text: string | RegExp) => waitFor(() => expect(getStatus()).toHaveTextContent(text));
 const opened = () => screen.findByRole("list", { name: "Ready to approve" });
 
 describe("stacks in the lists", () => {
@@ -371,7 +372,7 @@ describe("stacks Whooper saved whole", () => {
     const asks = () => members().filter((m) => within(m).queryByRole("button", { name: "Request review" }));
     expect(asks().map((m) => m.dataset.member)).toEqual([14, 15, 17, 19].map((pr) => `pr:${REPO}#${pr}`));
     click(within(members()[3]).getByRole("button", { name: "Request review" }));
-    await waitFor(() => expect(within(panel()!).getByRole("status")).toHaveTextContent("Started a review of “Saved title 14”."));
+    await waitFor(() => expect(getStatus(panel()!)).toHaveTextContent("Started a review of “Saved title 14”."));
     // Once queued, 14 shows as under review, and Request review leaves it.
     await waitFor(() => expect(members()[3].querySelector(".stack-member-meta")).toHaveTextContent(/^Reviewing/));
     expect(asks()).toHaveLength(3);

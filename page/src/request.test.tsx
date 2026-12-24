@@ -4,6 +4,7 @@ import { describe, expect, it } from "vitest";
 import { requestStack } from "./fixtures";
 import type { RequestedPr } from "./protocol";
 import { renderWithFakeHost } from "./test/connect";
+import { getStatus } from "./test/status";
 
 // The Reviews tab's Request a review, against the fake host, which finds an invented stack of four in
 // example-org/widgets (fixtures.requestStack), the first already reviewed at its head.
@@ -53,7 +54,7 @@ describe("Request a review", () => {
     const host = renderWithFakeHost({ openOnReady: "/", wait: (action) => (action === "request" ? held.promise : undefined) });
     const box = await openBox();
     ask(box, "the ledger rows stack by jamie");
-    expect(within(box.parentElement!).getByRole("status")).toHaveTextContent("Finding the stack…");
+    expect(getStatus(box.parentElement!)).toHaveTextContent("Finding the stack…");
     held.open();
     const list = await within(box).findByRole("list", { name: "Pull requests found" });
     expect(rowsOf(list)).toEqual([
@@ -167,7 +168,7 @@ describe("Request a review", () => {
     ask(box, "#301");
     await within(box).findByRole("list", { name: "Pull requests found" });
     click(within(box).getByRole("button", { name: "Queue 3 reviews" }));
-    expect(screen.getByRole("status")).toHaveTextContent("Starting 3 reviews…");
+    expect(getStatus()).toHaveTextContent("Starting 3 reviews…");
     await waitFor(() => expect(screen.getByText("Started 3 reviews.")).toBeInTheDocument());
     const reviewing = await screen.findByRole("list", { name: "Reviewing" });
     expect(reviewing.querySelector('[data-row="request:example-org/widgets#303"] .w-row-detail')).toHaveTextContent(

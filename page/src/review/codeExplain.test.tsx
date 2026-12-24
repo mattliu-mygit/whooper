@@ -5,6 +5,7 @@ import { NAME_RUN, REGIONS_PATCH } from "../fixtures";
 import { scanFile } from "../regions";
 import { explainUnits } from "./CodeExplain";
 import { fireEvent, openReview, SLOW, walkthrough } from "../test/review";
+import { getStatus } from "../test/status";
 
 // Explain this code: a row under each changed function in the Diff that opens into a card, written
 // by whooper explain-code on the first click.
@@ -77,7 +78,7 @@ describe("Explain this code", () => {
     await waitFor(() => expect(explained).toHaveTextContent(/Explaining parseLimit… \d+ s/));
     expect(within(explained).getByRole("button", { name: "Stop" })).toBeInTheDocument();
     // Screen readers read the words, which never say busy, without Stop, and not the clock's ticks.
-    const working = within(explained).getByRole("status");
+    const working = getStatus(explained);
     expect(working).toHaveTextContent(/^Explaining parseLimit…/);
     expect(working).not.toHaveAttribute("aria-busy");
     expect(working).not.toContainElement(within(explained).getByRole("button", { name: "Stop" }));

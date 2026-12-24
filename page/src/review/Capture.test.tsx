@@ -4,6 +4,7 @@ import { NAME_RUN } from "../fixtures";
 import type { Capture, CaptureSide } from "../protocol";
 import { SLOW, openReview, press, walkthrough } from "../test/review";
 import { SIDE_MS, lineRuns } from "./Capture";
+import { getStatus } from "../test/status";
 
 const NAME = "The change, played";
 const line = () => screen.queryByRole("group", { name: NAME });
@@ -101,7 +102,7 @@ describe("the change, played", () => {
     await renderReview([captured]);
     fireEvent.click(within(line()!).getByRole("button", { name: "Play the change" }));
     const view = await screen.findByRole("region", { name: NAME }, SLOW);
-    const said = () => within(view).getByRole("status").textContent;
+    const said = () => getStatus(view).textContent;
     expect(said()).toBe("Before · frame 1 of 2");
     await waitFor(() => expect(said()).toBe("After · frame 1 of 2"), { timeout: SIDE_MS * 3 });
     fireEvent.click(within(view).getByRole("button", { name: "Pause" }));

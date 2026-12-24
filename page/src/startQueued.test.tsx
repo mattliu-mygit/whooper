@@ -4,6 +4,7 @@ import { describe, expect, it } from "vitest";
 import * as fixtures from "./fixtures";
 import type { NextReview } from "./protocol";
 import { renderWithFakeHost } from "./test/connect";
+import { getStatus } from "./test/status";
 
 // A re-review or follow-up a sync queued for a review's PR, after new commits changed its code: rows
 // and the review's header say when it starts, Start now starts it, and Sync starts every one.
@@ -34,7 +35,7 @@ function queued(fields: Partial<NextReview> = {}) {
   return { reviews, items };
 }
 
-const said = (text: string | RegExp) => waitFor(() => expect(screen.getByRole("status")).toHaveTextContent(text));
+const said = (text: string | RegExp) => waitFor(() => expect(getStatus()).toHaveTextContent(text));
 const rowLine = (list: HTMLElement) => list.querySelector(`[data-row="${RUN}"] .w-row-detail`);
 
 describe("queued re-reviews", () => {

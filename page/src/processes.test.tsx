@@ -4,6 +4,7 @@ import { describe, expect, it, vi } from "vitest";
 import * as fixtures from "./fixtures";
 import type { RunningItem, StuckItem } from "./protocol";
 import { renderWithFakeHost } from "./test/connect";
+import { queryStatus } from "./test/status";
 
 const fireEvent = { click: (element: Element) => (dom.click(element), flush()) };
 const nav = () => screen.getByRole("navigation", { name: "Whooper" });
@@ -265,7 +266,7 @@ describe("the Processes tab's buttons", () => {
     fireEvent.click(within(card).getByRole("button", { name: "Post review…" }));
     await waitFor(() => expect(confirmSubmit).toHaveBeenCalledOnce());
     await waitFor(() => expect(within(card).getByRole("button", { name: "Post review…" })).toBeEnabled());
-    expect(within(card).queryByRole("status")).toBeNull();
+    expect(queryStatus(card)).toBeNull();
     expect(within(card).queryByRole("alert")).toBeNull();
     expect(host.calls("post-review")).toEqual([[RUN]]);
   });

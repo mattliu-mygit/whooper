@@ -4,6 +4,7 @@ import { describe, expect, it } from "vitest";
 import * as fixtures from "./fixtures";
 import { renderWithFakeHost } from "./test/connect";
 import { ago } from "./text";
+import { getStatus } from "./test/status";
 
 // Solid applies updates in a microtask, so each event is followed by flush() to see its effect.
 const fireEvent = {
@@ -47,7 +48,7 @@ describe("Check now in the tab header", () => {
     fireEvent.click(screen.getByRole("button", { name: "Check now" }));
     // Before the host answers, the page says the first step, and holds only Check now.
     expect(screen.getByRole("button", { name: "Checking GitHub…" })).toBeDisabled();
-    expect(screen.getByRole("status")).toHaveTextContent("Checking GitHub…");
+    expect(getStatus()).toHaveTextContent("Checking GitHub…");
     await waitFor(() => expect(screen.getByRole("button", { name: "Pause" })).toBeEnabled());
     for (const [step, words] of [
       ["sync", "Fetching requests…"],
@@ -57,7 +58,7 @@ describe("Check now in the tab header", () => {
       await waitFor(() => expect(go[step]).toBeDefined());
       go[step]();
       expect(await screen.findByRole("button", { name: words })).toBeDisabled();
-      expect(screen.getByRole("status")).toHaveTextContent(words);
+      expect(getStatus()).toHaveTextContent(words);
     }
     await waitFor(() => expect(go.start).toBeDefined());
     go.start();

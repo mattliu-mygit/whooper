@@ -5,6 +5,7 @@ import { manyReviews } from "./fixtures";
 import type { StatusItem, StatusReview, WhooperStatus } from "./protocol";
 import { renderWithFakeHost } from "./test/connect";
 import { usePageCss } from "./test/layout";
+import { getStatus } from "./test/status";
 
 
 // The span of time the Reviews and Past reviews lists show, their sections, one per status, which
@@ -111,7 +112,7 @@ async function closeMenu() {
 /** The link in a section's header, by the section's group, or null when it has none. */
 const link = (id: string) => section(id).querySelector<HTMLElement>(".w-section-head .w-link");
 /** Waits until the notice of what the last action did says text. */
-const said = (text: string | RegExp) => waitFor(() => expect(screen.getByRole("status")).toHaveTextContent(text));
+const said = (text: string | RegExp) => waitFor(() => expect(getStatus()).toHaveTextContent(text));
 /** The block that keeps element in view while the list scrolls: the nearest element, element or one
  * around it, that sticks, which must sit right in the tab's body that scrolls, so it sticks for the
  * whole list. jsdom lays nothing out, so this reads the CSS rules that do it; the page's CSS must be in. */
@@ -362,7 +363,7 @@ describe("the sections, one per status", () => {
     // The review selected before stays selected through every section's action.
     expect(bar()).toHaveTextContent("1 selected in Needs a look");
 
-    click(await enabled(() => within(screen.getByRole("status").parentElement!).getByRole("button", { name: "Undo" })));
+    click(await enabled(() => within(getStatus().parentElement!).getByRole("button", { name: "Undo" })));
     await waitFor(() => expect(headings()).toContain("Parked · 120"));
     // With --undo after each call's runs, 31 fit in a call.
     const undos = host.calls("remove").slice(5);
@@ -392,7 +393,7 @@ describe("the sections, one per status", () => {
     click(within(skip).getByRole("button", { name: "Park 5 reviews" }));
     await said(/^Parked 5 reviews\.$/);
     await waitFor(() => expect(headings()).toEqual(["Review failed · 1", "Parked · 6"]));
-    click(await enabled(() => within(screen.getByRole("status").parentElement!).getByRole("button", { name: "Undo" })));
+    click(await enabled(() => within(getStatus().parentElement!).getByRole("button", { name: "Undo" })));
     await waitFor(() => expect(headings()).toEqual(["Review failed · 1", "Reviewing · 5 queued", "Parked · 1"]));
     const queuedRuns = ["--item", expect.stringMatching(/Z-12$/), "--item", expect.stringMatching(/Z-11$/), "--item", expect.stringMatching(/Z-22$/), "--item", expect.stringMatching(/Z-21$/), "--item", expect.stringMatching(/Z-20$/)];
     expect(host.calls("park")).toEqual([queuedRuns, [...queuedRuns, "--undo"]]);
@@ -512,10 +513,10 @@ describe("the sections, one per status", () => {
       expect(screen.getByRole("alert")).toHaveTextContent("“Change number 11”: whooper-park: no run directory names this run");
       // One block sticks at the top of the tab's body: the line, which now holds the review that failed,
       // the notice with its Undo, and why it failed. The rows scroll under it.
-      const stuck = stuckIn(screen.getByRole("status"));
+      const stuck = stuckIn(getStatus());
       expect(stuckIn(bar()!)).toBe(stuck);
       expect(stuckIn(screen.getByRole("alert"))).toBe(stuck);
-      expect(stuck).toContainElement(within(screen.getByRole("status").parentElement!).getByRole("button", { name: "Undo" }));
+      expect(stuck).toContainElement(within(getStatus().parentElement!).getByRole("button", { name: "Undo" }));
       expect(stuck).not.toContainElement(document.querySelector<HTMLElement>(".w-sections"));
     } finally {
       removeCss();

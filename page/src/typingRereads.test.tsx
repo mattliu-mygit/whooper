@@ -6,6 +6,7 @@ import type { Shown } from "./protocol";
 import { renderWithFakeHost } from "./test/connect";
 import { editor, OTHER, pause, READS, RUN, thread, typeWhileChanging } from "./test/typing";
 import { enabled, fireEvent, openReview, press, SLOW, walkthrough } from "./test/review";
+import { findStatus } from "./test/status";
 
 // Running reviews rewrite their logs, transcripts, and scratch files several times a second, and
 // Prompting Time says which files changed: typing in any box keeps its text, caret, selection, and
@@ -40,7 +41,7 @@ describe("a re-read while the user types", () => {
     await new Promise((resolve) => requestAnimationFrame(resolve));
     box.blur();
     host.changeFromElsewhere(RUN, "text", "1", "A terminal's words");
-    const note = await within(card).findByRole("status");
+    const note = await findStatus(card);
     expect(note).toHaveTextContent("Changed elsewhere · Reload");
     expect(box.value).toBe("My words");
     fireEvent.click(within(note).getByRole("button", { name: "Reload" }));

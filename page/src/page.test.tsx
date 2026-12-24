@@ -5,6 +5,7 @@ import { reviewRecords, ORDERS_PATCH, status } from "./fixtures";
 import type { AskChat, FindingsResult, Shown } from "./protocol";
 import { renderWithFakeHost } from "./test/connect";
 import { usePageCss } from "./test/layout";
+import { getStatus, findStatus } from "./test/status";
 
 const RUN = "20310727T010246Z-101";
 
@@ -123,7 +124,7 @@ describe("Whooper's page with the fake host", () => {
     const bar = screen.getByRole("region", { name: "Submit review" });
     const toggle = within(nit).getByRole("button", { name: "Leave out" });
     fireEvent.click(toggle);
-    expect(within(nit).getByRole("status")).toHaveTextContent("Leaving out…");
+    expect(getStatus(nit)).toHaveTextContent("Leaving out…");
     expect(nit).toHaveTextContent("Whooper's draft comment · nit · config_test.go:43 · left out");
     expect(nit).toHaveClass("w-thread-folded");
     // What app.css shades a left-out card by, apart from the included ones.
@@ -136,7 +137,7 @@ describe("Whooper's page with the fake host", () => {
     expect(within(nit).getByRole("button", { name: "Include" })).toBe(toggle);
 
     fireEvent.click(toggle);
-    expect(within(nit).getByRole("status")).toHaveTextContent("Including…");
+    expect(getStatus(nit)).toHaveTextContent("Including…");
     await release();
     expect(await within(nit).findByText("Included.")).toBeInTheDocument();
     await waitFor(() => expect(within(bar).getByText("2 included · 0 left out")).toBeInTheDocument());
@@ -194,8 +195,8 @@ describe("Whooper's page with the fake host", () => {
 
     fireEvent.click(within(mine).getByRole("button", { name: "Discard" }));
     // The click shows at once, before the host answers.
-    expect(within(mine).getByRole("status")).toHaveTextContent("Discarding…");
-    expect(await within(bar).findByRole("status")).toHaveTextContent("Discarded. Your draft comment on config_test.go:12 is out of the review.");
+    expect(getStatus(mine)).toHaveTextContent("Discarding…");
+    expect(await findStatus(bar)).toHaveTextContent("Discarded. Your draft comment on config_test.go:12 is out of the review.");
     expect(within(bar).getByText("2 included · 0 left out")).toBeInTheDocument();
     expect(screen.queryByRole("region", { name: "Draft comment on config_test.go:12" })).not.toBeInTheDocument();
     expect(changes(host)).toEqual([[RUN, "remove", "you-1"]]);
@@ -579,8 +580,8 @@ describe("Whooper's page with the fake host", () => {
     fireEvent.click(await enabled(() => screen.getByRole("button", { name: "Rerun review" })));
     // The line says at once that the rerun is starting, then that it waits for a slot, with no Check
     // now, since whooper run starts it without a round; the card says how it starts.
-    expect(screen.getByRole("status")).toHaveTextContent("Starting a rerun…");
-    await waitFor(() => expect(screen.getByRole("status")).toHaveTextContent(/^Queued a rerun; it starts as a slot frees\.$/));
+    expect(getStatus()).toHaveTextContent("Starting a rerun…");
+    await waitFor(() => expect(getStatus()).toHaveTextContent(/^Queued a rerun; it starts as a slot frees\.$/));
     expect(screen.queryByRole("button", { name: "Check now" })).not.toBeInTheDocument();
     expect(await screen.findByText("Rerun queued · starts next")).toBeInTheDocument();
     expect(host.calls("check")).toEqual([]);

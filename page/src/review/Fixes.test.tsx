@@ -3,6 +3,7 @@ import { describe, expect, it, vi } from "vitest";
 import { RETRY_RUN } from "../fixtures";
 import type { Fix, Fixes, FindingsResult } from "../protocol";
 import { enabled, fireEvent, openReview, SLOW, walkthrough } from "../test/review";
+import { getStatus } from "../test/status";
 
 // Fixes on the retry review, whose one finding, 1, is a nit at src/retry.rs:7.
 
@@ -71,7 +72,7 @@ describe("fixes", () => {
     // One line says it runs and where to follow it, with no notice box beside it.
     await waitFor(async () => expect(await fixesLine()).toHaveTextContent("Fixing the included comments… Follow it as Fixes in the Ask panel."), SLOW);
     expect(host.calls("fixes")).toEqual([[RUN, "--json"]]);
-    await waitFor(async () => expect((await fixesLine()).querySelector(".pt-feedback")).toBeNull(), SLOW);
+    await waitFor(async () => expect((await fixesLine()).querySelector(".pt-feedback:not([data-empty])")).toBeNull(), SLOW);
     expect(within(await fixesLine()).queryByRole("button", { name: /Generate/ })).toBeNull();
   }, 30_000);
 
@@ -83,12 +84,12 @@ describe("fixes", () => {
     fireEvent.click(screen.getByRole("button", { name: /^Decide / }));
     fireEvent.click(within(await fixesLine()).getByRole("button", { name: "Generate fixes" }));
     const line = await fixesLine();
-    await waitFor(() => expect(within(line).getByRole("status")).toHaveTextContent("Starting a fix agent…"));
-    expect(within(line).getByRole("status")).toHaveClass("w-hint");
-    expect(line.querySelector(".pt-feedback")).toBeNull();
+    await waitFor(() => expect(getStatus(line)).toHaveTextContent("Starting a fix agent…"));
+    expect(getStatus(line)).toHaveClass("w-hint");
+    expect(line.querySelector(".pt-feedback:not([data-empty])")).toBeNull();
     go();
     await waitFor(async () => expect(await fixesLine()).toHaveTextContent("Fixing the included comments…"), SLOW);
-    expect((await fixesLine()).querySelector(".pt-feedback")).toBeNull();
+    expect((await fixesLine()).querySelector(".pt-feedback:not([data-empty])")).toBeNull();
   }, 30_000);
 
   it("offers Generate fixes only when an included comment isn't a question", async () => {

@@ -3,6 +3,7 @@ import { describe, expect, it, vi, type Mock } from "vitest";
 import { RETRY_RUN } from "../fixtures";
 import type { DroppedComment, FindingsResult, OverviewProblem } from "../protocol";
 import { enabled, fireEvent, openReview, press, SLOW, walkthrough } from "../test/review";
+import { getStatus } from "../test/status";
 
 // The candidate comments the review left out (findings.json's dropped), on the retry review: a safe
 // run whose one finding is a nit, so its drafts start as an approval of that nit.
@@ -216,11 +217,11 @@ describe("a candidate comment the review left out", () => {
     fireEvent.keyDown(document.body, { key: "f", metaKey: true });
     const find = screen.getByRole("search", { name: "Find in this review" });
     fireEvent.input(within(find).getByRole("textbox", { name: "Find in this review" }), { target: { value: "No caller prints it" } });
-    await waitFor(() => expect(within(find).getByRole("status").textContent).toMatch(/^1 of 2/), SLOW);
+    await waitFor(() => expect(getStatus(find).textContent).toMatch(/^1 of 2/), SLOW);
     expect(document.querySelector("[data-find-current]")?.closest(".w-thread")).toHaveAttribute("data-draft-id", "d2");
     // And by its comment, which shows whole.
     fireEvent.input(within(find).getByRole("textbox", { name: "Find in this review" }), { target: { value: "could derive" } });
-    await waitFor(() => expect(within(find).getByRole("status").textContent).toMatch(/^1 of 2/), SLOW);
+    await waitFor(() => expect(getStatus(find).textContent).toMatch(/^1 of 2/), SLOW);
     expect(document.querySelector("[data-find-current]")?.closest(".w-thread")).toHaveAttribute("data-draft-id", "d2");
   }, 30_000);
 });

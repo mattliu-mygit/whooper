@@ -6,9 +6,10 @@ import { status } from "./fixtures";
 import { HOLD_MS } from "./store";
 import { renderWithFakeHost } from "./test/connect";
 import { usePageCss } from "./test/layout";
+import { getStatus } from "./test/status";
 
 /** Waits for the line under the list or header to say what an action did, past its pending words. */
-const said = (text: string | RegExp) => waitFor(() => expect(screen.getByRole("status")).toHaveTextContent(text));
+const said = (text: string | RegExp) => waitFor(() => expect(getStatus()).toHaveTextContent(text));
 
 // Solid applies updates in a microtask, so each event is followed by flush() to see its effect.
 const fireEvent = {
@@ -192,8 +193,8 @@ describe("the page's tabs", () => {
     await said("Parked “refactor(cache): separate the cache configuration”.");
     // A parked review moves to Parked.
     await waitFor(() => expect(within(screen.getByRole("list", { name: "Parked" })).getByRole("button", { name: CACHE })).toBeInTheDocument());
-    await waitFor(() => expect(within(screen.getByRole("status").parentElement!).getByRole("button", { name: "Undo" })).toBeEnabled(), { timeout: 2_000 });
-    fireEvent.click(within(screen.getByRole("status").parentElement!).getByRole("button", { name: "Undo" }));
+    await waitFor(() => expect(within(getStatus().parentElement!).getByRole("button", { name: "Undo" })).toBeEnabled(), { timeout: 2_000 });
+    fireEvent.click(within(getStatus().parentElement!).getByRole("button", { name: "Undo" }));
     await waitFor(() => expect(within(screen.getByRole("list", { name: "Ready to approve" })).getByRole("button", { name: CACHE })).toBeInTheDocument());
     expect(host.calls("park")).toEqual([[RUN], [RUN, "--undo"]]);
 
@@ -474,7 +475,7 @@ describe("selecting rows to act on several reviews at once", () => {
     expect(host.calls("park")).toEqual([["--item", first, "--item", second]]);
     expect(bar()).toBeNull();
     await waitFor(() => expect(runsIn("Parked")).toEqual([first, second]));
-    fireEvent.click(await enabledIn(() => within(screen.getByRole("status").parentElement!).getByRole("button", { name: "Undo" })));
+    fireEvent.click(await enabledIn(() => within(getStatus().parentElement!).getByRole("button", { name: "Undo" })));
     await waitFor(() => expect(runsIn("Parked")).toEqual([]));
     expect(host.calls("park").slice(1)).toEqual([["--item", first, "--item", second, "--undo"]]);
 

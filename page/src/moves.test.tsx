@@ -4,6 +4,7 @@ import { afterEach, describe, expect, it, vi } from "vitest";
 import * as fixtures from "./fixtures";
 import type { WhooperStatus } from "./protocol";
 import { renderWithFakeHost } from "./test/connect";
+import { getStatus } from "./test/status";
 
 // A row drags by its handle from one section to another, and the drop runs the action the row's ⋯
 // menu has for that move: Parked parks it, Reviewing's queue reruns it, Done marks it done, and Ready
@@ -132,12 +133,12 @@ describe("moving reviews between sections", () => {
   it("says where the row landed, and Undo sends the undo", async () => {
     const host = await open();
     drag(LOOK, "parked")();
-    await waitFor(() => expect(screen.getByRole("status")).toHaveTextContent("Moved #107 to Parked."));
+    await waitFor(() => expect(getStatus()).toHaveTextContent("Moved #107 to Parked."));
     await waitFor(() => expect(within(screen.getByRole("list", { name: "Parked" })).getByText("fix(store): make writers honor version constraints")).toBeInTheDocument());
     // A parked PR's queued re-review waits for no round.
     expect(rowOf(`queued:${PR(107)}`)).toBeNull();
-    await waitFor(() => expect(within(screen.getByRole("status").parentElement!).getByRole("button", { name: "Undo" })).toBeEnabled());
-    dom.click(within(screen.getByRole("status").parentElement!).getByRole("button", { name: "Undo" }));
+    await waitFor(() => expect(within(getStatus().parentElement!).getByRole("button", { name: "Undo" })).toBeEnabled());
+    dom.click(within(getStatus().parentElement!).getByRole("button", { name: "Undo" }));
     await waitFor(() => expect(host.calls("park")).toEqual([[LOOK], [LOOK, "--undo"]]));
     await waitFor(() => expect(within(screen.getByRole("list", { name: "Needs a look" })).getByText("fix(store): make writers honor version constraints")).toBeInTheDocument());
 
@@ -145,7 +146,7 @@ describe("moving reviews between sections", () => {
     await waitFor(() => expect(within(sectionOf("parked")).getByRole("button", { name: "Remove" })).toBeEnabled());
     drag(PARKED, "look")();
     // Unparked, it goes back to the section its review puts it in, whichever it was dropped on.
-    await waitFor(() => expect(screen.getByRole("status")).toHaveTextContent("Moved #101 back to Ready to approve."));
+    await waitFor(() => expect(getStatus()).toHaveTextContent("Moved #101 back to Ready to approve."));
   });
 
   it("parks a request with no review by its PR, keeps it in Parked, and Undo or a drop on the queue brings it back", async () => {

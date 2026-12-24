@@ -3,6 +3,7 @@ import { flush } from "solid-js";
 import { describe, expect, it } from "vitest";
 import { NAME_RUN, ownStack, RETRY_RUN } from "./fixtures";
 import { renderWithFakeHost } from "./test/connect";
+import { getStatus } from "./test/status";
 
 // A stack's panel, on the fake host's own widgets reviews as one stack of five onto main, bottom
 // first: 101 ready, 107 needs a look, 120 under review, 131 and 133 ready.
@@ -19,7 +20,7 @@ const header = (section: string) => document.querySelector<HTMLElement>(`[data-s
 const members = () => [...panel()!.querySelectorAll<HTMLElement>(".stack-member")];
 const titleOf = (member: HTMLElement) => member.querySelector(".stack-member-open")!.textContent;
 const marked = () => panel()!.querySelector<HTMLElement>("[data-current]");
-const said = (text: string | RegExp) => waitFor(() => expect(within(panel()!).getByRole("status")).toHaveTextContent(text));
+const said = (text: string | RegExp) => waitFor(() => expect(getStatus(panel()!)).toHaveTextContent(text));
 
 async function openList() {
   const host = renderWithFakeHost({ openOnReady: "/", status: ownStack() });
@@ -158,7 +159,7 @@ describe("a stack's panel", () => {
     click(header("look"));
     click(within(panel()!).getByRole("button", { name: "Rerun stack" }));
     // At once, before the call returns.
-    expect(within(panel()!).getByRole("status")).toHaveTextContent("Starting 4 reruns…");
+    expect(getStatus(panel()!)).toHaveTextContent("Starting 4 reruns…");
     expect(members()[0].querySelector(".stack-member-meta")).toHaveTextContent("starting rerun…");
     await said("Queued 4 reruns; they start as slots free. Left “feat(api): page the orders list” alone: still running.");
     expect(host.calls("rerun")).toEqual([

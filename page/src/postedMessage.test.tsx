@@ -4,6 +4,7 @@ import { describe, expect, it, vi } from "vitest";
 import type { Submitted } from "./protocol";
 import type { FakeHostOptions } from "./fakeHost";
 import { renderWithFakeHost } from "./test/connect";
+import { getStatus } from "./test/status";
 
 // A review whose submit posted an approval with a message, opened in the Diff view.
 const RUN = "20310727T010246Z-101";
@@ -79,7 +80,7 @@ describe("the posted review's message", () => {
     const section = await region();
     fireEvent.click(await enabled(() => within(section).getByRole("button", { name: "Edit message" })));
     expect(await editor()).toHaveValue("Looks good, after one fix on GitHub.");
-    expect(within(section).getByRole("status")).toHaveTextContent("Changed on GitHub since Whooper posted it. This is GitHub's version.");
+    expect(getStatus(section)).toHaveTextContent("Changed on GitHub since Whooper posted it. This is GitHub's version.");
   }, 30_000);
 
   it("closes the editor on Esc or Cancel, and stays open with the text when the confirmation is cancelled", async () => {
@@ -162,7 +163,7 @@ describe("the posted review's message", () => {
     const box = await screen.findByRole("textbox", { name: "Comment on the PR" }, SLOW);
     expect(host.calls("review-message")).toEqual([]);
     expect(box).toHaveValue("");
-    expect(within(section).getByRole("status")).toHaveTextContent("GitHub can't add a message to a review submitted without one, so this posts as a comment on the PR.");
+    expect(getStatus(section)).toHaveTextContent("GitHub can't add a message to a review submitted without one, so this posts as a comment on the PR.");
     expect(within(section).getByRole("button", { name: "Post comment" })).toBeDisabled();
 
     const text = "Please see my reply here as well.\n\nAI comment (vetted)";
@@ -189,7 +190,7 @@ describe("the posted review's message", () => {
     const section = await region();
     fireEvent.click(await enabled(() => within(section).getByRole("button", { name: "Edit message" })));
     const box = await screen.findByRole("textbox", { name: "Comment on the PR" }, SLOW);
-    expect(within(section).getByRole("status")).toHaveTextContent("The review has no message on GitHub now. GitHub can't add a message to a review submitted without one, so this posts as a comment on the PR.");
+    expect(getStatus(section)).toHaveTextContent("The review has no message on GitHub now. GitHub can't add a message to a review submitted without one, so this posts as a comment on the PR.");
     fireEvent.input(box, { target: { value: "Still good." } });
     fireEvent.click(within(section).getByRole("button", { name: "Post comment" }));
     expect(await within(section).findByText("Posted on the PR.")).toBeInTheDocument();
@@ -206,7 +207,7 @@ describe("the posted review's message", () => {
     host.editOnGithub(RUN, "");
     fireEvent.click(within(section).getByRole("button", { name: "Save" }));
     expect(await screen.findByRole("textbox", { name: "Comment on the PR" }, SLOW)).toHaveValue("Mine.");
-    expect(within(section).getByRole("status")).toHaveTextContent("The review's message was removed on GitHub while you edited.");
+    expect(getStatus(section)).toHaveTextContent("The review's message was removed on GitHub while you edited.");
     expect(confirmEdit).not.toHaveBeenCalled();
   }, 30_000);
 

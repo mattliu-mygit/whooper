@@ -4,6 +4,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { notReviewed, status } from "./fixtures";
 import type { StatusItem, StatusReview, WhooperStatus } from "./protocol";
 import { renderWithFakeHost } from "./test/connect";
+import { getStatus } from "./test/status";
 
 // The reviews the review agent declined, in Not reviewed: each row's one-line reason, Review anyway on
 // a row, on the section, and on the opened review, which shows the reason, not a walkthrough.
@@ -48,7 +49,7 @@ function statusOf(...pairs: [StatusReview, StatusItem][]): Partial<WhooperStatus
 const headings = () => [...document.querySelectorAll(".w-section-title")].map((heading) => heading.textContent);
 const section = (name: string) => document.querySelector<HTMLElement>(`[data-section="${name}"]`)!;
 const link = (id: string) => section(id).querySelector<HTMLElement>(".w-section-head .w-link");
-const said = (text: string | RegExp) => waitFor(() => expect(screen.getByRole("status")).toHaveTextContent(text));
+const said = (text: string | RegExp) => waitFor(() => expect(getStatus()).toHaveTextContent(text));
 const enabled = (find: () => HTMLElement) =>
   waitFor(
     () => {
@@ -106,7 +107,7 @@ describe("Not reviewed in the Reviews tab", () => {
     expect(asked).toHaveTextContent("Whooper reviews each of their pull requests in full now");
     click(within(asked).getByRole("button", { name: "Review anyway 3 reviews" }));
     // At once, the line says what runs, and each row says it is being queued.
-    expect(screen.getByRole("status")).toHaveTextContent("Starting 3 full reviews…");
+    expect(getStatus()).toHaveTextContent("Starting 3 full reviews…");
     await said(/^Queued 2 full reviews; they start as slots free\.$/);
     expect(screen.getByRole("alert")).toHaveTextContent("Failed: “Change number 4”: whooper-rerun: gh: could not read the PR's head");
     expect(host.calls("review-anyway")).toEqual([
@@ -133,8 +134,8 @@ describe("an opened review the agent declined", () => {
     expect(screen.queryByRole("region", { name: "Submit review" })).not.toBeInTheDocument();
     expect(screen.queryByRole("button", { name: "Rerun review" })).not.toBeInTheDocument();
     click(await enabled(() => screen.getByRole("button", { name: "Review anyway" })));
-    expect(screen.getByRole("status")).toHaveTextContent("Starting a full review…");
-    await waitFor(() => expect(screen.getByRole("status")).toHaveTextContent(/^Started a full review\.$/));
+    expect(getStatus()).toHaveTextContent("Starting a full review…");
+    await waitFor(() => expect(getStatus()).toHaveTextContent(/^Started a full review\.$/));
     expect(screen.queryByRole("button", { name: "Check now" })).not.toBeInTheDocument();
     expect(host.calls("review-anyway")).toEqual([[run]]);
     // The card says the full review starts, and Review anyway waits for it.

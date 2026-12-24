@@ -8,6 +8,7 @@ import { ASK_WIDTH, askWidth } from "./askWidth";
 import { chatName } from "./Ask";
 import { usePageCss } from "../test/layout";
 import { fireEvent, openReview, press, SLOW, walkthrough } from "../test/review";
+import { getStatus } from "../test/status";
 
 const RUN = NAME_RUN;
 const WHAT = "Description";
@@ -102,11 +103,11 @@ describe("selecting text in a review", () => {
     vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout"] });
     typeQuestion("Why not keep slugify?");
     sendQuestion();
-    expect(within(panel()!).getByRole("status")).toHaveTextContent(/^Asking…$/);
+    expect(getStatus(panel()!)).toHaveTextContent(/^Asking…$/);
     expect(panel()).toHaveTextContent("Why not keep slugify?");
     vi.advanceTimersByTime(FEEDBACK_SLOW_MS);
     flush();
-    expect(within(panel()!).getByRole("status")).toHaveTextContent("Asking… still working");
+    expect(getStatus(panel()!)).toHaveTextContent("Asking… still working");
     vi.useRealTimers();
     asked.open();
     const failed = await within(panel()!).findByRole("alert");

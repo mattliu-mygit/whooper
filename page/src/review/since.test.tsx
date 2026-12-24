@@ -4,6 +4,7 @@ import { RETRY_RUN } from "../fixtures";
 import type { SinceImpact } from "../protocol";
 import { HEAD_CHECK_MS } from "../store";
 import { fireEvent, openReview, SLOW, walkthrough } from "../test/review";
+import { getStatus } from "../test/status";
 
 const RUN = RETRY_RUN;
 
@@ -89,7 +90,7 @@ describe("what the new commits change of a review", () => {
     }, SLOW);
     fireEvent.click(rerun);
     await waitFor(() => expect(host.calls("rerun")).toEqual([[RUN]]));
-    await waitFor(async () => expect(within(await notice()).getByRole("status")).toHaveTextContent("Queued a rerun"), SLOW);
+    await waitFor(async () => expect(getStatus(await notice())).toHaveTextContent("Queued a rerun"), SLOW);
   }, 30_000);
 
   it("says nothing of what the commits change before Whooper worked it out", async () => {

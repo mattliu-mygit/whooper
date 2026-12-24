@@ -5,6 +5,7 @@ import type { Finding, FindingsResult, Review } from "../protocol";
 import { countedDrafts, safeToApprove } from "../store";
 import { NO_EXPLAINER } from "./Explainer";
 import { enabled, fireEvent, follows, openReview, press, sectionFold, SLOW, viewsButton, walkthrough } from "../test/review";
+import { getStatus, findStatus } from "../test/status";
 
 const RUN = RETRY_RUN;
 const placeCard = () => document.querySelector<HTMLElement>(".place-card");
@@ -357,7 +358,7 @@ describe("a review's walkthrough", () => {
 
     fireEvent.click(screen.getByRole("button", { name: "Hide until the pull request gets new commits" }));
     expect(screen.queryByRole("region", { name: "Changes since you last looked" })).not.toBeInTheDocument();
-    const hidden = screen.getByRole("status", { name: "" });
+    const hidden = getStatus();
     expect(screen.getByText("Hidden until the pull request gets new commits.")).toBeInTheDocument();
     fireEvent.click(within(hidden).getByRole("button", { name: "Undo" }));
     expect(screen.getByRole("region", { name: "Changes since you last looked" })).toBeInTheDocument();
@@ -554,7 +555,7 @@ describe("a review's walkthrough", () => {
     await walkthrough();
     const card = await draftCard("retry.rs:7");
     fireEvent.click(within(card).getByRole("button", { name: "Leave out" }));
-    expect(within(card).getByRole("status")).toHaveTextContent("Leaving out…");
+    expect(getStatus(card)).toHaveTextContent("Leaving out…");
     expect(card).toHaveClass("w-thread-folded");
     await release();
     expect(await within(card).findByText("Left out.")).toBeInTheDocument();
@@ -630,7 +631,7 @@ describe("a review's walkthrough", () => {
     expect(headButtons(mine)).toEqual(["Leave out", "Edit", "Discard"]);
     expect(within(mine).getAllByRole("button").map((button) => button.textContent)).toEqual(["Leave out", "Edit", "Discard"]);
     fireEvent.click(within(mine).getByRole("button", { name: "Discard" }));
-    expect(within(mine).getByRole("status")).toHaveTextContent("Discarding…");
+    expect(getStatus(mine)).toHaveTextContent("Discarding…");
     // The card is gone, so the corner by Decide says what happened.
     expect(await screen.findByText("Discarded. Your draft comment on retry.rs:3 is out of the review.")).toHaveAttribute("role", "status");
     expect(screen.queryByRole("region", { name: "Draft comment on retry.rs:3" })).not.toBeInTheDocument();
@@ -1321,7 +1322,7 @@ describe("a place's suggested comment in Places to look", () => {
       [RUN, "add", "src/client.rs", "RIGHT", "2", "**question:** Why five attempts?", "--from-place", "p2"],
     ]);
     // The decision's corner says what the change did, as the Comment box does once it saves.
-    expect(await within(document.querySelector<HTMLElement>(".decide-corner")!).findByRole("status", {}, SLOW)).toHaveTextContent(
+    expect(await findStatus(document.querySelector<HTMLElement>(".decide-corner")!, SLOW)).toHaveTextContent(
       "Added the suggested comment on client.rs:2 as a draft. It goes out only when you submit the review.",
     );
     // Discarding the draft offers the suggestion again.
@@ -1336,7 +1337,7 @@ describe("a place's suggested comment in Places to look", () => {
     fireEvent.click(within(await offered()).getByRole("button", { name: "Dismiss" }));
     await waitFor(() => expect(suggestion()).toBeNull(), SLOW);
     expect(host.calls("draft").filter((args) => args.length > 1)).toEqual([[RUN, "dismiss", "p2"]]);
-    expect(await within(document.querySelector<HTMLElement>(".decide-corner")!).findByRole("status", {}, SLOW)).toHaveTextContent("Dismissed the suggested comment on client.rs:2.");
+    expect(await findStatus(document.querySelector<HTMLElement>(".decide-corner")!, SLOW)).toHaveTextContent("Dismissed the suggested comment on client.rs:2.");
     expect(panel()).toHaveTextContent("No draft comment here.");
   }, 30_000);
 

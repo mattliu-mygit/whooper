@@ -5,6 +5,7 @@ import { createFeedback, FeedbackLine, FEEDBACK_SLOW_MS } from "solid-ditto";
 import { HOLD_MS } from "./store";
 import { renderWithFakeHost } from "./test/connect";
 import { render } from "./test/render";
+import { getStatus, findStatus } from "./test/status";
 
 // What the page says the moment an action is pressed, while its call runs, and once it returns, with
 // the fake host holding the call until the test lets it go.
@@ -22,7 +23,7 @@ function gate() {
 }
 
 /** Waits for the line to say text, past the pending words. */
-const said = (text: string | RegExp) => waitFor(() => expect(screen.getByRole("status")).toHaveTextContent(text));
+const said = (text: string | RegExp) => waitFor(() => expect(getStatus()).toHaveTextContent(text));
 
 describe("instant feedback on actions", () => {
   afterEach(() => vi.useRealTimers());
@@ -39,22 +40,22 @@ describe("instant feedback on actions", () => {
     flush();
     feedback.progress("Removing 82 reviews… 32 of 82 done");
     flush();
-    expect(screen.getByRole("status")).toHaveTextContent(/^Removing 82 reviews… 32 of 82 done$/);
+    expect(getStatus()).toHaveTextContent(/^Removing 82 reviews… 32 of 82 done$/);
     // One status, never marked busy, so screen readers announce "still working" as it comes.
-    const pending = screen.getByRole("status");
+    const pending = getStatus();
     expect(pending).not.toHaveAttribute("aria-busy");
     vi.advanceTimersByTime(FEEDBACK_SLOW_MS);
     flush();
-    expect(screen.getByRole("status")).toHaveTextContent(/^Removing 82 reviews… 32 of 82 done still working$/);
-    expect(screen.getByRole("status")).toBe(pending);
+    expect(getStatus()).toHaveTextContent(/^Removing 82 reviews… 32 of 82 done still working$/);
+    expect(getStatus()).toBe(pending);
     feedback.progress("Removing 82 reviews… 64 of 82 done");
     flush();
-    expect(screen.getByRole("status")).toHaveTextContent(/^Removing 82 reviews… 64 of 82 done still working$/);
+    expect(getStatus()).toHaveTextContent(/^Removing 82 reviews… 64 of 82 done still working$/);
     finish();
     await ran;
     feedback.progress("Removing 82 reviews… 82 of 82 done");
     flush();
-    expect(screen.getByRole("status")).toHaveTextContent(/^Removed 82 reviews\.$/);
+    expect(getStatus()).toHaveTextContent(/^Removed 82 reviews\.$/);
   });
 
   it("says at once that a row's rerun is starting, marks the row, holds the actions, and then says it started", async () => {
@@ -70,7 +71,7 @@ describe("instant feedback on actions", () => {
 
     // Before the host answers: the line, the row's detail, and the other actions held. (The menu hands
     // its choice over after it closes; the bar and header tests below check the line in the click's turn.)
-    expect(await screen.findByRole("status")).toHaveTextContent(`Starting a rerun of “${TITLE}”…`);
+    expect(await findStatus()).toHaveTextContent(`Starting a rerun of “${TITLE}”…`);
     expect(ready.querySelector(`[data-row="${RUN}"] .w-row-detail`)).toHaveTextContent(/ · starting rerun…$/);
     click(screen.getByRole("button", { name: `Actions for ${TITLE}` }));
     expect(await screen.findByRole("menuitem", { name: "Park" })).toHaveAttribute("data-disabled");
@@ -100,7 +101,7 @@ describe("instant feedback on actions", () => {
     dom.click(rerun);
     dom.click(rerun);
     flush();
-    expect(screen.getByRole("status")).toHaveTextContent("Starting 2 reruns…");
+    expect(getStatus()).toHaveTextContent("Starting 2 reruns…");
     expect(rerun).toBeDisabled();
     expect(sections.querySelectorAll(".w-row-detail")[0]).toHaveTextContent("starting rerun…");
 
@@ -130,7 +131,7 @@ describe("instant feedback on actions", () => {
     click(within(screen.getByRole("region", { name: "Selected reviews" })).getByRole("button", { name: "Rerun all 2" }));
 
     // While the call runs, the rows keep what they said and add the pending words.
-    expect(screen.getByRole("status")).toHaveTextContent("Starting 2 reruns…");
+    expect(getStatus()).toHaveTextContent("Starting 2 reruns…");
     expect(detail(FAILED)).toHaveTextContent(/^gadgets#109 · @riley · The review agent left no usable findings · Jul 26, 2031 · starting rerun…$/);
     expect(detail(WAITING)).toHaveTextContent(/ · starting rerun…$/);
 
@@ -140,7 +141,7 @@ describe("instant feedback on actions", () => {
     held.open();
     await new Promise((resolve) => setTimeout(resolve, 20));
     flush();
-    expect(screen.getByRole("status")).toHaveTextContent("Starting 2 reruns…");
+    expect(getStatus()).toHaveTextContent("Starting 2 reruns…");
     expect(detail(FAILED)).toHaveTextContent(/ · starting rerun…$/);
     reads.open();
     await said("Queued 2 reruns; they start as slots free.");
@@ -189,7 +190,7 @@ describe("instant feedback on actions", () => {
     dom.click(skip);
     dom.click(skip);
     flush();
-    expect(screen.getByRole("status")).toHaveTextContent("Parking this pull request…");
+    expect(getStatus()).toHaveTextContent("Parking this pull request…");
     expect(skip).toBeDisabled();
     expect(screen.getByRole("button", { name: "Rerun review" })).toBeDisabled();
 
@@ -210,7 +211,7 @@ describe("instant feedback on actions", () => {
       return button;
     });
     click(pause);
-    expect(screen.getByRole("status")).toHaveTextContent("Pausing the scheduled rounds…");
+    expect(getStatus()).toHaveTextContent("Pausing the scheduled rounds…");
     expect(pause).toBeDisabled();
     held.open();
     await said("Paused the scheduled rounds.");
@@ -226,18 +227,18 @@ describe("instant feedback on actions", () => {
     const held = gate();
     const first = feedback.run("Queuing 4 reruns…", async () => (await held.promise, { text: "Queued 4 reruns." }));
     flush();
-    expect(screen.getByRole("status")).toHaveTextContent(/^Queuing 4 reruns…$/);
+    expect(getStatus()).toHaveTextContent(/^Queuing 4 reruns…$/);
     vi.advanceTimersByTime(FEEDBACK_SLOW_MS - 1);
     flush();
-    expect(screen.getByRole("status")).toHaveTextContent(/^Queuing 4 reruns…$/);
+    expect(getStatus()).toHaveTextContent(/^Queuing 4 reruns…$/);
     vi.advanceTimersByTime(1);
     flush();
-    expect(screen.getByRole("status")).toHaveTextContent(/^Queuing 4 reruns… still working$/);
+    expect(getStatus()).toHaveTextContent(/^Queuing 4 reruns… still working$/);
 
     expect(await feedback.run("Queuing 4 reruns…", async () => ({ text: "sent twice" }))).toBe(false);
     held.open();
     expect(await first).toBe(true);
     flush();
-    expect(screen.getByRole("status")).toHaveTextContent(/^Queued 4 reruns\.$/);
+    expect(getStatus()).toHaveTextContent(/^Queued 4 reruns\.$/);
   });
 });

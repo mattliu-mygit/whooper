@@ -4,13 +4,14 @@ import { describe, expect, it } from "vitest";
 import { RETRY_RUN, retryExplainer, retryOverview } from "../fixtures";
 import { renderWithFakeHost } from "../test/connect";
 import { fireEvent, openReview, sectionFold, SLOW, walkthrough } from "../test/review";
+import { getStatus } from "../test/status";
 
 // Find in the review, ⌘F: jsdom has no CSS Custom Highlight API, so these tests see the fallback,
 // the element holding each match marked; check:webkit sees the highlights.
 
 const bar = () => screen.getByRole("search", { name: "Find in this review" });
 const input = () => within(bar()).getByRole("textbox", { name: "Find in this review" }) as HTMLInputElement;
-const count = () => within(bar()).getByRole("status").textContent;
+const count = () => getStatus(bar()).textContent;
 const findKey = (target: Element = document.activeElement ?? document.body, init: object = {}) => fireEvent.keyDown(target, { key: "f", metaKey: true, ...init });
 const search = (query: string) => fireEvent.input(input(), { target: { value: query } });
 const pause = async (ms: number) => {
