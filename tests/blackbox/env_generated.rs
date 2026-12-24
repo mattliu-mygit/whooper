@@ -361,3 +361,28 @@ fn with_auto_environment_all_a_plain_request_takes_a_repo_without_a_table_too() 
     );
     assert_eq!(selected(&p), [14, 13, 12]);
 }
+
+/// `whooper env init` writes the starter file without the archive folder of a lockfile whose path
+/// holds a control character, which git allows and an environment file can't name.
+#[test]
+fn env_init_leaves_out_a_folder_whose_name_holds_a_control_character() {
+    let w = Whooper::new();
+    w.pull_request(
+        &[
+            ("web/package-lock.json", "{}\n"),
+            ("we\u{1}b/package-lock.json", "{}\n"),
+        ],
+        &[("a.txt", "2\n")],
+    );
+    let out = w.run(&["env", "init", REPO]);
+    assert!(out.status.success(), "{}", err(&out));
+    let path = w
+        .home
+        .join(".config/eevee/environments/sample-org/plain-repo.json");
+    let file: Value = serde_json::from_str(&fs::read_to_string(path).unwrap()).unwrap();
+    assert_eq!(
+        file["store"]["archive"],
+        serde_json::json!([".cache", "head/web/node_modules"]),
+        "{file}"
+    );
+}

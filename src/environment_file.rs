@@ -102,20 +102,6 @@ pub fn read(path: &Path) -> Result<EnvironmentFile> {
     })
 }
 
-/// Reads an environment file's text in eevee's names, without `generated`, and whether it held
-/// that key.
-pub fn parse(text: &str) -> std::result::Result<(eevee_env::EnvironmentFile, bool), String> {
-    let mut value: serde_json::Value =
-        serde_json::from_str(text).map_err(|e| format!("it is not JSON: {e}"))?;
-    let generated = value
-        .as_object_mut()
-        .and_then(|o| o.remove("generated"))
-        .is_some();
-    let file =
-        eevee_env::EnvironmentFile::parse(&value.to_string(), &FORMAT).map_err(|e| e.message)?;
-    Ok((file, generated))
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -145,22 +131,6 @@ mod tests {
             "{}",
             e.message
         );
-    }
-
-    #[test]
-    fn a_file_in_eevees_folder_names_eevees_keys() {
-        let (file, generated) = parse(
-            r#"{"image": "i", "work_network": {"mode": "allow", "hosts": ["pypi.org"]}, "generated": {}}"#,
-        )
-        .unwrap();
-        assert!(generated);
-        assert_eq!(file.work_hosts, ["pypi.org"]);
-        let e = parse(r#"{"image": "i", "review_network": {"mode": "off"}}"#).unwrap_err();
-        assert!(e.contains("holds review_network"), "{e}");
-        let e =
-            parse(r#"{"image": "i", "store": {"lockfiles": ["a"], "archive": [".eevee-store"]}}"#)
-                .unwrap_err();
-        assert!(e.contains("store must be"), "{e}");
     }
 
     #[test]

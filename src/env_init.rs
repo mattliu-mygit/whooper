@@ -5,29 +5,23 @@
 //! default_image names the image (ensure), which also clones the repo and adds its [repos] table
 //! when it has none.
 //!
-//! For each ecosystem whose lockfiles it finds (eevee-env's Tool::for_lockfile), the file gets a
-//! setup step installing the projects a PR changes, its public registry hosts in setup_network
-//! (Tool::hosts), and the store: lockfile globs of each name found (go.sum for Go), the steps'
-//! caches and each JavaScript project's node_modules and Python project's .venv as archives, pruned.
-//! Lockfiles under vendored or generated folders, and under test fixtures, test data, and examples,
-//! are left out, by eevee-env's rule (skipped_folder), which its steps and store builds share.
-//! The image is [review] default_image, else a placeholder the user replaces. Its `generated` key
-//! says Whooper wrote it, and that a private registry's host and token are for the user to add
-//! (eevee's README, "Setup secrets"), which no lockfile shows.
+//! The file itself is eevee-env's starter (eevee_env::starter): a setup step and a store for each
+//! ecosystem whose lockfiles the default branch holds, leaving out lockfiles in skipped folders and
+//! paths the file can't name. The image is [review] default_image, else eevee-env's placeholder for
+//! the user to replace.
 
-use std::collections::BTreeSet;
 use std::path::{Path, PathBuf};
 use std::process::{Command, Stdio};
 
 use eevee_env::Tool;
-use serde_json::{Value, json};
+use eevee_env::starter::{self, Starter};
 
 use crate::config::{self, Whooper};
 use crate::fsx::{self, Result};
 use eevee_os::spawn::Spawn;
 
-/// The image a starter file names when the config's [review] default_image names none.
-const IMAGE: &str = "registry.example.com/example-org/review-image:1";
+/// Who a starter file's `generated` note says wrote it.
+const WRITER: &str = "Whooper";
 
 /// whooper env init <owner/name>.
 pub fn command(args: &[String]) -> Result<()> {
@@ -55,8 +49,13 @@ pub fn command(args: &[String]) -> Result<()> {
     let values = config::load()?.values;
     let image = config::default_image(&values);
     let files = default_branch_files(&clone)?;
-    let file = starter(&files, image.unwrap_or(IMAGE), repo);
-    if file["setup"].is_null() {
+    let made = starter::starter(
+        &files,
+        image.unwrap_or(starter::IMAGE_PLACEHOLDER),
+        repo,
+        WRITER,
+    );
+    if made.tools.is_empty() {
         crate::fail!(
             "whooper: found no lockfile Whooper's setup steps install from in {repo}'s default branch ({}), so there is nothing to start the file from",
             Tool::ALL
@@ -66,7 +65,7 @@ pub fn command(args: &[String]) -> Result<()> {
                 .join(", ")
         )
     }
-    write_new(&path, &file)?;
+    write_new(&path, &made)?;
     println!("Wrote {}.", path.display());
     println!(
         "{}add any private registry's host to setup_network and its token to setup_secrets.",
@@ -157,7 +156,7 @@ pub fn ensure(whooper: &Whooper, repo: &str) -> Result<Option<Generated>> {
     let wrote = !path.exists();
     if wrote {
         let files = default_branch_files(&clone)?;
-        write_new(&path, &starter(&files, image, repo))?;
+        write_new(&path, &starter::starter(&files, image, repo, WRITER))?;
     }
     let table_added = config::add_repo_table(repo)?;
     Ok(Some(Generated {
@@ -211,208 +210,18 @@ fn make_clone(repo: &str, clone: &Path) -> Result<()> {
     Ok(())
 }
 
-/// Writes file, which must be one Whooper reads, to path, failing when a file is there.
-fn write_new(path: &Path, file: &Value) -> Result<()> {
-    let text = fsx::pretty(file) + "\n";
-    std::fs::create_dir_all(path.parent().unwrap_or(Path::new(".")))?;
-    crate::environment_file::parse(&text)
-        .map_err(|e| fsx::Exit::new(1, format!("whooper: the starter file isn't valid: {e}")))?;
-    fs_create_new(path, &text)
-}
-
-/// Writes text to path, failing when a file appeared there meanwhile.
-fn fs_create_new(path: &Path, text: &str) -> Result<()> {
-    use std::io::Write;
-    let mut file = std::fs::OpenOptions::new()
-        .write(true)
-        .create_new(true)
-        .open(path)
-        .map_err(|e| {
-            fsx::Exit::new(
-                1,
-                format!("whooper: couldn't write {}: {e}", path.display()),
-            )
-        })?;
-    file.write_all(text.as_bytes())?;
-    Ok(())
-}
-
-/// The files of the default branch's newest commit the clone has (origin's HEAD, else its own).
+/// The files of the default branch the clone last fetched.
 fn default_branch_files(clone: &Path) -> Result<Vec<String>> {
-    let git = crate::stores::git(clone);
-    let listed = git
-        .run(
-            &[
-                "ls-tree",
-                "-r",
-                "-z",
-                "--name-only",
-                "refs/remotes/origin/HEAD",
-            ],
-            None,
+    starter::default_branch_files(&crate::stores::git(clone)).map_err(|why| {
+        fsx::Exit::new(
+            1,
+            format!("whooper: couldn't list the default branch's files: {why}"),
         )
-        .or_else(|_| git.run(&["ls-tree", "-r", "-z", "--name-only", "HEAD"], None))
-        .map_err(|why| {
-            fsx::Exit::new(
-                1,
-                format!("whooper: couldn't list the default branch's files: {why}"),
-            )
-        })?;
-    Ok(listed
-        .split(|&b| b == 0)
-        .filter(|p| !p.is_empty())
-        .map(|p| String::from_utf8_lossy(p).into_owned())
-        .collect())
-}
-
-/// The starter environment file, naming image, for repo, whose default branch holds files.
-fn starter(files: &[String], image: &str, repo: &str) -> Value {
-    let mut tools: BTreeSet<Tool> = BTreeSet::new();
-    let mut lockfiles: BTreeSet<String> = BTreeSet::new();
-    let mut archive: BTreeSet<String> = BTreeSet::new();
-    for file in files {
-        let (dir, name) = match file.rsplit_once('/') {
-            Some((dir, name)) => (dir, name),
-            None => ("", file.as_str()),
-        };
-        // eevee-env's rule, which its steps and store builds share.
-        if eevee_env::in_skipped_folder(file) {
-            continue;
-        }
-        let Some(tool) = Tool::for_lockfile(name) else {
-            continue;
-        };
-        tools.insert(tool);
-        // Go's lockfile is go.sum, beside the go.mod that marks the project.
-        let lockfile = match tool {
-            Tool::Go => "go.sum",
-            _ => name,
-        };
-        lockfiles.insert(format!("**/{lockfile}"));
-        let under = |folder: &str| match dir {
-            "" => format!("head/{folder}"),
-            dir => format!("head/{dir}/{folder}"),
-        };
-        match tool {
-            Tool::Npm | Tool::Pnpm | Tool::Yarn | Tool::Bun => {
-                archive.insert(under("node_modules"));
-            }
-            Tool::Uv | Tool::Pip => {
-                archive.insert(under(".venv"));
-            }
-            Tool::Go | Tool::Cargo => {}
-        }
-    }
-    let generated = json!({
-        "note": format!("Whooper wrote this file for {repo} from the lockfiles on its default branch. Check its image, setup, hosts, and store, then delete this key: Whooper never writes the file again, and while the key is here a review whose setup fails says Whooper wrote it."),
-        "private_registries": "Whooper can't tell whether the setup needs a private package registry. If it does, add the registry's host to setup_network's hosts and a setup secret for its token, such as \"setup_secrets\": [{\"name\": \"NPM_TOKEN\", \"from\": \"keychain\", \"service\": \"<service>\", \"account\": \"<account>\"}], and name it in the step that installs from it, as {\"uses\": \"npm\", \"token\": \"NPM_TOKEN\"}; eevee's README, \"Setup secrets\", has recipes.",
-    });
-    if tools.is_empty() {
-        return json!({
-            "generated": generated,
-            "image": image,
-            "work_network": {"mode": "off"},
-        });
-    }
-    let steps: Vec<Value> = tools.iter().map(|t| json!({"uses": t.name()})).collect();
-    let hosts: BTreeSet<&str> = tools
-        .iter()
-        .flat_map(|t| t.hosts().iter().copied())
-        .collect();
-    let mut archive: Vec<String> = archive.into_iter().collect();
-    archive.insert(0, ".cache".into());
-    json!({
-        "generated": generated,
-        "image": image,
-        "setup": {"steps": steps},
-        "setup_network": {"mode": "allow", "hosts": hosts},
-        "work_network": {"mode": "off"},
-        "store": {
-            "lockfiles": lockfiles,
-            "keep": 2,
-            "archive": archive,
-            "prune": true,
-        },
     })
 }
 
-#[cfg(test)]
-mod tests {
-    use super::*;
-
-    fn files(paths: &[&str]) -> Vec<String> {
-        paths.iter().map(|p| p.to_string()).collect()
-    }
-
-    #[test]
-    fn a_starter_file_installs_each_ecosystem_and_reaches_its_registries() {
-        let file = starter(
-            &files(&[
-                "go.mod",
-                "go.sum",
-                "web/bun.lock",
-                "web/package.json",
-                "tools/py/uv.lock",
-                "vendor/x/package-lock.json",
-                "web/node_modules/y/yarn.lock",
-                "skills/review/evals/fixtures/case-1/uv.lock",
-                "web/__fixtures__/app/package-lock.json",
-                "pkg/test-data/go.sum",
-                "examples/demo/Cargo.lock",
-                "docs/Sample/pnpm-lock.yaml",
-                "README.md",
-            ]),
-            "registry.example.com/tools:2",
-            "example-org/widgets",
-        );
-        assert_eq!(file["image"], "registry.example.com/tools:2");
-        assert!(
-            file["generated"]["note"]
-                .as_str()
-                .unwrap()
-                .starts_with("Whooper wrote this file for example-org/widgets"),
-            "{file}"
-        );
-        assert!(
-            file["generated"]["private_registries"]
-                .as_str()
-                .unwrap()
-                .contains("setup_secrets"),
-            "{file}"
-        );
-        assert_eq!(
-            file["setup"],
-            json!({"steps": [{"uses": "bun"}, {"uses": "go"}, {"uses": "uv"}]})
-        );
-        assert_eq!(
-            file["setup_network"]["hosts"],
-            json!([
-                "files.pythonhosted.org",
-                "proxy.golang.org",
-                "pypi.org",
-                "registry.npmjs.org",
-                "storage.googleapis.com",
-                "sum.golang.org"
-            ])
-        );
-        assert_eq!(
-            file["store"]["lockfiles"],
-            json!(["**/bun.lock", "**/go.sum", "**/uv.lock"])
-        );
-        assert_eq!(
-            file["store"]["archive"],
-            json!([".cache", "head/tools/py/.venv", "head/web/node_modules"])
-        );
-        // Whooper reads what it writes.
-        let (_, generated) = crate::environment_file::parse(&fsx::pretty(&file)).unwrap();
-        assert!(generated);
-    }
-
-    #[test]
-    fn a_repo_with_no_lockfile_gets_no_setup() {
-        let file = starter(&files(&["README.md", "vendor/go.mod"]), "i", "o/r");
-        assert!(file["setup"].is_null());
-        // A review still reads it, with no setup.
-        crate::environment_file::parse(&fsx::pretty(&file)).unwrap();
-    }
+/// Writes made at path, failing when a file is there.
+fn write_new(path: &Path, made: &Starter) -> Result<()> {
+    made.write_new(path)
+        .map_err(|why| fsx::Exit::new(1, format!("whooper: {why}")))
 }
