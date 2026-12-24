@@ -33,6 +33,7 @@ use crate::config::Whooper;
 use crate::fsx::{self, Exit, Result};
 use crate::lock::{self, Flock};
 use crate::proc::{self, Ended};
+use eevee_os::signals;
 use eevee_os::spawn::Spawn;
 
 /// How many conversations of one repo have a checkout folder at once. Each holds two worktrees, about
@@ -636,7 +637,7 @@ pub fn ask_setup(args: &[String]) -> Result<()> {
         [word] if word == "teardown" => true,
         _ => return Err(die("usage: ask-setup [teardown]".into())),
     };
-    proc::catch_signals();
+    signals::catch();
     let whooper = Whooper::load()?;
     let path = folder.join(RECORD);
     let mut record = fsx::read_json(&path).unwrap_or_default();
@@ -700,7 +701,7 @@ pub fn ask_setup(args: &[String]) -> Result<()> {
                 .map(|(k, v)| (k, v.as_str().unwrap_or_default())),
         )
         .stdin(Stdio::null());
-    let mut child = proc::spawn(&mut command)?;
+    let mut child = eevee_os::process::spawn_in_session(&mut command)?;
     let code = match proc::wait(&mut child, None) {
         Ended::Exited(code) => code,
         _ => return Err(proc::stopped()),

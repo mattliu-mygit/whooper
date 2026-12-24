@@ -9,6 +9,7 @@
 //! also link (https://github.com/<owner>/<repo>/stack/<n>). Whooper reads GitHub with the user's gh
 //! login, a few batched GraphQL reads and a REST read for each linked stack, and posts nothing.
 
+use eevee_os::signals;
 use std::collections::{HashMap, HashSet};
 use std::fs;
 use std::path::{Path, PathBuf};
@@ -1121,7 +1122,7 @@ fn resolve(whooper: &Whooper, text: &str) -> Result<(Vec<Ref>, Option<String>)> 
             "the config's review agent {agent} is not one Whooper runs"
         )));
     }
-    proc::catch_signals();
+    signals::catch();
     let folder = new_folder(&whooper.state.join("requests"))?;
     let prompt = folder.join("prompt.md");
     fs::write(&prompt, resolve_prompt(whooper, text)?)?;

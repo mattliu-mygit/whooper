@@ -87,6 +87,7 @@
 //! agent step's, ends the review with QUOTA's exit: no failure, the review waits for a later round
 //! (src/review.rs, src/round.rs).
 
+use eevee_os::signals;
 use std::collections::BTreeMap;
 use std::fs;
 use std::os::unix::fs::PermissionsExt;
@@ -524,7 +525,7 @@ impl Hooks for Records {
     }
 
     fn stopped(&self) -> bool {
-        proc::stopping()
+        signals::stopping()
     }
 
     fn created(&self, id: &EnvironmentId, role: Role) {
@@ -932,7 +933,7 @@ impl Place {
         let (run_id, run, ask) = (self.run_id.clone(), self.run.clone(), self.ask());
         std::thread::spawn(move || {
             while !ended.load(Ordering::SeqCst) {
-                if proc::stopping() {
+                if signals::stopping() {
                     if !reaped.swap(true, Ordering::SeqCst) {
                         spawn_reaper(&run_id, &run, ask);
                     }
@@ -964,7 +965,7 @@ impl Place {
 
     /// Whether the review keeps its sandbox for its follow-ups once it ends, while it is open.
     pub fn keeps_sandbox(&self) -> bool {
-        self.keep.is_some() && self.sandbox_opened() && !proc::stopping()
+        self.keep.is_some() && self.sandbox_opened() && !signals::stopping()
     }
 
     /// When the review's time limit passes, which the setup and the agent's steps share.
@@ -1294,7 +1295,7 @@ impl Place {
     /// (true); after that, the steps after it make environments of their own (false); with the
     /// step that said so. None while the sandbox lives, or when there is none.
     pub fn recover(&self, agent: &str, probe: bool) -> Option<(bool, Option<String>)> {
-        let id = self.sandbox().filter(|_| !proc::stopping())?;
+        let id = self.sandbox().filter(|_| !signals::stopping())?;
         let lost = self.staging.join(LOST_FILE);
         let said = fs::read_to_string(&lost).ok().and_then(|text| {
             let mut lines = text.lines();
@@ -1371,7 +1372,7 @@ impl Place {
                         sandbox.release();
                         self.runner.delete(&sandbox.id);
                         let again = (self.snapshot.clone())
-                            .filter(|_| losses == 1 && !proc::stopping())
+                            .filter(|_| losses == 1 && !signals::stopping())
                             .and_then(|snapshot| {
                                 self.opening(&self.agent, snapshot, "sandbox-again", None)
                                     .ok()
@@ -1918,7 +1919,7 @@ impl Place {
         let mut peak = None;
         let mut kept = None;
         if let Some(id) = self.sandbox()
-            && !proc::stopping()
+            && !signals::stopping()
         {
             peak = self.note_peak(&id);
             match self.keep.is_some() {
@@ -1963,7 +1964,7 @@ impl Place {
         // swarm agents that use it now end; a later ask sets up again (src/swarm_place.rs). A
         // stop's clean deletes it instead.
         if matches!(self.job, Job::Review)
-            && !proc::stopping()
+            && !signals::stopping()
             && let Some(line) = crate::swarm_place::end_review(&self.run, &self.provider)
         {
             eprintln!("whooper-review: {line}");
@@ -2082,7 +2083,7 @@ impl Place {
     /// Starts whooper clean --run for the review, once, when a stop came: for a stop the thread that
     /// watches for one may not have seen before the review's cleanup cleared it.
     pub fn reap_if_stopping(&self) {
-        if proc::stopping() && !self.reaped.swap(true, Ordering::SeqCst) {
+        if signals::stopping() && !self.reaped.swap(true, Ordering::SeqCst) {
             spawn_reaper(&self.run_id, &self.run, self.ask());
         }
     }
@@ -2851,7 +2852,7 @@ impl RunPut {
             timeout_seconds: limit.as_secs(),
             stdin: true,
         };
-        let stopped = || proc::stopping() || Instant::now() >= deadline;
+        let stopped = || signals::stopping() || Instant::now() >= deadline;
         let failed = |e: SandboxError| {
             format!(
                 "provider {} couldn't put {name} in the agent's run directory: {e}",

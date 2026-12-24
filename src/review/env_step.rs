@@ -26,6 +26,7 @@
 //! when it can, the step runs nothing and says why. Once the step ends, every process of its user,
 //! such as what the PR's tests left running, is stopped, and its copies and home go.
 
+use eevee_os::signals;
 use std::collections::BTreeMap;
 use std::fs;
 use std::io::{Read, Write};
@@ -42,7 +43,6 @@ use eevee_sandbox::error::Error as SandboxError;
 
 use super::env_place::{self, BASE_AT, HEAD_AT};
 use crate::fsx::Result;
-use crate::proc;
 
 /// The variable that holds a step's StepPlace.
 pub const VAR: &str = "WHOOPER_STEP_PLACE";
@@ -514,7 +514,7 @@ impl Remote {
                     None => Some(text.to_string()),
                 };
             }
-            if proc::stopping() || Instant::now() >= deadline {
+            if signals::stopping() || Instant::now() >= deadline {
                 return None;
             }
             std::thread::sleep(Duration::from_millis(250));
@@ -747,7 +747,7 @@ impl Remote {
             timeout_seconds: seconds.max(1),
             stdin: false,
         };
-        let running = match provider.start_within(id, &request, ASK_LIMIT, &proc::stopping) {
+        let running = match provider.start_within(id, &request, ASK_LIMIT, &signals::stopping) {
             Ok(running) => Arc::new(running),
             Err(e) => {
                 eprintln!("whooper-step: couldn't take the sandbox's go lock: {e}");
@@ -895,7 +895,7 @@ impl Remote {
             timeout_seconds: left.as_secs().max(1),
             stdin: true,
         };
-        let stopped = || proc::stopping() || Instant::now() >= deadline;
+        let stopped = || signals::stopping() || Instant::now() >= deadline;
         let running = provider.start_within(id, &request, left.min(ASK_LIMIT), &stopped)?;
         let written = running.write_stdin(input, true, &stopped);
         if written.is_err() {
@@ -935,7 +935,7 @@ impl Remote {
             stdin: false,
         };
         provider.exec(id, &request, output, &|| {
-            proc::stopping() || Instant::now() >= deadline
+            signals::stopping() || Instant::now() >= deadline
         })
     }
 
@@ -973,7 +973,7 @@ impl Remote {
         env: &[(&str, &str)],
         deadline: Instant,
     ) -> Option<(i32, String, String)> {
-        if proc::stopping() || Instant::now() >= deadline {
+        if signals::stopping() || Instant::now() >= deadline {
             return None;
         }
         let (provider, id) = match self.environment() {
@@ -1006,7 +1006,7 @@ impl Remote {
                 _ => err.extend_from_slice(data),
             },
         );
-        if proc::stopping() || Instant::now() >= deadline {
+        if signals::stopping() || Instant::now() >= deadline {
             return None;
         }
         let code = match ran {
@@ -1140,7 +1140,7 @@ impl Remote {
         };
         provider
             .start_within(&id, &request, ASK_LIMIT, &|| {
-                proc::stopping() || Instant::now() >= deadline
+                signals::stopping() || Instant::now() >= deadline
             })
             .map(Arc::new)
             .map_err(|e| format!("provider {} couldn't start it: {e}", self.place.provider))
@@ -1224,7 +1224,7 @@ impl Remote {
                 &self.scratch_at(),
                 &tar,
                 deadline.saturating_duration_since(Instant::now()),
-                &|| proc::stopping() || Instant::now() >= deadline,
+                &|| signals::stopping() || Instant::now() >= deadline,
             )
             .map_err(|e| {
                 format!(
@@ -1372,7 +1372,12 @@ impl Remote {
             );
             return;
         }
-        if let Some(teardown) = self.place.teardown.as_ref().filter(|_| !proc::stopping()) {
+        if let Some(teardown) = self
+            .place
+            .teardown
+            .as_ref()
+            .filter(|_| !signals::stopping())
+        {
             match self.exec_in(
                 &provider,
                 &id,
@@ -1410,7 +1415,7 @@ impl Hooks for StepRecords {
     }
 
     fn stopped(&self) -> bool {
-        proc::stopping()
+        signals::stopping()
     }
 
     fn created(&self, id: &EnvironmentId, _role: runner::Role) {
@@ -1455,7 +1460,7 @@ pub(crate) fn exec_at(
         stdin: false,
     };
     provider.exec(id, &request, output, &|| {
-        proc::stopping() || Instant::now() >= deadline
+        signals::stopping() || Instant::now() >= deadline
     })
 }
 

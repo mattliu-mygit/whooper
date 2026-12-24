@@ -76,6 +76,7 @@ mod sync;
 mod watch;
 mod work;
 
+use eevee_os::signals;
 use std::ffi::OsString;
 use std::process::ExitCode;
 
@@ -790,11 +791,11 @@ fn run(cli: Cli) -> Result<()> {
             ..
         } => return agent::clean_devin_sessions(yes),
         Command::Clean { yes, .. } => {
-            proc::catch_signals();
+            signals::catch();
             return clean::clean(yes);
         }
         Command::Backfill { quiet } => {
-            proc::catch_signals();
+            signals::catch();
             return backfill::backfill(quiet);
         }
         Command::Store { args } => return stores::command(&args),
@@ -850,11 +851,11 @@ fn run(cli: Cli) -> Result<()> {
             );
         }
         Command::Review { item, as_of, .. } => {
-            proc::catch_signals();
+            signals::catch();
             return review::review(&item, as_of.as_deref());
         }
         Command::Step { name, run, seconds } => {
-            proc::catch_signals();
+            signals::catch();
             let Some((step, limit)) = review::steps().get(name.as_str()).copied() else {
                 fail!("whooper: no step {name}")
             };
@@ -866,11 +867,11 @@ fn run(cli: Cli) -> Result<()> {
             return ended;
         }
         Command::Fetch => {
-            proc::catch_signals();
+            signals::catch();
             return poll::fetch(&config::Whooper::load()?);
         }
         Command::Poll => {
-            proc::catch_signals();
+            signals::catch();
             return poll::poll(&config::Whooper::load()?);
         }
         Command::Request {
@@ -886,7 +887,7 @@ fn run(cli: Cli) -> Result<()> {
         }
         Command::Details { run_id } => {
             config::load_checked()?;
-            proc::catch_signals();
+            signals::catch();
             return details::command(&config::state_dir()?, &run_id);
         }
         Command::Sync {
@@ -894,7 +895,7 @@ fn run(cli: Cli) -> Result<()> {
             no_start,
             start_synced,
         } => {
-            proc::catch_signals();
+            signals::catch();
             let starts = match (no_start, start_synced) {
                 (true, _) => sync::Starts::None,
                 (_, true) => sync::Starts::Synced,

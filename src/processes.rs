@@ -259,13 +259,13 @@ fn running_item(kind: &str, id: String, title: String, detail: String, row: &Row
 fn running(state: &Path, rows: &[Row]) -> Vec<Value> {
     let now = fsx::now();
     let now_ms = kept::now_ms();
-    let run_pid = lock::pid_in(&state.join("run.lock"));
-    let round_pid = lock::pid_in(&state.join("round.lock"));
+    let run_pid = eevee_os::run_lock::pid_in(&state.join("run.lock")).map(i64::from);
+    let round_pid = eevee_os::run_lock::pid_in(&state.join("round.lock")).map(i64::from);
     let locks: HashMap<i64, String> = fsx::entries(&state.join("locks"))
         .into_iter()
         .filter_map(|l| {
             let run = fsx::read_text(&l.join("run_id"))?.trim().to_string();
-            Some((lock::pid_in(&l)?, run))
+            Some((eevee_os::run_lock::pid_in(&l).map(i64::from)?, run))
         })
         .collect();
     let records = kept::all(state);
@@ -491,9 +491,10 @@ fn running(state: &Path, rows: &[Row]) -> Vec<Value> {
 /// Whether the PR lock pid holds says its review only finishes (status::FINISHING): its findings are
 /// written, and its teardown script and cleanup run.
 fn locks_folder_finishing(state: &Path, pid: i64) -> bool {
-    fsx::entries(&state.join("locks"))
-        .iter()
-        .any(|l| lock::pid_in(l) == Some(pid) && l.join(status::FINISHING).exists())
+    fsx::entries(&state.join("locks")).iter().any(|l| {
+        eevee_os::run_lock::pid_in(l).map(i64::from) == Some(pid)
+            && l.join(status::FINISHING).exists()
+    })
 }
 
 /// What a round's sweep would remove (clean::left_in_state), each with its size, and the kept
@@ -647,13 +648,8 @@ fn stop(whooper: &crate::config::Whooper, id: &str) -> Result<()> {
             }
             // A process in a group of its own, as whooper run starts its syncs, stops with its
             // group; one in another's group, such as a check's whooper sandbox run in a step's
-            // shell, by its own tree only.
-            let group = unsafe { libc::getpgid(pid as i32) };
-            if group == pid as i32 {
-                crate::proc::stop_tree(group);
-            } else {
-                crate::proc::stop_process(pid as i32);
-            }
+            // shell, by its own tree only (eevee_os::process::Tree).
+            crate::proc::stop_tree(pid as i32);
             if lock::runs(pid, command) {
                 crate::fail!("whooper-processes: stopped {what}, process {pid}, but it still runs");
             }

@@ -18,6 +18,7 @@
 //! an agent's programs run as the user, so one that means to can read another agent's pass from its
 //! environment, or the user's login itself (github.rs).
 
+use eevee_os::signals;
 use std::fs;
 use std::io::{BufRead, BufReader, Read, Write};
 use std::os::fd::AsRawFd;
@@ -322,7 +323,7 @@ fn answer(stream: UnixStream, pass: &str, log: &Mutex<PathBuf>, stop: &AtomicBoo
         .stdin(Stdio::null())
         .stdout(Stdio::piped())
         .stderr(Stdio::piped());
-    let started = proc::spawn(&mut command);
+    let started = eevee_os::process::spawn_in_session(&mut command);
     let mut child = match started {
         Ok(child) => child,
         Err(e) => return refuse(&format!("could not start whooper ask-read: {e}")),
@@ -369,14 +370,14 @@ fn answer(stream: UnixStream, pass: &str, log: &Mutex<PathBuf>, stop: &AtomicBoo
     .collect();
     let deadline = Instant::now() + LIMIT;
     let cut = loop {
-        if proc::ended(&child) {
+        if eevee_os::process::exited(child.id()) {
             break None;
         }
         if gone.load(Ordering::SeqCst) || closed(&stream.lock().unwrap_or_else(|e| e.into_inner()))
         {
             break Some("caller gone");
         }
-        if stop.load(Ordering::SeqCst) || proc::stopping() {
+        if stop.load(Ordering::SeqCst) || signals::stopping() {
             break Some("stopped");
         }
         if sent.load(Ordering::SeqCst) > MOST_OUTPUT {

@@ -24,6 +24,7 @@ use crate::config;
 use crate::fsx::{Exit, Result};
 use crate::gh_reads::{self, refuse};
 use crate::proc;
+use eevee_os::signals;
 use eevee_os::spawn::Spawn;
 
 fn die(message: impl Into<String>) -> Exit {
@@ -293,7 +294,7 @@ pub fn ask_read(args: &[String]) -> Result<()> {
         };
         return broker::forward(&value.to_string_lossy(), &args);
     }
-    proc::catch_signals();
+    signals::catch();
     match args.split_first() {
         Some((action, rest)) if action == "github" => github(rest),
         Some((action, [repo, n])) if action == "pr" => pr(repo, n),
@@ -562,14 +563,14 @@ fn limited(command: &mut Command, sub: &str, limit: Duration) -> Result<i32> {
     let caller = unsafe { libc::getppid() };
     // In ask-read's own process group, so a harness that kills the group of a command it timed out
     // ends git too, rather than leave it holding the clone's flock with nothing to stop it.
-    let mut child = proc::spawn_in_group(command)?;
+    let mut child = command.spawn_locked()?;
     let tick = &mut || {
         let parent = unsafe { libc::getppid() };
         if parent != caller || parent == 1 {
-            proc::request_stop();
+            signals::catch().store(true, std::sync::atomic::Ordering::SeqCst);
         }
     };
-    let ended = proc::wait_stopping(&mut child, Some(limit), false, tick, proc::stop_process);
+    let ended = proc::wait_ticking(&mut child, Some(limit), tick);
     match ended {
         proc::Ended::Exited(code) => Ok(code),
         proc::Ended::Stopped => Err(proc::stopped()),

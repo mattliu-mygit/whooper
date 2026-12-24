@@ -17,6 +17,7 @@
 //! teardown script still pending for the folder it took, as when that process was killed too, runs it
 //! before its own setup script.
 
+use eevee_os::signals;
 use std::collections::HashSet;
 use std::ffi::OsStr;
 use std::fs;
@@ -225,7 +226,7 @@ const LOOK_EVERY: Duration = Duration::from_millis(250);
 /// soon as no run's or another run's is pending, as when the next review of the folder ran it before
 /// its own setup script. A stop of the review doesn't end it.
 fn after_review(folder: &Path) -> Result<()> {
-    proc::ignore_signals();
+    signals::ignore();
     let Some(run) = pending_run(folder) else {
         return Ok(());
     };
@@ -293,8 +294,14 @@ pub fn run(
         .stdout(out)
         .stderr(err);
     crate::agent::github::seal(&mut command, whooper, None);
-    match proc::spawn(&mut command) {
-        Ok(mut child) => why(proc::wait_with(&mut child, Some(LIMIT), true)),
+    match eevee_os::process::spawn_in_session(&mut command) {
+        Ok(mut child) => {
+            let limits = eevee_os::process::Limits {
+                limit: Some(LIMIT),
+                stop: None,
+            };
+            why(eevee_os::process::wait(&mut child, limits, proc::TERM_GRACE, || {}).into())
+        }
         Err(e) => Some(format!("couldn't start: {e}")),
     }
 }

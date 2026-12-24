@@ -16,6 +16,7 @@
 //! the run goes, the files Whooper's records keep link to eevee's, so a watch of their folder sees
 //! them grow as the CLI's own files did before eevee; once it ends, eevee's files take their place.
 
+use eevee_os::signals;
 use std::fs;
 use std::io::Write;
 use std::path::{Path, PathBuf};
@@ -37,7 +38,7 @@ use super::broker::Broker;
 use super::{Job, Start, answered, github};
 use crate::config::{ReviewLevel, Whooper};
 use crate::fsx::{self, Result};
-use crate::proc::{self, Ended};
+use crate::proc::Ended;
 use crate::review::env_place::{Step, StepKind};
 
 /// One job's run as eevee takes it, and where its transcript files go once it ends.
@@ -238,7 +239,7 @@ pub(super) fn run(
             let mut listed = std::time::Instant::now();
             while !done.load(Ordering::SeqCst) {
                 linked = linked || link_live(transcripts, raw_name, once);
-                if proc::stopping() {
+                if signals::stopping() {
                     cancel.store(true, Ordering::SeqCst);
                 }
                 if let Some(step) = place {
@@ -329,7 +330,7 @@ pub(super) fn run(
                 _ if setup_timed_out.is_some() => Ended::Exited(1),
                 Kind::Timeout => Ended::TimedOut,
                 Kind::Cancelled if late.load(Ordering::SeqCst) => Ended::TimedOut,
-                Kind::Cancelled if proc::stopping() => Ended::Stopped,
+                Kind::Cancelled if signals::stopping() => Ended::Stopped,
                 // The watchdog stopped it to start it again (Watch::started_agent), as a TERM did.
                 Kind::Cancelled => Ended::Exited(128 + libc::SIGTERM),
                 // It ran and exited, with no result or an answer that doesn't fit its schema, which

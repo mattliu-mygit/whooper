@@ -143,7 +143,8 @@ fn review_lives(state: &Path, run_id: &str) -> bool {
     fsx::entries(&state.join("locks")).iter().any(|lock| {
         let named = fs::read_to_string(lock.join("run_id")).is_ok_and(|r| r.trim() == run_id);
         named
-            && lock::pid_in(lock)
+            && eevee_os::run_lock::pid_in(lock)
+                .map(i64::from)
                 .is_some_and(|pid| lock::Processes::of([pid]).runs(pid, "whooper-review"))
     })
 }
@@ -156,7 +157,7 @@ fn held_locks(state: &Path) -> Vec<(i64, String)> {
         .filter(|lock| !lock.join(FINISHING).exists())
         .filter_map(|lock| {
             Some((
-                lock::pid_in(lock)?,
+                eevee_os::run_lock::pid_in(lock).map(i64::from)?,
                 fs::read_to_string(lock.join("run_id")).ok()?,
             ))
         })
@@ -1049,9 +1050,9 @@ impl<'a> Reader<'a> {
         // selection are read with the round lock's process ID, under the flock, and count once ps says
         // it runs a round.
         let (looping, round_pid, round, round_work) = {
-            let _held = lock::reading(state);
-            let looping = lock::pid_in(&state.join("run.lock"));
-            let pid = lock::pid_in(&state.join("round.lock"));
+            let _held = eevee_os::run_lock::reading(state);
+            let looping = eevee_os::run_lock::pid_in(&state.join("run.lock")).map(i64::from);
+            let pid = eevee_os::run_lock::pid_in(&state.join("round.lock")).map(i64::from);
             let round =
                 pid.and_then(|_| fsx::read_json(&state.join("round.lock").join("round.json")));
             let work = round.as_ref().map(|record| {

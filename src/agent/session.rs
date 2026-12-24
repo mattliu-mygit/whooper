@@ -52,6 +52,7 @@
 //! Claude's writes findings.json, as the others do, since a session has no structured output
 //! (claude::as_session), and what either asks to run there is declined, nobody answering (turn).
 
+use eevee_os::signals;
 use std::path::Path;
 use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, Ordering};
@@ -68,7 +69,7 @@ use super::Start;
 use super::broker::Broker;
 use super::once::{Once, Ran};
 use crate::fsx::Result;
-use crate::proc::{self, Ended};
+use crate::proc::Ended;
 use crate::review::env_place::Step;
 
 /// How often the session's events and the user's answers are read.
@@ -154,7 +155,7 @@ pub(super) fn run(
             let ended = matches!(e.kind, Kind::Timeout | Kind::Cancelled)
                 || e.exit_code.is_some()
                 || e.signal.is_some()
-                || proc::stopping()
+                || signals::stopping()
                 || cancel.load(Ordering::SeqCst);
             if let Some(step) = place {
                 step.give_back(true);
@@ -608,7 +609,7 @@ fn turn(
             timed_out = true;
             let _ = turn.interrupt();
         }
-        if !interrupted && (proc::stopping() || cancel.load(Ordering::SeqCst)) {
+        if !interrupted && (signals::stopping() || cancel.load(Ordering::SeqCst)) {
             interrupted = true;
             let _ = turn.interrupt();
         }
@@ -616,9 +617,9 @@ fn turn(
     // The turn ended, which cancelled what still waited.
     approvals.end_turn();
     let ended = match turn.wait() {
-        _ if timed_out && !proc::stopping() => Ended::TimedOut,
+        _ if timed_out && !signals::stopping() => Ended::TimedOut,
         Ok(EndReason::Completed) => Ended::Exited(0),
-        Ok(EndReason::Interrupted) if proc::stopping() => Ended::Stopped,
+        Ok(EndReason::Interrupted) if signals::stopping() => Ended::Stopped,
         // The watchdog stopped it to start it again (Watch::started_agent), as a TERM did.
         Ok(EndReason::Interrupted) if cancel.load(Ordering::SeqCst) => {
             Ended::Exited(128 + libc::SIGTERM)
@@ -641,7 +642,7 @@ fn turn(
 fn ended_by(name: &str, e: &Error, cancel: &AtomicBool) -> Ended {
     match e.kind {
         Kind::Timeout => Ended::TimedOut,
-        _ if proc::stopping() => Ended::Stopped,
+        _ if signals::stopping() => Ended::Stopped,
         Kind::Cancelled if cancel.load(Ordering::SeqCst) => Ended::Exited(128 + libc::SIGTERM),
         Kind::CliMissing => {
             eprintln!("whooper: could not start {name}: {}", e.message);

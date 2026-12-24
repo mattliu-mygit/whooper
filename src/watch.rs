@@ -32,6 +32,7 @@ use serde_json::{Value, json};
 
 use crate::fsx;
 use crate::proc;
+use eevee_os::signals;
 use eevee_os::spawn::Spawn;
 
 /// How many times a review restarts its stalled agent on its own.
@@ -339,7 +340,7 @@ impl Watch {
     /// dropped", or "No progress"; None when it did not, or a stop was asked for since.
     pub fn take_restart(&self) -> Option<String> {
         let why = self.inner.lock().restart.take();
-        why.filter(|_| !proc::stopping())
+        why.filter(|_| !signals::stopping())
     }
 
     /// For an agent that ended because its CLI gave up reaching the model (agent::DROPPED): waits
@@ -359,12 +360,12 @@ impl Watch {
             s.agent = None;
         }
         loop {
-            if proc::stopping() || Instant::now() >= deadline {
+            if signals::stopping() || Instant::now() >= deadline {
                 return None;
             }
             // A check that answers once the deadline passed is too late to start again.
             let online = online(&inner.hosts);
-            if proc::stopping() || Instant::now() >= deadline {
+            if signals::stopping() || Instant::now() >= deadline {
                 return None;
             }
             if online {
@@ -390,7 +391,7 @@ impl Watch {
             }
             inner.write(false);
             let until = (Instant::now() + inner.settings.net_every()).min(deadline);
-            while Instant::now() < until && !proc::stopping() {
+            while Instant::now() < until && !signals::stopping() {
                 std::thread::sleep(Duration::from_millis(50));
             }
         }
@@ -680,7 +681,7 @@ impl Inner {
             let due = quiet >= self.settings.net_every()
                 && s.net_checked
                     .is_none_or(|t| t.elapsed() >= self.settings.net_every());
-            if due && !proc::stopping() {
+            if due && !signals::stopping() {
                 s.net_checked = Some(Instant::now());
                 drop(s);
                 let up = online(&self.hosts);
@@ -716,7 +717,7 @@ impl Inner {
             let can = recoverable
                 && (root.is_some() || agent.is_some())
                 && s.restart.is_none()
-                && !proc::stopping();
+                && !signals::stopping();
             let why = if !can {
                 None
             } else if stalled

@@ -55,7 +55,8 @@ use std::time::{Duration, SystemTime};
 
 use crate::config::{self, Whooper};
 use crate::fsx::{self, Result};
-use crate::{checkouts, lock, proc};
+use crate::{checkouts, lock};
+use eevee_os::signals;
 use eevee_os::spawn::Spawn;
 
 /// The folders of a run folder that stay once its review ended: whooper ask's saved asks, the PR's
@@ -120,13 +121,16 @@ pub(crate) struct Live {
 
 pub(crate) fn live_runs(state: &Path) -> Live {
     // Under the shared flock, so no lock read here is one a command is still making.
-    let _reading = lock::reading(state);
+    let _reading = eevee_os::run_lock::reading(state);
     let locks: Vec<(i64, Option<String>)> = fsx::entries(&state.join("locks"))
         .into_iter()
         .filter(|l| l.is_dir())
         .filter_map(|l| {
             let run = fsx::read_text(&l.join("run_id")).map(|t| t.trim().to_string());
-            Some((lock::pid_in(&l)?, run.filter(|r| !r.is_empty())))
+            Some((
+                eevee_os::run_lock::pid_in(&l).map(i64::from)?,
+                run.filter(|r| !r.is_empty()),
+            ))
         })
         .collect();
     let processes = lock::Processes::of(locks.iter().map(|(pid, _)| *pid));
@@ -278,18 +282,19 @@ fn stale_locks(state: &Path, remove: bool, unremoved: &mut Vec<PathBuf>) -> Vec<
     if !locks.is_dir() {
         return vec![];
     }
-    let _flock = match remove {
+    // An exclusive flock to remove, a shared one to read (eevee_os::run_lock::reading).
+    let _held = match remove {
         true => match lock::wait_exclusive_for(&locks, LOCKS_WAIT) {
-            Some(held) => Some(held),
+            Some(held) => (Some(held), None),
             None => return vec![],
         },
-        false => lock::reading(state),
+        false => (None, eevee_os::run_lock::reading(state)),
     };
     let held: Vec<(PathBuf, i64)> = fsx::entries(&locks)
         .into_iter()
         .filter(|l| fs::symlink_metadata(l).is_ok_and(|m| m.is_dir()))
         .filter_map(|l| {
-            let pid = lock::pid_in(&l)?;
+            let pid = eevee_os::run_lock::pid_in(&l).map(i64::from)?;
             Some((l, pid))
         })
         .collect();
@@ -450,7 +455,7 @@ pub fn trim_go_cache(state: &Path, cache: &Path, cap: u64, remove: bool) -> Trim
     files.sort();
     let target = cap / 4 * 3;
     for (modified, bytes, path) in files {
-        if trim.after <= target || proc::stopping() {
+        if trim.after <= target || signals::stopping() {
             break;
         }
         if modified > newest {
@@ -544,7 +549,7 @@ pub fn trim_node_modules(cap: u64, remove: bool) -> Trim {
         ..
     } in folders
     {
-        if trim.after <= target || proc::stopping() {
+        if trim.after <= target || signals::stopping() {
             break;
         }
         let Ok(Some(_held)) = lock::try_exclusive(&folder) else {
@@ -613,7 +618,7 @@ pub fn trim_idle(local_parallel: usize, temp: &Path) -> Freed {
     let mut freed = Freed::default();
     for repo in fsx::entries(&checkouts::checkouts_dir()) {
         for folder in fsx::entries(&repo).into_iter().filter(|f| f.is_dir()) {
-            if proc::stopping() {
+            if signals::stopping() {
                 return freed;
             }
             let idle = || {
@@ -661,7 +666,7 @@ pub fn trim_idle(local_parallel: usize, temp: &Path) -> Freed {
             .strip_prefix("go-build")
             .is_some_and(|n| !n.is_empty() && n.bytes().all(|b| b.is_ascii_digit()));
         let mine = fs::symlink_metadata(&folder).is_ok_and(|m| m.is_dir() && m.uid() == me);
-        if !go_work || !mine || proc::stopping() {
+        if !go_work || !mine || signals::stopping() {
             continue;
         }
         // The folder, and its b001 and so on, each of which a build changes as it goes on.
@@ -934,7 +939,7 @@ pub fn reap(run_id: &str, after: Option<i32>, ask: Option<u64>, snapshot_only: b
     use crate::review::env_place::{self, REAP_LIMIT};
     use eevee_sandbox::types::SnapshotId;
     use std::sync::Arc;
-    proc::ignore_signals();
+    signals::ignore();
     let deadline = std::time::Instant::now() + REAP_LIMIT;
     let state = config::state_dir()?;
     let run = state.join("runs").join(run_id);

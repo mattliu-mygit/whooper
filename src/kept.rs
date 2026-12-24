@@ -25,6 +25,7 @@
 //! repo's teardown command and then its start command run again, so a database starts as the
 //! review's did.
 
+use eevee_os::signals;
 use std::collections::BTreeMap;
 use std::fs;
 use std::path::{Path, PathBuf};
@@ -442,7 +443,7 @@ pub fn spawn(state: &Path, args: &[String]) {
         .stdin(Stdio::null())
         .stdout(Stdio::null())
         .stderr(Stdio::null());
-    if let Ok(mut child) = proc::spawn(&mut command) {
+    if let Ok(mut child) = eevee_os::process::spawn_in_session(&mut command) {
         let _ = child.wait();
     }
 }
@@ -489,7 +490,7 @@ impl Hooks for KeptHooks {
     }
 
     fn stopped(&self) -> bool {
-        proc::stopping()
+        signals::stopping()
     }
 
     fn created(&self, id: &EnvironmentId, _role: runner::Role) {
@@ -552,7 +553,7 @@ fn delete(state: &Path, record: &Object, provider: &Arc<Provider>, why: &str) {
     };
     match runner_of(Arc::clone(provider), record, hooks) {
         Some(runner) => {
-            if !proc::stopping() {
+            if !signals::stopping() {
                 runner.teardown(
                     &EnvironmentId(id.clone()),
                     &unset(record),
@@ -637,7 +638,7 @@ pub fn keeper_command(args: &[String]) -> Result<()> {
 /// Keeps sandbox id: holds its keeper lock, so one keeper runs a sandbox, and deletes it once
 /// overdue; ends once its record is gone.
 fn keeper(state: &Path, id: &str) -> Result<()> {
-    proc::ignore_signals();
+    signals::ignore();
     let lock = keeper_lock(state, id);
     fs::OpenOptions::new()
         .create(true)
@@ -697,7 +698,7 @@ pub fn end_run_later(state: &Path, run_id: &str) {
 /// each record whose keeper is gone; with list, deletes the environments of Whooper's labelled as
 /// check sandboxes that no record names.
 fn sweep(state: &Path, list: bool) -> Result<()> {
-    proc::ignore_signals();
+    signals::ignore();
     let records = all(state);
     let mut providers: BTreeMap<String, Option<Arc<Provider>>> = BTreeMap::new();
     for record in &records {

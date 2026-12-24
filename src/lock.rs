@@ -1,9 +1,9 @@
 //! Whooper's locks besides the run lock, the round's lock, and each PR's review lock, which
-//! eevee-os's run lock makes and takes over (eevee_os::run_lock, src/round.rs and src/review.rs):
-//! reading those locks (pid_in, holder, reading), flocks on folders and a clone's .git (try_exclusive,
-//! wait_exclusive, clone_read, clone_write), and slots that let a few commands at a time do a step,
-//! such as reviews running language servers (wait_slot). Each flock is std's File::lock on the folder
-//! or file, which goes with the value or the process.
+//! eevee-os's run lock makes, takes over, and reads (eevee_os::run_lock, src/round.rs and
+//! src/review.rs; holder here names a Whooper command's program): flocks on folders and a clone's
+//! .git (try_exclusive, wait_exclusive, clone_read, clone_write), and slots that let a few commands
+//! at a time do a step, such as reviews running language servers (wait_slot). Each flock is std's
+//! File::lock on the folder or file, which goes with the value or the process.
 
 use std::collections::HashMap;
 use std::fs::{self, File, TryLockError};
@@ -12,6 +12,7 @@ use std::process::Command;
 use std::time::{Duration, Instant};
 
 use crate::fsx;
+use eevee_os::signals;
 use eevee_os::spawn::Spawn;
 
 /// The command lines of live processes, as ps prints them, read with one ps call for every process ID
@@ -103,18 +104,11 @@ pub fn program(command: &str) -> String {
     command.replacen('-', " ", 1)
 }
 
-/// The process ID in a lock's pid file, or None while it has none.
-pub fn pid_in(lock: &Path) -> Option<i64> {
-    fs::read_to_string(lock.join("pid"))
-        .ok()?
-        .trim()
-        .parse()
-        .ok()
-}
-
-/// The process that holds lock, when it is live and runs command; None for a stale lock or none.
-pub fn holder(lock: &Path, command: &str) -> Option<i64> {
-    pid_in(lock).filter(|&pid| runs(pid, command))
+/// The process that holds the lock folder lock, under state, when it is live and runs command; None
+/// for a stale lock or none (eevee_os::run_lock::holder, which waits for a lock being made).
+pub fn holder(state: &Path, lock: &Path, command: &str) -> Option<i64> {
+    let name = lock.strip_prefix(state).ok()?;
+    eevee_os::run_lock::holder(state, &name.to_string_lossy(), &program(command)).map(i64::from)
 }
 
 /// An exclusive or shared flock on a folder or file, held while the value lives.
@@ -145,22 +139,6 @@ pub fn folder(folder: &Path) -> std::io::Result<Flock> {
     Ok(Flock(file))
 }
 
-/// Holds a shared flock on <state>/locks for reading run.lock and round.lock, so a lock read under it
-/// has its pid, or lost it to a process killed while making it, which is stale. It waits at most 2
-/// seconds, as making a lock takes milliseconds and one stopped meanwhile holds the flock until it
-/// goes on, then reads without it. Without the folder it reads at once.
-pub fn reading(state: &Path) -> Option<Flock> {
-    let locks = state.join("locks");
-    let deadline = Instant::now() + Duration::from_secs(2);
-    loop {
-        match try_flock(&locks, true) {
-            Ok(Some(held)) => return Some(held),
-            Ok(None) if Instant::now() < deadline => std::thread::sleep(Duration::from_millis(20)),
-            Ok(None) | Err(_) => return None,
-        }
-    }
-}
-
 /// Waits for an exclusive flock on folder, looking again every 50 ms, so a stop ends the wait; the
 /// flock goes with the process, so a sync killed while it holds one leaves no stale lock.
 pub fn wait_exclusive(folder: &Path) -> fsx::Result<Flock> {
@@ -180,7 +158,7 @@ pub fn wait_exclusive_for(folder: &Path, limit: Duration) -> Option<Flock> {
     loop {
         match try_flock(folder, false) {
             Ok(Some(held)) => return Some(held),
-            Ok(None) if !crate::proc::stopping() && Instant::now() < deadline => {
+            Ok(None) if !signals::stopping() && Instant::now() < deadline => {
                 std::thread::sleep(Duration::from_millis(50))
             }
             Ok(None) | Err(_) => return None,

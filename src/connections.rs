@@ -27,6 +27,7 @@ use crate::diff::{diff_files, json_lines};
 use crate::fsx::{self, Result, limit_text, listed, plural, read_object};
 use crate::proc;
 use crate::review::env_step;
+use eevee_os::signals;
 use eevee_os::spawn::Spawn;
 use eevee_sandbox::client::Running;
 
@@ -578,8 +579,8 @@ impl Gopls {
                         .stdin(Stdio::piped())
                         .stdout(Stdio::piped())
                         .stderr(Stdio::null());
-                    let mut child =
-                        proc::spawn(&mut command).map_err(|e| Stop::Gone(e.to_string()))?;
+                    let mut child = eevee_os::process::spawn_in_session(&mut command)
+                        .map_err(|e| Stop::Gone(e.to_string()))?;
                     let (input, output) =
                         (child.stdin.take().unwrap(), child.stdout.take().unwrap());
                     (Server::Here(child), Box::new(input), Box::new(output))
@@ -719,7 +720,7 @@ impl Gopls {
                 Ok(Ok(message)) => message,
                 Ok(Err(e)) if e != "gone" => return Err(Stop::Gone(e)),
                 Err(RecvTimeoutError::Timeout) if left.is_zero() => return Err(Stop::TimeLimit),
-                Err(RecvTimeoutError::Timeout) if proc::stopping() => {
+                Err(RecvTimeoutError::Timeout) if signals::stopping() => {
                     return Err(Stop::Gone("Whooper stopped the step".into()));
                 }
                 Err(RecvTimeoutError::Timeout) => continue,

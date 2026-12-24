@@ -26,6 +26,7 @@
 //! neither, a MISS, the review sets up from the image. run.json's place.store and the review's log
 //! say which, and why.
 
+use eevee_os::signals;
 use std::collections::{BTreeMap, BTreeSet};
 use std::path::{Path, PathBuf};
 use std::time::Duration;
@@ -39,7 +40,6 @@ use serde_json::{Value, json};
 use crate::config::Whooper;
 use crate::environment_file::EnvironmentFile;
 use crate::fsx::{self, Result};
-use crate::proc;
 
 /// Whooper's name among eevee's products, in its usage and requests files.
 pub const PRODUCT: &str = "whooper";
@@ -61,7 +61,7 @@ pub fn shared() -> Result<Stores> {
 
 /// git on clone, Whooper's clone of a repo, ending a command at a stop.
 pub fn git(clone: &Path) -> Git {
-    Git::new(clone).stop_when(proc::stopping)
+    Git::new(clone).stop_when(signals::stopping)
 }
 
 /// The newest store of repo on provider built by env's recipe, which most of its reviews start

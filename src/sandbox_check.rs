@@ -39,6 +39,7 @@ use crate::kept::{self, Leased, Want};
 use crate::proc;
 use crate::review::env_place;
 use crate::review::env_step::{self, CHECK_COPY, CHECK_USER, STEPS_IN};
+use eevee_os::signals;
 use eevee_os::spawn::Spawn;
 
 pub const USAGE: &str = "usage: whooper sandbox run [--fresh] [--pr <n>] [--repo <owner/name>] -- <command> [args...]\n       whooper sandbox delete [--repo <owner/name>]";
@@ -384,7 +385,7 @@ fn pack(top: &Path, commit: &str, have: &[String], repo: &str) -> Result<Vec<u8>
 pub fn command(args: &[String]) -> Result<()> {
     let given = args;
     let args = parse(args)?;
-    proc::catch_signals();
+    signals::catch();
     if crate::sandbox_host::relayed() {
         return crate::sandbox_host::relay(&crate::config::state_dir()?, given);
     }
@@ -887,7 +888,7 @@ fn run(
         &mut |_, data| {
             let _ = std::io::stderr().write_all(data);
         },
-        &proc::stopping,
+        &signals::stopping,
     );
     match checked_out {
         Ok(0) => {}
@@ -943,7 +944,7 @@ fn run(
             stdin: false,
         },
         &mut out,
-        &|| proc::stopping() || Instant::now() >= deadline,
+        &|| signals::stopping() || Instant::now() >= deadline,
     );
     for (k, rest) in lines.iter().enumerate() {
         let rest = String::from_utf8_lossy(rest).replace(&at, &local);
@@ -967,7 +968,7 @@ fn run(
             ));
             124
         }
-        Err(_) if proc::stopping() => return Err(proc::stopped()),
+        Err(_) if signals::stopping() => return Err(proc::stopped()),
         Err(e) => crate::fail!("whooper sandbox: provider couldn't run the command: {e}"),
     };
     say(&format!(

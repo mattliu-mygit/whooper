@@ -120,7 +120,7 @@ fn run(
         .stdin(input.map_or_else(Stdio::null, Stdio::from))
         .stdout(out.try_clone()?)
         .stderr(err.try_clone()?);
-    let mut child = proc::spawn(command)?;
+    let mut child = eevee_os::process::spawn_in_session(command)?;
     let ended = proc::wait(&mut child, Some(GIT_LIMIT));
     let read = |mut f: fs::File| {
         let mut text = String::new();

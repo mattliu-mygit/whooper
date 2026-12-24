@@ -30,6 +30,7 @@
 //! deletes its environment, then starts whooper clean --run <id> --ask <n>, which deletes what is left
 //! (src/clean.rs).
 
+use eevee_os::signals;
 use std::fs;
 use std::path::{Path, PathBuf};
 use std::time::{Duration, Instant};
@@ -360,7 +361,7 @@ fn set_up_again(
             ));
             match place.prepare_near(&clone, head, base, &store, &pack, &|_| {}) {
                 Ok(_) => Ok(()),
-                Err(e) if !proc::stopping() && place.setup_time_left() => {
+                Err(e) if !signals::stopping() && place.setup_time_left() => {
                     let reason = e.message.trim_start_matches("whooper-review: ").to_string();
                     progress(&format!(
                         "The top-up failed, so the setup runs from the image: {reason}"
@@ -610,7 +611,7 @@ fn lock_until(run: &Path, deadline: Instant) -> Result<Flock> {
         .open(&file)?;
     match lock::wait_exclusive_for(&file, deadline.saturating_duration_since(Instant::now())) {
         Some(held) => Ok(held),
-        None if proc::stopping() => Err(proc::stopped()),
+        None if signals::stopping() => Err(proc::stopped()),
         None => crate::fail!(
             "whooper-swarm: another swarm agent's setup on the provider took the whole time limit"
         ),

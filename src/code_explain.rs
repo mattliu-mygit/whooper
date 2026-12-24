@@ -11,6 +11,7 @@
 //! prompt, transcript, and error output sit beside it as code-explain/<key>.*, and while a Claude or
 //! Codex agent works, code-explain/<key>.steps.txt holds one line per tool it called.
 
+use eevee_os::signals;
 use std::collections::HashSet;
 use std::fs;
 use std::path::{Path, PathBuf};
@@ -123,7 +124,7 @@ pub fn explain_code(args: &[String]) -> Result<()> {
         start,
         end,
     };
-    proc::catch_signals();
+    signals::catch();
     let line = explain(&whooper, &run, &run_id, &ran, &head, &record, &unit, &patch)?;
     println!("{line}");
     Ok(())
@@ -515,7 +516,15 @@ fn stop_explaining(run: &Path, record: &Path) -> Result<String> {
     }
     if working() {
         if crate::lock::runs(pid, TAG) {
-            let groups = proc::child_groups(pid);
+            // The groups its agents lead, found before its SIGKILL gives them a new parent.
+            let own = unsafe { libc::getpgid(pid as i32) };
+            let mut groups: Vec<i32> = eevee_os::process::children(pid as u32)
+                .into_iter()
+                .map(|child| unsafe { libc::getpgid(child as i32) })
+                .filter(|&group| group > 1 && group != own)
+                .collect();
+            groups.sort_unstable();
+            groups.dedup();
             unsafe { libc::kill(pid as i32, libc::SIGKILL) };
             for group in groups {
                 proc::stop_tree(group);

@@ -43,7 +43,8 @@
 //! A review and a judgment on the poll model run through eevee (once.rs), and an ask's chat session
 //! is made from the same (chat.rs), each adapter saying the job as eevee takes it: a level, whose
 //! settings load, and the CLI's own options. Every other job runs in a session of its own
-//! (proc::spawn). Either way a time limit or a stop ends the CLI with everything it started.
+//! (eevee_os::process::spawn_in_session). Either way a time limit or a stop ends the CLI with
+//! everything it started.
 
 pub mod broker;
 pub mod chat;
@@ -354,16 +355,17 @@ pub fn run_watched(
         github::seal(command, whooper, broker.as_ref());
         command.stdin(Stdio::null());
     };
-    let spawn_and_wait = |command: &mut std::process::Command| match proc::spawn(command) {
-        Ok(mut child) => {
-            started(child.id());
-            proc::wait(&mut child, Some(limit))
-        }
-        Err(e) => {
-            eprintln!("whooper: could not start {agent_name}: {e}");
-            Ended::Exited(127)
-        }
-    };
+    let spawn_and_wait =
+        |command: &mut std::process::Command| match eevee_os::process::spawn_in_session(command) {
+            Ok(mut child) => {
+                started(child.id());
+                proc::wait(&mut child, Some(limit))
+            }
+            Err(e) => {
+                eprintln!("whooper: could not start {agent_name}: {e}");
+                Ended::Exited(127)
+            }
+        };
     // A review and a judgment run through eevee (once.rs); an ask is a chat's (chat.rs).
     if matches!(
         job,

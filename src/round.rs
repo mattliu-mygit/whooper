@@ -81,6 +81,7 @@ use crate::fsx::{self, Object, Result, read_object, str_of};
 use crate::proc::{self, Ended};
 use crate::{clean, lock, status, sync, work};
 use eevee_os::run_lock;
+use eevee_os::signals;
 use eevee_os::spawn::Spawn;
 
 /// Runs whooper <args> in a session of its own with no input, and returns its exit code; a stop of
@@ -88,7 +89,7 @@ use eevee_os::spawn::Spawn;
 fn child(args: &[&str], stdout: Stdio) -> Result<Ended> {
     let mut command = Command::new(crate::fsx::me()?);
     command.args(args).stdin(Stdio::null()).stdout(stdout);
-    let mut child = proc::spawn(&mut command)?;
+    let mut child = eevee_os::process::spawn_in_session(&mut command)?;
     Ok(proc::wait(&mut child, None))
 }
 
@@ -127,17 +128,17 @@ fn start_review(
         .stdin(Stdio::null())
         .stdout(out.try_clone()?)
         .stderr(err.try_clone()?);
-    let mut child = proc::spawn(&mut command)?;
+    let mut child = eevee_os::process::spawn_in_session(&mut command)?;
     let lock = work::lock_path(state, item);
     std::thread::spawn(move || {
         let pid = child.id() as i64;
         // How much of its error output the review had printed when it began to finish.
         let mut sent: Option<usize> = None;
-        let ended = proc::wait_ticking(&mut child, None, false, &mut || {
+        let ended = proc::wait_ticking(&mut child, None, &mut || {
             // The lock's pid tells this review's mark from one a review killed in its cleanup left.
             if sent.is_none()
                 && lock.join(status::FINISHING).exists()
-                && lock::pid_in(&lock) == Some(pid)
+                && eevee_os::run_lock::pid_in(&lock).map(i64::from) == Some(pid)
             {
                 let so_far = printed(&err);
                 sent = Some(so_far.len());
@@ -176,7 +177,7 @@ fn printed(file: &fs::File) -> String {
 /// (status::FINISHING), so a new review of the PR cannot take the lock yet and waits for it.
 fn finishing(state: &Path, item: &Object) -> bool {
     let lock = work::lock_path(state, item);
-    lock.join(status::FINISHING).exists() && lock::holder(&lock, "whooper-review").is_some()
+    lock.join(status::FINISHING).exists() && lock::holder(state, &lock, "whooper-review").is_some()
 }
 
 /// How many reviews a round runs at once while a busy Mac holds it lower.
@@ -266,7 +267,7 @@ fn sweep(state: &Path) -> Result<()> {
             }
             Ok(())
         }
-        Err(_) if proc::stopping() => Err(proc::stopped()),
+        Err(_) if signals::stopping() => Err(proc::stopped()),
         Err(e) => {
             println!("=== {} the cleanup failed: {}", local_clock(), e.message);
             Ok(())
@@ -696,13 +697,13 @@ pub fn start_now(state: &Path, items: &[Object]) -> Vec<Start> {
     if state.join("paused").exists() {
         return vec![Start::Paused; items.len()];
     }
-    if lock::holder(&state.join("run.lock"), "whooper-run").is_none() {
+    if lock::holder(state, &state.join("run.lock"), "whooper-run").is_none() {
         return vec![Start::NotRunning; items.len()];
     }
     let deadline = std::time::Instant::now() + START_WAIT;
     loop {
         let round_lock = state.join("round.lock");
-        let round = lock::pid_in(&round_lock)
+        let round = eevee_os::run_lock::pid_in(&round_lock)
             .and_then(|_| fsx::read_json(&round_lock.join("round.json")))
             .unwrap_or(Value::Null);
         let listed = |key: &str, pr: &str| {
@@ -786,7 +787,7 @@ pub fn wait_dropped(state: &Path, pr: &str) {
     let deadline = std::time::Instant::now() + START_WAIT;
     while std::time::Instant::now() < deadline {
         let round_lock = state.join("round.lock");
-        let holds = lock::pid_in(&round_lock)
+        let holds = eevee_os::run_lock::pid_in(&round_lock)
             .and_then(|_| fsx::read_json(&round_lock.join("round.json")))
             .is_some_and(|round| {
                 round["queued"]
@@ -856,7 +857,7 @@ pub fn round(user: bool) -> Result<()> {
     let state = whooper.state.clone();
     let items = state.join("items");
     fs::create_dir_all(&items)?;
-    proc::catch_signals();
+    signals::catch();
     let lock_dir = state.join("round.lock");
     let record_path = lock_dir.join("round.json");
     let started = jiff::Timestamp::now().as_second();
@@ -893,7 +894,7 @@ pub fn round(user: bool) -> Result<()> {
             // only logs: the round goes on without it.
             match config::read_sync(&whooper.values).and_then(|s| sync::sync(&state, &s)) {
                 Ok(saved) => println!("=== {} {}", local_clock(), sync::log_line(&saved)),
-                Err(e) if e.code == 130 || proc::stopping() => return Err(proc::stopped()),
+                Err(e) if e.code == 130 || signals::stopping() => return Err(proc::stopped()),
                 Err(e) => println!("=== {} sync failed: {}", local_clock(), e.message),
             }
             println!("=== {} poll", local_clock());
@@ -982,7 +983,7 @@ pub fn round(user: bool) -> Result<()> {
             // fetches, polls, and selects beside them, round.json's step saying which, and adds what
             // it selected to its queue, so no second round starts.
             if checking.is_none()
-                && !proc::stopping()
+                && !signals::stopping()
                 && record.get("step") == Some(&json!("reviews"))
                 && let Some((asked, by)) = take_check(&state)
             {
@@ -1039,7 +1040,7 @@ pub fn round(user: bool) -> Result<()> {
             // The reviews the user queued since the round started go ahead of the rest that wait.
             // round.json lists them once they started or wait for a slot, below, so start_now never
             // reads one as waiting that starts at once.
-            let added = (!proc::stopping()
+            let added = (!signals::stopping()
                 && add_user_work(&whooper, &mut selected_items, next, &running) > 0)
                 || checked;
             // The reviews that wait start in the order the user set (crate::queue_order), which the
@@ -1083,7 +1084,7 @@ pub fn round(user: bool) -> Result<()> {
             // fixer_held says the next one waited for a slot a fix agent held, which may have ended
             // since: the round then looks again rather than end with it unstarted.
             let mut fixer_held = false;
-            while next < selected_items.len() && !proc::stopping() {
+            while next < selected_items.len() && !signals::stopping() {
                 if blocked.is_none() {
                     // A PR whose last review wrote its findings and still cleans up holds its lock
                     // until the cleanup ends, so its next review waits, and a later one goes first.
@@ -1233,7 +1234,7 @@ pub fn round(user: bool) -> Result<()> {
                     {
                         println!("--- {} {note}", pr_of(&selected_items[next]));
                     }
-                    if proc::stopping() {
+                    if signals::stopping() {
                         break;
                     }
                 }
@@ -1299,13 +1300,13 @@ pub fn round(user: bool) -> Result<()> {
             // them done.
             let rest = selected_items.get(next..).unwrap_or_default();
             let waits = blocked.is_none()
-                && !proc::stopping()
+                && !signals::stopping()
                 && (rest.iter().any(|item| finishing(&state, item))
                     || (!rest.is_empty() && (fixer_held || fixers(&whooper, on_provider) > 0)));
             if running.is_empty()
                 && cleaning.is_empty()
                 && !waits
-                && (checking.is_none() || proc::stopping())
+                && (checking.is_none() || signals::stopping())
             {
                 break;
             }
@@ -1324,7 +1325,7 @@ pub fn round(user: bool) -> Result<()> {
                 for line in ended.err.lines() {
                     eprintln!("[{pr}] {line}");
                 }
-                if !proc::stopping() {
+                if !signals::stopping() {
                     trim_go_cache(&whooper);
                 }
                 continue;
@@ -1342,7 +1343,7 @@ pub fn round(user: bool) -> Result<()> {
             let run = Path::new(&run);
             // A stop leaves the review listed as reviewing, which the round's end reports as
             // interrupted, as it does a stop during the notification below.
-            if proc::stopping() {
+            if signals::stopping() {
                 continue;
             }
             let outcome = match ended.ended {
@@ -1451,7 +1452,7 @@ pub fn round(user: bool) -> Result<()> {
                 }
                 _ => continue,
             };
-            if proc::stopping() {
+            if signals::stopping() {
                 continue;
             }
             push(&mut record, &pr, outcome);
@@ -1477,15 +1478,15 @@ pub fn round(user: bool) -> Result<()> {
         Ok(())
     })();
     // Before the signals are ignored, so a stop ends the trim.
-    if !proc::stopping() {
+    if !signals::stopping() {
         trim_idle(&whooper);
         trim_go_cache(&whooper);
         trim_node_modules(&whooper);
     }
     // However the round ends, round.json becomes last-round.json, with each review still running listed
     // as interrupted, and the history gets the round.
-    proc::ignore_signals();
-    if lock::pid_in(&lock_dir) == Some(std::process::id() as i64) {
+    signals::ignore();
+    if eevee_os::run_lock::pid_in(&lock_dir) == Some(std::process::id()) {
         let ended = jiff::Timestamp::now().as_second();
         let mut reviews = record
             .get("reviews")
@@ -1519,7 +1520,7 @@ pub fn round(user: bool) -> Result<()> {
         drop(held);
     }
     match outcome {
-        Err(e) if e.code == 130 || proc::stopping() => Err(proc::stopped()),
+        Err(e) if e.code == 130 || signals::stopping() => Err(proc::stopped()),
         other => other,
     }
 }
@@ -1531,7 +1532,7 @@ const ASK_LOOK: Duration = Duration::from_secs(60);
 /// (ask_workspace::free_idle), once ASK_LOOK passed since the last look. A teardown script it runs
 /// holds up whooper run's loop while it runs, a few seconds for a docker rm.
 fn free_idle_asks(looked: &mut Option<std::time::Instant>) {
-    if looked.is_some_and(|l| l.elapsed() < ASK_LOOK) || proc::stopping() {
+    if looked.is_some_and(|l| l.elapsed() < ASK_LOOK) || signals::stopping() {
         return;
     }
     *looked = Some(std::time::Instant::now());
@@ -1560,7 +1561,7 @@ impl Syncs {
     /// failure logs and leaves the next try to the next interval, since the failed sync's start counts;
     /// a stop returns at once and the caller sees it.
     fn tick(&mut self) {
-        if self.looked.is_some_and(|l| l.elapsed() < SYNC_LOOK) || proc::stopping() {
+        if self.looked.is_some_and(|l| l.elapsed() < SYNC_LOOK) || signals::stopping() {
             return;
         }
         self.looked = Some(std::time::Instant::now());
@@ -1639,7 +1640,7 @@ impl Polls {
     }
 
     fn tick(&mut self) {
-        if self.looked.is_some_and(|l| l.elapsed() < CHECK_LOOK) || proc::stopping() {
+        if self.looked.is_some_and(|l| l.elapsed() < CHECK_LOOK) || signals::stopping() {
             return;
         }
         self.looked = Some(std::time::Instant::now());
@@ -1747,7 +1748,7 @@ impl Beside {
     /// Logs the running process's lines once it ended, and starts one when none runs and one is due.
     fn tick(&mut self) {
         if let Some((child, _)) = &self.running {
-            if !proc::ended(child) {
+            if !eevee_os::process::exited(child.id()) {
                 return;
             }
             let (mut child, out) = self.running.take().unwrap();
@@ -1756,7 +1757,7 @@ impl Beside {
                 println!("=== {} {} {line}", local_clock(), self.name);
             }
         }
-        if self.started.is_some_and(|s| s.elapsed() < self.every) || proc::stopping() {
+        if self.started.is_some_and(|s| s.elapsed() < self.every) || signals::stopping() {
             return;
         }
         self.started = Some(std::time::Instant::now());
@@ -1768,7 +1769,7 @@ impl Beside {
                 .stdin(Stdio::null())
                 .stdout(out.try_clone()?)
                 .stderr(out.try_clone()?);
-            Ok((proc::spawn(&mut command)?, out))
+            Ok((eevee_os::process::spawn_in_session(&mut command)?, out))
         })();
         match started {
             Ok(running) => self.running = Some(running),
@@ -1808,11 +1809,11 @@ fn sync_apart(state: &Path, start: bool) -> std::io::Result<Option<String>> {
         .stdin(Stdio::null())
         .stdout(out.try_clone()?)
         .stderr(err.try_clone()?);
-    let mut child = proc::spawn(&mut command)?;
+    let mut child = eevee_os::process::spawn_in_session(&mut command)?;
     let group = child.id() as i32;
     let (restart, check) = (state.join(RESTART), state.join(CHECK_NOW));
     let mut abandoned: Option<&str> = None;
-    let ended = proc::wait_ticking(&mut child, None, false, &mut || {
+    let ended = proc::wait_ticking(&mut child, None, &mut || {
         if abandoned.is_some() {
             return;
         }
@@ -1910,7 +1911,7 @@ const RESTART_WAIT: Duration = Duration::from_secs(5);
 /// runs, up to sync::LONGEST, and only once no sync runs does it say that run is too old to take any.
 pub fn restart(state: &Path) -> Result<()> {
     let lock_dir = state.join("run.lock");
-    let Some(pid) = lock::holder(&lock_dir, "whooper-run") else {
+    let Some(pid) = lock::holder(state, &lock_dir, "whooper-run") else {
         crate::fail!(
             "whooper-restart: whooper run is not running, so nothing restarts; Start in Prompting Time, or bin/whooper run, starts it with bin/whooper as it is now"
         )
@@ -1967,7 +1968,8 @@ pub fn restart(state: &Path) -> Result<()> {
 /// Whether a round runs: a live process in round.lock counts as one without a ps call, since whooper
 /// run and whooper check look every 200 ms or less.
 pub fn round_runs(state: &Path) -> bool {
-    lock::pid_in(&state.join("round.lock"))
+    eevee_os::run_lock::pid_in(&state.join("round.lock"))
+        .map(i64::from)
         .is_some_and(|pid| unsafe { libc::kill(pid as i32, 0) } == 0)
 }
 
@@ -2001,7 +2003,7 @@ fn user_work_waits(state: &Path) -> bool {
 pub fn run() -> Result<()> {
     config::load_checked()?;
     let state = config::state_dir()?;
-    proc::catch_signals();
+    signals::catch();
     let lock_dir = state.join("run.lock");
     let held = match run_lock::take(
         &state,
@@ -2062,9 +2064,9 @@ pub fn run() -> Result<()> {
             // The round this process started before the exec, still its child, goes on with its reviews:
             // this waits for it as it waits for a round it starts, and the round records its reviews and
             // itself. A stop stops it.
-            let round = lock::holder(&state.join("round.lock"), "whooper-round")
+            let round = lock::holder(&state, &state.join("round.lock"), "whooper-round")
                 .map(|pid| pid as i32)
-                .filter(|&pid| proc::is_child(pid));
+                .filter(|&pid| eevee_os::process::is_child(pid as u32));
             match round {
                 Some(pid) => {
                     println!(
@@ -2170,7 +2172,7 @@ pub fn run() -> Result<()> {
                 println!("=== {} starting the reviews you queued", local_clock());
                 let mut command = Command::new(crate::fsx::me()?);
                 command.args(["round", "--user"]).stdin(Stdio::null());
-                let mut round = proc::spawn(&mut command)?;
+                let mut round = eevee_os::process::spawn_in_session(&mut command)?;
                 let mut tick = || {
                     syncs.tick();
                     polls.tick();
@@ -2179,7 +2181,7 @@ pub fn run() -> Result<()> {
                     free_idle_asks(&mut asks_looked);
                     settles.tick(&state);
                 };
-                if proc::wait_ticking(&mut round, None, false, &mut tick) == Ended::Stopped {
+                if proc::wait_ticking(&mut round, None, &mut tick) == Ended::Stopped {
                     return Err(proc::stopped());
                 }
                 polls.round_ended();
@@ -2210,7 +2212,7 @@ pub fn run() -> Result<()> {
                 polls.polled(syncs.round_started);
                 let mut command = Command::new(crate::fsx::me()?);
                 command.arg("round").stdin(Stdio::null());
-                let mut round = proc::spawn(&mut command)?;
+                let mut round = eevee_os::process::spawn_in_session(&mut command)?;
                 let mut tick = || {
                     syncs.tick();
                     polls.tick();
@@ -2219,7 +2221,7 @@ pub fn run() -> Result<()> {
                     free_idle_asks(&mut asks_looked);
                     settles.tick(&state);
                 };
-                if proc::wait_ticking(&mut round, None, false, &mut tick) == Ended::Stopped {
+                if proc::wait_ticking(&mut round, None, &mut tick) == Ended::Stopped {
                     return Err(proc::stopped());
                 }
                 polls.round_ended();
@@ -2227,7 +2229,7 @@ pub fn run() -> Result<()> {
             proc::check()?;
         }
     })();
-    proc::ignore_signals();
+    signals::ignore();
     backfills.stop();
     // Each Ask conversation's running turn ends with a note, its queue held (src/ask_chat.rs).
     crate::ask_chat::stop_host();

@@ -503,19 +503,22 @@ fn stop_finishing(state: &Path, run_id: &str, name: &str) -> Result<String> {
         lock.join(crate::status::FINISHING).exists()
             && fs::read_to_string(lock.join("run_id")).is_ok_and(|r| r.trim() == run_id)
     });
-    let Some((lock, pid)) =
-        lock.and_then(|lock| Some((lock.clone(), crate::lock::holder(&lock, "whooper-review")?)))
-    else {
+    let Some((lock, pid)) = lock.and_then(|lock| {
+        Some((
+            lock.clone(),
+            crate::lock::holder(state, &lock, "whooper-review")?,
+        ))
+    }) else {
         return Ok(format!("{name} is not running"));
     };
     unsafe { libc::kill(pid as i32, libc::SIGTERM) };
     let deadline = std::time::Instant::now() + STOP_WAIT;
-    while crate::lock::holder(&lock, "whooper-review") == Some(pid)
+    while crate::lock::holder(state, &lock, "whooper-review") == Some(pid)
         && std::time::Instant::now() < deadline
     {
         std::thread::sleep(std::time::Duration::from_millis(100));
     }
-    if crate::lock::holder(&lock, "whooper-review") == Some(pid) {
+    if crate::lock::holder(state, &lock, "whooper-review") == Some(pid) {
         fail!("whooper-stop: stopped {name}'s teardown, but it still cleans up after a minute");
     }
     Ok(format!(

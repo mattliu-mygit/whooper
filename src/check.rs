@@ -78,7 +78,7 @@ pub fn check(state: &Path) -> Result<()> {
             .is_some_and(|r| r["user"] != true && r["step"] != "reviews");
     let asked = beside.unwrap_or_else(|| jiff::Timestamp::now().as_second());
     if beside.is_none() && !already {
-        if lock::holder(&state.join("run.lock"), "whooper-run").is_none() {
+        if lock::holder(state, &state.join("run.lock"), "whooper-run").is_none() {
             crate::fail!(
                 "whooper-check: whooper run is not running, so no round starts; Start in Prompting Time, or bin/whooper run, starts it"
             );

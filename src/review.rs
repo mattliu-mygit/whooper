@@ -76,6 +76,7 @@ use crate::proc::{self, Ended};
 use crate::status::{NOT_REVIEWED, PROGRESS, STOPPED_BY_USER, failure_cause};
 use crate::work::{list_failed, mark_new_commits, write_record};
 use crate::{agent, checkouts, lock, prompt};
+use eevee_os::signals;
 use eevee_os::spawn::Spawn;
 
 pub mod env_place;
@@ -852,7 +853,7 @@ fn run_agent(
             // A CLI that gave up reaching the model while the limit passed waiting for the Mac to
             // be online ran out of time.
             None if ended == Ended::Exited(agent::DROPPED)
-                && !proc::stopping()
+                && !signals::stopping()
                 && std::time::Instant::now() >= deadline =>
             {
                 return Ok(Ended::TimedOut);
@@ -1365,7 +1366,7 @@ impl Review {
         command.envs(env.iter().map(|(k, v)| (k, v)));
         self.seal_step(&mut command);
         command.stdin(Stdio::null());
-        let mut child = proc::spawn(&mut command)?;
+        let mut child = eevee_os::process::spawn_in_session(&mut command)?;
         if let Some(watch) = &self.watch {
             watch.started(child.id() as i32);
         }
@@ -1538,7 +1539,7 @@ impl Review {
             if stop.load(std::sync::atomic::Ordering::SeqCst) {
                 return;
             }
-            let Ok(mut child) = proc::spawn(&mut command) else {
+            let Ok(mut child) = eevee_os::process::spawn_in_session(&mut command) else {
                 failed("the connections step did not start, so the review has no connections.json");
                 return;
             };
@@ -1546,7 +1547,7 @@ impl Review {
             if let Some(exclude) = &exclude {
                 exclude(group);
             }
-            let ended = proc::wait_ticking(&mut child, None, false, &mut || {
+            let ended = proc::wait_ticking(&mut child, None, &mut || {
                 if stop.load(std::sync::atomic::Ordering::SeqCst) {
                     proc::stop_tree(group);
                 }
@@ -1620,7 +1621,7 @@ impl Review {
         let activity = self.activity.clone();
         let thread = std::thread::spawn(move || {
             use std::sync::atomic::Ordering::SeqCst;
-            let stopped = || stop.load(SeqCst) || proc::stopping();
+            let stopped = || stop.load(SeqCst) || signals::stopping();
             let failed = |why: &str| {
                 eprintln!("whooper-review: {why}");
                 if let Some(a) = &activity {
@@ -1628,13 +1629,13 @@ impl Review {
                     a.fail(name, Some("no test_gaps.json".into()));
                 }
             };
-            let ended = match proc::spawn(&mut command) {
+            let ended = match eevee_os::process::spawn_in_session(&mut command) {
                 Ok(mut child) => {
                     let group = child.id() as i32;
                     if let Some(exclude) = &exclude {
                         exclude(group);
                     }
-                    Some(proc::wait_ticking(&mut child, None, false, &mut || {
+                    Some(proc::wait_ticking(&mut child, None, &mut || {
                         if stop.load(SeqCst) {
                             proc::stop_tree(group);
                         }
@@ -1712,7 +1713,7 @@ impl Review {
             let until = std::time::Instant::now() + GO_LOCK_WAIT;
             while !said.exists()
                 && !thread.is_finished()
-                && !proc::stopping()
+                && !signals::stopping()
                 && std::time::Instant::now() < until
             {
                 std::thread::sleep(Duration::from_millis(100));
@@ -2322,7 +2323,7 @@ impl Review {
                         // database's data folder from nothing, sets up from the image instead, as
                         // with no store, in what is left of the setup's time, and the log keeps
                         // why; one that ran out of that time ends the review as a setup would.
-                        Err(e) if !proc::stopping() && place.setup_time_left() => {
+                        Err(e) if !signals::stopping() && place.setup_time_left() => {
                             let reason =
                                 e.message.trim_start_matches("whooper-review: ").to_string();
                             self.note(
@@ -3036,7 +3037,7 @@ impl Review {
     /// then the teardown script runs, and the worktrees go, and the lock with the work folder.
     fn cleanup(self, result: Result<()>) -> Result<()> {
         let result = match result {
-            Err(e) if proc::stopping() && e.code != 130 => Err(proc::stopped()),
+            Err(e) if signals::stopping() && e.code != 130 => Err(proc::stopped()),
             other => other,
         };
         if let Err(e) = &result {
@@ -3181,7 +3182,7 @@ impl Review {
             && !self.run.join("submit.json").exists())
         .then(|| crate::fixes::wanted(&self.run))
         .filter(|c| !c.is_empty())?;
-        if proc::stopping() {
+        if signals::stopping() {
             eprintln!("whooper-review: no automatic fixes: the review is stopping");
             return None;
         }
@@ -3758,11 +3759,11 @@ impl Review {
             place.reap_if_stopping();
         }
         // From now on a signal stops only the teardown script, so it cannot cut the cleanup short.
-        proc::clear();
+        signals::clear();
         // The snapshot, and any environment of the review's a provider still has, go first.
         // The review's sandbox's teardown shows as the teardown step, with the sandbox's peak memory.
         if let Some(place) = self.place.take() {
-            let sandbox = place.sandbox().is_some() && !proc::stopping();
+            let sandbox = place.sandbox().is_some() && !signals::stopping();
             if sandbox {
                 self.act(|a| a.start("teardown"));
             }
@@ -3846,7 +3847,7 @@ impl Review {
                 if let Some(checkout) = checkout {
                     crate::cleanups::unpend(checkout);
                 }
-                proc::clear();
+                signals::clear();
             }
         }
         self.phase("cleanup");
@@ -3862,7 +3863,7 @@ impl Review {
         let clone_lock = has_clone
             .then(|| lock::clone_write_for(&core.join(".git"), CLEANUP_LOCK_WAIT))
             .flatten();
-        if has_clone && clone_lock.is_none() && !proc::stopping() {
+        if has_clone && clone_lock.is_none() && !signals::stopping() {
             eprintln!(
                 "whooper-review: another command held the lock on {} for {} minutes, so the review cleaned its worktrees without it",
                 core.display(),

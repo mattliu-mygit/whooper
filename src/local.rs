@@ -30,6 +30,7 @@ use crate::ask_chat::Kind;
 use crate::config::{self, Whooper};
 use crate::fsx::{self, Exit, Result};
 use crate::proc::{self, Ended};
+use eevee_os::signals;
 use eevee_os::spawn::Spawn;
 
 fn die(message: impl Into<String>) -> Exit {
@@ -584,8 +585,8 @@ pub fn review_local(args: &[String]) -> Result<()> {
         .stdin(Stdio::null())
         .stdout(fs::File::create(&printed)?)
         .stderr(fs::File::create(&errors)?);
-    proc::catch_signals();
-    let mut child = proc::spawn(&mut command)?;
+    signals::catch();
+    let mut child = eevee_os::process::spawn_in_session(&mut command)?;
     // The review prints its run folder as soon as it makes it.
     let run = loop {
         if let Some(line) =
@@ -600,7 +601,7 @@ pub fn review_local(args: &[String]) -> Result<()> {
                 said.trim()
             )));
         }
-        if proc::stopping() {
+        if signals::stopping() {
             proc::stop_tree(child.id() as i32);
             return Err(proc::stopped());
         }
@@ -634,8 +635,8 @@ pub fn review_local(args: &[String]) -> Result<()> {
         })
     });
     let group = child.id() as i32;
-    let ended = proc::wait_ticking(&mut child, None, false, &mut || {
-        if proc::stopping() {
+    let ended = proc::wait_ticking(&mut child, None, &mut || {
+        if signals::stopping() {
             proc::stop_tree(group);
         }
     });
