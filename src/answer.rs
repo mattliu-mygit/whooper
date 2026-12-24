@@ -59,11 +59,20 @@ impl Place {
     }
 
     /// Removes the job's folder with everything in it, once every agent of the job has ended, so
-    /// what waits there is no request of theirs.
+    /// what waits there is no request of theirs, and the text --print saved for their requests'
+    /// confirmations. A chat's saved text stays, since the chat outlives the job's agents.
     pub fn remove(&self) {
         if let Ok(folder) = Folder::new(&self.state, &self.run_id) {
             let _ = folder.remove();
         }
+        let shown = shown_file(&self.state, &self.run_id, None, "x");
+        let Some(shown) = shown.parent() else { return };
+        for entry in std::fs::read_dir(shown).into_iter().flatten().flatten() {
+            if !entry.file_name().to_string_lossy().starts_with("chat-") {
+                let _ = std::fs::remove_file(entry.path());
+            }
+        }
+        let _ = std::fs::remove_dir(shown);
     }
 
     /// Removes the job's folder when nothing waits in it any more, such as once its last session
@@ -240,4 +249,31 @@ fn shown_file(state: &Path, run_id: &str, chat: Option<&str>, request: &str) -> 
         .join(".shown")
         .join(run_id)
         .join(name)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn removing_a_job_removes_its_saved_confirmations_but_a_chats() {
+        let state = tempfile::tempdir().unwrap();
+        let place = Place::new(
+            state.path(),
+            "run-1",
+            "Whooper review: o/r#1".into(),
+            "whooper-review",
+        );
+        let own = shown_file(state.path(), "run-1", None, "abc");
+        let chat = shown_file(state.path(), "run-1", Some("c1"), "def");
+        let other = shown_file(state.path(), "run-2", None, "ghi");
+        for file in [&own, &chat, &other] {
+            std::fs::create_dir_all(file.parent().unwrap()).unwrap();
+            std::fs::write(file, "{}").unwrap();
+        }
+        place.remove();
+        assert!(!own.exists());
+        assert!(chat.exists());
+        assert!(other.exists());
+    }
 }
