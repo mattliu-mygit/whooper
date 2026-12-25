@@ -109,6 +109,21 @@ def read_only(db):
         return sqlite3.connect(f"{db.as_uri()}?immutable=1", uri=True)
 
 
+def recorded_cwd(folder):
+    """The working directory a Claude Code project folder's sessions record, or None."""
+    for session in sorted(folder.glob("*.jsonl")):
+        with open(session, errors="replace") as lines:
+            for line in lines:
+                if '"cwd"' in line:
+                    try:
+                        cwd = json.loads(line).get("cwd")
+                    except json.JSONDecodeError:
+                        continue
+                    if cwd:
+                        return cwd
+    return None
+
+
 def claude_folder(path):
     """The name of Claude Code's project folder for a working directory."""
     return re.sub(r"[^A-Za-z0-9]", "-", str(path))
@@ -588,16 +603,22 @@ class Plan:
                 self.add(Link(link, link.with_name(renamed(link.name)), moved))
 
     def claude_projects(self):
+        """Claude Code's project folders of the moved folders and the folders inside them. A folder's
+        name can't tell /a/b-c from /a/b/c, so the working directory its sessions record decides."""
         if not CLAUDE_PROJECTS.is_dir():
             return
-        pairs = sorted(((claude_folder(o), claude_folder(n)) for o, n in self.moved.items()),
-                       key=lambda p: -len(p[0]))
         for folder in sorted(CLAUDE_PROJECTS.iterdir()):
-            for old, new in pairs:
-                rest = folder.name[len(old):]
-                if folder.name.startswith(old) and (rest == "" or rest.startswith("-")):
-                    self.add(Move(folder, CLAUDE_PROJECTS / (new + rest), "Claude Code's sessions of a moved folder"))
-                    break
+            cwd = recorded_cwd(folder)
+            for old, new in sorted(self.moved.items(), key=lambda p: -len(str(p[0]))):
+                rest = folder.name[len(claude_folder(old)):]
+                if not folder.name.startswith(claude_folder(old)) or rest[:1] not in ("", "-"):
+                    continue
+                inside = cwd == str(old) or cwd.startswith(f"{old}/") if cwd else not rest
+                if not inside:
+                    continue
+                self.add(Move(folder, CLAUDE_PROJECTS / (claude_folder(new) + rest),
+                              "Claude Code's sessions of a moved folder"))
+                break
 
     def report(self):
         agents = CONFIG_HOME / "devin/AGENTS.md"
