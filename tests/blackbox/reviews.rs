@@ -377,7 +377,8 @@ fn status_leaves_its_reviews_to_show_versions_and_names_the_reviews_a_cause_hold
     let waits = r.waiting(2 * HOUR, 13, "docker_unavailable");
     let removed = r.stopped(3 * HOUR, 14, "docker_unavailable");
     remove(&removed);
-    let plain: Value = serde_json::from_str(&r.w.ok(&["status"])).unwrap();
+    // Through r.command, as r.status() runs, which sets the time zone its times are in.
+    let plain: Value = serde_json::from_slice(&r.command(&["status"]).stdout).unwrap();
     let mut full = r.status();
     let reviews = full.as_object_mut().unwrap().remove("reviews").unwrap();
     // Without --reviews the status is the same but for the reviews, which the page reads elsewhere.
@@ -391,7 +392,8 @@ fn status_leaves_its_reviews_to_show_versions_and_names_the_reviews_a_cause_hold
     assert_eq!(at_cause, [&json!(name(&waits))]);
     // Every review of the PR, newest first, each as status --reviews gives it but with no stack.
     let shown: Value =
-        serde_json::from_str(&r.w.ok(&["show", &name(&earlier), "--versions"])).unwrap();
+        serde_json::from_slice(&r.command(&["show", &name(&earlier), "--versions"]).stdout)
+            .unwrap();
     let ids: Vec<&Value> = shown["versions"]
         .as_array()
         .unwrap()

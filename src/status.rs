@@ -747,6 +747,10 @@ fn is_record(name: &str) -> bool {
     Path::new(name).extension().is_some_and(|e| e == "json") && name != crate::intent::FILE
 }
 
+/// The version of what pr_files saves, which saved values keep across new builds (cache::Index);
+/// bump it as SUMMARY_VERSION. tests::a_summary_is_what_summary_version_names pins one.
+const PR_FILES_VERSION: u32 = 1;
+
 /// The files of a PR's folder under prs/ that the lists read (pr_files): its records and its intent.
 fn is_pr_file(name: &str) -> bool {
     Path::new(name).extension().is_some_and(|e| e == "json")
@@ -809,7 +813,7 @@ pub fn branches_of(repo: &str, pr: i64, entry: &Value) -> Option<Branches> {
 const LIST_FILES: &[&str] = &["submit.json", crate::details::FILE, crate::stack::FILE];
 
 /// The version of what list_files saves, which saved values keep across new builds (cache::Index);
-/// bump it as SUMMARY_VERSION.
+/// bump it as SUMMARY_VERSION. tests::a_summary_is_what_summary_version_names pins one.
 const LIST_FILES_VERSION: u32 = 1;
 
 /// What whooper reviews reads of a run's LIST_FILES: {posted, the review submit.json says it posted,
@@ -1285,7 +1289,7 @@ impl<'a> Reader<'a> {
                 "prs",
                 &state.join("prs"),
                 is_pr_file,
-                "pr files 1",
+                &format!("pr files {PR_FILES_VERSION}"),
             )),
             pr_folders: RefCell::default(),
             rechecks: fs::read_dir(state.join("rechecks"))
@@ -2247,10 +2251,9 @@ pub fn since_time(text: &str) -> Result<Timestamp> {
 /// What whooper-reviews prints for Whooper's page: one review per PR, its newest run, when that run
 /// started at or after since, or always without since, or when it started before since and waits on
 /// the user, so that no window leaves one out; newest first. A PR's older runs are left out: they are
-/// earlier attempts, which the review's page reaches from whooper-status's runs of its PR, and a run
-/// that failed before a newer one succeeded no longer needs the user. Each has the fields whooper-status
-/// gives its reviews and item, its status format 2 item, or null once the user removed it; unlike
-/// whooper-status, it lists them all. It prints the whole window at once, about 1 KB a review, so
+/// earlier attempts, which the review's page reaches from whooper show --versions, and a run that
+/// failed before a newer one succeeded no longer needs the user. Each has the fields whooper status
+/// --reviews gives its reviews and item, its status format 2 item, or null once the user removed it. It prints the whole window at once, about 1 KB a review, so
 /// Prompting Time's 8 MiB output limit holds about 8,000; page the output if a window nears that.
 /// Beside them it gives the queued requests, the reviews that start soon (queued, as whooper-status
 /// gives them), and the lists' stacks, each PR with the user's own GitHub review of it (github,
@@ -3986,7 +3989,8 @@ mod tests {
             "diff --git a/a.go b/a.go\n--- a/a.go\n+++ b/a.go\n@@ -1 +1 @@\n-a\n+b\n",
         )
         .unwrap();
-        let mut summary = summarize(&run, &findings_schema().unwrap());
+        let schema = findings_schema().unwrap();
+        let mut summary = summarize(&run, &schema);
         summary["ended_at"] = Value::Null;
         assert_eq!(SUMMARY_VERSION, 1);
         assert_eq!(
@@ -4000,6 +4004,110 @@ mod tests {
                 "additions": 1, "deletions": 1, "changed_files": 1, "ended_at": null,
                 "rebased": null, "follow_up": null, "unposted": false}),
             "{summary}"
+        );
+        // And the fields the run above leaves null, each from a run of its own, and what list_files and
+        // pr_files save, pinned by a hash of what they give: a change here needs SUMMARY_VERSION,
+        // LIST_FILES_VERSION, or PR_FILES_VERSION bumped, whichever's values changed, and the hash
+        // updated.
+        let variant = |name: &str, files: &[(&str, Value)]| {
+            let folder = state.path().join("runs").join(name);
+            fs::create_dir_all(&folder).unwrap();
+            for entry in fs::read_dir(&run).unwrap().flatten() {
+                fs::copy(entry.path(), folder.join(entry.file_name())).unwrap();
+            }
+            for (file, value) in files {
+                fs::write(folder.join(file), value.to_string()).unwrap();
+            }
+            folder
+        };
+        let submit = |status: &str| {
+            json!({"status": status, "request": {"event": "COMMENT", "body": "b", "comments": []},
+                "response": {"id": 7, "submitted_at": "2031-07-27T10:00:00Z", "state": "COMMENTED",
+                    "commit_id": "h1"},
+                "fixes": if status == "posting" { json!({"head": "h2"}) } else { Value::Null },
+                "error": "HTTP 422"})
+        };
+        let runs = [
+            variant(
+                "20310727T010247Z-12",
+                &[
+                    ("failure.txt", json!("the review ran past its limit")),
+                    (
+                        "failure.json",
+                        json!({"id": "time_limit", "summary": "The review ran past its time limit", "scope": "pr"}),
+                    ),
+                ],
+            ),
+            variant(
+                "20310727T010248Z-12",
+                &[(NOT_REVIEWED, json!({"state": "closed"}))],
+            ),
+            variant("20310727T010249Z-12", &[("submit.json", submit("posted"))]),
+            variant("20310727T010250Z-12", &[("submit.json", submit("posting"))]),
+            variant(
+                "20310727T010251Z-12",
+                &[(crate::rebase::REBASED, json!({"head_sha": "h3"}))],
+            ),
+            variant(
+                "20310727T010252Z-12",
+                &[(crate::follow_up::FILE, json!({"items": []}))],
+            ),
+            variant(
+                "20310727T010253Z-12",
+                &[
+                    ("submit.json", submit("posted")),
+                    (
+                        crate::details::FILE,
+                        json!({"reviewers": [{"login": "sam", "state": "APPROVED"}], "head_sha": "h1", "fetched_at": "2031-07-27T11:00:00Z", "labels": ["x"]}),
+                    ),
+                    (
+                        crate::stack::FILE,
+                        json!({"fetched_at": "2031-07-27T11:00:00Z", "cut": false, "prs": [
+                    {"repo": "example-org/example-repo", "pr": 12, "state": "open", "fork": false, "base_ref": "main",
+                        "head_ref": "a", "title": "T", "draft": false, "head_sha": "h1", "reviews": [], "body": "x"}]}),
+                    ),
+                ],
+            ),
+        ];
+        let mut summaries: Vec<Value> = runs
+            .iter()
+            .map(|folder| {
+                let mut summary = summarize(folder, &schema);
+                summary["ended_at"] = Value::Null;
+                if summary["posted"].is_object() {
+                    summary["posted"]["at"] = Value::Null;
+                }
+                json!([summary, list_files(folder)])
+            })
+            .collect();
+        let prs = state.path().join("prs").join("example-org-example-repo-12");
+        fs::create_dir_all(&prs).unwrap();
+        fs::write(
+            prs.join("h1.json"),
+            json!({"started_at": "2031-07-27T10:00:00Z"}).to_string(),
+        )
+        .unwrap();
+        fs::write(
+            prs.join(crate::intent::FILE),
+            json!({"state": "parked", "at": 1_900_000_100}).to_string(),
+        )
+        .unwrap();
+        summaries.push(pr_files(&prs));
+        let given = Value::Array(summaries).to_string();
+        assert_eq!(
+            (
+                SUMMARY_VERSION,
+                LIST_FILES_VERSION,
+                PR_FILES_VERSION,
+                cache::hash(&given)
+            ),
+            (
+                1,
+                1,
+                1,
+                "1c3bfe347c38dd67e680dc346b24697bf2cbc62f0d7556f869bc8eba39b4d3b7".to_string()
+            ),
+            "{given}"
         );
     }
 
