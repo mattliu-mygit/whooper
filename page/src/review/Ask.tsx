@@ -59,6 +59,14 @@ export function createAsk(store: PageStore, quiet: () => boolean = () => false) 
       setOpen(true);
     },
   );
+  // A job the user started from elsewhere on the page, such as Generate fixes, opens the panel on
+  // its conversation.
+  createEffect(store.chatToShow, (wanted) => {
+    if (!wanted) return;
+    setCurrent({ kind: "chat", id: wanted.chat });
+    setPanelTab("ask");
+    setOpen(true);
+  });
   return {
     open,
     current,

@@ -635,6 +635,8 @@ export function createPageStore(link: HostLink) {
 
   // The runs whose PR details whooper details reads now, for the page's Refresh or on its own.
   const [detailsReads, setDetailsReads] = createSignal<readonly string[]>([]);
+  // The conversation a job the user just started asks the Ask panel to show, such as the fix agent's.
+  const [chatToShow, setChatToShow] = createSignal<{ chat: string } | null>(null);
   // The runs whose PR details the page read on its own as it opened them, each once a page load.
   const detailsOnOpen = new Set<string>();
 
@@ -872,11 +874,15 @@ export function createPageStore(link: HostLink) {
    * started. */
   async function startFixes(): Promise<FixesStarted> {
     const id = runId();
+    let started: FixesStarted | null = null;
     try {
-      return (await call("fixes", [id, "--json"])) as FixesStarted;
+      started = (await call("fixes", [id, "--json"])) as FixesStarted;
+      return started;
     } finally {
       // The job, and its chat, which the review's chats read lists.
       if (openRun() === id) await Promise.all([readReview(id), readChats(id)]);
+      // The Ask panel then opens on the fix agent's conversation, as the swarm's start opens its first.
+      if (started && openRun() === id) setChatToShow({ chat: started.chat });
     }
   }
 
@@ -1502,6 +1508,9 @@ export function createPageStore(link: HostLink) {
     startSwarm,
     startCapture,
     startFixes,
+    /** The conversation the Ask panel should switch to, set once each time a job such as Generate fixes
+     * starts one; null until then. */
+    chatToShow,
     /** One side of a capture's frame of the open review, a screenshot as a data URL or an output's text. */
     captureSide: async (capture: number, frame: number, side: "base" | "head") =>
       (await readCall("show-review", [runId(), "--capture", String(capture), String(frame), side])) as CaptureSide,
