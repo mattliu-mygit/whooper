@@ -1,0 +1,779 @@
+#!/usr/bin/env python3
+"""Moves one Mac's Whooper data to Wooper's names, once, after Whooper was renamed Wooper.
+
+Wooper reads only its own names, so this script moves what Whooper left under the old ones:
+
+    scripts/rename-from-whooper --dry-run            # prints every step and changes nothing
+    scripts/rename-from-whooper                      # moves the data
+    scripts/rename-from-whooper --move-checkouts     # and the checkouts whose folder names say whooper
+    scripts/rename-from-whooper --list-old-sandboxes # lists the provider environments labelled
+                                                     # product=whooper, and changes nothing
+
+Before a run without --dry-run: quit Prompting Time, which stops `whooper run` and its reviews; let
+any other whooper process end, such as a kept sandbox's keeper; and update the checkout Prompting
+Time runs the plugin from to Wooper (its manifest named wooper, bin/wooper built). The script
+refuses while any of those isn't so, and refuses a step whose new name is already taken. Every file
+it edits is copied first into a backup folder beside the state folder, which also logs each move,
+ref, and remote it changed.
+
+What it changes, all found from HOME and the XDG variables (XDG_STATE_HOME, XDG_CONFIG_HOME,
+XDG_CACHE_HOME, EEVEE_STATE, EEVEE_CONFIG):
+
+1. The state, config, and cache folders: <base>/whooper becomes <base>/wooper.
+2. Names in them: every file or folder in the state folder whose name says whooper (such as a run's
+   asks/1.whooper.log, a repo key like owner-whooper); in the cache, the repo-key folders and the
+   clones' .git/whooper-* files, not the files of checkouts; in the config folder, its own files.
+3. The state's JSON records (not transcripts): the old folders' paths, moved checkouts' paths, a
+   renamed repository's owner/whooper and owner-whooper, and the Ask chats' "Whooper review:"
+   context; the state folder's shell scripts, such as notify.sh, and the config folder's files
+   (config.toml, setup and teardown scripts) wholly, case kept: Whooper, whooper, WHOOPER.
+4. The working directories of the sessions in Whooper's own Devin session store.
+5. The cache's clones: refs/whooper* become refs/wooper*, each clone's checkouts are repaired
+   (`git worktree repair`) for the moved folder, and a renamed repository's remote is renamed.
+6. eevee: the [whooper] table of its config, the renamed repository's environment file and every
+   environment file's text, the product's usage and requests files, and the renamed repository's
+   build folder, whose clone's remote is renamed. eevee rebuilds the stores at its next sync, since
+   the environment files changed; the renamed repository's old stores, which no file names any
+   more, it evicts.
+7. With --move-checkouts: the plugin's checkout and its repository's main checkout, when their
+   folder names say whooper, move to the new name; every worktree of the repository is repaired
+   and the remote renamed.
+8. Prompting Time: the plugin's record plugins/whooper.json becomes wooper.json, naming the moved
+   folder, its log follows, and config.json's text is renamed (image names). Its database holds no
+   plugin's name; the script only checks that, read-only.
+9. Links named whooper or pointing at whooper paths in ~/.agents/skills, ~/.claude/skills, and
+   ~/.local/bin, and Claude Code's project folders of the moved folders.
+
+Image names in the environment files and configs change too: push the images under the new names
+before the next review on a provider.
+"""
+
+import argparse
+import hashlib
+import json
+import os
+import re
+import shutil
+import sqlite3
+import subprocess
+import sys
+import time
+from pathlib import Path
+
+OLD, NEW = "whooper", "wooper"
+
+
+def renamed(text):
+    """text with every Whooper, whooper, and WHOOPER in Wooper's spelling, case kept."""
+    return text.replace("Whooper", "Wooper").replace("whooper", "wooper").replace("WHOOPER", "WOOPER")
+
+
+def says_old(name):
+    return OLD in name.lower()
+
+
+def absolute_env(variable, default):
+    value = os.environ.get(variable, "")
+    return Path(value) if value.startswith("/") else default
+
+
+HOME = Path(os.environ["HOME"])
+STATE_HOME = absolute_env("XDG_STATE_HOME", HOME / ".local/state")
+CONFIG_HOME = absolute_env("XDG_CONFIG_HOME", HOME / ".config")
+CACHE_HOME = absolute_env("XDG_CACHE_HOME", HOME / ".cache")
+EEVEE_STATE = absolute_env("EEVEE_STATE", STATE_HOME / "eevee")
+EEVEE_CONFIG = absolute_env("EEVEE_CONFIG", CONFIG_HOME / "eevee/config.toml")
+PT_DATA = HOME / "Library/Application Support/com.promptingtime.desktop"
+LINK_FOLDERS = [HOME / ".agents/skills", HOME / ".claude/skills", HOME / ".local/bin"]
+CLAUDE_PROJECTS = HOME / ".claude/projects"
+
+ROOTS = {
+    "state": (STATE_HOME / OLD, STATE_HOME / NEW),
+    "config": (CONFIG_HOME / OLD, CONFIG_HOME / NEW),
+    "cache": (CACHE_HOME / OLD, CACHE_HOME / NEW),
+}
+
+
+def git(*args, cwd):
+    return subprocess.run(["git", *args], cwd=cwd, capture_output=True, text=True, check=True).stdout
+
+
+def read_only(db):
+    """db opened for reading. An older SQLite can't open a WAL database read-only without its -shm
+    file, which only an open writer keeps, so then nothing is writing it and immutable is safe."""
+    try:
+        con = sqlite3.connect(f"{db.as_uri()}?mode=ro", uri=True)
+        con.execute("SELECT count(*) FROM sqlite_master").fetchone()
+        return con
+    except sqlite3.OperationalError:
+        return sqlite3.connect(f"{db.as_uri()}?immutable=1", uri=True)
+
+
+def claude_folder(path):
+    """The name of Claude Code's project folder for a working directory."""
+    return re.sub(r"[^A-Za-z0-9]", "-", str(path))
+
+
+# ---------------------------------------------------------------------------------------------
+# Steps. Each is planned from the data as it is now and runs where the data is by then.
+
+
+class Step:
+    """One change: says what it does, checks what it needs, and does it."""
+
+    def problems(self, planned_targets):
+        return []
+
+    def run(self, backup):
+        raise NotImplementedError
+
+
+class Move(Step):
+    """Renames src to dst. `taken` is where dst's name is while planning, when src's folder moves
+    earlier in the run."""
+
+    def __init__(self, src, dst, why="", taken=None):
+        self.src, self.dst, self.why = Path(src), Path(dst), why
+        self.taken = Path(taken) if taken else self.dst
+
+    def __str__(self):
+        return f"move {self.src} -> {self.dst}" + (f"  ({self.why})" if self.why else "")
+
+    def problems(self, planned_targets):
+        if os.path.lexists(self.taken) or self.dst in planned_targets:
+            return [f"{self.taken} is there already, so {self.src.name} can't take its name"]
+        planned_targets.add(self.dst)
+        parent = self.dst.parent
+        while not parent.exists():
+            parent = parent.parent
+        if os.path.lexists(self.src) and os.lstat(self.src).st_dev != os.stat(parent).st_dev:
+            return [f"{self.src} and {self.dst} are on different disks; move it by hand"]
+        return []
+
+    def run(self, backup):
+        self.dst.parent.mkdir(parents=True, exist_ok=True)
+        os.rename(self.src, self.dst)
+        backup.log("moves.log", f"{self.src}\t{self.dst}")
+
+
+class Edit(Step):
+    """Rewrites a file's text; `now` is where it is while planning, `then` where it is by then."""
+
+    def __init__(self, now, then, change, what):
+        self.now, self.then, self.change, self.what = Path(now), Path(then), change, what
+
+    def __str__(self):
+        return f"edit {self.then}  ({self.what})"
+
+    def run(self, backup):
+        text = self.then.read_text()
+        new = self.change(text)
+        if new == text:
+            return
+        backup.keep(self.then)
+        temporary = self.then.with_name(f".{self.then.name}.rename-tmp")
+        temporary.write_text(new)
+        os.chmod(temporary, os.stat(self.then).st_mode & 0o7777)
+        os.replace(temporary, self.then)
+
+
+class Refs(Step):
+    """Renames a clone's refs/whooper* refs in one transaction."""
+
+    def __init__(self, clone_then, refs):
+        self.clone, self.refs = Path(clone_then), refs
+
+    def __str__(self):
+        return f"rename {len(self.refs)} refs refs/{OLD}* -> refs/{NEW}* in {self.clone}"
+
+    def run(self, backup):
+        lines = []
+        for name, oid in self.refs:
+            lines.append(f"create {renamed(name)} {oid}")
+            lines.append(f"delete {name} {oid}")
+            backup.log("refs.log", f"{self.clone}\t{name}\t{renamed(name)}\t{oid}")
+        subprocess.run(["git", "update-ref", "--stdin"], cwd=self.clone, check=True,
+                       input="\n".join(lines) + "\n", text=True)
+        # git leaves the old refs' folders behind, empty.
+        for folder in (self.clone / ".git/refs").iterdir():
+            if says_old(folder.name) and folder.is_dir():
+                for parent, _, _ in os.walk(folder, topdown=False):
+                    if not os.listdir(parent):
+                        os.rmdir(parent)
+
+
+class Repair(Step):
+    def __init__(self, repo_then, worktrees_then):
+        self.repo, self.worktrees = Path(repo_then), [Path(w) for w in worktrees_then]
+
+    def __str__(self):
+        return f"git worktree repair in {self.repo}: {len(self.worktrees)} worktrees"
+
+    def run(self, backup):
+        there = [str(w) for w in self.worktrees if w.exists()]
+        subprocess.run(["git", "worktree", "repair", *there], cwd=self.repo, check=True,
+                       capture_output=True)
+
+
+class Remote(Step):
+    def __init__(self, repo_then, remote, url):
+        self.repo, self.remote, self.url = Path(repo_then), remote, url
+
+    def __str__(self):
+        return f"git remote set-url {self.remote} {renamed(self.url)} in {self.repo} (was {self.url})"
+
+    def run(self, backup):
+        backup.log("remotes.log", f"{self.repo}\t{self.remote}\t{self.url}")
+        git("remote", "set-url", self.remote, renamed(self.url), cwd=self.repo)
+
+
+class Link(Step):
+    """Replaces the link `old` with `new` pointing at `target`."""
+
+    def __init__(self, old, new, target):
+        self.old, self.new, self.target = Path(old), Path(new), target
+
+    def __str__(self):
+        return f"link {self.new} -> {self.target}  (replaces {self.old} -> {os.readlink(self.old)})"
+
+    def problems(self, planned_targets):
+        if self.new != self.old and (os.path.lexists(self.new) or self.new in planned_targets):
+            return [f"{self.new} is there already"]
+        planned_targets.add(self.new)
+        return []
+
+    def run(self, backup):
+        backup.log("links.log", f"{self.old}\t{os.readlink(self.old)}")
+        os.unlink(self.old)
+        os.symlink(self.target, self.new)
+
+
+class Remove(Step):
+    def __init__(self, path, why):
+        self.path, self.why = Path(path), why
+
+    def __str__(self):
+        return f"remove {self.path}  ({self.why})"
+
+    def run(self, backup):
+        backup.log("removed.log", str(self.path))
+        os.unlink(self.path)
+
+
+class DevinSessions(Step):
+    """Points the sessions of Whooper's own Devin store at the moved folders."""
+
+    def __init__(self, db_then, change, count):
+        self.db, self.change, self.count = Path(db_then), change, count
+
+    def __str__(self):
+        return f"update {self.count} sessions' working directories in {self.db}"
+
+    def run(self, backup):
+        source = sqlite3.connect(self.db)
+        copy = backup.path(self.db)
+        copy.parent.mkdir(parents=True, exist_ok=True)
+        with sqlite3.connect(copy) as target:
+            source.backup(target)
+        with source:
+            rows = source.execute("SELECT id, working_directory, workspace_dirs FROM sessions").fetchall()
+            for id_, directory, dirs in rows:
+                source.execute(
+                    "UPDATE sessions SET working_directory = ?, workspace_dirs = ? WHERE id = ?",
+                    (self.change(directory) if directory else directory,
+                     self.change(dirs) if dirs else dirs, id_))
+        source.close()
+
+
+class Backup:
+    """The folder that keeps every edited file's old text and logs every other change."""
+
+    def __init__(self):
+        self.folder = STATE_HOME / f"{NEW}-rename-backup-{time.strftime('%Y%m%dT%H%M%S')}"
+
+    def path(self, file):
+        return self.folder / "files" / str(Path(file)).lstrip("/")
+
+    def keep(self, file):
+        copy = self.path(file)
+        copy.parent.mkdir(parents=True, exist_ok=True)
+        shutil.copy2(file, copy)
+
+    def log(self, name, line):
+        self.folder.mkdir(parents=True, exist_ok=True)
+        with open(self.folder / name, "a") as f:
+            f.write(line + "\n")
+
+
+# ---------------------------------------------------------------------------------------------
+# Planning
+
+
+def bounded(old, new, after):
+    """A substitution of the text old, not followed by a character that would make it a longer name."""
+    return (re.compile(re.escape(old) + after), new)
+
+
+class Plan:
+    def __init__(self, move_checkouts):
+        self.steps = []
+        self.notes = []
+        self.move_checkouts = move_checkouts
+        self.moved = {}  # old path -> new path, for every folder this plan moves
+        record = PT_DATA / "plugins" / f"{OLD}.json"
+        self.record = json.loads(record.read_text()) if record.exists() else None
+        self.plugin_folder = Path(self.record["folder"]) if self.record else None
+        self.owners = self.renamed_repo_owners()
+
+    def add(self, step):
+        self.steps.append(step)
+
+    # Paths ---------------------------------------------------------------------------------
+
+    def renamed_repo_owners(self):
+        """The owners of a repository named whooper that Whooper's config or eevee names."""
+        owners = set()
+        config = ROOTS["config"][0] / "config.toml"
+        if config.exists():
+            for owner, name in re.findall(r'\[repos\."([^"/]+)/([^"]+)"\]', config.read_text()):
+                if name.lower() == OLD:
+                    owners.add(owner)
+        environments = EEVEE_CONFIG.parent / "environments"
+        if environments.is_dir():
+            for owner in environments.iterdir():
+                if (owner / f"{OLD}.json").exists():
+                    owners.add(owner.name)
+        return sorted(owners)
+
+    def checkouts(self):
+        """(main checkout, the plugin's checkout) whose folder names say whooper, as (old, new)."""
+        if not self.plugin_folder or not (self.plugin_folder / ".git").exists():
+            return []
+        common = Path(git("rev-parse", "--path-format=absolute", "--git-common-dir",
+                          cwd=self.plugin_folder).strip())
+        main = common.parent
+        found = []
+        for folder in [main, self.plugin_folder]:
+            if says_old(folder.name) and folder not in [f for f, _ in found]:
+                found.append((folder, folder.with_name(renamed(folder.name))))
+        return found
+
+    def path_changes(self):
+        """The substitutions that point a recorded path or repository at its new name."""
+        pairs = [(str(old), str(new)) for old, new in self.moved.items()]
+        pairs.sort(key=lambda p: -len(p[0]))
+        changes = [bounded(old, new, r"(?=[/\"'\s:]|$)") for old, new in pairs]
+        for owner in self.owners:
+            changes.append(bounded(f"{owner}/{OLD}", f"{owner}/{NEW}", r"(?![A-Za-z0-9_-])"))
+            changes.append(bounded(f"{owner}-{OLD}", f"{owner}-{NEW}", r"(?![A-Za-z0-9_])"))
+        changes.append((re.compile(r'("context": ?")Whooper review: '), r"\1Wooper review: "))
+        # A saved PR description names each saved image by this address (src/description.rs).
+        changes.append((re.compile(r"\bwhooper-image:(?=\d)"), "wooper-image:"))
+        return changes
+
+    def repoint(self, text):
+        # Built once, on the first call, after build() named every folder that moves.
+        if not hasattr(self, "_changes"):
+            self._changes = self.path_changes()
+        for pattern, new in self._changes:
+            text = pattern.sub(new, text)
+        return text
+
+    # Steps ---------------------------------------------------------------------------------
+
+    def build(self):
+        for kind, (old, new) in ROOTS.items():
+            if old.exists():
+                self.add(Move(old, new, f"Wooper's {kind} folder"))
+                self.moved[old] = new
+        if self.move_checkouts:
+            for old, new in self.checkouts():
+                self.moved[old] = new
+        self.state()
+        self.config()
+        self.cache()
+        self.eevee()
+        if self.move_checkouts:
+            self.checkout_steps()
+        self.prompting_time()
+        self.links()
+        self.claude_projects()
+        self.report()
+
+    def state(self):
+        old_root, new_root = ROOTS["state"]
+        if not old_root.exists():
+            return
+        # Names, deepest first, so each rename's folder is still where the walk found it.
+        for folder, dirs, files in os.walk(old_root, topdown=False):
+            for name in files + dirs:
+                if says_old(name):
+                    parent = Path(folder).relative_to(old_root)
+                    self.add(Move(new_root / parent / name, new_root / parent / renamed(name),
+                                  "a name Wooper reads", taken=Path(folder, renamed(name))))
+        # The records' text.
+        for folder, dirs, files in os.walk(old_root):
+            for name in files:
+                path = Path(folder, name)
+                rel = path.relative_to(old_root)
+                then = new_root / renamed(str(rel))
+                record = name.endswith((".json", ".jsonl")) and not any(
+                    word in name for word in ("transcript", "devin-config", ".bak"))
+                script = folder == str(old_root) and name.endswith(".sh")
+                if not (record or script) or path.is_symlink():
+                    continue
+                try:
+                    text = path.read_bytes()
+                except OSError:
+                    continue
+                if OLD.encode() not in text.lower():
+                    continue
+                text = text.decode("utf-8", "replace")
+                if script:
+                    self.add(Edit(path, then, renamed, "a script of the state folder, every whooper"))
+                elif self.repoint(text) != text:
+                    self.add(Edit(path, then, self.repoint, "recorded paths and repository names"))
+        db = old_root / "devin-sessions/cli/sessions.db"
+        if db.exists():
+            con = read_only(db)
+            rows = con.execute("SELECT working_directory, workspace_dirs FROM sessions").fetchall()
+            con.close()
+            count = sum(1 for d, w in rows if (d and self.repoint(d) != d) or (w and self.repoint(w) != w))
+            if count:
+                self.add(DevinSessions(new_root / "devin-sessions/cli/sessions.db", self.repoint, count))
+
+    def config(self):
+        old_root, new_root = ROOTS["config"]
+        if not old_root.exists():
+            return
+        for path in sorted(old_root.iterdir()):
+            then = new_root / renamed(path.name)
+            if says_old(path.name):
+                self.add(Move(new_root / path.name, then, "a file of Wooper's config folder",
+                              taken=old_root / renamed(path.name)))
+            if path.is_file() and ".bak" not in path.name and says_old(path.read_text(errors="replace")):
+                self.add(Edit(path, then, renamed, "every whooper"))
+
+    def cache(self):
+        old_root, new_root = ROOTS["cache"]
+        if not old_root.exists():
+            return
+        for kind in sorted(p for p in old_root.iterdir() if p.is_dir()):
+            for key in sorted(p for p in kind.iterdir() if says_old(p.name)):
+                self.add(Move(new_root / kind.name / key.name, new_root / kind.name / renamed(key.name),
+                              "a renamed repository's folder", taken=kind / renamed(key.name)))
+        repos = old_root / "repos"
+        for clone in sorted(repos.iterdir()) if repos.is_dir() else []:
+            if not (clone / ".git").is_dir():
+                continue
+            then = new_root / "repos" / renamed(clone.name)
+            for entry in sorted((clone / ".git").iterdir()):
+                if says_old(entry.name):
+                    self.add(Move(then / ".git" / entry.name, then / ".git" / renamed(entry.name),
+                                  "a file Wooper keeps in its clone", taken=clone / ".git" / renamed(entry.name)))
+            refs = [line.split(" ", 1)[::-1] for line in git(
+                "for-each-ref", "--format=%(objectname) %(refname)", cwd=clone).splitlines()]
+            refs = [(name, oid) for name, oid in refs if name.startswith(f"refs/{OLD}")]
+            if refs:
+                self.add(Refs(then, refs))
+            worktrees = [Path(line[len("worktree "):]) for line in git(
+                "worktree", "list", "--porcelain", cwd=clone).splitlines() if line.startswith("worktree ")]
+            worktrees = [w for w in worktrees if w != clone]
+            if worktrees:
+                self.add(Repair(then, [self.repoint(str(w)) for w in worktrees]))
+            self.remote_steps(clone, then)
+
+    def remote_steps(self, repo_now, repo_then):
+        for line in git("remote", "-v", cwd=repo_now).splitlines():
+            remote, url, kind = line.split()[:3]
+            if kind == "(fetch)" and any(re.search(rf"[/:]{re.escape(o)}/{OLD}(\.git)?/?$", url)
+                                         for o in self.owners):
+                self.add(Remote(repo_then, remote, url))
+
+    def eevee(self):
+        if EEVEE_CONFIG.exists() and says_old(EEVEE_CONFIG.read_text()):
+            self.add(Edit(EEVEE_CONFIG, EEVEE_CONFIG, renamed, f"the [{OLD}] table and any other whooper"))
+        environments = EEVEE_CONFIG.parent / "environments"
+        for owner in sorted(environments.iterdir()) if environments.is_dir() else []:
+            for file in sorted(owner.glob("*.json")):
+                then = file
+                if file.stem == OLD and owner.name in self.owners:
+                    then = owner / f"{NEW}.json"
+                    self.add(Move(file, then, "the renamed repository's environment file"))
+                if says_old(file.read_text()):
+                    self.add(Edit(file, then, renamed, "every whooper: images, variables, files"))
+        stores = EEVEE_STATE / "stores"
+        for kind in ["usage", "requests"]:
+            file = stores / kind / f"{OLD}.json"
+            if file.exists():
+                self.add(Move(file, stores / kind / f"{NEW}.json", f"Wooper's {kind} in eevee's stores"))
+                self.add(Edit(file, stores / kind / f"{NEW}.json", renamed, "the product's name"))
+        lock = stores / "usage" / f".{OLD}.lock"
+        if lock.exists():
+            self.add(Remove(lock, "the old product's lock file; eevee makes Wooper's"))
+        for owner in self.owners:
+            folder = stores / "repos" / owner / OLD
+            if folder.exists():
+                then = folder.with_name(NEW)
+                self.add(Move(folder, then, "the renamed repository's build records and clone"))
+                if (folder / "clone/.git").exists():
+                    self.remote_steps(folder / "clone", then / "clone")
+
+    def checkout_steps(self):
+        found = self.checkouts()
+        if not found:
+            return
+        common = Path(git("rev-parse", "--path-format=absolute", "--git-common-dir",
+                          cwd=self.plugin_folder).strip())
+        main_old = common.parent
+        worktrees = [Path(line[len("worktree "):]) for line in git(
+            "worktree", "list", "--porcelain", cwd=main_old).splitlines() if line.startswith("worktree ")]
+        # The main checkout moves first, so a worktree inside it would move with it.
+        for old, new in sorted(found, key=lambda p: p[0] != main_old):
+            self.add(Move(old, new, "a checkout whose folder name says whooper"))
+        main_then = self.moved.get(main_old, main_old)
+        others = [Path(self.repoint(str(w))) for w in worktrees if w != main_old]
+        self.add(Repair(main_then, others))
+        self.remote_steps(main_old, main_then)
+
+    def prompting_time(self):
+        plugins = PT_DATA / "plugins"
+        if self.record is not None:
+            record = dict(self.record)
+            record["folder"] = self.repoint(record["folder"])
+            if record.get("source", {}).get("kind") == "folder":
+                record["source"] = dict(record["source"], path=self.repoint(record["source"]["path"]))
+            text = json.dumps(record, indent=2) + "\n"
+            self.add(Move(plugins / f"{OLD}.json", plugins / f"{NEW}.json", "Prompting Time's record of the plugin"))
+            self.add(Edit(plugins / f"{OLD}.json", plugins / f"{NEW}.json", lambda _: text,
+                          f"its folder: {record['folder']}"))
+        log = plugins / f"{OLD}.log"
+        if log.exists():
+            self.add(Move(log, plugins / f"{NEW}.log", "the plugin's log"))
+        config = PT_DATA / "config.json"
+        if config.exists() and says_old(config.read_text()):
+            self.add(Edit(config, config, renamed, "image names"))
+        db = PT_DATA / "prompting-time.sqlite3"
+        if db.exists():
+            con = read_only(db)
+            hits = []
+            for (table,) in con.execute("SELECT name FROM sqlite_master WHERE type = 'table'"):
+                columns = [c[1] for c in con.execute(f'PRAGMA table_info("{table}")')]
+                if columns:
+                    where = " OR ".join(f'CAST("{c}" AS TEXT) LIKE ?' for c in columns)
+                    n = con.execute(f'SELECT count(*) FROM "{table}" WHERE {where}',
+                                    [f"%{OLD}%"] * len(columns)).fetchone()[0]
+                    if n:
+                        hits.append(f"{table}: {n}")
+            con.close()
+            self.notes.append("Prompting Time's database: " + (
+                f"rows that mention {OLD}, left as they are: " + ", ".join(hits) if hits
+                else f"no row mentions {OLD}; nothing to change"))
+
+    def links(self):
+        for folder in LINK_FOLDERS:
+            for link in sorted(folder.iterdir()) if folder.is_dir() else []:
+                if not link.is_symlink():
+                    continue
+                target = os.readlink(link)
+                if not (says_old(link.name) or says_old(target)):
+                    continue
+                moved = self.repoint(target)
+                # Inside the plugin's checkout, its own files took the new names (bin/wooper,
+                # skills/use-wooper), whether or not the checkout moves.
+                if self.plugin_folder:
+                    for root in {str(self.plugin_folder), self.repoint(str(self.plugin_folder))}:
+                        if moved.startswith(root + "/"):
+                            moved = root + renamed(moved[len(root):])
+                self.add(Link(link, link.with_name(renamed(link.name)), moved))
+
+    def claude_projects(self):
+        if not CLAUDE_PROJECTS.is_dir():
+            return
+        pairs = sorted(((claude_folder(o), claude_folder(n)) for o, n in self.moved.items()),
+                       key=lambda p: -len(p[0]))
+        for folder in sorted(CLAUDE_PROJECTS.iterdir()):
+            for old, new in pairs:
+                rest = folder.name[len(old):]
+                if folder.name.startswith(old) and (rest == "" or rest.startswith("-")):
+                    self.add(Move(folder, CLAUDE_PROJECTS / (new + rest), "Claude Code's sessions of a moved folder"))
+                    break
+
+    def report(self):
+        agents = CONFIG_HOME / "devin/AGENTS.md"
+        if agents.exists():
+            n = sum(says_old(line) for line in agents.read_text().splitlines())
+            if n:
+                self.notes.append(f"{agents}: {n} lines mention {OLD}; edit them by hand")
+        images = set()
+        read = [ROOTS["config"][0] / "config.toml", PT_DATA / "config.json",
+                *(EEVEE_CONFIG.parent / "environments").glob("*/*.json")]
+        for file in read:
+            if file.exists():
+                images.update(re.findall(r"[\w.-]+/[\w.-]+/" + NEW + r"[\w.-]*:[\w.-]+",
+                                         renamed(file.read_text(errors="replace"))))
+        if images:
+            self.notes.append("Images the edited files now name, which must exist before the next review on a "
+                              "provider: " + ", ".join(sorted(images)))
+        if self.plugin_folder:
+            stale = self.plugin_folder / "bin" / OLD
+            if os.path.lexists(stale):
+                self.notes.append(f"{self.repoint(str(stale))} is the old binary; delete it once Wooper runs")
+        if os.environ.get(f"{OLD.upper()}_CONFIG"):
+            self.notes.append(f"{OLD.upper()}_CONFIG is set; Wooper reads {NEW.upper()}_CONFIG instead")
+        self.notes.append("Environments on providers labelled product=" + OLD +
+                          ": run this script with --list-old-sandboxes to list them")
+
+    # Checks --------------------------------------------------------------------------------
+
+    def refusals(self):
+        problems = list(running(self))
+        if self.plugin_folder:
+            folder = self.plugin_folder
+            manifest = folder / "prompting-time-plugin.json"
+            name = json.loads(manifest.read_text()).get("name") if manifest.exists() else None
+            if name != NEW or not (folder / "bin" / NEW).exists():
+                problems.append(f"{folder} doesn't hold Wooper yet (its manifest names {name!r}, "
+                                f"bin/{NEW} {'is' if (folder / 'bin' / NEW).exists() else 'is not'} built); "
+                                "update it first")
+        planned = set()
+        for step in self.steps:
+            problems.extend(step.problems(planned))
+        return problems
+
+
+def running(plan):
+    """The processes that would see the data move under them, except this script and its parents."""
+    def ps(columns):
+        out = subprocess.run(["ps", "-axo", columns], capture_output=True, text=True).stdout
+        rows = {}
+        for line in out.splitlines():
+            parts = line.split(None, 2)
+            if len(parts) >= 2 and parts[0].isdigit():
+                rows[int(parts[0])] = parts[1:]
+        return rows
+
+    # comm is the program's path, which may hold spaces, as Prompting Time.app's does.
+    programs = ps("pid=,ppid=,comm=")
+    arguments = ps("pid=,args=")
+    table = {pid: (int(row[0]), " ".join(row[1:]), " ".join(arguments.get(pid, [])))
+             for pid, row in programs.items()}
+    mine, pid = set(), os.getpid()
+    while pid in table and pid not in mine:
+        mine.add(pid)
+        pid = table[pid][0]
+    paths = [str(p) for p in [*(old for old, _ in ROOTS.values()), plan.plugin_folder] if p]
+    for pid, (_, program, args) in sorted(table.items()):
+        if pid in mine:
+            continue
+        name = os.path.basename(program)
+        if name in (OLD, "prompting-time") or name.startswith(f"{OLD}-") or any(p in args for p in paths):
+            yield f"process {pid} runs: {args[:160]}"
+    db = PT_DATA / "prompting-time.sqlite3"
+    if db.exists():
+        holders = subprocess.run(["lsof", "-t", "--", str(db)], capture_output=True, text=True).stdout.split()
+        for pid in holders:
+            yield f"process {pid} has Prompting Time's database open"
+
+
+# ---------------------------------------------------------------------------------------------
+# Old sandboxes
+
+
+def list_old_sandboxes():
+    """Lists, on every provider in eevee's config, the environments labelled product=whooper."""
+    import tomllib
+
+    config = tomllib.loads(EEVEE_CONFIG.read_text()) if EEVEE_CONFIG.exists() else {}
+    providers = config.get("providers", {})
+    if not providers:
+        print(f"eevee's config {EEVEE_CONFIG} names no provider.")
+        return 0
+    # Whooper's owner label: the first 8 bytes of the SHA-256 of its state folder's path, in hex.
+    owner = hashlib.sha256(str(STATE_HOME.resolve() / OLD).encode()).hexdigest()[:16]
+    print(f"This Mac's environments carry owner={owner}.")
+    failed = 0
+    for name, table in providers.items():
+        options = {k: v for k, v in table.items() if k != "command"}
+        try:
+            environments = provider_list(table["command"], options, {"product": OLD})
+        except Exception as e:  # noqa: BLE001: one provider's failure shouldn't hide another's list
+            print(f"{name}: couldn't list: {e}")
+            failed = 1
+            continue
+        print(f"{name}: {len(environments)} environments labelled product={OLD}")
+        for env in environments:
+            labels = env.get("labels", {})
+            mark = " (this Mac's)" if labels.get("owner") == owner else ""
+            shown = " ".join(f"{k}={v}" for k, v in sorted(labels.items()))
+            print(f"  {env['id']}  {env.get('state', '?')}{mark}  {shown}")
+    return failed
+
+
+def provider_list(command, options, labels):
+    """Calls an eevee provider's list over its JSON-RPC lines on stdin and stdout."""
+    # eevee starts a provider's command with `serve` (eevee-sandbox's client).
+    child = subprocess.Popen([*command, "serve"], stdin=subprocess.PIPE, stdout=subprocess.PIPE,
+                             stderr=subprocess.DEVNULL, text=True)
+    try:
+        def call(id_, method, params):
+            child.stdin.write(json.dumps({"jsonrpc": "2.0", "id": id_, "method": method, "params": params}) + "\n")
+            child.stdin.flush()
+            for line in child.stdout:
+                message = json.loads(line)
+                if message.get("id") == id_:
+                    if "error" in message:
+                        raise RuntimeError(message["error"].get("message", message["error"]))
+                    return message["result"]
+            raise RuntimeError("the provider ended without an answer")
+
+        call(1, "initialize", {"contract_versions": [1], "options": options})
+        return call(2, "list", {"labels": labels})["environments"]
+    finally:
+        child.stdin.close()
+        try:
+            child.wait(timeout=5)
+        except subprocess.TimeoutExpired:
+            child.kill()
+
+
+# ---------------------------------------------------------------------------------------------
+
+
+def main():
+    parser = argparse.ArgumentParser(description=__doc__.split("\n\n")[0])
+    parser.add_argument("--dry-run", action="store_true", help="print every step and change nothing")
+    parser.add_argument("--move-checkouts", action="store_true",
+                        help="also move the plugin's checkout and its main checkout to the new name")
+    parser.add_argument("--list-old-sandboxes", action="store_true",
+                        help=f"list the provider environments labelled product={OLD} and change nothing")
+    args = parser.parse_args()
+    if args.list_old_sandboxes:
+        return list_old_sandboxes()
+
+    plan = Plan(args.move_checkouts)
+    plan.build()
+    problems = plan.refusals()
+    if args.dry_run:
+        for step in plan.steps:
+            print(f"would {step}")
+    if problems:
+        print("would refuse:" if args.dry_run else "refused, changing nothing:")
+        for problem in problems:
+            print(f"  {problem}")
+        if not args.dry_run:
+            return 1
+    if not args.dry_run:
+        backup = Backup()
+        for step in plan.steps:
+            print(step, flush=True)
+            step.run(backup)
+    for note in plan.notes:
+        print(f"note: {note}")
+    print(f"{len(plan.steps)} steps; nothing changed." if args.dry_run
+          else f"Done: {len(plan.steps)} steps. Old copies and logs are in {backup.folder}.")
+    return 0
+
+
+if __name__ == "__main__":
+    sys.exit(main())

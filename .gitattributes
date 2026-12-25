@@ -1,0 +1,2 @@
+# A one-off migration script, which release archives leave out (scripts/build-release uses git archive).
+scripts/rename-from-* export-ignore
