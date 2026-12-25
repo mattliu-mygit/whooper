@@ -86,8 +86,11 @@ export function createCodeRegions(props: {
         return;
       }
       // A language without regions needs no tokens, so Explain this code's rows come with the first draw.
+      // Its scan stays the same object as the Diff's tokens come again: a new one made new folds and
+      // separators, the Diff drew again, and a file Pierre colours anew on each draw, such as a
+      // .dockerignore, sent new tokens, without end, which hung the page.
       if (!languageOf(path)) {
-        setScanned({ path, scan: null });
+        setScanned((now) => (now?.path === path && now.scan === null ? now : { path, scan: null }));
         return;
       }
       if (!tokens) return;

@@ -1,5 +1,7 @@
 import { screen, waitFor, within } from "@testing-library/dom";
-import { parsePatchFiles } from "solid-ditto";
+import { createRoot, flush } from "solid-js";
+import { parsePatchFiles, type DiffTokens } from "solid-ditto";
+import { createCodeRegions } from "./CodeRegions";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { REGIONS_PATCH } from "./fixtures";
 import { scanOf } from "./test/tokens";
@@ -78,6 +80,25 @@ describe("regions of code", () => {
     const scan = (await scanOf(fileOf(path), path))!;
     expect(scan.regions.filter((region) => region.kind === "tests").map((region) => region.label)).toEqual(["Test TestPassedWithin", "Test TestComputePassRate", "Test TestComputePassRateRejectsBigK"]);
     expect(await scanOf(fileOf(TS), "notes/readme.md")).toBeNull();
+  });
+
+  it("keeps a file of a language without regions the same folds and lines as its Diff's tokens come again, so the Diff doesn't draw again", () => {
+    // A .dockerignore's Diff sent new tokens on each draw; new folds made it draw again, without end.
+    const path = ".dockerignore";
+    const file = parsePatchFiles("diff --git a/.dockerignore b/.dockerignore\nnew file mode 100644\n--- /dev/null\n+++ b/.dockerignore\n@@ -0,0 +1,2 @@\n+target\n+dist\n").flatMap((patch) => patch.files)[0];
+    const { regions, dispose } = createRoot((dispose) => ({ regions: createCodeRegions({ path: () => path, file: () => file, keep: () => [], target: () => null, root: () => undefined }), dispose }));
+    // Read as the Diff reads them, after each new tokens.
+    const seen: unknown[][] = [];
+    const read = () => seen.push([regions.folds(), regions.separators(), regions.highlights(), regions.css(), regions.explainLines()[0]?.key]);
+    regions.onTokens({ old: new Map(), new: new Map() } as unknown as DiffTokens);
+    flush();
+    read();
+    expect(seen[0][4]).toBe(`${path}\u0000lines 1–2`);
+    regions.onTokens({ old: new Map(), new: new Map() } as unknown as DiffTokens);
+    flush();
+    read();
+    seen[1].forEach((value, index) => expect(value).toBe(seen[0][index]));
+    dispose();
   });
 
   it("folds a new file's imports and long types to their first line, with a thin line above each region, and never a changed file's changed imports", async () => {
