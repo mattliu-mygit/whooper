@@ -1,6 +1,6 @@
 import { createSignal, createStore, snapshot } from "solid-js";
 import { withSession } from "./sessions";
-import { connectHost, MAX_CALL_ARGS, type HostLink } from "solid-ditto/plugin-page";
+import { connectHost, createReader, MAX_CALL_ARGS, type HostLink } from "solid-ditto/plugin-page";
 import {
   fixIncluded,
   type AddedComment,
@@ -33,7 +33,8 @@ import {
 } from "./protocol";
 import type { FeedbackState } from "solid-ditto";
 import { keepSame } from "./same";
-import { assemble, firstPaths, nextBatch, partsArg, type ReadParts } from "./diffParts";
+import { assemble, changedPaths, firstPaths, nextBatch, partsArg, type ReadParts } from "./diffParts";
+import { warm } from "./highlighter";
 import { commentLabel, TITLE } from "./text";
 
 /** What a route shows: the list of reviews, the past reviews, the causes that stop every review, the
@@ -455,39 +456,30 @@ export function createPageStore(link: HostLink) {
     }
   }
 
-  /** The reads that run now, by what they read, such as status or show-review <run-id>, each with
-   * the requests that wait for the one read more after it, or null when none do. */
-  const runningReads = new Map<string, { again: (() => void)[] | null }>();
-  /**
-   * Runs read, which reads what key names, unless a read of key runs already: then the request waits
-   * for one more read, which starts when the running one ends and which every request meanwhile
-   * shares, since the running one may have started before what changed. So at most one read of each
-   * key runs, and the last to end started after the last request. Resolves once a read that started
-   * after the request ended; read never rejects.
-   */
-  function coalesce(key: string, read: () => Promise<void>): Promise<void> {
-    const running = runningReads.get(key);
-    if (running) return new Promise((resolve) => (running.again ??= []).push(resolve));
-    const entry: { again: (() => void)[] | null } = { again: null };
-    runningReads.set(key, entry);
-    return read().finally(() => {
-      runningReads.delete(key);
-      const waiting = entry.again;
-      if (waiting) void coalesce(key, read).then(() => waiting.forEach((resolve) => resolve()));
-    });
+  // A read asked for while the same read runs, as on each notice that files changed, runs once more
+  // after it, and every ask meanwhile shares that run's answer, which the page applies once.
+  const reader = createReader({ call: readCall });
+  /** The answers the page took from the reader, so an answer that several asks share applies once. */
+  const taken = new WeakSet<object>();
+  /** Reads what `action` with `args` prints through the reader; null for an answer another ask took. */
+  async function read(action: string, args: string[] = []): Promise<unknown> {
+    const answer = await reader.read(action, args);
+    if (answer === null || typeof answer !== "object") return answer;
+    if (taken.has(answer)) return null;
+    taken.add(answer);
+    return answer;
   }
 
   /**
    * What attempt resolves with, run again READ_RETRY_MS after a failure, READ_TRIES times at most,
-   * after which it rejects with the last failure. It resolves with null once the page is gone, or
-   * after a failure while another read of key waits, since that one reads anew.
+   * after which it rejects with the last failure. It resolves with null once the page is gone.
    */
-  async function retried<T>(key: string, attempt: () => Promise<T>): Promise<T | null> {
+  async function retried<T>(attempt: () => Promise<T>): Promise<T | null> {
     for (let tries = 1; ; tries++) {
       try {
         return await attempt();
       } catch (e) {
-        if (disposed || runningReads.get(key)?.again) return null;
+        if (disposed) return null;
         if (tries >= READ_TRIES) throw e;
         await new Promise((wake) => setTimeout(wake, READ_RETRY_MS));
         if (disposed) return null;
@@ -514,66 +506,60 @@ export function createPageStore(link: HostLink) {
     return id;
   };
 
-  const readStatus = () =>
-    coalesce("status", async () => {
-      try {
-        const status = (await retried("status", () => readCall("status"))) as WhooperStatus | null;
-        // A read that finds what the page shows changes nothing, so no list draws again.
-        if (status && !same(state.status, status))
-          setState((s) => {
-            s.status = status;
-          });
-      } catch (e) {
+  const readStatus = async () => {
+    try {
+      const status = (await retried(() => read("status"))) as WhooperStatus | null;
+      // A read that finds what the page shows changes nothing, so no list draws again.
+      if (status && !same(state.status, status))
         setState((s) => {
-          s.loadError = message(e);
+          s.status = status;
         });
-      }
-    });
+    } catch (e) {
+      setState((s) => {
+        s.loadError = message(e);
+      });
+    }
+  };
 
   /** Reads what whooper processes lists, for the Processes tab, which reads it as it opens and again
    * for each change of files while it shows. */
-  const readProcesses = () =>
-    coalesce("processes", async () => {
-      try {
-        const listed = (await retried("processes", () => readCall("processes"))) as Processes | null;
-        if (listed && !same(state.processes, listed))
-          setState((s) => {
-            s.processes = listed;
-          });
-      } catch (e) {
+  const readProcesses = async () => {
+    try {
+      const listed = (await retried(() => read("processes"))) as Processes | null;
+      if (listed && !same(state.processes, listed))
         setState((s) => {
-          s.loadError = message(e);
+          s.processes = listed;
         });
-      }
-    });
+    } catch (e) {
+      setState((s) => {
+        s.loadError = message(e);
+      });
+    }
+  };
 
   // The span the lists show, kept beside the store as the route is, so a reply for a span the user
   // left is dropped.
   let span: Span = "today";
-  function readReviews() {
+  async function readReviews() {
     const asked = span;
-    const key = `reviews ${asked}`;
-    return coalesce(key, async () => {
-      if (span !== asked) return;
-      const since = sinceOf(asked);
-      const movedBefore = movesSent;
-      try {
-        const listed = (await retried(key, () => readCall("reviews", since === null ? [] : ["--since", since]))) as ReviewList | null;
-        // A read that a move in the queue overtook may give the queue from before it, which the page
-        // already shows moved; the read after the last move gives it.
-        if (moving > 0 || movesSent !== movedBefore) return;
-        if (!listed || span !== asked || (state.listedSpan === asked && same(state.listed, listed))) return;
+    const since = sinceOf(asked);
+    const movedBefore = movesSent;
+    try {
+      const listed = (await retried(() => read("reviews", since === null ? [] : ["--since", since]))) as ReviewList | null;
+      // A read that a move in the queue overtook may give the queue from before it, which the page
+      // already shows moved; the read after the last move gives it.
+      if (moving > 0 || movesSent !== movedBefore) return;
+      if (!listed || span !== asked || (state.listedSpan === asked && same(state.listed, listed))) return;
+      setState((s) => {
+        s.listed = listed;
+        s.listedSpan = asked;
+      });
+    } catch (e) {
+      if (span === asked)
         setState((s) => {
-          s.listed = listed;
-          s.listedSpan = asked;
+          s.loadError = message(e);
         });
-      } catch (e) {
-        if (span === asked)
-          setState((s) => {
-            s.loadError = message(e);
-          });
-      }
-    });
+    }
   }
 
   // The moves in the queue the page sent, how many wait for Whooper's answer, and the chain that sends
@@ -696,64 +682,64 @@ export function createPageStore(link: HostLink) {
    * what arrives after the user opened another route is dropped. A review whose PR details Whooper
    * never read, such as one a sync couldn't read, gets them read once, so its description shows its
    * images within seconds; the PR tab's Refresh reads them again, and says why when that fails. */
-  function readReview(id: string) {
-    const key = `show-review ${id}`;
-    return coalesce(key, async () => {
-      if (openRun() !== id) return;
-      try {
-        const shown = (await retried(key, () => readCall("show-review", [id]))) as Shown | null;
-        if (!shown || openRun() !== id) return;
-        if (shown.diff_files) shown.diff = assemble(shown.diff_files, partsOf(id, shown.diff_stamp));
-        if (shown.pr_details === null && shown.run?.repo && !detailsOnOpen.has(id)) {
-          detailsOnOpen.add(id);
-          void readDetails(id).catch(() => {});
-        }
-        whenNotTyping(id, "review", () => {
-          // A read that finds what the page shows changes nothing, so nothing draws again.
-          // A review that ended well comes without its steps, which its Steps view read and keeps.
-          if (stepsShown === id && shown.activity === undefined && state.shown?.run_id === id) {
-            shown.activity = state.shown.activity;
-            shown.setup_tail = state.shown.setup_tail;
-          }
-          if (state.loadError !== null || !same(state.shown, shown))
-            setState((s) => {
-              s.shown = shown;
-              s.review = reviewOf(shown, s.sessions[id]);
-              s.loadError = null;
-            });
-          if (shown.diff_files) void readDiffParts(id, shown);
-        });
-      } catch (e) {
-        if (openRun() === id)
-          setState((s) => {
-            s.loadError = message(e);
-          });
+  // The reviews whose files' grammars the page warmed, once each.
+  const warmedFor = new Set<string>();
+  async function readReview(id: string) {
+    if (openRun() !== id) return;
+    try {
+      const shown = (await retried(() => read("show-review", [id]))) as Shown | null;
+      if (!shown || openRun() !== id) return;
+      if (shown.diff_files) shown.diff = assemble(shown.diff_files, partsOf(id, shown.diff_stamp));
+      if (shown.pr_details === null && shown.run?.repo && !detailsOnOpen.has(id)) {
+        detailsOnOpen.add(id);
+        void readDetails(id).catch(() => {});
       }
-    });
+      if (!warmedFor.has(id)) {
+        warmedFor.add(id);
+        warm(changedPaths(shown));
+      }
+      whenNotTyping(id, "review", () => {
+        // A read that finds what the page shows changes nothing, so nothing draws again.
+        // A review that ended well comes without its steps, which its Steps view read and keeps.
+        if (stepsShown === id && shown.activity === undefined && state.shown?.run_id === id) {
+          shown.activity = state.shown.activity;
+          shown.setup_tail = state.shown.setup_tail;
+        }
+        if (state.loadError !== null || !same(state.shown, shown))
+          setState((s) => {
+            s.shown = shown;
+            s.review = reviewOf(shown, s.sessions[id]);
+            s.loadError = null;
+          });
+        if (shown.diff_files) void readDiffParts(id, shown);
+      });
+    } catch (e) {
+      if (openRun() === id)
+        setState((s) => {
+          s.loadError = message(e);
+        });
+    }
   }
 
   /** Reads every review of the open review's PR (whooper show --versions), which the version menu
    * numbers and the page reads the open review's hold, PR head, and queued review from: they change
    * outside its run folder, so it reads them again on every change of files, as it does the lists. */
-  function readVersions(id: string) {
-    const key = `versions ${id}`;
-    return coalesce(key, async () => {
-      if (openRun() !== id) return;
-      try {
-        const read = (await retried(key, () => readCall("show-review", [id, "--versions"]))) as { versions: StatusReview[] } | null;
-        if (!read || openRun() !== id) return;
-        const next = { run_id: id, versions: read.versions };
-        if (same(state.versions, next)) return;
+  async function readVersions(id: string) {
+    if (openRun() !== id) return;
+    try {
+      const got = (await retried(() => read("show-review", [id, "--versions"]))) as { versions: StatusReview[] } | null;
+      if (!got || openRun() !== id) return;
+      const next = { run_id: id, versions: got.versions };
+      if (same(state.versions, next)) return;
+      setState((s) => {
+        s.versions = next;
+      });
+    } catch (e) {
+      if (openRun() === id)
         setState((s) => {
-          s.versions = next;
+          s.loadError = message(e);
         });
-      } catch (e) {
-        if (openRun() === id)
-          setState((s) => {
-            s.loadError = message(e);
-          });
-      }
-    });
+    }
   }
 
   // The parts of each big diff.patch read so far, by run (readDiffParts).
@@ -790,7 +776,7 @@ export function createPageStore(link: HostLink) {
         if (batch.length === 0) return;
         let got: DiffParts | null;
         try {
-          got = (await retried(`diff ${id}`, () => readCall("show-review", [id, "--diff", partsArg(batch)]))) as DiffParts | null;
+          got = (await retried(() => readCall("show-review", [id, "--diff", partsArg(batch)]))) as DiffParts | null;
         } catch (e) {
           if (openRun() === id)
             setState((s) => {
@@ -816,20 +802,18 @@ export function createPageStore(link: HostLink) {
    * grows, which moves no box, as the panel's message box sits below its conversation and the review
    * beside it.
    */
-  function readChats(id: string) {
-    return coalesce(`chats ${id}`, async () => {
-      if (openRun() !== id) return;
-      try {
-        const read = (await readCall("show-review", [id, "--asks"])) as { chats: AskChat[] } | null;
-        if (!read || openRun() !== id || state.shown?.run_id !== id) return;
-        if (same(state.shown.chats ?? [], read.chats)) return;
-        setState((s) => {
-          if (s.shown) s.shown.chats = read.chats;
-        });
-      } catch {
-        // The chat's next change, or the review's read once it ends, reads the chats again.
-      }
-    });
+  async function readChats(id: string) {
+    if (openRun() !== id) return;
+    try {
+      const got = (await read("show-review", [id, "--asks"])) as { chats: AskChat[] } | null;
+      if (!got || openRun() !== id || state.shown?.run_id !== id) return;
+      if (same(state.shown.chats ?? [], got.chats)) return;
+      setState((s) => {
+        if (s.shown) s.shown.chats = got.chats;
+      });
+    } catch {
+      // The chat's next change, or the review's read once it ends, reads the chats again.
+    }
   }
 
   // The review whose Steps view shows (watchSteps), whose steps the page reads though it ended.
@@ -840,22 +824,20 @@ export function createPageStore(link: HostLink) {
 
   /** Reads only the open review's steps and the end of its setup.log, as whooper show --activity
    * lists them, as a running review's steps grow: the whole review takes a second to read. */
-  function readActivity(id: string) {
-    return coalesce(`activity ${id}`, async () => {
-      if (openRun() !== id) return;
-      try {
-        const read = (await readCall("show-review", [id, "--activity"])) as Pick<Shown, "activity" | "setup_tail"> | null;
-        if (!read || openRun() !== id || state.shown?.run_id !== id) return;
-        if (same(state.shown.activity, read.activity) && state.shown.setup_tail === read.setup_tail) return;
-        setState((s) => {
-          if (!s.shown) return;
-          s.shown.activity = read.activity;
-          s.shown.setup_tail = read.setup_tail;
-        });
-      } catch {
-        // The next change of the steps, or the review's read once it ends, reads them again.
-      }
-    });
+  async function readActivity(id: string) {
+    if (openRun() !== id) return;
+    try {
+      const got = (await read("show-review", [id, "--activity"])) as Pick<Shown, "activity" | "setup_tail"> | null;
+      if (!got || openRun() !== id || state.shown?.run_id !== id) return;
+      if (same(state.shown.activity, got.activity) && state.shown.setup_tail === got.setup_tail) return;
+      setState((s) => {
+        if (!s.shown) return;
+        s.shown.activity = got.activity;
+        s.shown.setup_tail = got.setup_tail;
+      });
+    } catch {
+      // The next change of the steps, or the review's read once it ends, reads them again.
+    }
   }
 
   /** Starts whooper swarm's agents on the open review, each an ask that tries to break the PR from one
@@ -899,18 +881,17 @@ export function createPageStore(link: HostLink) {
     }
   }
 
-  function readDrafts(id: string) {
-    return coalesce(`draft ${id}`, async () => {
-      if (openRun() !== id) return;
-      try {
-        const drafts = (await readCall("draft", [id])) as Drafts;
-        whenNotTyping(id, "drafts", () => {
-          if (state.review?.run_id === id && !same(state.review.drafts, drafts)) setDrafts(id, drafts);
-        });
-      } catch {
-        // whooper-show reads the drafts again on the next change.
-      }
-    });
+  async function readDrafts(id: string) {
+    if (openRun() !== id) return;
+    try {
+      const drafts = (await read("draft", [id])) as Drafts | null;
+      if (!drafts) return;
+      whenNotTyping(id, "drafts", () => {
+        if (state.review?.run_id === id && !same(state.review.drafts, drafts)) setDrafts(id, drafts);
+      });
+    } catch {
+      // whooper-show reads the drafts again on the next change.
+    }
   }
 
   // A read of the review on screen that arrives while the user types in a box that holds text, or

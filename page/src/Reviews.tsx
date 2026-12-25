@@ -1,6 +1,6 @@
 import { createMemo, createSignal, flush, For, onCleanup, onSettled, Show, untrack } from "solid-js";
 import type { JSX } from "@solidjs/web";
-import { warmHighlighter } from "./highlighter";
+import { warm } from "./highlighter";
 import { Button, ChevronDownIcon, ChevronRightIcon, ConfirmDialog, EllipsisIcon, Menu, SearchIcon, StatusDot, type MenuItem, createFeedback, FeedbackLine, type FeedbackState } from "solid-ditto";
 import manifest from "../../prompting-time-plugin.json";
 import { Details, providerName } from "./Details";
@@ -560,7 +560,7 @@ function Nothing(props: { store: PageStore; filters: ListFilters; filtered: bool
  */
 export function ReviewsTab(props: { store: PageStore; filters: ListFilters; stackPanel: StackPanelState }) {
   // The first review the user opens from the list draws its diff without loading the highlighter first.
-  onSettled(() => warmHighlighter());
+  onSettled(() => warm());
   const store = props.store;
   const f = props.filters;
   const rowOf = (review: Current): Row => {

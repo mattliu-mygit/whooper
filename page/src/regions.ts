@@ -1,9 +1,10 @@
-import { highlightCode, type CodeToken, type FileDiffMetadata } from "solid-ditto";
+import { highlightCode, type CodeToken, type DiffTokens, type FileDiffMetadata } from "solid-ditto";
 
 // Regions of code in a diff: the import block, types, constants, functions, classes, and tests a
-// file's lines hold, found from the TextMate scopes of the highlighter the diff already uses (Shiki,
-// through solid-ditto's highlightCode), so strings, comments, and template literals don't
-// fool it. Only the lines the diff draws are read: a patch's hunks, or the lines a block shows.
+// file's lines hold, found from the TextMate scopes of the tokens the Diff's own highlight made
+// (Diff's onTokens), so strings, comments, and template literals don't fool it, and the file isn't
+// highlighted a second time. Only the lines the diff draws are read: a patch's hunks, or the lines a
+// block shows.
 
 export type Kind = "imports" | "types" | "constants" | "functions" | "classes" | "tests";
 
@@ -91,18 +92,13 @@ function hunksOf(file: FileDiffMetadata): Row[][] {
   });
 }
 
-/** Lines' tokens with their columns, or null when the highlighter has no grammar. */
-async function tokenize(lines: readonly string[], language: string): Promise<Piece[][] | null> {
-  if (lines.length === 0) return [];
-  const tokens = await highlightCode(lines.join("\n"), language, { scopes: true });
-  if (!tokens) return null;
-  return lines.map((_, index) => {
-    let column = 0;
-    return (tokens[index] ?? []).map((token: CodeToken) => {
-      const piece = { text: token.content, start: column, scopes: token.scopes ?? [] };
-      column += token.content.length;
-      return piece;
-    });
+/** A line's tokens with their columns. */
+function piecesOf(tokens: readonly CodeToken[]): Piece[] {
+  let column = 0;
+  return tokens.map((token) => {
+    const piece = { text: token.content, start: column, scopes: token.scopes ?? [] };
+    column += token.content.length;
+    return piece;
   });
 }
 
@@ -191,25 +187,35 @@ const MERGES: Kind[] = ["imports", "types", "constants"];
  * declaration belongs to it. Lines at a hunk's top before any declaration belong to the one git names
  * in the hunk's header (`@@ … @@ func writeError(`). Null for a file whose language has no grammar.
  */
-export async function scanFile(file: FileDiffMetadata, path: string): Promise<Scan | null> {
+/**
+ * The regions and helpers of `file`, the file a Diff draws, from `tokens`, what that Diff's highlight
+ * made of its lines; null for a language without regions (see languageOf), and undefined while
+ * `tokens` lack a line of `file`, as when the Diff hasn't highlighted a file that shows more lines
+ * yet. Git's header of a hunk that starts inside a declaration, which the Diff doesn't draw, is
+ * highlighted alone, one line.
+ */
+export async function scanFile(file: FileDiffMetadata, path: string, tokens: DiffTokens): Promise<Scan | null | undefined> {
   const language = languageOf(path);
   if (!language) return null;
   const go = language === "go";
   const hunks: Scoped[][] = [];
-  const contexts: (Decl | null)[] = [];
+  const headers: string[] = [];
   for (const [index, rows] of hunksOf(file).entries()) {
-    // The new side's lines in order, and the old side's where the hunk removes any, each highlighted as one piece of code.
-    const news = rows.filter((row) => row.line !== null);
-    const olds = rows.some((row) => row.type === "deletion") ? rows.filter((row) => row.old !== null) : [];
-    const header = (file.hunks[index].hunkContext ?? "").trim();
-    const [newPieces, oldPieces, headerPieces] = await Promise.all([tokenize(news.map((row) => row.text), language), tokenize(olds.map((row) => row.text), language), tokenize(header ? [header] : [], language)]);
-    if (!newPieces || !oldPieces || !headerPieces) return null;
-    const pieces = new Map<Row, Piece[]>();
-    news.forEach((row, i) => pieces.set(row, newPieces[i]));
-    olds.forEach((row, i) => row.type === "deletion" && pieces.set(row, oldPieces[i]));
-    hunks.push(rows.map((row) => ({ ...row, pieces: pieces.get(row) ?? [] })));
-    contexts.push(header && file.hunks[index].additionStart > 1 ? declOf({ type: "context", line: 0, old: 0, text: header, pieces: headerPieces[0] }, go) : null);
+    const scoped: Scoped[] = [];
+    for (const row of rows) {
+      // A removed line's tokens are the old file's, every other line's the new file's.
+      const line = row.type === "deletion" ? tokens.old.get(row.old!) : tokens.new.get(row.line!);
+      if (!line) return undefined;
+      scoped.push({ ...row, pieces: piecesOf(line) });
+    }
+    hunks.push(scoped);
+    headers.push(file.hunks[index].additionStart > 1 ? (file.hunks[index].hunkContext ?? "").trim() : "");
   }
+  const headerTokens = await Promise.all(headers.map((header) => (header ? highlightCode(header, language, { scopes: true }) : null)));
+  const contexts = headers.map((header, index): Decl | null => {
+    const line = headerTokens[index]?.[0];
+    return header && line ? declOf({ type: "context", line: 0, old: 0, text: header, pieces: piecesOf(line) }, go) : null;
+  });
   const regions = regionsOf(hunks, contexts, go);
   return { regions, helpers: helpersOf(hunks, regions, go) };
 }

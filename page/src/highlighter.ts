@@ -1,5 +1,5 @@
 import { createSignal } from "solid-js";
-import { highlightCode } from "solid-ditto";
+import { warmHighlighter } from "solid-ditto";
 
 /**
  * Pierre loads the diff's highlighter, Shiki, and each language's grammar from chunks the page
@@ -26,19 +26,13 @@ export function highlighterProblem(): string | null {
   return problem();
 }
 
-let warmed = false;
 /**
- * Loads the highlighter while the page is idle, as while the lists show, so the first review the user
- * opens loads only its languages' grammars: Pierre's diffs and highlightCode share one highlighter, so
- * colouring a word as plain text loads Shiki, its theme, and its regex engine for both. A grammar is
- * left to the review that needs it: warming TypeScript's froze the list in WebKit for 650 ms, about
- * what it saves a TypeScript review's first open, and nothing for a Go one. Once a page; not in the
- * tests, where it would only add work. WebKit has no requestIdleCallback, so it waits a second there.
+ * Loads the highlighter while the page is idle (Ditto's warmHighlighter), with the grammars of the
+ * files `paths` names, so the diffs drawn next wait for neither: the list warms Shiki alone, so the
+ * first review opened loads only its languages' grammars, and a review warms its files' grammars as
+ * it opens. Not in the tests, where it would only add work.
  */
-export function warmHighlighter() {
-  if (warmed || import.meta.env.MODE === "test") return;
-  warmed = true;
-  const warm = () => void highlightCode("x", "text").catch(() => {});
-  if ("requestIdleCallback" in window) window.requestIdleCallback(warm, { timeout: 5000 });
-  else setTimeout(warm, 1000);
+export function warm(paths: readonly string[] = []) {
+  if (import.meta.env.MODE === "test") return;
+  void warmHighlighter({ paths }).catch(() => {});
 }

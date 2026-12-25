@@ -2,7 +2,7 @@ import { screen, waitFor, within } from "@testing-library/dom";
 import { parsePatchFiles } from "solid-ditto";
 import { describe, expect, it } from "vitest";
 import { NAME_RUN, REGIONS_PATCH } from "../fixtures";
-import { scanFile } from "../regions";
+import { scanOf } from "../test/tokens";
 import { explainUnits } from "./CodeExplain";
 import { fireEvent, openReview, SLOW, walkthrough } from "../test/review";
 import { getStatus } from "../test/status";
@@ -45,9 +45,9 @@ async function openGo(options: Parameters<typeof openReview>[2] = {}) {
 describe("Explain this code", () => {
   it("has a row for each function, type, and constant the change touches, and one for each hunk a file in another language has", async () => {
     const file = fileOf(GO);
-    const units = (scan: Awaited<ReturnType<typeof scanFile>>, path = GO) => explainUnits(path, file, scan).map((unit) => [unit.name, unit.start, unit.end, unit.line]);
+    const units = (scan: Awaited<ReturnType<typeof scanOf>>, path = GO) => explainUnits(path, file, scan).map((unit) => [unit.name, unit.start, unit.end, unit.line]);
     // The imports changed too, but a reader skips them.
-    expect(units(await scanFile(file, GO))).toEqual([
+    expect(units(await scanOf(file, GO))).toEqual([
       ["maxLimit", 39, 39, 39],
       ["parseLimit", 41, 51, 41],
       ["Handler.List", 53, 67, 54],
@@ -61,7 +61,7 @@ describe("Explain this code", () => {
       ["lines 80–112", 80, 112, 83],
     ]);
     // A suggested question quotes the function's lines.
-    expect(explainUnits(GO, file, await scanFile(file, GO))[1].code.split("\n")[0]).toBe("func parseLimit(r *http.Request) (int, error) {");
+    expect(explainUnits(GO, file, await scanOf(file, GO))[1].code.split("\n")[0]).toBe("func parseLimit(r *http.Request) (int, error) {");
   });
 
   it("explains a function on a click, with its callers as links and its questions sent to Ask, and shows the saved explanation again at once", async () => {

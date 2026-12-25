@@ -34,7 +34,7 @@ import { build } from "vite";
 const page = new URL("..", import.meta.url).pathname;
 // Prompting Time's PAGE_CSP, from its src-tauri/src/plugin_pages.rs; this server stands in for pt-plugin:.
 const PAGE_CSP =
-  "default-src 'none'; script-src pt-plugin:; style-src pt-plugin: 'unsafe-inline'; img-src pt-plugin: data:; font-src pt-plugin: data:; connect-src 'none'; form-action 'none'; base-uri 'none'";
+  "default-src 'none'; script-src pt-plugin: 'wasm-unsafe-eval'; worker-src blob:; style-src pt-plugin: 'unsafe-inline'; img-src pt-plugin: data:; font-src pt-plugin: data:; connect-src 'none'; form-action 'none'; base-uri 'none'";
 // A fake host's review of Go files with no overview, which opens on its Diff.
 const REVIEW = { run: "20310727T010246Z-101", title: "refactor(cache): separate the cache configuration", file: "internal/cacheconfig/config_test.go" };
 // A fake host's review with an overview, which opens on its walkthrough of two files' code.

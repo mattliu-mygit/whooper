@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { assemble, DIFF_BATCH_BYTES, nextBatch, partsArg, type ReadParts } from "./diffParts";
+import { assemble, changedPaths, DIFF_BATCH_BYTES, nextBatch, partsArg, type ReadParts } from "./diffParts";
 import type { DiffFileEntry } from "./protocol";
 
 const file = (index: number, path: string, bytes: number): DiffFileEntry => ({ index, path, old_path: path, bytes, additions: 1, deletions: 0 });
@@ -23,5 +23,12 @@ describe("a big diff's parts", () => {
     expect(partsArg([7, 0, 1, 2, 3, 9, 10])).toBe("0-3,7,9-10");
     // One part bigger than a batch still goes, alone.
     expect(nextBatch([file(0, "a", DIFF_BATCH_BYTES * 3), file(1, "b", 1)], { stamp: "s", parts: new Map() }, [])).toEqual([0]);
+  });
+
+  it("name the files a review changes, for the highlighter to warm their grammars", () => {
+    const patch = "diff --git a/x.go b/x.go\n--- a/x.go\n+++ b/x.go\n@@ -1 +1 @@\n-a\n+b\ndiff --git a/web/y.ts b/web/y.ts\n--- /dev/null\n+++ b/web/y.ts\n";
+    expect(changedPaths({ diff: patch, diff_files: null })).toEqual(["x.go", "web/y.ts"]);
+    // A deleted file has no path in diff_files.
+    expect(changedPaths({ diff: "", diff_files: [file(0, "a.rs", 1), { ...file(1, "b", 1), path: null }] })).toEqual(["a.rs"]);
   });
 });

@@ -29,7 +29,6 @@ import { addressedText, YourComments, yourComments, yourCommentsTitle } from "./
 import { gapsAt, PlaceGaps, TestGapsBlock, type PlaceGapLines } from "./TestGaps";
 import { viewHasData, viewName, type FullViewId, type ReviewViews } from "./views";
 import { provideHidden } from "./find";
-import { createNearScreen, estimatedHeight } from "./nearScreen";
 import { draftText, excerptLines, placeTexts, plain, UNDO_WORDS } from "./findText";
 
 /** The title of the section with the undo and can-break lines, which the navigator names too. */
@@ -77,11 +76,9 @@ type PlaceEntry = { place: Place; number: number };
 /** One file of a layer: its patch file, the lines the layer shows, and the places to look in them. */
 type LayerFile = { path: string; file: FileDiffMetadata | null; ranges: LineRange[]; places: PlaceEntry[] };
 type LayerEntry = { layer: Layer; number: number; files: LayerFile[] };
-/** What tells a layer file apart for drawing it once it comes near the screen: its path and lines,
- * which a re-read that changes nothing else keeps. */
+/** What tells a layer file apart for drawing it, once it comes near the screen or at once: its
+ * path and lines, which a re-read that changes nothing else keeps. */
 const fileKey = (file: LayerFile) => `${file.path}#${file.ranges.map((range) => `${range.start}-${range.end}`).join(",")}`;
-/** About how many lines a layer file's Diff draws: its lines with the 3 around each excerpt. */
-const fileLines = (file: LayerFile) => file.ranges.reduce((sum, range) => sum + range.end - range.start + 1 + 6, 0);
 /** A draft comment carries only its ID: its card reads what it says and whether it is included from the store. */
 type Note = { kind: "place"; entry: PlaceEntry } | { kind: "draft"; id: string } | { kind: "call"; text: string } | { kind: "more"; from: number } | { kind: "explain"; key: string };
 
@@ -157,6 +154,7 @@ function PlaceCode(props: { store: PageStore; id: string; entry: PlaceEntry; fil
               file={more.file() ?? file()}
               layout="unified"
               excerpt={shownLines()}
+              onTokens={regions.onTokens}
               marks={{ ranges: marks() }}
               target={regions.target()}
               css={regions.css()}
@@ -471,10 +469,14 @@ function WalkthroughView(props: Props) {
   const [target, setTarget] = createSignal<{ path: string; range: DiffTarget } | null>(null);
   const [decideOpen, setDecideOpen] = createSignal(decided.has(runId));
   let scroller: HTMLDivElement | undefined;
-  /** The layer files drawn so far: those that came near the screen and those a jump, an open place or
-   * call, or a find bar's match drew at once. */
-  const near = createNearScreen(() => scroller);
-  const drawFiles = (files: readonly LayerFile[]) => near.draw(...files.map(fileKey));
+  // Each layer file's Diff is lazy: it draws once it comes near the screen, and stays drawn, since
+  // drawing and colouring every file of a 200-file review at once froze WebKit for 11 to 19 s.
+  /** The layer files whose Diff has drawn its lines, which the find bar no longer reads itself. */
+  const [drawn, setDrawn] = createSignal<ReadonlySet<string>>(new Set());
+  /** The layer files a jump, an open place or call, or a find bar's match draws at once, wherever they are. */
+  const [eager, setEager] = createSignal<ReadonlySet<string>>(new Set());
+  const added = (now: ReadonlySet<string>, keys: readonly string[]) => (keys.every((key) => now.has(key)) ? now : new Set([...now, ...keys]));
+  const drawFiles = (files: readonly LayerFile[]) => setEager((now) => added(now, files.map(fileKey)));
   // Where the walkthrough was scrolled when a view opened in full in its place, and the button that opened it.
   let scrolledTo = 0;
   let opener: HTMLButtonElement | undefined;
@@ -715,7 +717,7 @@ function WalkthroughView(props: Props) {
     const pendingFiles = layers().flatMap((entry) => {
       if (folded(entry.layer)) return [];
       return entry.files.flatMap((file) => {
-        if (near.isDrawn(fileKey(file))) return [];
+        if (!file.file || drawn().has(fileKey(file))) return [];
         const ids = findings().filter((finding) => holderAt(finding.path, finding.line) === file).map((finding) => finding.id);
         return [{
           at: scroller?.querySelector(`[data-pending="${CSS.escape(fileKey(file))}"]`),
@@ -777,34 +779,12 @@ function WalkthroughView(props: Props) {
     return text ? plural(text.split(/\s+/).length, "word") : "none";
   };
   const fileCount = () => new Set(layers().flatMap((entry) => entry.files.map((file) => file.path))).size;
-  /** One file of a layer, drawn once it comes near the screen (createNearScreen), and until then a
-   * placeholder of about its height. */
+  /** One file of a layer: its excerpts, with the places' marks, the open place's reason, and Whooper's
+   * draft comments. Its Diff draws once it comes near the screen; until then it stands about as tall
+   * as it will draw, without the bars above and below its code. */
   function LayerFileView(fileProps: { file: LayerFile }) {
     const key = () => fileKey(fileProps.file);
-    return (
-      <Show when={near.isDrawn(key())} fallback={<PendingFile file={fileProps.file} key={key()} />}>
-        <LayerFileDiff file={fileProps.file} />
-      </Show>
-    );
-  }
-  /** A layer file not drawn yet: its path, and room for about its lines, which near watches. */
-  function PendingFile(pending: { file: LayerFile; key: string }) {
-    let box!: HTMLDivElement;
-    onSettled(() => near.observe(box, pending.key));
-    return (
-      <div
-        class="walk-file walk-file-pending"
-        data-path={pending.file.path}
-        data-pending={pending.key}
-        style={{ height: `${estimatedHeight(fileLines(pending.file))}px` }}
-        ref={(element: HTMLDivElement) => {
-          box = element;
-        }}
-      />
-    );
-  }
-  /** One file of a layer: its excerpts, with the places' marks, the open place's reason, and Whooper's draft comments. */
-  function LayerFileDiff(fileProps: { file: LayerFile }) {
+    const isDrawn = () => drawn().has(key());
     const side = () => (fileProps.file.file?.type === "deleted" ? "deletions" : "additions");
     const marks = createSameMemo((): DiffMark[] => fileProps.file.places.map((entry) => ({ id: entry.place.id, label: String(entry.number), start: entry.place.start_line, end: entry.place.end_line })));
     const placeNotes = createMemo(() => new Map(fileProps.file.places.map((entry): [string, DiffLineAnnotation<Note>] => [entry.place.id, { side: side(), lineNumber: entry.place.end_line, metadata: { kind: "place", entry } }])));
@@ -858,16 +838,30 @@ function WalkthroughView(props: Props) {
     // Explain this code's rows, each under its function's declaration.
     const explainNotes = createSameMemo(() => regions.explainLines().map(({ line, key }): DiffLineAnnotation<Note> => ({ side: "additions", lineNumber: line, metadata: { kind: "explain", key } })));
     return (
-      <div class="walk-file" data-path={fileProps.file.path} data-target={targeted() ? "" : undefined} tabindex="-1" ref={(element: HTMLDivElement) => { box = element; }}>
+      <div
+        class="walk-file"
+        data-path={fileProps.file.path}
+        data-target={targeted() ? "" : undefined}
+        data-pending={fileProps.file.file && !isDrawn() ? key() : undefined}
+        tabindex="-1"
+        ref={(element: HTMLDivElement) => {
+          box = element;
+        }}
+      >
         <Show when={fileProps.file.file} fallback={<p class="walk-note">{props.store.diffPending(fileProps.file.path) ? `Reading ${fileProps.file.path}'s diff…` : `${fileProps.file.path} isn't in the review's diff.`}</p>}>
           {(file) => (
             <>
-              <regions.Bar />
-              <Show when={more.top()}>{(gap) => <MoreLinesBar more={more} gap={gap()} />}</Show>
+              <Show when={isDrawn()}>
+                <regions.Bar />
+                <Show when={more.top()}>{(gap) => <MoreLinesBar more={more} gap={gap()} />}</Show>
+              </Show>
               <Diff<Note>
                 file={more.file() ?? file()}
                 layout="unified"
                 excerpt={shownRanges()}
+                lazy={!eager().has(key())}
+                onDraw={() => setDrawn((now) => added(now, [key()]))}
+                onTokens={regions.onTokens}
                 marks={{ ranges: marks(), onClick: (id) => toggleMark(id, fileProps.file) }}
                 target={regions.target()}
                 css={regions.css()}
@@ -884,7 +878,7 @@ function WalkthroughView(props: Props) {
                   return <NoteCard store={props.store} note={annotation().metadata} gapsOf={gapsOf} onClose={() => setOpenPlace(null)} onCloseCall={() => setOpenCall(null)} />;
                 }}
               />
-              <Show when={more.bottom()}>{(gap) => <MoreLinesBar more={more} gap={gap()} />}</Show>
+              <Show when={isDrawn() && more.bottom()}>{(gap) => <MoreLinesBar more={more} gap={gap()} />}</Show>
             </>
           )}
         </Show>

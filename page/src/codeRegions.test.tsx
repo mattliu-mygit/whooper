@@ -2,7 +2,7 @@ import { screen, waitFor, within } from "@testing-library/dom";
 import { parsePatchFiles } from "solid-ditto";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { REGIONS_PATCH } from "./fixtures";
-import { scanFile } from "./regions";
+import { scanOf } from "./test/tokens";
 import { fireEvent, openReview, SLOW } from "./test/review";
 
 // Regions of code in the Diff: the outline above a file, folded imports and types, and the
@@ -34,7 +34,7 @@ afterEach(() => {
 
 describe("regions of code", () => {
   it("finds a TypeScript file's imports, types, constants, and functions, and where its functions are named", async () => {
-    const scan = (await scanFile(fileOf(TS), TS))!;
+    const scan = (await scanOf(fileOf(TS), TS))!;
     expect(scan.regions.slice(0, 8).map((region) => [region.kind, region.label, region.start, region.end])).toEqual([
       ["imports", "Imports", 1, 7],
       ["constants", "Constants", 9, 10],
@@ -53,7 +53,7 @@ describe("regions of code", () => {
   });
 
   it("finds a changed Go file's regions, a function a hunk starts inside by git's header, and a use on a removed line", async () => {
-    const scan = (await scanFile(fileOf(GO), GO))!;
+    const scan = (await scanOf(fileOf(GO), GO))!;
     expect(scan.regions.map((region) => [region.kind, region.label, region.start, region.end, region.added, region.removed])).toEqual([
       ["imports", "Imports", 3, 11, 2, 0],
       // The hunk "@@ -34,22 +36,32 @@ func writeError(" starts inside writeError.
@@ -75,9 +75,9 @@ describe("regions of code", () => {
 
   it("finds Go tests, and nothing in a file of another language", async () => {
     const path = "internal/evaluations/passrate_test.go";
-    const scan = (await scanFile(fileOf(path), path))!;
+    const scan = (await scanOf(fileOf(path), path))!;
     expect(scan.regions.filter((region) => region.kind === "tests").map((region) => region.label)).toEqual(["Test TestPassedWithin", "Test TestComputePassRate", "Test TestComputePassRateRejectsBigK"]);
-    expect(await scanFile(fileOf(TS), "notes/readme.md")).toBeNull();
+    expect(await scanOf(fileOf(TS), "notes/readme.md")).toBeNull();
   });
 
   it("folds a new file's imports and long types to their first line, with a thin line above each region, and never a changed file's changed imports", async () => {

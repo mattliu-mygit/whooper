@@ -1,8 +1,8 @@
 import { createEffect, createMemo, createSignal, For, onCleanup, Show } from "solid-js";
-import { diffLineSelector, type DiffFold, type DiffHighlight, type DiffTarget, type DiffToken, type FileDiffMetadata } from "solid-ditto";
+import { diffLineSelector, type DiffFold, type DiffHighlight, type DiffTarget, type DiffToken, type DiffTokens, type FileDiffMetadata } from "solid-ditto";
 import { COMPACT_DIFF_CSS } from "./diffCss";
 import { provideHidden, type Hidden } from "./review/find";
-import { scanFile, lineTexts, type Helper, type Name, type Region, type Scan } from "./regions";
+import { languageOf, scanFile, lineTexts, type Helper, type Name, type Region, type Scan } from "./regions";
 import { plural } from "./text";
 import { explainUnits, type ExplainUnit } from "./review/CodeExplain";
 
@@ -50,7 +50,8 @@ function newLineOf(element: Element): number | null {
  *
  * `file` is the file the Diff draws, after any excerpt; `target` the block's own lines to scroll
  * to, which a jump from the bar replaces until it changes. Its `css`, for the Diff's prop, starts with
- * COMPACT_DIFF_CSS.
+ * COMPACT_DIFF_CSS, and its `onTokens` goes to the Diff's: the regions come from the tokens the Diff's
+ * own highlight makes, so a file is coloured once, and only once the Diff draws it.
  */
 export function createCodeRegions(props: {
   path: () => string;
@@ -66,18 +67,27 @@ export function createCodeRegions(props: {
     const now = scanned();
     return now && now.path === props.path() ? now.scan : null;
   };
+  /** What the Diff's last highlight made of the lines it draws. */
+  const [tokens, setTokens] = createSignal<DiffTokens | null>(null);
   createEffect(
-    () => ({ file: props.file(), path: props.path() }),
-    ({ file, path }) => {
+    () => ({ file: props.file(), path: props.path(), tokens: tokens() }),
+    ({ file, path, tokens }) => {
       if (!file) {
         setScanned(null);
         return;
       }
+      // A language without regions needs no tokens, so Explain this code's rows come with the first draw.
+      if (!languageOf(path)) {
+        setScanned({ path, scan: null });
+        return;
+      }
+      if (!tokens) return;
       let live = true;
-      // A failed scan draws the code without regions.
-      void scanFile(file, path).then(
+      // A failed scan draws the code without regions; tokens that lack a line of the file, which the
+      // Diff has yet to highlight again, keep the last scan.
+      void scanFile(file, path, tokens).then(
         (found) => {
-          if (live) setScanned({ path, scan: found });
+          if (live && found !== undefined) setScanned({ path, scan: found });
         },
         () => {
           if (live) setScanned({ path, scan: null });
@@ -319,6 +329,8 @@ export function createCodeRegions(props: {
     onFoldClick: toggle,
     highlights,
     onTokenClick,
+    /** For the Diff's onTokens. */
+    onTokens: (next: DiffTokens) => setTokens(next),
     target: () => jump() ?? props.target(),
   };
 }

@@ -2727,11 +2727,15 @@ change with these; then the change layer by layer, each folded once you mark it 
 show in several layers; the section's title counts each file once, as "2 files in 3 layers", and a
 draft comment, a call's line, or a place's reason shows once, in the first layer that shows its line,
 or for a reason, the layer whose mark you clicked. Each layer file's code draws once it comes within
-about two screens of the view, and stays drawn; until then it holds about its height, the find bar
-still finds its code and draft comments, and a jump to it, its place's reason, or a call in it draws it
-at once. Drawing every file of a 200-file review at once, each coloured, froze WebKit for 11 to 19 s.
-The list loads the diff's highlighter, Shiki without a language's grammar, while it is idle, so the
-first review opened loads only its languages' grammars. When Whooper
+about two screens of the view (Ditto's lazy Diff), and stays drawn; until then it holds about its
+height, the find bar still finds its code and draft comments, and a jump to it, its place's reason, or
+a call in it draws it at once. Drawing every file of a 200-file review at once, each coloured, froze
+WebKit for 11 to 19 s. A file's regions of code come from the tokens its Diff's own colouring makes,
+so no file is coloured twice. The diff's highlighter runs Shiki's regular expressions in WebAssembly,
+which Prompting Time's page policy allows: a file's first colours take a fraction of the time
+JavaScript's take in WebKit. The list loads the highlighter, Shiki without a language's grammar,
+while it is idle, so the first review opened loads only its languages' grammars, which it loads as it
+opens. When Whooper
 left out or trimmed part of the overview, one quiet line under the verdict says so, such as
 "Whooper trimmed 1 place: its lines 82–98 span 2 changes in the diff (60–88 and 92–98), so the
 walkthrough shows 82–88.", and a click lists each part with why; a second such line names each

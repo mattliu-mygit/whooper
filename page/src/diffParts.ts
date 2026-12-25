@@ -57,3 +57,9 @@ export function partsArg(indices: readonly number[]): string {
   }
   return runs.join(",");
 }
+
+/** The paths of the files a review's diff.patch changes: diff_files', or the patch's own headers. */
+export function changedPaths(shown: Pick<Shown, "diff" | "diff_files">): string[] {
+  if (shown.diff_files) return shown.diff_files.flatMap((file) => (file.path ? [file.path] : []));
+  return [...(shown.diff ?? "").matchAll(/^\+\+\+ b\/(.+)$/gm)].map((match) => match[1]);
+}

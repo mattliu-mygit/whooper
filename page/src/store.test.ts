@@ -24,7 +24,7 @@ function storeWithHost() {
   const calls = (action: string) => posted.flatMap((m) => (m.type === "call" && m.action === action ? [m.args] : []));
   /** Lets the promises waiting on a reply go on. */
   const settle = async () => {
-    for (let i = 0; i < 10; i++) await Promise.resolve();
+    for (let i = 0; i < 20; i++) await Promise.resolve();
   };
   /** Answers the read of the open review's chats, whooper show --asks, once the store sent it. */
   const replyChats = async () => {
@@ -43,6 +43,7 @@ describe("the page store", () => {
     const { store, send, lastCall, calls, settle } = storeWithHost();
     const shown = { run_id: "r1", outcome: "failed" };
     send({ type: "open", route: "/reviews/r1" });
+    await settle();
     send({ type: "result", reply_to: lastCall("show-review"), json: shown });
     await settle();
     const reads = calls("show-review").length;
@@ -155,16 +156,19 @@ describe("the page store", () => {
   });
 
   it("reads the lists from midnight of the span's first day, and drops a reply for a span the user left", async () => {
-    const { store, send, lastCall, calls } = storeWithHost();
+    const { store, send, lastCall, calls, settle } = storeWithHost();
     send({ type: "open", route: "/" });
     const midnight = new Date();
     midnight.setHours(0, 0, 0, 0);
+    await settle();
     expect(calls("reviews")).toEqual([["--since", midnight.toISOString()]]);
     const today = lastCall("reviews");
     store.setSpan("week");
     const week = new Date(midnight.getFullYear(), midnight.getMonth(), midnight.getDate() - 6);
+    await settle();
     expect(calls("reviews").at(-1)).toEqual(["--since", week.toISOString()]);
     store.setSpan("all");
+    await settle();
     expect(calls("reviews").at(-1)).toEqual([]);
     send({ type: "result", reply_to: today, json: { since: midnight.toISOString(), reviews: [] } });
     await Promise.resolve();
