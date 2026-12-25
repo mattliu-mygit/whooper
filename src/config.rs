@@ -1458,6 +1458,20 @@ pub fn ask_model(values: &Object, agent: &str) -> Option<String> {
         .or_else(|| agent_setting(values, agent, "review_model"))
 }
 
+/// The level an agent's reviews run at in values (Wooper::review_level).
+pub fn review_level(values: &Object, agent: &str) -> ReviewLevel {
+    agent_setting(values, agent, "review_level")
+        .and_then(|name| ReviewLevel::from_name(&name))
+        .unwrap_or(ReviewLevel::review_default(agent))
+}
+
+/// The level an agent's fix agent runs at in values (Wooper::fixes_level).
+pub fn fixes_level(values: &Object, agent: &str) -> ReviewLevel {
+    agent_setting(values, agent, "fixes_level")
+        .and_then(|name| ReviewLevel::from_name(&name))
+        .unwrap_or(ReviewLevel::fixes_default(agent))
+}
+
 /// How hard an agent thinks in values (Wooper::effort): [agents.<agent>] effort, else medium.
 pub fn effort(values: &Object, agent: &str) -> String {
     agent_setting(values, agent, "effort").unwrap_or_else(|| DEFAULT_EFFORT.to_string())
@@ -1886,17 +1900,13 @@ impl Wooper {
     /// The level an agent's reviews run at, [agents.<agent>] review_level, else
     /// ReviewLevel::review_default; check refused any other.
     pub fn review_level(&self, agent: &str) -> ReviewLevel {
-        self.agent_setting(agent, "review_level")
-            .and_then(|name| ReviewLevel::from_name(&name))
-            .unwrap_or(ReviewLevel::review_default(agent))
+        review_level(&self.values, agent)
     }
 
     /// The level an agent's fix agent runs at (src/fixes.rs), [agents.<agent>] fixes_level, else
     /// ReviewLevel::fixes_default; check refused any other.
     pub fn fixes_level(&self, agent: &str) -> ReviewLevel {
-        self.agent_setting(agent, "fixes_level")
-            .and_then(|name| ReviewLevel::from_name(&name))
-            .unwrap_or(ReviewLevel::fixes_default(agent))
+        fixes_level(&self.values, agent)
     }
 
     /// How hard an agent thinks, which Claude Code takes as --effort and Codex as

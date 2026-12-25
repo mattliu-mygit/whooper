@@ -85,7 +85,7 @@ use eevee_chat::tools::ToolServer;
 use eevee_chat::{ChatId, Closed, Keep, Opening, Plan, Product, actions, host};
 use serde_json::{Value, json};
 
-use crate::config::{self, ReviewLevel, Wooper};
+use crate::config::{self, Wooper};
 use crate::fsx::{self, Exit, Object, Result};
 use crate::proc;
 
@@ -593,7 +593,15 @@ pub fn command(state: &Path, run_id: &str, args: &[String]) -> Result<()> {
 /// `has_older`, `has_newer`, and `total`), oldest first; with `only`, that chat alone. A chat the
 /// store no longer has is left out. An Ask conversation whose window leaves out its first item also
 /// gets `first_message`, the question it started with, which names it in Other conversations.
-pub fn show(state: &Path, run: &Path, window: &Window, only: Option<&str>) -> Vec<Value> {
+/// `values` are the config's, which give a chat from before choices its effort (choice_of) and a
+/// job whose session hasn't yet opened its level (ran_as).
+pub fn show(
+    state: &Path,
+    run: &Path,
+    window: &Window,
+    only: Option<&str>,
+    values: &Object,
+) -> Vec<Value> {
     let ids = chats_of(run);
     if ids.is_empty() {
         return Vec::new();
@@ -601,10 +609,6 @@ pub fn show(state: &Path, run: &Path, window: &Window, only: Option<&str>) -> Ve
     let Ok(store) = store(state) else {
         return Vec::new();
     };
-    // Read only for a job whose session hasn't yet opened (ran_as), and for a chat from before
-    // choices (choice_of).
-    let wooper = std::cell::OnceCell::new();
-    let none = Object::new();
     ids.iter()
         .filter(|id| only.is_none_or(|only| id.as_str() == only))
         .filter_map(|id| {
@@ -614,19 +618,11 @@ pub fn show(state: &Path, run: &Path, window: &Window, only: Option<&str>) -> Ve
             shown["id"] = json!(id.as_str());
             shown["context"] = json!(stored.head.context);
             let settings = Settings::of(&stored.head.settings);
-            // The config's values only for a chat from before choices, whose effort is Wooper's.
-            let values = match stored.head.settings.get("ai") {
-                Some(_) => &none,
-                None => wooper
-                    .get_or_init(|| Wooper::load().ok())
-                    .as_ref()
-                    .map_or(&none, |w| &w.values),
-            };
             if let Some(choice) = choice_of(&stored.head.settings, values) {
                 shown["choice"] = json!(choice);
             }
             if let Some(settings) = &settings {
-                let (level, place) = ran_as(&store, id, settings, &wooper);
+                let (level, place) = ran_as(&store, id, settings, values);
                 shown["level"] = json!(level);
                 shown["place"] = json!(place);
             }
@@ -732,7 +728,13 @@ fn unrunnable(choice: &Choice) -> Option<String> {
 /// another AI than the chat's, which takes a new conversation; for a model or effort the AI's kept
 /// list doesn't offer; and for a budget the AI doesn't take. The level the conversation runs at
 /// doesn't change: it is the ask's (AGENTS.md, "Why `ask` has no confirmation").
-pub fn choose(state: &Path, run_id: &str, chat: Option<&str>, choice: &str) -> Result<Value> {
+pub fn choose(
+    state: &Path,
+    run_id: &str,
+    chat: Option<&str>,
+    choice: &str,
+    values: &Object,
+) -> Result<Value> {
     let choice: Choice = serde_json::from_str(choice).map_err(|e| {
         die(format!(
             "{choice} isn't a choice of AI, model, effort, and context budget: {e}"
@@ -777,6 +779,7 @@ pub fn choose(state: &Path, run_id: &str, chat: Option<&str>, choice: &str) -> R
         &run,
         &Window::newest(eevee_chat::store::WINDOW_DEFAULT),
         Some(chat.as_str()),
+        values,
     )
     .pop()
     .ok_or_else(|| die(format!("review {run_id} has no chat {chat}")))
@@ -793,17 +796,23 @@ fn remember(run: &Path, choice: &Choice) -> Result<()> {
 
 /// The AI, model, effort, and context budget a chat's settings choose (eevee_chat::choice); a chat
 /// from before Wooper kept them names its AI as `agent` alone, and its job's model, and runs at the
-/// effort the config's values give its AI (wooper_effort).
+/// effort the config's values give its AI (wooper_effort). A chat whose settings name `ai` runs at
+/// its own effort, so when its choice doesn't read, its AI and model come without one.
 fn choice_of(settings: &Value, values: &Object) -> Option<Choice> {
     if let Ok(Some(choice)) = Choice::of(settings) {
         return Some(choice);
     }
+    let chosen = settings.get("ai").is_some();
     let settings = Settings::of(settings)?;
     let ai = settings.agent.parse().ok()?;
     Some(Choice {
         ai,
         model: settings.model,
-        effort: wooper_effort(values, ai),
+        effort: if chosen {
+            None
+        } else {
+            wooper_effort(values, ai)
+        },
         context_budget: None,
     })
 }
@@ -822,7 +831,7 @@ fn ran_as(
     store: &FileStore,
     chat: &ChatId,
     settings: &Settings,
-    wooper: &std::cell::OnceCell<Option<Wooper>>,
+    values: &Object,
 ) -> (String, &'static str) {
     let ran = fsx::read_json(&store.folder(chat).join(RAN)).unwrap_or_default();
     if let Some(level) = ran["level"].as_str() {
@@ -832,25 +841,13 @@ fn ran_as(
         };
         return (level.to_string(), place);
     }
-    let wooper = || wooper.get_or_init(|| Wooper::load().ok()).as_ref();
     let (level, place) = match &settings.kind {
         Kind::Ask if settings.provider.is_some() => ("full", "provider"),
         Kind::Ask | Kind::Capture { .. } => ("auto", "mac"),
-        Kind::Fixes => (
-            wooper()
-                .map_or(ReviewLevel::fixes_default(&settings.agent), |w| {
-                    w.fixes_level(&settings.agent)
-                })
-                .name(),
-            "mac",
-        ),
+        Kind::Fixes => (config::fixes_level(values, &settings.agent).name(), "mac"),
         Kind::Swarm { .. } => match crate::config::provider_for("swarm") {
             Ok(Some(_)) => (
-                wooper()
-                    .map_or(ReviewLevel::review_default(&settings.agent), |w| {
-                        w.review_level(&settings.agent)
-                    })
-                    .name(),
+                config::review_level(values, &settings.agent).name(),
                 "provider",
             ),
             _ => ("auto", "mac"),
@@ -1590,7 +1587,14 @@ mod tests {
             (Kind::Fixes, "the fix agent's"),
         ] {
             let chat = chat_of(state.path(), kind);
-            let refused = choose(state.path(), RUN_ID, Some(chat.as_str()), sonnet).unwrap_err();
+            let refused = choose(
+                state.path(),
+                RUN_ID,
+                Some(chat.as_str()),
+                sonnet,
+                &Object::new(),
+            )
+            .unwrap_err();
             assert!(refused.message.contains(said), "{}", refused.message);
             assert!(
                 refused
@@ -1605,7 +1609,14 @@ mod tests {
         }
         // A question's chat takes it.
         let ask = chat_of(state.path(), Kind::Ask);
-        let shown = choose(state.path(), RUN_ID, Some(ask.as_str()), sonnet).unwrap();
+        let shown = choose(
+            state.path(),
+            RUN_ID,
+            Some(ask.as_str()),
+            sonnet,
+            &Object::new(),
+        )
+        .unwrap();
         assert_eq!(shown["choice"], json!({"ai": "claude", "model": "sonnet"}));
     }
 
@@ -1650,6 +1661,45 @@ mod tests {
             json!(choice_of(&old, values)),
             json!({"ai": "codex", "effort": "medium"})
         );
+        // A chat that keeps a choice runs at its own effort, so one whose choice doesn't read
+        // names none rather than Wooper's.
+        let unread =
+            json!({"run_id": RUN_ID, "agent": "claude", "ai": "claude", "model": "m", "effort": 5});
+        assert_eq!(
+            json!(choice_of(&unread, values)),
+            json!({"ai": "claude", "model": "m"})
+        );
+    }
+
+    #[test]
+    fn show_reads_an_old_chats_effort_and_a_jobs_level_from_the_values_it_is_given() {
+        let state = tempfile::tempdir().unwrap();
+        let fixes = chat_of(state.path(), Kind::Fixes);
+        let run = state.path().join("runs").join(RUN_ID);
+        // A question from before Wooper kept a choice: its settings name no ai.
+        let old = json!({"run_id": RUN_ID, "agent": "claude", "kind": "ask", "started_at": ""});
+        let old = actions::new_chat(&store(state.path()).unwrap(), old, None).unwrap();
+        list(&run, &old).unwrap();
+        let values = json!({"agents": {"claude": {"effort": "high", "fixes_level": "ask"}}});
+        let shown = show(
+            state.path(),
+            &run,
+            &Window::newest(eevee_chat::store::WINDOW_DEFAULT),
+            None,
+            values.as_object().unwrap(),
+        );
+        let of = |id: &ChatId| {
+            shown
+                .iter()
+                .find(|c| c["id"] == id.as_str())
+                .unwrap()
+                .clone()
+        };
+        assert_eq!(
+            of(&old)["choice"],
+            json!({"ai": "claude", "effort": "high"})
+        );
+        assert_eq!(of(&fixes)["level"], "ask");
     }
 
     #[test]

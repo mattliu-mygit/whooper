@@ -3764,7 +3764,7 @@ pub fn show_asks(
             state.join("runs").display()
         )
     }
-    let chats = crate::ask_chat::show(state, &run, window, only);
+    let chats = crate::ask_chat::show(state, &run, window, only, values);
     if let Some(id) = only
         && chats.is_empty()
     {
@@ -4160,7 +4160,8 @@ pub fn show_review(state: &Path, run_id: &str, login: &str, values: &Object) -> 
         state,
         &run,
         &Window::newest(eevee_chat::store::WINDOW_DEFAULT),
-        None
+        None,
+        values
     ));
     // What a new Ask conversation about the review starts with, as show --asks says.
     shown["next_choice"] = json!(crate::ask_chat::next_choice(&run, values));

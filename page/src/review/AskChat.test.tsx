@@ -232,6 +232,16 @@ describe("an Ask conversation's composer", () => {
     expect(row).toHaveAttribute("aria-checked", "true");
   }, 30_000);
 
+  it("for an AI the config names no ask model for, the picker's Default row is the AI's own default", async () => {
+    openReview(RUN, { chats: [chat(PLAIN, "Who calls ValidateName?", { agent: "codex", ai: "codex", choice: { ai: "codex" } })], ask_models: { claude: "review-model" } });
+    await openChat(/Who calls ValidateName/);
+    await waitFor(() => expect(picker()).toHaveTextContent(/^Default model$/));
+    fireEvent.click(picker()!);
+    const menu = await screen.findByRole("menu");
+    expect(within(menu).queryByRole("menuitemradio", { name: /^Wooper's ask model/ })).toBeNull();
+    expect(within(menu).getByRole("menuitemradio", { name: /^Default/ })).toHaveTextContent("The AI's own default model");
+  }, 30_000);
+
   it("choosing another AI makes it the next conversation's and opens a new question on it", async () => {
     const host = openReview(RUN, { chats: [chat(PLAIN, "Who calls ValidateName?")] });
     await openChat(/Who calls ValidateName/);
@@ -273,6 +283,13 @@ describe("an Ask conversation's composer", () => {
     const fixed = within(panel()!).getByText("Claude Code");
     expect(fixed).toHaveAttribute("title", "Start a new conversation to choose its model");
     expect(ring()).toBeInTheDocument();
+  }, 30_000);
+
+  it("a conversation from before Wooper let it choose names its model and the effort it runs at, as the picker would", async () => {
+    const { ai: _, ...old } = chat(OLD, "An old question", { choice: { ai: "claude", model: "opus", effort: "medium" } });
+    openReview(RUN, { chats: [old] });
+    await openChat(/An old question/);
+    expect(within(panel()!).getByText("Claude Code · Opus · Medium")).toHaveAttribute("title", "Start a new conversation to choose its model");
   }, 30_000);
 
   it("an ask on a provider says Full, in the review's sandbox", async () => {

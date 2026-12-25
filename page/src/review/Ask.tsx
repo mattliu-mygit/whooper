@@ -2,7 +2,7 @@ import { createEffect, createSignal, For, onSettled, Show, untrack, useContext }
 import { Portal } from "@solidjs/web";
 import { RailSlots } from "../rails";
 import { Button, ChevronsLeftIcon, ChevronsRightIcon, IconButton, Markdown, ShieldIcon, createFeedback, FeedbackLine } from "solid-ditto";
-import { AgentChat, AgentPicker, Composer, ComposerChip, CONTEXT_BUDGETS, EmptyState, ErrorNotice, Message, Quote, Thread, type AgentChoices, type Ai } from "solid-ditto/chat";
+import { AgentChat, AgentPicker, Composer, ComposerChip, CONTEXT_BUDGETS, EmptyState, ErrorNotice, Message, Quote, readableModel, Thread, type AgentChoices, type Ai } from "solid-ditto/chat";
 import { overlayOpen, typing } from "../keys";
 import { readPatch, showsLine } from "../patch";
 import type { AskChat, AskChoice, Review } from "../protocol";
@@ -552,6 +552,12 @@ function AskPicker(props: {
     () => props.choice.ai,
     (ai) => void list(ai, false),
   );
+  // Wooper's ask model for the chat's AI, when the config names one; else the chat runs the AI's
+  // own default, which the picker's Default row names when given none.
+  const defaultModel = () => {
+    const model = props.store.state.shown?.ask_models[props.choice.ai];
+    return model === undefined ? undefined : { label: "Wooper's ask model", description: model };
+  };
   return (
     <AgentPicker
       variant="compact"
@@ -562,7 +568,7 @@ function AskPicker(props: {
       onChoose={props.onChoose}
       onNewChat={props.onNewChat}
       onRefresh={() => void list(untrack(() => props.choice.ai), true)}
-      defaultModel={{ label: "Wooper's ask model", description: props.store.state.shown?.ask_models[props.choice.ai] }}
+      defaultModel={defaultModel()}
     />
   );
 }
@@ -649,7 +655,11 @@ export function AskChatView(props: { store: PageStore; chat: AskChat; drafts?: b
       props.onNewChat?.(ai);
     });
   const chip = () => levelChip(props.chat);
-  const model = () => [aiName(props.chat.choice.ai), props.chat.choice.model].filter(Boolean).join(" · ");
+  // A conversation that can't choose names its AI, model, and effort as the picker's face would.
+  const model = () => {
+    const { ai, model, effort } = props.chat.choice;
+    return [aiName(ai), model && readableModel(model), effort && effort.charAt(0).toUpperCase() + effort.slice(1)].filter(Boolean).join(" · ");
+  };
   return (
     <>
       <AgentChat

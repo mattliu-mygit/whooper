@@ -880,8 +880,14 @@ fn run(cli: Cli) -> Result<()> {
             chat,
             choice,
         } => {
-            let state = config::Wooper::load()?.state;
-            let chosen = ask_chat::choose(&state, &run_id, chat.as_deref(), &choice)?;
+            let wooper = config::Wooper::load()?;
+            let chosen = ask_chat::choose(
+                &wooper.state,
+                &run_id,
+                chat.as_deref(),
+                &choice,
+                &wooper.values,
+            )?;
             println!("{}", fsx::pretty(&chosen));
             return Ok(());
         }
