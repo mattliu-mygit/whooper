@@ -364,6 +364,8 @@ async function main() {
     const line = async () =>
       find.pageFrame().evaluate(() => {
         for (const host of document.querySelectorAll("diffs-container")) {
+          // The Diff's own file, not the walkthrough's block of it, which stays mounted while hidden.
+          if (host.getClientRects().length === 0) continue;
           const root = host.shadowRoot;
           const rows = [...(root?.querySelectorAll("[data-line]") ?? [])];
           const row = rows.find((candidate) => candidate.textContent.includes("try_once(body)"));
@@ -380,7 +382,11 @@ async function main() {
         return null;
       });
     // The shadow root takes the highlights' rules once the find bar reads the drawn line.
-    await find.until("the match's line draws, its shadow root styled for the highlights", async () => (await line())?.styled === true && /^1 of 1$/.test(await findCount.textContent()));
+    // The find bar reads the page again 40 ms after it last changed, and paints the match it then draws.
+    await find.until(
+      "the match's line draws, its shadow root styled for the highlights",
+      async () => (await line())?.styled === true && /^1 of 1$/.test(await findCount.textContent()) && (await painted()).current === 1,
+    );
     const drawnLine = await line();
     const diffPaint = await painted();
     if (diffPaint.current !== 1 || diffPaint.marked !== 0) throw new Error(`The Diff's match did not take a CSS highlight: ${JSON.stringify(diffPaint)}.`);
