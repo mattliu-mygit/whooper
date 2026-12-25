@@ -418,6 +418,13 @@ export const CHAT_CHANGED = /^chats\/[0-9a-f]{32}\/\.?(chat\.json|items\.jsonl)(
  * setup.log, the Setup step's log. The page reads only the open review's steps for them, at once. */
 export const ACTIVITY = /^runs\/([^/]+)\/(activity\.jsonl|setup\.log)$/;
 
+/** A review's drafts, drafts.json in its run's folder, or the file wooper draft writes it through
+ * before renaming it into place, .drafts.json.<random>. The open review's read alone shows them, as
+ * its drafts (readDrafts); the lists count them too. No version of show-review --versions shows
+ * them: they change only its safe_to_approve and carried_drafts, which the page takes from
+ * wooper-show and the lists. */
+export const DRAFTS = /^runs\/([^/]+)\/\.?drafts\.json(\.[^/]*)?$/;
+
 /** The kinds of input that take typed text. */
 const TEXT_INPUTS = new Set(["text", "search", "url", "email", "tel", "password", "number"]);
 
@@ -794,7 +801,8 @@ export function createPageStore(link: HostLink) {
 
   /** Reads every review of the open review's PR (wooper show --versions), which the version menu
    * numbers and the page reads the open review's hold, PR head, and queued review from: they change
-   * outside its run folder, so it reads them again on every change of files, as it does the lists. */
+   * outside its run folder, so it reads them again on every change of files but the drafts' (DRAFTS),
+   * as it does the lists. */
   async function readVersions(id: string) {
     if (openRun() !== id) return;
     try {
@@ -1188,18 +1196,20 @@ export function createPageStore(link: HostLink) {
     }
   }
 
-  /** Reads again what the files bear on: the lists always, and the open review when one of its run's
-   * files changed, only its drafts when they alone did, which keeps the diff as it is; null stands
-   * for any file. */
+  /** Reads again what the files bear on: the lists always; the open review's versions unless only
+   * drafts changed (DRAFTS), as when the user types and saves a draft comment; and the open review
+   * when one of its run's files changed, only its drafts when they alone did, which keeps the diff as
+   * it is. null stands for any file. */
   function readAgain(files: Iterable<string> | null) {
+    const changed = files === null ? null : [...files];
     readLists();
     if (placeOf(route)?.kind === "processes") void readProcesses();
     const id = openRun();
     if (!id) return;
-    void readVersions(id);
-    const mine = files === null ? null : [...files].filter((file) => file.startsWith(`runs/${id}/`));
+    if (changed === null || changed.some((file) => !DRAFTS.test(file))) void readVersions(id);
+    const mine = changed === null ? null : changed.filter((file) => file.startsWith(`runs/${id}/`));
     if (mine !== null && mine.length === 0) return;
-    if (mine !== null && mine.every((file) => file === `runs/${id}/drafts.json`)) void readDrafts(id);
+    if (mine !== null && mine.every((file) => DRAFTS.exec(file)?.[1] === id)) void readDrafts(id);
     else void readReview(id);
   }
 

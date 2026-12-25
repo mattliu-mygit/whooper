@@ -24,7 +24,8 @@ function slowPage(options: FakeHostOptions = {}) {
 }
 
 /** How many reads of the status, the lists, the open review, and its drafts the page sent, and last its
- * reads of the open review's versions (show-review --versions), which go with each read of the lists. */
+ * reads of the open review's versions (show-review --versions), which go with each read of the lists
+ * for files other than the drafts. */
 const reads = (host: ReturnType<typeof createFakeWooper>) => [
   host.calls("status").length,
   host.calls("reviews").length,

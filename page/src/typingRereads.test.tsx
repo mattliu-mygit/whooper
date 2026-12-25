@@ -4,7 +4,7 @@ import { NAME_RUN, reviewRecords } from "./fixtures";
 import type { FakeHostOptions } from "./fakeHost";
 import type { Shown } from "./protocol";
 import { renderWithFakeHost } from "./test/connect";
-import { editor, OTHER, pause, READS, RUN, thread, typeWhileChanging } from "./test/typing";
+import { editor, OTHER, pause, READS, RUN, thread, typeWhileChanging, unshown } from "./test/typing";
 import { enabled, fireEvent, openReview, press, SLOW, walkthrough } from "./test/review";
 import { findStatus } from "./test/status";
 
@@ -31,6 +31,28 @@ describe("a re-read while the user types", () => {
     box.blur();
     expect(await thread("config_test.go:45")).toBeInTheDocument();
     expect(box.value).toBe(value);
+  }, 30_000);
+
+  it("reads the drafts and the lists for a change of the drafts, a terminal's or the page's own save, but not the review or its versions", async () => {
+    const host = renderWithFakeHost({ openOnReady: `/reviews/${RUN}` });
+    const card = await thread("config_test.go:18");
+    const box = editor(card);
+    await waitFor(() => expect(host.calls("show-review").length).toBeGreaterThanOrEqual(2));
+    await pause(500);
+    const shows = host.calls("show-review").length;
+    // A terminal adds a comment, and wooper draft writes drafts.json through a file it renames into place.
+    host.changeFromElsewhere(RUN, "add", "internal/cacheconfig/config_test.go", "RIGHT", "45", "From a terminal");
+    const drafts = [`runs/${RUN}/drafts.json`, `runs/${RUN}/.drafts.json.Ab12Cd`];
+    const typed = await typeWhileChanging(host, box, [drafts, ...unshown(RUN), drafts]);
+    expect(typed[READS.indexOf("draft")]).toBeGreaterThan(0);
+    expect(typed[READS.indexOf("status")]).toBeGreaterThan(0);
+    expect(typed[READS.indexOf("show-review")]).toBe(0);
+
+    // The page's own save says drafts.json changed too.
+    fireEvent.click(within(card).getByRole("button", { name: "Save" }));
+    await within(card).findByText("Saved.");
+    await pause(800);
+    expect(host.calls("show-review").slice(shows)).toEqual([]);
   }, 30_000);
 
   it("says the comment being edited changed elsewhere, and Reload takes its new text", async () => {
