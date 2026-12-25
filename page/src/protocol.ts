@@ -135,7 +135,7 @@
 //   get-settings               bin/wooper-settings get: the settings, for the Settings tab
 //   save-settings <json>       bin/wooper-settings set: saves the changed settings, or refuses why
 
-import type { AgentChoice, ChatWindow } from "solid-ditto/chat";
+import type { AgentChoice, Ai, ChatWindow } from "solid-ditto/chat";
 
 export type RoundStep = "sync" | "fetch" | "poll" | "start" | "reviews";
 
@@ -843,6 +843,8 @@ export interface Shown {
   chats: AskChat[];
   /** What a new Ask conversation about the review starts with, as show --asks gives it (AsksShown). */
   next_choice: AskChoice | null;
+  /** Each AI's ask model, as show --asks gives it (AsksShown). */
+  ask_models: AskModels;
   /** The agents' captures of what the change does (wooper capture), oldest first. */
   captures: Capture[];
   /** The fixes made for the review's comments (wooper fixes). */
@@ -1129,7 +1131,13 @@ export interface AsksShown {
   /** What a new Ask conversation about the review starts with: the choice ask-choose made last, with
    * --chat or without, else [jobs] ask's AI at its ask_model; null when that names no AI eevee-chat knows. */
   next_choice: AskChoice | null;
+  ask_models: AskModels;
 }
+
+/** Each AI's ask model, [agents.<ai>] ask_model else its review_model, which a conversation that
+ * chooses no model runs on, and which the picker names as its Default; an AI the config names none
+ * for is left out. */
+export type AskModels = Partial<Record<Ai, string>>;
 
 /** What stands in for the PR in a review of local work (wooper review-local-work). */
 export interface LocalWork {

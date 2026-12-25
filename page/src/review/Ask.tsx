@@ -560,6 +560,7 @@ function AskPicker(props: {
       onChoose={props.onChoose}
       onNewChat={props.onNewChat}
       onRefresh={() => void list(untrack(() => props.choice.ai), true)}
+      defaultModel={{ label: "Wooper's ask model", description: props.store.state.shown?.ask_models[props.choice.ai] }}
     />
   );
 }
@@ -658,7 +659,7 @@ export function AskChatView(props: { store: PageStore; chat: AskChat; drafts?: b
         label="Ask a follow-up"
         renderText={(text) => <Markdown content={answerMarkdown(text())} />}
         composerToolbar={
-          <ComposerChip icon={<ShieldIcon />} title={chip().title}>
+          <ComposerChip icon={<ShieldIcon />} label={`Permissions: ${chip().label}`} title={chip().title}>
             {chip().label}
           </ComposerChip>
         }

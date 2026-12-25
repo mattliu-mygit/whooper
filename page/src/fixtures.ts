@@ -1,4 +1,4 @@
-import type { Approval, AskChat, Cause, Connections, DescriptionImage, Drafts, Dot, Examples, FindingsResult, Overview, PrDetails, Processes, QueuedReview, RequestedPr, SavedStack, Shown, StatusItem, StatusReview, StatusWithReviews, TestGaps, WooperStatus } from "./protocol";
+import type { Approval, AskChat, AskModels, Cause, Connections, DescriptionImage, Drafts, Dot, Examples, FindingsResult, Overview, PrDetails, Processes, QueuedReview, RequestedPr, SavedStack, Shown, StatusItem, StatusReview, StatusWithReviews, TestGaps, WooperStatus } from "./protocol";
 import { plural } from "./text";
 import type { AgentChoices, Ai } from "solid-ditto/chat";
 import REGIONS_PATCH_TEXT from "./regionsFixture.patch?raw";
@@ -1168,6 +1168,9 @@ export function devinApproval(): Approval {
     asked_at: "2031-07-27T03:07:00Z",
   };
 }
+
+/** Each AI's ask model, as wooper show gives it: what a conversation that chooses no model runs on. */
+export const ASK_MODELS: AskModels = { claude: "opus", codex: "gpt-5.5", devin: "claude-opus-5-5-medium" };
 
 /** The models and efforts `ai` offers an Ask conversation, as wooper ask-choices lists them:
  * Claude Code's and Codex's one model with efforts apart, Devin's each effort a model of its own. */

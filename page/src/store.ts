@@ -890,11 +890,12 @@ export function createPageStore(link: HostLink) {
       const got = (await read("show-review", [id, "--asks"])) as AsksShown | null;
       if (!got || openRun() !== id || state.shown?.run_id !== id) return;
       const chats = withOlder(got.chats);
-      if (same(state.shown.chats, chats) && same(state.shown.next_choice, got.next_choice)) return;
+      if (same(state.shown.chats, chats) && same(state.shown.next_choice, got.next_choice) && same(state.shown.ask_models, got.ask_models)) return;
       setState((s) => {
         if (!s.shown) return;
         s.shown.chats = chats;
         s.shown.next_choice = got.next_choice;
+        s.shown.ask_models = got.ask_models;
       });
     } catch {
       // The chat's next change, or the review's read once it ends, reads the chats again.

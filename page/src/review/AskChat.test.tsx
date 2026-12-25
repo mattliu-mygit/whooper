@@ -187,7 +187,7 @@ describe("an Ask conversation's composer", () => {
     // The picker by Send names the model, the ring how full the context is, the chip how the agent runs.
     await waitFor(() => expect(picker()).toHaveTextContent(/^Opus 5\.5 High$/));
     expect(ring()).toBeInTheDocument();
-    const chip = within(panel()!).getByRole("button", { name: "Auto" });
+    const chip = within(panel()!).getByRole("button", { name: "Permissions: Auto" });
     expect(chip.getAttribute("title")).toMatch(/Claude Code's auto mode/);
     // A job keeps the model it started with: the ring and the chip, but no picker.
     fireEvent.click(within(panel()!).getByText(/^Other conversations/));
@@ -195,7 +195,7 @@ describe("an Ask conversation's composer", () => {
     await waitFor(() => expect(panel()).toHaveTextContent("Answer to Break it"));
     expect(picker()).toBeNull();
     expect(ring()).toBeInTheDocument();
-    expect(within(panel()!).getByRole("button", { name: "Auto" })).toBeInTheDocument();
+    expect(within(panel()!).getByRole("button", { name: "Permissions: Auto" })).toBeInTheDocument();
   }, 30_000);
 
   it("choosing a model calls ask-choose with the chat", async () => {
@@ -212,6 +212,18 @@ describe("an Ask conversation's composer", () => {
     expect(JSON.parse(choice)).toMatchObject({ ai: "claude", model: "sonnet" });
     // The chat as Wooper read it again shows the model it runs from its next message.
     await waitFor(() => expect(picker()).toHaveTextContent(/^Sonnet 5/));
+  }, 30_000);
+
+  it("the picker's Default row names Wooper's ask model for the chat's AI", async () => {
+    openReview(RUN, { chats: [chat(PLAIN, "Who calls ValidateName?", { choice: { ai: "claude" } })], ask_models: { claude: "review-model", devin: "devin-review-model" } });
+    await openChat(/Who calls ValidateName/);
+    // A chat that chose no model runs on Wooper's ask model, which the face and the Default row name.
+    await waitFor(() => expect(picker()).toHaveTextContent(/^Wooper's ask model$/));
+    fireEvent.click(picker()!);
+    const menu = await screen.findByRole("menu");
+    const row = within(menu).getByRole("menuitemradio", { name: /^Wooper's ask model/ });
+    expect(row).toHaveTextContent("review-model");
+    expect(row).toHaveAttribute("aria-checked", "true");
   }, 30_000);
 
   it("choosing another AI makes it the next conversation's and opens a new question on it", async () => {
@@ -260,7 +272,7 @@ describe("an Ask conversation's composer", () => {
   it("an ask on a provider says Full, in the review's sandbox", async () => {
     openReview(RUN, { chats: [chat(PLAIN, "Who calls ValidateName?", { agent: "devin", ai: "devin", choice: { ai: "devin" }, level: "full", place: "provider" })] });
     await openChat(/Who calls ValidateName/);
-    const chip = within(panel()!).getByRole("button", { name: "Full, in the review's sandbox" });
+    const chip = within(panel()!).getByRole("button", { name: "Permissions: Full, in the review's sandbox" });
     expect(chip.getAttribute("title")).toMatch(/no GitHub login/);
     expect(chip.getAttribute("title")).toMatch(/work network/);
   }, 30_000);
@@ -273,9 +285,9 @@ describe("an Ask conversation's composer", () => {
       ],
     });
     await openChat(/On Devin/);
-    expect(within(panel()!).getByRole("button", { name: "Smart" }).getAttribute("title")).toMatch(/Devin's smart mode/);
+    expect(within(panel()!).getByRole("button", { name: "Permissions: Smart" }).getAttribute("title")).toMatch(/Devin's smart mode/);
     fireEvent.click(within(panel()!).getByText(/^Other conversations/));
     fireEvent.click(within(panel()!).getByRole("button", { name: /On Codex/ }));
-    await waitFor(() => expect(within(panel()!).getByRole("button", { name: "Workspace" }).getAttribute("title")).toMatch(/Codex's workspace-write sandbox/));
+    await waitFor(() => expect(within(panel()!).getByRole("button", { name: "Permissions: Workspace" }).getAttribute("title")).toMatch(/Codex's workspace-write sandbox/));
   }, 30_000);
 });

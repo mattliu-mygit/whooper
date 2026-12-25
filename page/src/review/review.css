@@ -2124,14 +2124,6 @@ body.ask-resizing {
   padding: var(--s-space-8) var(--s-space-12);
 }
 
-/* In a narrow panel the level chip and the ring and picker by Send share the composer's row, each
-   giving up width as wide as it is, so a long chip, such as "Full, in the review's sandbox" at
-   320 pixels, ends in "…" too rather than Ditto's toolbarEnd (flex-basis 0) taking no room and
-   its ring and picker spilling over the chip and Send. */
-.ask-chat .sc-composer-toolbar-end {
-  flex-basis: auto;
-}
-
 /* The model of a conversation from before Wooper recorded its AI, in the picker's place by Send,
    which no picker changes: quiet text that gives way first in a narrow composer. */
 .ask-model-fixed {
