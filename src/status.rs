@@ -3631,7 +3631,9 @@ fn diff_stamp(run: &Path) -> Value {
 /// whooper show <run-id> --diff <parts>: the parts of the run's diff.patch whose indices parts names,
 /// such as 0-3,7, each file's from its diff --git line to the next one's, in the order of the patch,
 /// with the stamp of the diff.patch they come from (diff_stamp). Concatenated in order, all the parts
-/// are the patch.
+/// are the patch. A file's part goes whole however big it is, so a single file's diff over 8 MiB,
+/// such as a regenerated lockfile's, would still pass Prompting Time's limit on output; the biggest
+/// seen was 0.9 MB. Cut such a part into pieces once one shows up.
 pub fn show_diff_parts(state: &Path, run_id: &str, parts: &str) -> Result<Value> {
     let run = state.join("runs").join(run_id);
     if !is_run_id(run_id) || !run.is_dir() {

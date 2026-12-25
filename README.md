@@ -2729,8 +2729,8 @@ or for a reason, the layer whose mark you clicked. Each layer file's code draws 
 about two screens of the view, and stays drawn; until then it holds about its height, the find bar
 still finds its code and draft comments, and a jump to it, its place's reason, or a call in it draws it
 at once. Drawing every file of a 200-file review at once, each coloured, froze WebKit for 11 to 19 s.
-The list loads the diff's highlighter while it is idle, so the first review opened doesn't wait 2 s for
-it. When Whooper
+The list loads the diff's highlighter, Shiki without a language's grammar, while it is idle, so the
+first review opened loads only its languages' grammars. When Whooper
 left out or trimmed part of the overview, one quiet line under the verdict says so, such as
 "Whooper trimmed 1 place: its lines 82–98 span 2 changes in the diff (60–88 and 92–98), so the
 walkthrough shows 82–88.", and a click lists each part with why; a second such line names each

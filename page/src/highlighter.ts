@@ -29,15 +29,16 @@ export function highlighterProblem(): string | null {
 let warmed = false;
 /**
  * Loads the highlighter while the page is idle, as while the lists show, so the first review the user
- * opens doesn't wait for it: loading Shiki and its theme took 2 to 2.5 s in WebKit on the first open.
- * Pierre's diffs and highlightCode share one highlighter, so colouring a word loads it for both. Once
- * a page; not in the tests, where it would only add work. WebKit has no requestIdleCallback, so it
- * waits a second there instead.
+ * opens loads only its languages' grammars: Pierre's diffs and highlightCode share one highlighter, so
+ * colouring a word as plain text loads Shiki, its theme, and its regex engine for both. A grammar is
+ * left to the review that needs it: warming TypeScript's froze the list in WebKit for 650 ms, about
+ * what it saves a TypeScript review's first open, and nothing for a Go one. Once a page; not in the
+ * tests, where it would only add work. WebKit has no requestIdleCallback, so it waits a second there.
  */
 export function warmHighlighter() {
   if (warmed || import.meta.env.MODE === "test") return;
   warmed = true;
-  const warm = () => void highlightCode("const x = 1;", "typescript").catch(() => {});
+  const warm = () => void highlightCode("x", "text").catch(() => {});
   if ("requestIdleCallback" in window) window.requestIdleCallback(warm, { timeout: 5000 });
   else setTimeout(warm, 1000);
 }
