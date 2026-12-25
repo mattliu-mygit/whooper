@@ -38,6 +38,7 @@ const fixed: Fix = {
   stale: false,
   included: true,
   generation: 1,
+  carried_from: null,
 };
 const findings = (): FindingsResult => ({
   status: "reviewed",

@@ -86,7 +86,7 @@ export function TabHeader(props: { store: PageStore; title: string; words: strin
     });
   }
 
-  /** When the last sync ran, or null for an older Wooper, whose status has no sync. */
+  /** When the last sync ran, or null before the status is read. */
   const lastSync = () => {
     const sync = store.state.status?.sync;
     if (!sync) return null;

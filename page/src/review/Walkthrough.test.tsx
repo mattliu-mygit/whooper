@@ -56,6 +56,7 @@ const OUTSIDE_THE_CHANGE = "Some included comments sit on lines outside this PR'
 const FOLLOW_UP = {
   run_id: "20310726T020000Z-131",
   reviewed_head: "a".repeat(40),
+  since_head: "a".repeat(40),
   head_sha: "b".repeat(40),
   review_url: "https://github.com/example-org/widgets/pull/131#pullrequestreview-7",
   message: "",
@@ -69,6 +70,7 @@ const FOLLOW_UP = {
 /** The reply a follow-up drafted in the thread of the user's comment c1. */
 const REPLY = {
   id: "reply-c1",
+  kind: "thread_reply" as "thread_reply" | "retraction",
   comment: "c1",
   github_id: 70,
   url: "https://github.com/example-org/widgets/pull/131#discussion_r70",
@@ -117,7 +119,7 @@ describe("a follow-up review's walkthrough", () => {
       id, round, kind: "comment" as const, github_id: null, url: null, path, line, title, body: `**bug:** ${title}.`, replies: [], finding_id: "1", run_id: "20310726T020000Z-local",
     });
     const followUp = {
-      run_id: "20310726T020000Z-local", reviewed_head: "a".repeat(40), head_sha: "b".repeat(40), review_url: null, message: "", local: true,
+      run_id: "20310726T020000Z-local", reviewed_head: "a".repeat(40), since_head: "a".repeat(40), head_sha: "b".repeat(40), review_url: null, message: "", local: true,
       rounds: [{ round: 1, review_id: null, url: null, submitted_at: null, commit: "a".repeat(40) }],
       items: [item("r1-c1", 1, "src/retry.rs", 7, "The delay overflows"), item("r1-c2", 1, "src/client.rs", 3, "sned is a typo"), item("r1-c3", 1, "src/retry.rs", 9, "Five tries is too many")],
     };
@@ -228,7 +230,7 @@ describe("a follow-up review's walkthrough", () => {
         ],
       },
     });
-    const reply = { id: "reply-m", comment: "m", github_id: null, url: FOLLOW_UP.review_url, path: null, line: null, title: "a comment on the PR that answers your review message", body: "**question:** Did you weigh the batch route?", quote: "Did you consider a batch route?" };
+    const reply = { id: "reply-m", kind: "thread_reply" as const, comment: "m", github_id: null, url: FOLLOW_UP.review_url, path: null, line: null, title: "a comment on the PR that answers your review message", body: "**question:** Did you weigh the batch route?", quote: "Did you consider a batch route?" };
     const openUrl = vi.fn();
     const findings: FindingsResult = { ...findingsOf("nit"), thread_replies: [reply] };
     renderReview({ overview: overview("open"), follow_up: followUp, findings }, { openUrl });
@@ -297,7 +299,7 @@ describe("a follow-up review's walkthrough", () => {
         ],
       },
     };
-    const reply = { id: "reply-r1-c1", comment: "r1-c1", github_id: 70, url: url(70), path: "src/retry.rs", line: 7, title: "a reply in the thread of your round 1 comment c1", body: "**issue:** Still overflows." };
+    const reply = { id: "reply-r1-c1", kind: "thread_reply" as const, comment: "r1-c1", github_id: 70, url: url(70), path: "src/retry.rs", line: 7, title: "a reply in the thread of your round 1 comment c1", body: "**issue:** Still overflows." };
     renderReview({ overview, follow_up: followUp, findings: { ...findingsOf("nit"), thread_replies: [reply] } });
     await walkthrough();
     expect(sectionFold("your-comments")).toHaveTextContent(
@@ -1211,7 +1213,7 @@ describe("Places to look", () => {
     }
   }, 30_000);
 
-  it("shows a review's place from diff.patch when the review saved no places.patch, as an older Wooper's", async () => {
+  it("shows a review's place from diff.patch when the review saved no places.patch, as one from before Wooper saved it", async () => {
     openReview(NAME_RUN, { places_patch: null });
     await walkthrough();
     expect((await codeLines())[0]).toBe("10 context");

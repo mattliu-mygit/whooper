@@ -328,7 +328,7 @@ export function ReviewHeader(props: {
         const markPosted = () =>
           run("Recording that you posted it…", () => store.markPosted(review().run_id), () => ({ text: "Recorded that you posted the review on GitHub." }));
         // The re-review or follow-up queued for the PR, such as one a sync queued after new commits.
-        const next = () => (earlier() ? null : (review().next_review ?? null));
+        const next = () => (earlier() ? null : review().next_review);
         return (
           <header class="w-review-header">
             <div class="w-review-header-bar">

@@ -12,7 +12,7 @@ import { findKey } from "./review/find";
 import type { StackPanelState } from "./StackPanel";
 import { notReviewed, prUrl, wholeStack, type StackList, type StackPr } from "./stacks";
 import { TabHeader } from "./TabHeader";
-import { plural, PROGRESS_TICK_MS, progressWords, reviewedRef, shortDate, sizeWords, startedText, startOf, startWords } from "./text";
+import { plural, PROGRESS_TICK_MS, progressWords, reviewedRef, shortDate, sizeWords, startedText, startOf } from "./text";
 
 /** Six dots, the handle that drags a row to another place, drawn as solid-ditto draws its icons. */
 function GripIcon() {
@@ -231,7 +231,7 @@ interface ShownSection extends Section {
  * shows as a group, so the row keeps its place in the stack, "2 of 4"; a review whose stack's other
  * PRs the search or the span leaves out, and that Wooper has no other PR of, shows as a plain row.
  * whole gives each stack's PRs as wooper reviews gives them, those the list leaves out among them,
- * or null from an older Wooper.
+ * or null for a stack it gives none of.
  */
 function groupStacks(sections: Section[], whole: (id: string) => StackPr[] | null): ShownSection[] {
   // Each stack's reviews, by stack id, then by section id.
@@ -621,16 +621,14 @@ export function ReviewsTab(props: { store: PageStore; filters: ListFilters; stac
     const detail = [
       `${request.repo.split("/").pop()}#${request.pr}`,
       request.author ? `@${request.author}` : null,
-      // An older Wooper says only whether the round that runs reviews it.
-      request.words ?? (request.runs_now ? startWords("Review", "starting") : "Queued · next round"),
+      request.words,
       // Its place in the stack the request read, unless the list shows it in a stack, which says its
       // place there.
       request.stack ? null : request.stack_words,
     ]
       .filter(Boolean)
       .join(" · ");
-    const group = request.group ?? "reviewing";
-    const actions = request.actions ?? ["unqueue"];
+    const { group, actions } = request;
     // Park, unpark, and rerun name its PR, as it has no run; a parked one shows in Parked.
     const menu: RowAction[] = [];
     if (actions.includes("park")) menu.push("park");

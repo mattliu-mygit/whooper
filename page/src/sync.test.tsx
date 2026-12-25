@@ -223,13 +223,6 @@ describe("Check now in the tab header", () => {
     expect(syncLine()).toHaveTextContent("Not synced yet");
   });
 
-  it("says nothing of the last sync for an older Wooper, whose status has no sync", async () => {
-    renderWithFakeHost({ openOnReady: "/", status: { sync: undefined } });
-    await screen.findByRole("list", { name: "Ready to approve" });
-    expect(syncLine()).toBeNull();
-    expect(screen.getByRole("button", { name: "Check now" })).toBeInTheDocument();
-  });
-
   it("edits the sync settings in the Settings tab", async () => {
     const host = renderWithFakeHost({ openOnReady: "/settings" });
     const form = await screen.findByRole("form", { name: "Wooper settings" });

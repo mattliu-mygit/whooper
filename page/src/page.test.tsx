@@ -228,7 +228,7 @@ describe("Wooper's page with the fake host", () => {
       finding: null,
       started_at: "2031-07-27T01:00:00Z",
       context: null,
-      chat: { format: 1, id: chat, status: "idle", items: [], queue: [], queue_held: false, context: null },
+      chat: { format: 1, id: chat, status: "idle", items: [], queue: [], queue_held: false, context: null, first_seq: 0, has_older: false, has_newer: false, total: 0 },
     };
     const host = renderWithFakeHost({ ...OPEN, confirmSubmit, shown: { [RUN]: { chats: [asked] } } });
     await thread("config_test.go:18");

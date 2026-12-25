@@ -48,7 +48,7 @@ export function createAsk(store: PageStore, quiet: () => boolean = () => false) 
     () => {
       const shown = store.state.shown;
       if (!shown) return null;
-      return [...(shown.chats ?? [])].reverse().find((c) => c.chat.status !== "idle")?.id ?? "";
+      return [...shown.chats].reverse().find((c) => c.chat.status !== "idle")?.id ?? "";
     },
     (chat) => {
       if (chat === null || looked) return;
@@ -553,7 +553,7 @@ export function AskChatView(props: { store: PageStore; chat: AskChat; drafts?: b
         class="ask-chat"
         state={props.chat.chat}
         actions={actions}
-        hasOlder={props.chat.chat.has_older ?? false}
+        hasOlder={props.chat.chat.has_older}
         onLoadOlder={() => on().loadOlder()}
         label="Ask a follow-up"
         renderText={(text) => <Markdown content={answerMarkdown(text())} />}

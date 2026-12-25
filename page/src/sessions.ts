@@ -32,7 +32,7 @@ export function disputeText(entry: SessionFinding): string | null {
  * session switch; the comments, the diff, and everything else stay the merged review's. A session
  * without an overview, or the session shown, gives the review as it is. */
 export function withSession(review: Review, shown: Shown, n: number | undefined): Review {
-  const record = shown.sessions ?? null;
+  const record = shown.sessions;
   const base = { ...review, sessions: record, session: record?.shown };
   const other = record?.sessions.find((s) => s.n === n && n !== record.shown);
   if (!record || !other?.overview) return base;

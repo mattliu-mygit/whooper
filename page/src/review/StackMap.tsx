@@ -56,7 +56,7 @@ export function StackMap(props: { store: PageStore; entries: Entry[]; repo: stri
   const unreviewed = (pr: number) => {
     const listed = props.store.state.listed;
     if (!listed) return false;
-    const queued = (listed.requests ?? []).some((p) => p.repo === props.repo && p.pr === pr);
+    const queued = listed.requests.some((p) => p.repo === props.repo && p.pr === pr);
     return !reviewOfPr(props.store.lists(), props.repo, pr) && !queued && !githubOf(props.store.lists(), props.repo, pr);
   };
   const Box = (boxProps: { entry: Entry }) => {

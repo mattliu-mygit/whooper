@@ -324,7 +324,7 @@ describe("swarm mode", () => {
       finding: null,
       started_at: "2031-07-27T01:00:00Z",
       context: null,
-      chat: { format: 1, id: "a".repeat(32), status: "idle", items: [{ kind: "user", id: "u", text: "brief", at: 0 }], queue: [], queue_held: false, context: null },
+      chat: { format: 1, id: "a".repeat(32), status: "idle", items: [{ kind: "user", id: "u", text: "brief", at: 0 }], queue: [], queue_held: false, context: null, first_seq: 0, has_older: false, has_newer: false, total: 1 },
       kind,
       angle,
     });
@@ -470,6 +470,10 @@ describe("an answer in the Ask panel", () => {
         queue: [],
         queue_held: false,
         context: null,
+        first_seq: 0,
+        has_older: false,
+        has_newer: false,
+        total: 3,
       },
     };
     openReview(RUN, { chats: [chat] });

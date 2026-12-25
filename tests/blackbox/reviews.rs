@@ -223,6 +223,7 @@ impl Reviews {
         r["nothing_to_review"] = Value::Null;
         r["provider"] = Value::Null;
         r["unposted"] = json!(false);
+        r["progress"] = Value::Null;
         for (k, v) in fields.as_object().unwrap() {
             r[k] = v.clone();
         }

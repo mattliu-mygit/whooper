@@ -19,6 +19,8 @@ function progress(fields: Partial<Progress> = {}): Progress {
     label: "Agent",
     phase_started_at: ago(12 * 60_000),
     command: null,
+    last_output: null,
+    provider: null,
     last_activity_at: ago(20_000),
     stall_minutes: 10,
     stalled_since: null,

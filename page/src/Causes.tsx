@@ -17,7 +17,7 @@ export function newestAtCause(store: PageStore, cause: string) {
  * The Causes tab, at /causes and at a cause's own route, /causes/<id>, which Prompting Time opens from
  * a blocker of wooper-status's status format 2: each cause that stops every review, the one the route
  * names first, with since when and the reviews it holds back, each of which opens here, then Wooper's
- * rounds per day, unless the status has no days of them, as an older Wooper's has no rounds_by_day.
+ * rounds per day, unless the status lists no days of them.
  * The header's Check now runs a round, which reviews them again.
  */
 export function CausesTab(props: { store: PageStore; cause: string | null }) {
@@ -35,7 +35,7 @@ export function CausesTab(props: { store: PageStore; cause: string | null }) {
             <p class="w-tab-hint">A round reviews the waiting pull requests again once the cause is fixed.</p>
             <For each={causes()}>{(id) => <Cause store={store} cause={id} />}</For>
           </Show>
-          <Show when={store.state.status?.rounds_by_day?.length ? store.state.status.rounds_by_day : undefined}>{(days) => <RoundsChart days={days()} />}</Show>
+          <Show when={store.state.status?.rounds_by_day.length ? store.state.status.rounds_by_day : undefined}>{(days) => <RoundsChart days={days()} />}</Show>
         </Show>
       </div>
     </>

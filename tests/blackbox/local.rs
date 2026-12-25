@@ -191,6 +191,18 @@ fn a_local_review_reviews_the_branch_and_uncommitted_work_without_changing_the_c
     let status: Value = serde_json::from_str(&w.ok(&["status", "--reviews"])).unwrap();
     // The home folder, which the page's header shows as ~ at the start of the checkout's path.
     assert_eq!(status["home"], w.home.to_str().unwrap(), "{status}");
+    // As in wooper reviews, a local review is in no stack, and one that ended has no progress.
+    let shown = status["reviews"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|r| r["run_id"] == run_id)
+        .unwrap();
+    assert_eq!(
+        (shown.get("stack"), shown.get("progress")),
+        (Some(&Value::Null), Some(&Value::Null)),
+        "{shown}"
+    );
     assert!(
         status["status_v2"]["items"]
             .as_array()

@@ -1,7 +1,7 @@
 import { fireEvent as dom, screen, waitFor, within } from "@testing-library/dom";
 import { flush } from "solid-js";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import { notReviewed, status } from "./fixtures";
+import { notReviewed, PLAIN_REVIEW, status } from "./fixtures";
 import type { StatusItem, StatusReview, StatusWithReviews } from "./protocol";
 import { renderWithFakeHost } from "./test/connect";
 import { getStatus } from "./test/status";
@@ -23,7 +23,7 @@ function review(pr: number, fields: Partial<StatusReview> = {}, item: Partial<St
   const ended = new Date(when.getTime() + 10 * 60_000).toISOString();
   const title = `Change number ${pr}`;
   return [
-    { run_id: runId, repo: "example-org/widgets", pr, title, author: "alex", url: `https://github.com/example-org/widgets/pull/${pr}`,
+    { ...PLAIN_REVIEW, run_id: runId, repo: "example-org/widgets", pr, title, author: "alex", url: `https://github.com/example-org/widgets/pull/${pr}`,
       started_at: when.toISOString(), ended_at: ended, outcome: "reviewed", verdict: "look_first", skipped: false, findings: 1,
       safe_to_approve: false, submitted: null, needs_you: true, cause: null, head_sha: "1111111", pr_head_sha: "1111111",
       hold: null, removed_by_user: false, ...fields },

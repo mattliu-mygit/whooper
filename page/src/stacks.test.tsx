@@ -45,6 +45,7 @@ function review(pr: number, kind: Kind, minute: number, fields: Partial<StatusRe
   const runId = `${when.toISOString().replace(/[-:]/g, "").slice(0, 15)}Z-${pr}`;
   const title = `Change number ${pr}`;
   const r: StatusReview = {
+    ...fixtures.PLAIN_REVIEW,
     run_id: runId, repo: REPO, pr, title, author: "alex", url: `https://github.com/${REPO}/pull/${pr}`,
     started_at: when.toISOString(), ended_at: kind === "reviewing" ? null : when.toISOString(),
     outcome: kind === "reviewing" ? "running" : kind === "failed" ? "failed" : "reviewed", verdict: null, skipped: false, findings: 1,
@@ -302,7 +303,7 @@ describe("stacks Wooper saved whole", () => {
 
   // The stack 11 <- 12 <- ... <- 19 as the reviews' stack.json files give it: 11 ready; 12, 16, and
   // 18 need a look; 13 removed to Past reviews; 14, 15, 17 (a draft), and 19 never reviewed.
-  const prs = Array.from({ length: 9 }, (_, i) => ({ repo: REPO, pr: 11 + i, title: `Saved title ${11 + i}`, draft: i === 6 }));
+  const prs = Array.from({ length: 9 }, (_, i) => ({ repo: REPO, pr: 11 + i, title: `Saved title ${11 + i}`, draft: i === 6, github: null }));
   const stacks = { reviews: { [`${REPO}#11`]: { prs, cut: false } }, past: { [`${REPO}#11`]: { prs, cut: false } } };
   const status = () =>
     statusOf(

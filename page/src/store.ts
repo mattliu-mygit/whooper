@@ -179,19 +179,19 @@ function mergedReview(shown: Shown): Review | null {
     drafts: shown.drafts,
     patch: shown.diff ?? "",
     overview: shown.overview,
-    overview_problems: shown.overview_problems ?? [],
-    overview_dropped: shown.overview_dropped ?? null,
-    dropped_problems: shown.dropped_problems ?? [],
+    overview_problems: shown.overview_problems,
+    overview_dropped: shown.overview_dropped,
+    dropped_problems: shown.dropped_problems,
     commits_since_review: shown.commits_since_review,
-    since_impact: shown.since_impact ?? null,
+    since_impact: shown.since_impact,
     co_change: shown.co_change,
     connections: shown.connections,
     test_gaps: shown.test_gaps,
     examples: shown.examples,
-    captures: shown.captures ?? [],
-    fixes: shown.fixes ?? { jobs: [], comments: {} },
-    places_patch: shown.places_patch ?? null,
-    code_explains: shown.code_explains ?? [],
+    captures: shown.captures,
+    fixes: shown.fixes,
+    places_patch: shown.places_patch,
+    code_explains: shown.code_explains,
     head_sha: shown.run.head_sha ?? null,
     agent: shown.run.agent ?? null,
     scope: shown.run.scope ?? null,
@@ -887,7 +887,7 @@ export function createPageStore(link: HostLink) {
       const got = (await read("show-review", [id, "--asks"])) as { chats: AskChat[] } | null;
       if (!got || openRun() !== id || state.shown?.run_id !== id) return;
       const chats = withOlder(got.chats);
-      if (same(state.shown.chats ?? [], chats)) return;
+      if (same(state.shown.chats, chats)) return;
       setState((s) => {
         if (s.shown) s.shown.chats = chats;
       });
@@ -912,18 +912,18 @@ export function createPageStore(link: HostLink) {
   }
   /** Reads the items before the oldest chat `chat` of review id shows, which come in front of them. */
   async function loadOlderChat(id: string, chat: string) {
-    const shown = state.shown?.run_id === id ? state.shown.chats?.find((c) => c.id === chat) : undefined;
+    const shown = state.shown?.run_id === id ? state.shown.chats.find((c) => c.id === chat) : undefined;
     if (!shown?.chat.has_older) return;
-    const before = shown.chat.first_seq ?? 0;
+    const before = shown.chat.first_seq;
     const got = (await readCall("show-review", [id, "--asks", "--chat", chat, "--before", String(before)])) as { chats: AskChat[] };
     const older = got.chats[0];
-    const now = state.shown?.run_id === id ? state.shown.chats?.find((c) => c.id === chat) : undefined;
+    const now = state.shown?.run_id === id ? state.shown.chats.find((c) => c.id === chat) : undefined;
     // A read meanwhile that moved the chat's first item makes this one moot.
-    if (!older || !now || (now.chat.first_seq ?? 0) !== before) return;
+    if (!older || !now || now.chat.first_seq !== before) return;
     const held = heldWith(older.chat, snapshot(now.chat) as AskChat["chat"]);
     heldChats.set(chat, held);
     setState((s) => {
-      const target = s.shown?.run_id === id ? s.shown.chats?.find((c) => c.id === chat) : undefined;
+      const target = s.shown?.run_id === id ? s.shown.chats.find((c) => c.id === chat) : undefined;
       if (!target) return;
       target.chat.items = held.items;
       target.chat.first_seq = held.first_seq;
@@ -1227,7 +1227,7 @@ export function createPageStore(link: HostLink) {
     if (claimed.length > 0) return;
     // The open review's chats read alone, at once; another review's read nothing.
     const open = openRun();
-    if (open && state.shown?.run_id === open && state.shown.chats?.length && files?.some((file) => CHAT_CHANGED.test(file))) void readChats(open);
+    if (open && state.shown?.run_id === open && state.shown.chats.length && files?.some((file) => CHAT_CHANGED.test(file))) void readChats(open);
     if (open && followsSteps(open) && files?.some((file) => ACTIVITY.exec(file)?.[1] === open)) void readActivity(open);
     const read = files === null ? null : files.filter((file) => !UNREAD.test(file));
     if (read?.length === 0) return;
@@ -1771,7 +1771,7 @@ export function createPageStore(link: HostLink) {
     checkOnceRunning,
     /** How far the round that runs got, as wooper-status says, or null while none runs or for a
      * Wooper from before steps. */
-    roundStep: (): RoundStep | null => (state.status?.round.running ? (state.status.round.step ?? null) : null),
+    roundStep: (): RoundStep | null => (state.status?.round.running ? state.status.round.step : null),
     /** Deletes an added comment, the user's or an Ask answer's, from the drafts with wooper draft
      * remove, or discards a candidate the review left out the same way, so its card goes, and says so
      * in `draftsSaid`; resolves with those words. */

@@ -22,7 +22,7 @@ function chat(id: string, items: AskChat["chat"]["items"]): AskChat {
     finding: null,
     started_at: "2031-07-27T01:00:00Z",
     context: "Wooper review: sample-org/gadgets#109",
-    chat: { format: 1, id, status: "idle", items, queue: [], queue_held: false, context: null },
+    chat: { format: 1, id, status: "idle", items, queue: [], queue_held: false, context: null, first_seq: 0, has_older: false, has_newer: false, total: items.length },
   };
 }
 

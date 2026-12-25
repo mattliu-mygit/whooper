@@ -77,7 +77,7 @@ describe("an Ask conversation on eevee-chat", () => {
       finding: null,
       started_at: "2031-07-27T01:00:00Z",
       context: "Wooper review: example-org/widgets#133",
-      chat: { format: 1, id, status, items: [{ kind: "user", id: "u", text, at: 0 }], queue: [], queue_held: false, context: null },
+      chat: { format: 1, id, status, items: [{ kind: "user", id: "u", text, at: 0 }], queue: [], queue_held: false, context: null, first_seq: 0, has_older: false, has_newer: false, total: 1 },
     });
     openReview(RUN, { chats: [chat("a".repeat(32), "An old question", "idle"), chat("b".repeat(32), "Still running", "running")] });
     await walkthrough();
@@ -104,7 +104,7 @@ describe("an Ask conversation on eevee-chat", () => {
       finding: null,
       started_at: "2031-07-27T01:00:00Z",
       context: "Wooper review: example-org/widgets#133",
-      chat: { format: 1, id, status: "running", items, queue: [], queue_held: false, context: null },
+      chat: { format: 1, id, status: "running", items, queue: [], queue_held: false, context: null, first_seq: 0, has_older: false, has_newer: false, total: items.length },
     };
     const host = openReview(RUN, { chats: [long] });
     await walkthrough();

@@ -151,9 +151,15 @@ describe("the Ask panel's PR tab", () => {
   });
 
   it("for a review Wooper read no details for, shows the description and says Refresh reads the rest", async () => {
-    await openPrTab(NAME_RUN);
+    // The page's own read of them as the review opens fails, as when GitHub can't be reached.
+    let refuse = true;
+    const host = openReview(NAME_RUN, { pr_details: null }, { refuse: (action: string) => (refuse && action === "details" ? "wooper-details: couldn't read: HTTP 502" : null) });
+    fireEvent.click(await rail());
+    fireEvent.click(tab("PR"));
+    await waitFor(() => expect(host.calls("details")).toEqual([[NAME_RUN]]));
+    await waitFor(() => expect(prPanel()).toHaveTextContent("Wooper hasn't read this PR's labels, reviewers, or checks yet."));
+    refuse = false;
     const panel = prPanel();
-    expect(panel).toHaveTextContent("Wooper hasn't read this PR's labels, reviewers, or checks yet.");
     expect(within(panel).queryByRole("region", { name: "Checks" })).toBeNull();
     expect(within(panel).getByRole("region", { name: "Description" })).toHaveTextContent("Projects check their names before they get a bucket.");
 

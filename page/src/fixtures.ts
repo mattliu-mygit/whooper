@@ -901,6 +901,13 @@ export function reviewRecords(): RunRecord[] {
 /** A review whose PR the user neither parked nor removed. */
 const UNMARKED = { hold: null, removed_by_user: false };
 
+/** What a StatusReview says when nothing more happened to it: none of these fields' cases apply. */
+export const PLAIN_REVIEW = {
+  provider: null, additions: null, deletions: null, changed_files: null, nothing_to_review: null, verdict_reason: null,
+  carried_drafts: 0, progress: null, rebased: null, rerun_queued_at: null, rerun_start: null, rerun_ahead: null, rerun_words: null,
+  rerun_requested: false, rerun_forced: false, not_reviewed_reason: null, retry: null, next_review: null, stack: null,
+} as const;
+
 /** Why the review agent declined each Not reviewed review, by PR, as an older review prompt let it
  * decline an untagged team ask that was not small. */
 const DECLINED: Record<number, string> = {
@@ -930,7 +937,7 @@ export function notReviewed(): { records: RunRecord[]; reviews: StatusReview[]; 
       ...NOTHING_ELSE,
     })),
     reviews: prs.map((p) => ({
-      run_id: runId(p.pr), repo: "example-org/billing", pr: p.pr, title: p.title, author: p.author,
+      ...PLAIN_REVIEW, run_id: runId(p.pr), repo: "example-org/billing", pr: p.pr, title: p.title, author: p.author,
       url: `https://github.com/example-org/billing/pull/${p.pr}`, started_at: p.started, ended_at: p.ended, outcome: "reviewed" as const,
       verdict: "look_first" as const, skipped: true, findings: 0, safe_to_approve: false, submitted: null, needs_you: false, cause: null,
       head_sha: p.head, pr_head_sha: p.head, ...UNMARKED, not_reviewed_reason: DECLINED[p.pr],
@@ -949,7 +956,7 @@ export function status(): StatusWithReviews {
   return {
     paused: false,
     next_round: "2031-07-27T15:45:00-07:00",
-    round: { running: false, started_at: null, reviewing: [] },
+    round: { running: false, started_at: null, step: null, reviewing: [] },
     last_round: {
       started_at: "2031-07-27T15:15:01-07:00",
       ended_at: "2031-07-27T15:22:40-07:00",
@@ -969,44 +976,48 @@ export function status(): StatusWithReviews {
     },
     blocked: { ...DOCKER, scope: "all", since: "2031-07-27T15:22:40-07:00", waiting: 1 },
     reviews: [
-      { run_id: NAME_RUN, repo: "example-org/widgets", pr: 133, title: "feat(projects): check names before they name a bucket",
+      { ...PLAIN_REVIEW, run_id: NAME_RUN, repo: "example-org/widgets", pr: 133, title: "feat(projects): check names before they name a bucket",
         author: "morgan", url: "https://github.com/example-org/widgets/pull/133", started_at: "2031-07-26T19:10:00-07:00",
         ended_at: "2031-07-26T19:24:12-07:00", outcome: "reviewed", verdict: "approve_once_ci_passes", skipped: false, findings: 1,
         safe_to_approve: true, submitted: null, needs_you: true, cause: null, head_sha: "5e8f1a2b3c4d",
         pr_head_sha: "5e8f1a2b3c4d", ...UNMARKED },
-      { run_id: RETRY_RUN, repo: "example-org/widgets", pr: 131, title: "feat(upload): retry uploads with a policy",
+      { ...PLAIN_REVIEW, run_id: RETRY_RUN, repo: "example-org/widgets", pr: 131, title: "feat(upload): retry uploads with a policy",
         author: "sam", url: "https://github.com/example-org/widgets/pull/131", started_at: "2031-07-26T19:00:00-07:00",
         ended_at: "2031-07-26T19:12:30-07:00", outcome: "reviewed", verdict: "approve_once_ci_passes", skipped: false, findings: 1,
         safe_to_approve: true, submitted: null, needs_you: true, cause: null, head_sha: "2252c0f0a1b2",
         pr_head_sha: "cccc2222dddd", ...UNMARKED },
-      { run_id: "20310727T014000Z-120", repo: "example-org/widgets", pr: 120, title: "feat(api): page the orders list", author: "casey",
+      { ...PLAIN_REVIEW, run_id: "20310727T014000Z-120", repo: "example-org/widgets", pr: 120, title: "feat(api): page the orders list", author: "casey",
         url: "https://github.com/example-org/widgets/pull/120", started_at: "2031-07-26T18:40:00-07:00", ended_at: null,
         outcome: "running", verdict: null, skipped: false, findings: 0, safe_to_approve: false, submitted: null, needs_you: false,
         cause: null, head_sha: "7a3f09c2d1e8", pr_head_sha: "7a3f09c2d1e8", ...UNMARKED },
-      { run_id: "20310727T013000Z-115", repo: "example-org/widgets", pr: 115, title: null, author: null, url: "https://github.com/example-org/widgets/pull/115",
+      { ...PLAIN_REVIEW, run_id: "20310727T013000Z-115", repo: "example-org/widgets", pr: 115, title: null, author: null, url: "https://github.com/example-org/widgets/pull/115",
         started_at: "2031-07-26T18:30:00-07:00", ended_at: null, outcome: "waiting", verdict: null, skipped: false, findings: 0,
         safe_to_approve: false, submitted: null, needs_you: false, cause: DOCKER, head_sha: "5d1c0a7e33b9",
         pr_head_sha: "5d1c0a7e33b9", ...UNMARKED },
-      { run_id: "20310727T011502Z-107", repo: "example-org/widgets", pr: 107, title: "fix(store): make writers honor version constraints",
+      { ...PLAIN_REVIEW, run_id: "20310727T011502Z-107", repo: "example-org/widgets", pr: 107, title: "fix(store): make writers honor version constraints",
         author: "jordan", url: "https://github.com/example-org/widgets/pull/107", started_at: "2031-07-26T18:15:02-07:00",
         ended_at: "2031-07-26T18:31:27-07:00", outcome: "reviewed", verdict: "look_first", skipped: false, findings: 2,
         safe_to_approve: false, submitted: null, needs_you: true, cause: null, head_sha: "f1abd4c90b2e",
         pr_head_sha: "c83d20e7f6a1", ...UNMARKED, pr_state: "open", new_commits: 3 },
-      { run_id: "20310727T010246Z-101", repo: "example-org/widgets", pr: 101, title: "refactor(cache): separate the cache configuration",
+      { ...PLAIN_REVIEW, run_id: "20310727T010246Z-101", repo: "example-org/widgets", pr: 101, title: "refactor(cache): separate the cache configuration",
         author: "alex", url: "https://github.com/example-org/widgets/pull/101", started_at: "2031-07-26T18:02:46-07:00",
         ended_at: "2031-07-26T18:14:58-07:00", outcome: "reviewed", verdict: "approve_once_ci_passes", skipped: false, findings: 2,
         safe_to_approve: true, submitted: null, needs_you: true, cause: null, head_sha: "4012ccf3a9d1",
         pr_head_sha: "4012ccf3a9d1", ...UNMARKED },
-      { run_id: "20310727T005510Z-109", repo: "sample-org/gadgets", pr: 109, title: "keep only shared types in domain",
+      { ...PLAIN_REVIEW, run_id: "20310727T005510Z-109", repo: "sample-org/gadgets", pr: 109, title: "keep only shared types in domain",
         author: "riley", url: "https://github.com/sample-org/gadgets/pull/109", started_at: "2031-07-26T17:55:10-07:00",
         ended_at: "2031-07-26T18:02:31-07:00", outcome: "failed", verdict: null, skipped: false, findings: 0, safe_to_approve: false,
         submitted: null, needs_you: true, cause: NO_FINDINGS, head_sha: "9c2e71d04b5a", pr_head_sha: "9c2e71d04b5a", ...UNMARKED },
-      { run_id: "20310726T120000Z-107", repo: "example-org/widgets", pr: 107, title: "fix(store): make writers honor version constraints",
+      { ...PLAIN_REVIEW, run_id: "20310726T120000Z-107", repo: "example-org/widgets", pr: 107, title: "fix(store): make writers honor version constraints",
         author: "jordan", url: "https://github.com/example-org/widgets/pull/107", started_at: "2031-07-26T05:00:00-07:00",
         ended_at: "2031-07-26T05:16:10-07:00", outcome: "reviewed", verdict: "look_first", skipped: false, findings: 2,
         safe_to_approve: false, submitted: null, needs_you: false, cause: null, head_sha: "0b7e2d91aa40",
         pr_head_sha: "c83d20e7f6a1", ...UNMARKED },
     ],
+    queued: [],
+    cause_reviews: [],
+    cleanups: [],
+    stuck: 0,
     home: "/Users/sam",
     // Polls that failed two days in a row, Jul 16 and 17, as while GitHub can't be reached; rounds stopped
     // partway on Jul 15 and 24; an afternoon paused on Jul 22; no rounds on Jul 13, 19, and 20; and today,
@@ -1193,6 +1204,8 @@ export function approvalReviews(approval: Approval = devinApproval(), now = new 
               label: "Agent",
               phase_started_at: ago(12 * 60_000),
               command: null,
+              last_output: null,
+              provider: null,
               last_activity_at: ago(1_000),
               stall_minutes: 10,
               stalled_since: null,
@@ -1256,7 +1269,7 @@ export function manyReviews(now = new Date()): Pick<StatusWithReviews, "reviews"
       unsubmitted: "not submitted",
     };
     return [
-      { run_id: runId, repo, pr, title, author, url: `https://github.com/${repo}/pull/${pr}`, started_at: started.toISOString(), ended_at: ended, outcome,
+      { ...PLAIN_REVIEW, run_id: runId, repo, pr, title, author, url: `https://github.com/${repo}/pull/${pr}`, started_at: started.toISOString(), ended_at: ended, outcome,
         verdict: outcome !== "reviewed" ? null : standing === "ready" || standing === "approved" ? "approve_once_ci_passes" : "look_first", skipped: false,
         findings, safe_to_approve: standing === "ready", submitted, needs_you: group === "ready" || group === "look" || group === "failed", cause,
         head_sha: "3c9e5a1f7b20", pr_head_sha: "3c9e5a1f7b20", hold: null, pr_state: standing === "merged" ? "merged" : "open", removed_by_user: false },

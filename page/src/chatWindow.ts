@@ -19,7 +19,7 @@ export interface Held {
  * does one that reaches back past them.
  */
 export function withHeld(read: Chat, held: Held | undefined): { chat: Chat; held: Held | undefined } {
-  const first = read.first_seq ?? 0;
+  const first = read.first_seq;
   // Nothing held, a window that reaches back past what is held, or one that leaves a gap after it.
   if (!held || first <= held.first_seq || first > held.first_seq + held.items.length) return { chat: read, held: undefined };
   const items = [...held.items.slice(0, first - held.first_seq), ...read.items];
@@ -28,5 +28,5 @@ export function withHeld(read: Chat, held: Held | undefined): { chat: Chat; held
 
 /** What to hold once `older`, a window of the chat before `shown`'s first item, came in front of it. */
 export function heldWith(older: Chat, shown: Chat): Held {
-  return { first_seq: older.first_seq ?? 0, items: [...older.items, ...shown.items] };
+  return { first_seq: older.first_seq, items: [...older.items, ...shown.items] };
 }

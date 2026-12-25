@@ -20,6 +20,7 @@ function impact(changed: { places?: string[]; layers?: string[]; drafts?: string
     places: { ids: ["p1", "p2"], changed: changed.places ?? [] },
     layers: { ids: ["l1", "l2"], changed: changed.layers ?? [] },
     drafts: { ids: ["1"], changed: changed.drafts ?? [] },
+    resolved: null,
   };
 }
 

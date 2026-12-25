@@ -115,7 +115,7 @@ function reviewMember(review: ListedReview, own: boolean, list: StackList, posit
     size_words: sizeWords(review),
     provider: review.provider ?? null,
     reason: review.not_reviewed_reason || review.verdict_reason || review.cause?.summary || null,
-    drafts: reviewed ? commentsWords(review.findings, review.carried_drafts ?? 0) : null,
+    drafts: reviewed ? commentsWords(review.findings, review.carried_drafts) : null,
     selectable: own && (list === "past" || actions.length > 0 || review.hold === "parked"),
     rerun: own && actions.includes("rerun"),
     running: review.outcome === "running",
@@ -191,7 +191,7 @@ function memberOf(p: StackPr, list: StackList, size: number): Member {
 
 /** The PRs of stack `id` in `list`, bottom first: every PR of the whole stack wooper reviews gives,
  * whatever the list's search and span show, those of the other list and those Wooper never reviewed
- * too; from an older Wooper, the list's own PRs of the stack. */
+ * too; without that whole stack, the list's own PRs of the stack. */
 function membersOf(store: PageStore, list: StackList, id: string): Member[] {
   const listed = store.listData(list);
   if (!listed) return [];

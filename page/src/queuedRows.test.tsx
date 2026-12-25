@@ -49,6 +49,7 @@ function queued(pr: number, fields: Partial<QueuedReview>): QueuedReview {
     url: `https://github.com/example-org/widgets/pull/${pr}`,
     reason: "The author pushed code changes after you posted your review's comments, so this run follows up on them.",
     run_id: null,
+    when: "next-round",
     start: "waits",
     ahead: 0,
     starts_at: null,

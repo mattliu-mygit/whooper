@@ -2220,7 +2220,7 @@ from the parent's old head, and a diff from there would hold the parent's change
 Until the review starts, wooper-reviews lists a queued PR that has no review in the lists, never
 reviewed or with its newest review removed, under `requests`: `repo`, `pr`, `title`, `author`, `additions`,
 `deletions`, and `changed_files` (the PR's size as GitHub gave it to the request, null for a request
-queued by an older Wooper), `url`, `head_sha`, `queued_at`, `runs_now`, `stack` (see [Stacks in the
+whose record has none), `url`, `head_sha`, `queued_at`, `runs_now`, `stack` (see [Stacks in the
 lists](#stacks-in-the-lists)), `stack_words`, such as `2 of 4 in stack`, its place in the stack
 the request read, `group`, and `actions`. `group` is `reviewing`, whose row offers `park` and
 `unqueue`, or `parked` once you park the PR, which no other row then shows, whose row offers `retry`
@@ -2617,7 +2617,7 @@ that stops every review with the reviews it holds back, then Wooper's rounds per
 for a poll that failed, orange for a round interrupted, gray for one done, and an outline for one
 skipped while paused, under a legend that names each color with its total. A click on a bar, or
 Enter on the bar j and k move to once the strip has the focus, shows that day's counts in a line
-below; an older Wooper's status, without `rounds_by_day`, shows no chart. Processes, at `/processes`, lists what
+below; a status whose `rounds_by_day` lists no days shows no chart. Processes, at `/processes`, lists what
 is stuck, the Wooper processes that run, and what stopped reviews left behind, with how much is stuck
 on its tab (see below). In Reviews and Past reviews, j and k select
 the next and previous row shown, from one section to the next, past a folded one, and around the

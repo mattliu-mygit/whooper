@@ -1080,7 +1080,7 @@ fn local_reviews(runs: &[RunFolder], reader: &Reader) -> Vec<Object> {
             .cloned()
             .unwrap_or(json!({}));
         let mut review = reader.record(run, false);
-        for key in ["pr", "url", "pr_head_sha", "retry", "next_review"] {
+        for key in ["pr", "url", "pr_head_sha", "retry", "next_review", "stack"] {
             review.insert(key.into(), Value::Null);
         }
         review.insert("needs_you".into(), json!(false));
@@ -2006,10 +2006,8 @@ impl<'a> Reader<'a> {
                 .filter(|_| !superseded && rerun_at.is_none())
                 .and_then(|r| self.next_review(run, r, item, outcome)),
         });
-        // Past serde_json's json! limit of keys in one object; only a running review has progress.
-        if running && !progress.is_null() {
-            record["progress"] = progress;
-        }
+        // Past serde_json's json! limit of keys in one object; null but for a running review.
+        record["progress"] = progress;
         // What a review of a PR GitHub merged or closed before the review started says.
         record["nothing_to_review"] = ended_review("nothing_to_review");
         record["provider"] = item

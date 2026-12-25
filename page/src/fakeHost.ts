@@ -111,7 +111,7 @@ export interface FakeHostOptions {
    * patch's lines and invented ones between them. */
   fileLines?: (runId: string, path: string) => string[];
   /** Top-level fields of what status prints that replace the fixture's, as a test's variation of the
-   * status, such as an older Wooper's without rounds_by_day. Its reviews and items are every review
+   * status, such as one whose rounds_by_day lists no days. Its reviews and items are every review
    * wooper-reviews lists; status, as Wooper's, lists at most 50 items. */
   status?: Partial<StatusWithReviews>;
   /** Parts of what wooper processes prints that replace the fixture's (fixtures.processes); the
@@ -160,7 +160,7 @@ export interface FakeHostOptions {
    * holds every one. Without it each waits behind none. */
   userStart?: { start: "started" | "waits"; ahead?: number };
   /** The stacks wooper reviews gives with the reviews, every PR of each, those its reviews' saved
-   * stacks know beyond the list's; without it, none, as from an older Wooper. */
+   * stacks know beyond the list's; without it, none. */
   stacks?: ReviewList["stacks"];
 }
 
@@ -404,7 +404,7 @@ export function createFakeWooper(options: FakeHostOptions = {}) {
   const headFound = new Map<string, Partial<Shown>>();
   let paused = false;
   /** The reviews wooper request queued, by owner/repo#n, which the fake never starts. */
-  const requested = new Map<string, QueuedRequest>();
+  const requested = new Map<string, Omit<QueuedRequest, "start" | "ahead" | "words" | "group" | "actions">>();
   /** The step of the round the page's check started, while it runs, as wooper-status gives it. */
   let roundStep: RoundStep | null = null;
 
@@ -868,15 +868,32 @@ export function createFakeWooper(options: FakeHostOptions = {}) {
       head_sha: r.head_sha,
       hold: parked.has(prOf(r)) ? "parked" : null,
       removed_by_user: removed.has(runId),
+      nothing_to_review: null,
+      diff_files: null,
+      chats: [],
+      captures: [],
+      fixes: { jobs: [], comments: {} },
+      own_pr: false,
+      unposted: null,
       overview: null,
       overview_problems: [],
       overview_dropped: null,
+      dropped_problems: [],
       commits_since_review: null,
+      since_impact: null,
       co_change: [],
       connections: null,
       test_gaps: null,
       examples: null,
       places_patch: null,
+      code_explains: [],
+      description: null,
+      description_html: null,
+      // As the review read them as it started; a test's null makes the page read them on its own.
+      pr_details: { fetched_at: "2031-07-27T09:00:00-07:00", head_sha: r.head_sha, labels: [], base_ref: "main", head_ref: null, reviewers: [], requested_reviewers: [], checks: { state: null, total: 0, items: [] } },
+      stack: null,
+      follow_up: null,
+      sessions: null,
       ...structuredClone(r.extras),
       ...structuredClone(options.shown?.[runId]),
       ...(chats.has(runId) ? { chats: structuredClone(chats.get(runId)!) } : {}),
@@ -1246,7 +1263,7 @@ export function createFakeWooper(options: FakeHostOptions = {}) {
       finding: null,
       started_at: new Date().toISOString(),
       context: `Wooper review: ${r.repo}#${r.pr}`,
-      chat: { format: 1, id, status: "idle", items: [], queue: [], queue_held: false, context: null },
+      chat: { format: 1, id, status: "idle", items: [], queue: [], queue_held: false, context: null, first_seq: 0, has_older: false, has_newer: false, total: 0 },
       kind,
       ...extra,
     };
@@ -1273,7 +1290,7 @@ export function createFakeWooper(options: FakeHostOptions = {}) {
       finding: null,
       started_at: new Date().toISOString(),
       context: `Wooper review: ${r.repo}#${r.pr}`,
-      chat: { format: 1, id, status: "idle", items: [], queue: [], queue_held: false, context: null },
+      chat: { format: 1, id, status: "idle", items: [], queue: [], queue_held: false, context: null, first_seq: 0, has_older: false, has_newer: false, total: 0 },
     };
     chatsOf(runId).push(chat);
     startTurn(runId, chat, rest[0]);

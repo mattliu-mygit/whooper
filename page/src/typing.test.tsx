@@ -65,7 +65,7 @@ describe("typing while running reviews change their files", () => {
       finding: null,
       started_at: new Date().toISOString(),
       context: null,
-      chat: { format: 1, id, status: "running", items: [{ kind: "user", id: "u", text: "Why?", at: 0 }], queue: [], queue_held: false, context: null },
+      chat: { format: 1, id, status: "running", items: [{ kind: "user", id: "u", text: "Why?", at: 0 }], queue: [], queue_held: false, context: null, first_seq: 0, has_older: false, has_newer: false, total: 1 },
     };
     const host = openReview(RUN, { chats: [asking] });
     const card = await thread("config_test.go:18");

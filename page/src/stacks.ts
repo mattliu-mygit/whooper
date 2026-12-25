@@ -60,8 +60,8 @@ export function githubOf(lists: readonly (ListData | null)[], repo: string, pr: 
 
 /** The PRs of stack `id` in `list`, bottom first, as wooper reviews gives them (`stacks`): every one
  * the reviews' saved stacks know, whether the list's rows show it or not, each where wooper reviews
- * says its newest review is (stack_reviews' list); null from an older Wooper, which gives only the
- * list's own PRs their places. A review of the list that the rows leave out, as one the search or a
+ * says its newest review is (stack_reviews' list); null when the list gives no whole stack for id, so
+ * only the list's own PRs have their places. A review of the list that the rows leave out, as one the search or a
  * page of Past reviews not read yet holds, counts as the list's. */
 export function wholeStack(data: ListData, list: StackList, id: string): StackPr[] | null {
   const stack = data.stacks?.[list]?.[id];
@@ -92,7 +92,7 @@ export function wholeStack(data: ListData, list: StackList, id: string): StackPr
       request,
       elsewhere,
       outside: review || request || elsewhere ? undefined : outside.get(k),
-      github: p.github ?? null,
+      github: p.github,
     };
   });
 }

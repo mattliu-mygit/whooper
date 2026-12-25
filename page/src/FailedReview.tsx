@@ -5,7 +5,7 @@ import { ReviewSteps } from "./ReviewSteps";
 import { AskChatView } from "./review/Ask";
 import { type AskChat, type Shown, type StatusReview } from "./protocol";
 import { type PageStore } from "./store";
-import { shortSha, startedText, startOf, startWords, waitingText } from "./text";
+import { shortSha, startedText, startOf, waitingText } from "./text";
 
 /** The PR's title above the card, only for a review without run.json: the header's title row names
  * the PR, its repo, and its author from run.json, so the column would repeat them. */
@@ -40,12 +40,10 @@ function reviewedWords(shown: Shown): string {
  * previous attempt, and it says so, with how the rerun starts, "Rerun starting…".
  */
 /** Whether a queued rerun starts within moments, which its dot shows as running. */
-const rerunStarts = (review: StatusReview) => (review.rerun_start === undefined ? review.rerun_runs_now === true : review.rerun_start === "starting");
+const rerunStarts = (review: StatusReview) => review.rerun_start === "starting";
 
-/** How a queued rerun starts, as Wooper words it, "Rerun starting…"; an older Wooper says only
- * whether the round that runs reviews it. */
-const rerunWords = (review: StatusReview, word: string) =>
-  review.rerun_words ?? (review.rerun_runs_now ? startWords(word, "starting") : `${word} queued · next round`);
+/** How a queued rerun starts, as Wooper words it, "Rerun starting…". */
+const rerunWords = (review: StatusReview, word: string) => review.rerun_words ?? `${word} queued`;
 
 export function FailedReview(props: { store: PageStore; shown: Shown }) {
   const store = props.store;
@@ -55,7 +53,7 @@ export function FailedReview(props: { store: PageStore; shown: Shown }) {
   const [question, setQuestion] = createSignal(untrack(waiting) ? "Why is this review waiting?" : "Why did this review fail?");
   const [busy, setBusy] = createSignal(false);
   const [error, setError] = createSignal<string | null>(null);
-  const chats = () => props.shown.chats ?? [];
+  const chats = () => props.shown.chats;
   // The chat Ask why sent its question to, whose turn the form waits for.
   const [waitingOn, setWaitingOn] = createSignal<string | null>(null);
   const turnRuns = () => {
