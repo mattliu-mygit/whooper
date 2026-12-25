@@ -1,7 +1,7 @@
 //! What whooper-status, whooper-reviews, and whooper-show print: the round history, what blocks every
-//! review, and with --reviews the reviews of the last 30 days; each PR's newest review since a time and each older
-//! one that waits on the user; and one review in full, read from the state folder without calling GitHub,
-//! Slack, or a model.
+//! review, and with --reviews the reviews of the last 30 days; each PR's newest review since a time
+//! and each older one that waits on the user; and one review in full, read from the state folder
+//! without calling GitHub, Slack, or a model.
 
 use std::cell::RefCell;
 use std::collections::{HashMap, HashSet};
@@ -2253,8 +2253,9 @@ pub fn since_time(text: &str) -> Result<Timestamp> {
 /// the user, so that no window leaves one out; newest first. A PR's older runs are left out: they are
 /// earlier attempts, which the review's page reaches from whooper show --versions, and a run that
 /// failed before a newer one succeeded no longer needs the user. Each has the fields whooper status
-/// --reviews gives its reviews and item, its status format 2 item, or null once the user removed it. It prints the whole window at once, about 1 KB a review, so
-/// Prompting Time's 8 MiB output limit holds about 8,000; page the output if a window nears that.
+/// --reviews gives its reviews and item, its status format 2 item, or null once the user removed it.
+/// It prints the whole window at once, about 1 KB a review, so Prompting Time's 8 MiB output limit
+/// holds about 8,000; page the output if a window nears that.
 /// Beside them it gives the queued requests, the reviews that start soon (queued, as whooper-status
 /// gives them), and the lists' stacks, each PR with the user's own GitHub review of it (github,
 /// github_review); and stack_reviews, the newest review of each PR in those stacks that reviews leaves

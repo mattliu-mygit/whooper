@@ -1,6 +1,7 @@
 //! Black-box tests of Whooper's caches (src/cache.rs): whooper status, reviews, and show print the same
 //! with them as without, a cached value goes as soon as a file it came from changes, a damaged cache, a
-//! new build's values but the indexes, and a new cache layout read as empty, and whooper cache clear deletes them.
+//! new build's values but the indexes, and a new cache layout read as empty, and whooper cache clear
+//! deletes them.
 
 use std::fs;
 use std::path::{Path, PathBuf};
