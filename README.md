@@ -837,6 +837,7 @@ Take off the queue in a waiting row's ⋯ menu, or for the rows you selected.
 bin/whooper show <run-id>   # one review in full, for its review screen
 bin/whooper show <run-id> --asks   # only its asks, as the page reads them while an answer streams in
 bin/whooper show <run-id> --file <path> [--side head|base] [--lines 40-59]   # lines of a changed file
+bin/whooper show <run-id> --versions   # every review of its PR, newest first
 ```
 
 whooper-show prints the run's `run.json`, the PR's title and author, its outcome, `findings.json`,
@@ -2712,7 +2713,12 @@ didn't, each gap with "To check:" and the step that would check it, and the file
 change with these; then the change layer by layer, each folded once you mark it read. A file may
 show in several layers; the section's title counts each file once, as "2 files in 3 layers", and a
 draft comment, a call's line, or a place's reason shows once, in the first layer that shows its line,
-or for a reason, the layer whose mark you clicked. When Whooper
+or for a reason, the layer whose mark you clicked. Each layer file's code draws once it comes within
+about two screens of the view, and stays drawn; until then it holds about its height, the find bar
+still finds its code and draft comments, and a jump to it, its place's reason, or a call in it draws it
+at once. Drawing every file of a 200-file review at once, each coloured, froze WebKit for 11 to 19 s.
+The list loads the diff's highlighter while it is idle, so the first review opened doesn't wait 2 s for
+it. When Whooper
 left out or trimmed part of the overview, one quiet line under the verdict says so, such as
 "Whooper trimmed 1 place: its lines 82–98 span 2 changes in the diff (60–88 and 92–98), so the
 walkthrough shows 82–88.", and a click lists each part with why; a second such line names each

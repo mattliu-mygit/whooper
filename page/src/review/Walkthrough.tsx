@@ -29,6 +29,7 @@ import { addressedText, YourComments, yourComments, yourCommentsTitle } from "./
 import { gapsAt, PlaceGaps, TestGapsBlock, type PlaceGapLines } from "./TestGaps";
 import { viewHasData, viewName, type FullViewId, type ReviewViews } from "./views";
 import { provideHidden } from "./find";
+import { createNearScreen, estimatedHeight } from "./nearScreen";
 import { draftText, excerptLines, placeTexts, plain, UNDO_WORDS } from "./findText";
 
 /** The title of the section with the undo and can-break lines, which the navigator names too. */
@@ -76,6 +77,11 @@ type PlaceEntry = { place: Place; number: number };
 /** One file of a layer: its patch file, the lines the layer shows, and the places to look in them. */
 type LayerFile = { path: string; file: FileDiffMetadata | null; ranges: LineRange[]; places: PlaceEntry[] };
 type LayerEntry = { layer: Layer; number: number; files: LayerFile[] };
+/** What tells a layer file apart for drawing it once it comes near the screen: its path and lines,
+ * which a re-read that changes nothing else keeps. */
+const fileKey = (file: LayerFile) => `${file.path}#${file.ranges.map((range) => `${range.start}-${range.end}`).join(",")}`;
+/** About how many lines a layer file's Diff draws: its lines with the 3 around each excerpt. */
+const fileLines = (file: LayerFile) => file.ranges.reduce((sum, range) => sum + range.end - range.start + 1 + 6, 0);
 /** A draft comment carries only its ID: its card reads what it says and whether it is included from the store. */
 type Note = { kind: "place"; entry: PlaceEntry } | { kind: "draft"; id: string } | { kind: "call"; text: string } | { kind: "more"; from: number } | { kind: "explain"; key: string };
 
@@ -465,6 +471,10 @@ function WalkthroughView(props: Props) {
   const [target, setTarget] = createSignal<{ path: string; range: DiffTarget } | null>(null);
   const [decideOpen, setDecideOpen] = createSignal(decided.has(runId));
   let scroller: HTMLDivElement | undefined;
+  /** The layer files drawn so far: those that came near the screen and those a jump, an open place or
+   * call, or a find bar's match drew at once. */
+  const near = createNearScreen(() => scroller);
+  const drawFiles = (files: readonly LayerFile[]) => near.draw(...files.map(fileKey));
   // Where the walkthrough was scrolled when a view opened in full in its place, and the button that opened it.
   let scrolledTo = 0;
   let opener: HTMLButtonElement | undefined;
@@ -541,6 +551,7 @@ function WalkthroughView(props: Props) {
       const holder = finding && untrack(() => holderAt(finding.path, finding.line));
       const home = holder && untrack(layers).find((entry) => entry.files.includes(holder));
       if (home) reopen(home.layer.id, true);
+      if (holder) drawFiles([holder]);
     }
     requestAnimationFrame(() => {
       const card = scroller?.querySelector<HTMLElement>(`[data-draft-id="${CSS.escape(target.id)}"]`);
@@ -576,6 +587,20 @@ function WalkthroughView(props: Props) {
   };
   /** The call whose line a click in the flow diagram opened, written whole under that line. */
   const [openCall, setOpenCall] = createSignal<{ path: string; line: number; text: string } | null>(null);
+  // A layer file that a jump targets, or that shows the open place's reason or the open call, draws at
+  // once, wherever it is, so its lines can scroll into view.
+  createEffect(
+    () => ({ now: target(), open: openPlace(), call: openCall(), files: layers().flatMap((entry) => entry.files) }),
+    ({ now, open, call, files }) => {
+      const wanted = files.filter(
+        (file) =>
+          (now && now.path === file.path && file.ranges.some((range) => now.range.start <= range.end + 3 && now.range.end >= range.start - 3)) ||
+          (open && untrack(() => reasonIn(open)) === file) ||
+          (call && untrack(() => holderAt(call.path, call.line)) === file),
+      );
+      if (wanted.length > 0) drawFiles(wanted);
+    },
+  );
   /** A call in the flow diagram opens its line where a layer shows it, with the whole call under it. */
   function openLine(path: string, line: number, text: string) {
     setOpenCall({ path, line, text });
@@ -686,7 +711,21 @@ function WalkthroughView(props: Props) {
         reveal: () => reopen(entry.layer.id, true),
       }];
     });
-    return [...hiddenPlaces, ...hiddenLayers];
+    // Each layer file of an open layer not drawn yet, at its placeholder: a match draws it.
+    const pendingFiles = layers().flatMap((entry) => {
+      if (folded(entry.layer)) return [];
+      return entry.files.flatMap((file) => {
+        if (near.isDrawn(fileKey(file))) return [];
+        const ids = findings().filter((finding) => holderAt(finding.path, finding.line) === file).map((finding) => finding.id);
+        return [{
+          at: scroller?.querySelector(`[data-pending="${CSS.escape(fileKey(file))}"]`),
+          edge: "start" as const,
+          texts: [...excerptLines(file.file, file.ranges), ...drafts(ids)],
+          reveal: () => drawFiles([file]),
+        }];
+      });
+    });
+    return [...hiddenPlaces, ...hiddenLayers, ...pendingFiles];
   });
   /** Narrower than the list beside a place's code, the list stacks above the selected place. */
   const stack = createNarrowFold(NARROW_PLACES_REM);
@@ -738,8 +777,34 @@ function WalkthroughView(props: Props) {
     return text ? plural(text.split(/\s+/).length, "word") : "none";
   };
   const fileCount = () => new Set(layers().flatMap((entry) => entry.files.map((file) => file.path))).size;
-  /** One file of a layer: its excerpts, with the places' marks, the open place's reason, and Whooper's draft comments. */
+  /** One file of a layer, drawn once it comes near the screen (createNearScreen), and until then a
+   * placeholder of about its height. */
   function LayerFileView(fileProps: { file: LayerFile }) {
+    const key = () => fileKey(fileProps.file);
+    return (
+      <Show when={near.isDrawn(key())} fallback={<PendingFile file={fileProps.file} key={key()} />}>
+        <LayerFileDiff file={fileProps.file} />
+      </Show>
+    );
+  }
+  /** A layer file not drawn yet: its path, and room for about its lines, which near watches. */
+  function PendingFile(pending: { file: LayerFile; key: string }) {
+    let box!: HTMLDivElement;
+    onSettled(() => near.observe(box, pending.key));
+    return (
+      <div
+        class="walk-file walk-file-pending"
+        data-path={pending.file.path}
+        data-pending={pending.key}
+        style={{ height: `${estimatedHeight(fileLines(pending.file))}px` }}
+        ref={(element: HTMLDivElement) => {
+          box = element;
+        }}
+      />
+    );
+  }
+  /** One file of a layer: its excerpts, with the places' marks, the open place's reason, and Whooper's draft comments. */
+  function LayerFileDiff(fileProps: { file: LayerFile }) {
     const side = () => (fileProps.file.file?.type === "deleted" ? "deletions" : "additions");
     const marks = createSameMemo((): DiffMark[] => fileProps.file.places.map((entry) => ({ id: entry.place.id, label: String(entry.number), start: entry.place.start_line, end: entry.place.end_line })));
     const placeNotes = createMemo(() => new Map(fileProps.file.places.map((entry): [string, DiffLineAnnotation<Note>] => [entry.place.id, { side: side(), lineNumber: entry.place.end_line, metadata: { kind: "place", entry } }])));

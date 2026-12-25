@@ -1,4 +1,5 @@
 import { createSignal } from "solid-js";
+import { highlightCode } from "solid-ditto";
 
 /**
  * Pierre loads the diff's highlighter, Shiki, and each language's grammar from chunks the page
@@ -23,4 +24,20 @@ export function highlighterProblem(): string | null {
     Promise.all(chunks.map((link) => import(/* @vite-ignore */ link.href))).catch(() => setProblem(STALE));
   }
   return problem();
+}
+
+let warmed = false;
+/**
+ * Loads the highlighter while the page is idle, as while the lists show, so the first review the user
+ * opens doesn't wait for it: loading Shiki and its theme took 2 to 2.5 s in WebKit on the first open.
+ * Pierre's diffs and highlightCode share one highlighter, so colouring a word loads it for both. Once
+ * a page; not in the tests, where it would only add work. WebKit has no requestIdleCallback, so it
+ * waits a second there instead.
+ */
+export function warmHighlighter() {
+  if (warmed || import.meta.env.MODE === "test") return;
+  warmed = true;
+  const warm = () => void highlightCode("const x = 1;", "typescript").catch(() => {});
+  if ("requestIdleCallback" in window) window.requestIdleCallback(warm, { timeout: 5000 });
+  else setTimeout(warm, 1000);
 }
