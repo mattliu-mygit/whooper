@@ -191,7 +191,7 @@ impl Reviews {
     }
 
     fn status(&self) -> Value {
-        let out = self.command(&["status"]);
+        let out = self.command(&["status", "--reviews"]);
         assert!(
             out.status.success(),
             "{}",
@@ -353,6 +353,68 @@ fn status_lists_the_reviews_of_the_last_30_days_newest_first() {
             r.review(&month, json!({})),
         ])
     );
+}
+
+#[test]
+fn status_leaves_its_reviews_to_show_versions_and_names_the_reviews_a_cause_holds_back() {
+    let r = Reviews::new();
+    let name = |run: &Path| run.file_name().unwrap().to_string_lossy().into_owned();
+    // PR 12's reviews: one older than status's 30 days, which show --versions still numbers, and two
+    // since.
+    let old = r.run(40 * 24 * HOUR, 12);
+    r.finish(&old, "look_first", vec![], "");
+    let earlier = r.run(5 * HOUR, 12);
+    r.finish(&earlier, "look_first", vec![bug()], "");
+    let newest = r.run(HOUR, 12);
+    r.finish(&newest, "approve_once_ci_passes", vec![], "");
+    // PR 13 waits at a cause that stops every review; PR 14 failed at it, but the user removed it.
+    let waits = r.waiting(2 * HOUR, 13, "docker_unavailable");
+    let removed = r.stopped(3 * HOUR, 14, "docker_unavailable");
+    remove(&removed);
+    let plain: Value = serde_json::from_str(&r.w.ok(&["status"])).unwrap();
+    let mut full = r.status();
+    let reviews = full.as_object_mut().unwrap().remove("reviews").unwrap();
+    // Without --reviews the status is the same but for the reviews, which the page reads elsewhere.
+    assert_eq!(plain, full);
+    let at_cause: Vec<&Value> = plain["cause_reviews"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|review| &review["run_id"])
+        .collect();
+    assert_eq!(at_cause, [&json!(name(&waits))]);
+    // Every review of the PR, newest first, each as status --reviews gives it but with no stack.
+    let shown: Value =
+        serde_json::from_str(&r.w.ok(&["show", &name(&earlier), "--versions"])).unwrap();
+    let ids: Vec<&Value> = shown["versions"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|review| &review["run_id"])
+        .collect();
+    assert_eq!(
+        ids,
+        [
+            &json!(name(&newest)),
+            &json!(name(&earlier)),
+            &json!(name(&old))
+        ]
+    );
+    for version in shown["versions"].as_array().unwrap() {
+        let listed = reviews
+            .as_array()
+            .unwrap()
+            .iter()
+            .find(|review| review["run_id"] == version["run_id"]);
+        match listed {
+            Some(listed) => {
+                let mut listed = listed.clone();
+                listed["stack"] = Value::Null;
+                assert_eq!(*version, listed);
+            }
+            None => assert_eq!(version["run_id"], json!(name(&old))),
+        }
+    }
 }
 
 #[test]
@@ -1676,7 +1738,7 @@ fn show_refuses_an_unknown_run() {
             (
                 Some(1),
                 String::new(),
-                "usage: whooper show <run-id> [--asks | --activity | --image <n> | --capture <n> <frame> base|head | --file <path> [--side head|base] [--lines <first>-<last>]]\n".into()
+                "usage: whooper show <run-id> [--asks | --activity | --versions | --image <n> | --capture <n> <frame> base|head | --file <path> [--side head|base] [--lines <first>-<last>]]\n".into()
             )
         );
     }

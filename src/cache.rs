@@ -4,15 +4,18 @@
 //! was worked out from is unchanged, so deleting the folder, as whooper cache clear does, loses
 //! nothing but time.
 //!
-//! - Each review run's summary, which whooper status and whooper reviews read for every run
-//!   (status::summarize): saved in one index file a state folder, each with the stamps of the run
-//!   files it came from, and used only while those files, and which of them exist, are unchanged.
+//! - Each review run's summary, which whooper status and whooper reviews read (status::summarize):
+//!   saved in one index file a state folder, each with the stamps of the run files it came from, and
+//!   used only while those files, and which of them exist, are unchanged.
 //! - The files that changed together with a review's files, which whooper show reads from 90 days
 //!   of the repo's history (diff::co_change): keyed by the commit the history starts from, the
 //!   start time, and the files, which no later fetch can change.
 //!
-//! Every key holds the stamp of the running bin/whooper, so a new build never uses a value an older
-//! one worked out; the first command of a new build empties the folder.
+//! An index file (Index) names the version of what its values hold, such as status's
+//! SUMMARY_VERSION, so a new build keeps it, and a change to how a value is worked out bumps that
+//! version: reading every run again after each update took 11 s for 2,000 runs. Every other key
+//! holds the stamp of the running bin/whooper, so a new build never uses such a value an older one
+//! worked out; the first command of a new build deletes them, the index files apart.
 
 use std::fs;
 use std::os::unix::fs::MetadataExt;
@@ -23,8 +26,11 @@ use sha2::{Digest, Sha256};
 
 use crate::fsx::{self, Object};
 
-/// The layout of the cache folder; a change to it empties the folder like a new build does.
-const VERSION: u32 = 1;
+/// The layout of the cache folder; a change to it empties the folder, the index files too.
+const VERSION: u32 = 2;
+
+/// The folder under the cache folder that keeps the index files, which a new build keeps.
+const INDEXES: &str = "index";
 
 /// The cache folder.
 pub fn folder() -> PathBuf {
@@ -66,15 +72,29 @@ fn build() -> Option<String> {
     Some(format!("{VERSION} {}", stamp(&me)))
 }
 
-/// The cache folder, emptied first when another build filled it, with the build; None when it cannot
-/// be made, and then nothing is cached. Two builds at once, as while a new one replaces the old,
-/// empty it in turn, which costs time but serves neither the other's values.
+/// The cache folder, with the build. When another build filled it, its build's values go first:
+/// everything but the index files, which name their own version, or everything when the folder's
+/// layout (VERSION) changed too. None when it cannot be made, and then nothing is cached. Two builds
+/// at once, as while a new one replaces the old, empty it in turn, which costs time but serves
+/// neither the other's values.
 fn ready() -> Option<(PathBuf, String)> {
     let build = build()?;
     let folder = folder();
     let marker = folder.join("BUILD");
-    if fs::read_to_string(&marker).ok().as_deref() != Some(build.as_str()) {
-        let _ = fs::remove_dir_all(&folder);
+    let had = fs::read_to_string(&marker).unwrap_or_default();
+    if had != build {
+        let same_layout = had.split(' ').next() == build.split(' ').next();
+        for entry in fs::read_dir(&folder).into_iter().flatten().flatten() {
+            if same_layout && entry.file_name() == INDEXES {
+                continue;
+            }
+            let path = entry.path();
+            let _ = if entry.file_type().is_ok_and(|t| t.is_dir()) {
+                fs::remove_dir_all(&path)
+            } else {
+                fs::remove_file(&path)
+            };
+        }
         fs::create_dir_all(&folder).ok()?;
         eevee_os::fs::write_atomic(&marker, build.as_bytes(), 0o600).ok()?;
     }
@@ -113,10 +133,20 @@ pub fn put(kind: &str, key: &str, value: &Value) {
     }
 }
 
+/// How long after a folder changed its own stamp tells nothing: a change in the same tick of the
+/// file system's clock as the one before it leaves the folder's times as they were.
+const SETTLE_NS: i128 = 2_000_000_000;
+
 /// Values worked out from the files of the folders under one base folder, such as each review
 /// run's summary, saved in one file so a command reads them all at once: by folder name, each with
 /// the stamps of the files it came from, those whose names names takes, which it is used with only
 /// while they are unchanged.
+///
+/// A folder's listing tells which of those files exist, but listing 2,000 folders took most of a
+/// status read, so each value also keeps the stamp of the folder itself: adding, removing, or
+/// renaming a file in a folder changes the folder's times, so while its stamp is the saved one the
+/// same files exist, and only those are checked, one stat each, for a rewrite in place. A folder
+/// that changed less than SETTLE_NS before the stamp was read is listed again next time.
 pub struct Index {
     base: PathBuf,
     names: fn(&str) -> bool,
@@ -124,21 +154,27 @@ pub struct Index {
     file: Option<(PathBuf, String)>,
     saved: Object,
     changed: bool,
+    /// The folders under base that exist, when the caller listed them (Index::keep), so writing the
+    /// index drops the others without a stat each.
+    listed: Option<std::collections::HashSet<String>>,
+    /// SETTLE_NS, which the tests shorten.
+    settle_ns: i128,
 }
 
 impl Index {
     /// The index of the folders under base for kind, such as runs, whose values come from the files
-    /// whose names names takes and from key, such as the schema the values were checked against. A missing or
-    /// damaged index file, or one with another key, reads as empty.
+    /// whose names names takes and from key, which names what the values hold, such as their
+    /// version and the schema they were checked against; a new build keeps it. A missing or damaged
+    /// index file, or one with another key, reads as empty.
     pub fn open(kind: &str, base: &Path, names: fn(&str) -> bool, key: &str) -> Index {
-        let file = ready().map(|(folder, build)| {
+        let file = ready().map(|(folder, _)| {
             let place = fs::canonicalize(base).unwrap_or_else(|_| base.to_path_buf());
             (
-                folder.join(format!(
+                folder.join(INDEXES).join(format!(
                     "{kind}-{}.json",
                     &hash(&place.display().to_string())[..16]
                 )),
-                format!("{build} {key}"),
+                format!("{VERSION} {key}"),
             )
         });
         Index::at(file, base, names)
@@ -163,6 +199,8 @@ impl Index {
             file,
             saved,
             changed: false,
+            listed: None,
+            settle_ns: SETTLE_NS,
         }
     }
 
@@ -185,26 +223,85 @@ impl Index {
         Some(stamps)
     }
 
+    /// Whether the files named in saved, stamps by name, are each still a plain file with that stamp.
+    fn unchanged(folder: &Path, saved: &Object) -> bool {
+        saved.iter().all(|(name, was)| {
+            fs::symlink_metadata(folder.join(name))
+                .is_ok_and(|meta| meta.is_file() && stamp(&meta) == *was)
+        })
+    }
+
+    /// The stamp of folder itself, or null when it changed less than SETTLE_NS ago or can't be read,
+    /// which no later stamp equals.
+    fn folder_stamp(&self, folder: &Path) -> Value {
+        let Ok(meta) = fs::metadata(folder) else {
+            return Value::Null;
+        };
+        let nanos =
+            |seconds: i64, nanos: i64| i128::from(seconds) * 1_000_000_000 + i128::from(nanos);
+        let now = std::time::SystemTime::now()
+            .duration_since(std::time::UNIX_EPOCH)
+            .map_or(0, |d| d.as_nanos() as i128);
+        if now - nanos(meta.ctime(), meta.ctime_nsec()) < self.settle_ns
+            || now - nanos(meta.mtime(), meta.mtime_nsec()) < self.settle_ns
+        {
+            return Value::Null;
+        }
+        stamp(&meta)
+    }
+
+    /// The value saved for the folder name under base, without checking its files, as for what no
+    /// later write of them changes, such as the repo a review's run.json names; None when none is
+    /// saved.
+    pub fn saved(&self, name: &str) -> Option<&Value> {
+        self.saved.get(name)?.get("value")
+    }
+
     /// The value for the folder name under base: the saved one while the stamps of its files are
     /// those it was saved with, else what make works out. make's value is saved with the stamps read
     /// before make read the files, so a write while make reads them, which changes a stamp, leaves a
     /// saved value that no later read uses.
     pub fn value(&mut self, name: &str, make: impl FnOnce() -> Value) -> Value {
-        let folder = self.base.join(name);
-        let Some(before) = self.file.as_ref().and_then(|_| self.stamps(&folder)) else {
+        if self.file.is_none() {
             return make();
-        };
+        }
+        let folder = self.base.join(name);
+        let dir = self.folder_stamp(&folder);
         if let Some(Value::Object(saved)) = self.saved.get(name)
-            && saved.get("stamps") == Some(&Value::Object(before.clone()))
-            && let Some(value) = saved.get("value")
+            && let (Some(Value::Object(stamps)), Some(value)) =
+                (saved.get("stamps"), saved.get("value"))
+            && !dir.is_null()
+            && saved.get("folder") == Some(&dir)
+            && Index::unchanged(&folder, stamps)
         {
             return value.clone();
         }
+        let Some(before) = self.stamps(&folder) else {
+            return make();
+        };
+        if let Some(Value::Object(saved)) = self.saved.get_mut(name)
+            && saved.get("stamps") == Some(&Value::Object(before.clone()))
+            && let Some(value) = saved.get("value").cloned()
+        {
+            if saved.get("folder") != Some(&dir) {
+                saved.insert("folder".into(), dir);
+                self.changed = true;
+            }
+            return value;
+        }
         let value = make();
-        self.saved
-            .insert(name.to_string(), json!({"stamps": before, "value": value}));
+        self.saved.insert(
+            name.to_string(),
+            json!({"folder": dir, "stamps": before, "value": value}),
+        );
         self.changed = true;
         value
+    }
+
+    /// Says which folders under base exist, as the caller's listing of base found them, so writing
+    /// the index drops the values of the others.
+    pub fn keep(&mut self, listed: std::collections::HashSet<String>) {
+        self.listed = Some(listed);
     }
 }
 
@@ -216,8 +313,13 @@ impl Drop for Index {
         let Some((path, key)) = self.file.take().filter(|_| self.changed) else {
             return;
         };
-        let base = self.base.clone();
-        self.saved.retain(|name, _| base.join(name).is_dir());
+        match &self.listed {
+            Some(listed) => self.saved.retain(|name, _| listed.contains(name)),
+            None => {
+                let base = self.base.clone();
+                self.saved.retain(|name, _| base.join(name).is_dir());
+            }
+        }
         if let Some(folder) = path.parent()
             && fs::create_dir_all(folder).is_ok()
         {
@@ -264,9 +366,17 @@ mod tests {
     /// The value of run as the index gives it, working it out from a.json and b.json, and whether it
     /// had to.
     fn read(base: &Path, file: &Path, key: &str) -> (Value, bool) {
+        read_settled(base, file, key, SETTLE_NS)
+    }
+
+    /// read with the folder's stamp trusted settle_ns after the folder changed: at 0, at once, so a
+    /// read right after a change takes the saved value on the folder's stamp and its files' alone.
+    fn read_settled(base: &Path, file: &Path, key: &str, settle_ns: i128) -> (Value, bool) {
         let made = Cell::new(false);
         let run = base.join("run");
-        let value = index(base, file, key).value("run", || {
+        let mut index = index(base, file, key);
+        index.settle_ns = settle_ns;
+        let value = index.value("run", || {
             made.set(true);
             json!([
                 fs::read_to_string(run.join("a.json")).ok(),
@@ -279,8 +389,24 @@ mod tests {
     #[test]
     fn a_saved_value_serves_until_one_of_its_files_changes_even_at_the_same_size_and_modification_time()
      {
+        changes_show(SETTLE_NS);
+    }
+
+    #[test]
+    fn a_folder_whose_stamp_is_saved_still_shows_each_change_of_its_files() {
+        let (_tmp, base, file) = setup();
+        read_settled(&base, &file, "k", 0);
+        let saved: Value = serde_json::from_str(&fs::read_to_string(&file).unwrap()).unwrap();
+        assert!(saved["folders"]["run"]["folder"].is_array(), "{saved}");
+        changes_show(0);
+    }
+
+    /// Each change of run's files changes its value, and nothing else does, with the folder's stamp
+    /// trusted settle_ns after it changed.
+    fn changes_show(settle_ns: i128) {
         let (_tmp, base, file) = setup();
         let run = base.join("run");
+        let read = |base: &Path, file: &Path, key: &str| read_settled(base, file, key, settle_ns);
         assert_eq!(read(&base, &file, "k"), (json!(["one", null]), true));
         assert_eq!(read(&base, &file, "k"), (json!(["one", null]), false));
         // Rewritten in place with the same size, and its modification time set back to what it was:

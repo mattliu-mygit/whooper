@@ -2,7 +2,7 @@ import { fireEvent as dom, screen, waitFor, within } from "@testing-library/dom"
 import { flush } from "solid-js";
 import { describe, expect, it } from "vitest";
 import * as fixtures from "./fixtures";
-import type { QueuedReview, StatusItem, StatusReview, WhooperStatus } from "./protocol";
+import type { QueuedReview, StatusItem, StatusReview, StatusWithReviews } from "./protocol";
 import { renderWithFakeHost } from "./test/connect";
 
 // The reviews that start soon (whooper status's queued) show in Reviewing under the reviews that run,
@@ -75,7 +75,7 @@ const QUEUE: QueuedReview[] = [
   }),
 ];
 
-function status(queue: QueuedReview[] = QUEUE): Partial<WhooperStatus> {
+function status(queue: QueuedReview[] = QUEUE): Partial<StatusWithReviews> {
   const base = fixtures.status();
   return { reviews: [...base.reviews, removedReview()], items: base.items, queued: queue };
 }

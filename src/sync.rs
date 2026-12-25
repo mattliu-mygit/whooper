@@ -154,8 +154,13 @@ struct Target {
 /// leaving out a PR whose newest run the user removed, as the lists do, unless follows_removed; and
 /// beside them each PR that has a run, by <owner>/<repo>#<pr>, those the user removed too.
 fn targets(state: &Path) -> (Vec<Target>, std::collections::HashSet<String>) {
+    let hold = |repo: &str, pr: i64, head: &str| crate::decide::hold_at(state, repo, pr, head);
     targets_of(
         state,
+        &Holds {
+            hold: &hold,
+            may_follow: &|_| true,
+        },
         fsx::entries(&state.join("runs"))
             .into_iter()
             .rev()
@@ -166,10 +171,21 @@ fn targets(state: &Path) -> (Vec<Target>, std::collections::HashSet<String>) {
     )
 }
 
+/// How targets_of reads a PR's hold and whether a sync reads a removed review's PR: from the files, as
+/// a sync does, or from what whooper status already read of them.
+pub struct Holds<'a> {
+    /// The hold of repo's PR pr at a head (crate::decide::hold_at).
+    pub hold: &'a dyn Fn(&str, i64, &str) -> crate::decide::Hold,
+    /// Whether the run's review may have posted as a comment, which follows_removed reads; false only
+    /// when it surely did not, which spares follows_removed's reads.
+    pub may_follow: &'a dyn Fn(&Path) -> bool,
+}
+
 /// targets from the run folders, newest first, each with its run.json, as whooper status already read
 /// them.
 fn targets_of(
     state: &Path,
+    holds: &Holds,
     runs: impl Iterator<Item = (PathBuf, Option<Object>)>,
 ) -> (Vec<Target>, std::collections::HashSet<String>) {
     let mut seen = std::collections::HashSet::new();
@@ -190,8 +206,8 @@ fn targets_of(
             continue;
         }
         let head = str_of(&item, "head_sha").unwrap_or_default();
-        if crate::decide::hold_at(state, &repo, pr, head) == crate::decide::Hold::Removed
-            && !follows_removed(state, &repo, pr, &run, now)
+        if (holds.hold)(&repo, pr, head) == crate::decide::Hold::Removed
+            && !((holds.may_follow)(&run) && follows_removed(state, &repo, pr, &run, now))
         {
             continue;
         }
@@ -255,9 +271,13 @@ fn known_merged(entry: Option<&Object>, target: &Target) -> bool {
 
 /// How many PRs a sync would ask GitHub about now, for the page's "Syncing 6 PRs…", from the run
 /// folders as targets_of takes them.
-pub fn to_ask(state: &Path, runs: impl Iterator<Item = (PathBuf, Option<Object>)>) -> usize {
+pub fn to_ask(
+    state: &Path,
+    holds: &Holds,
+    runs: impl Iterator<Item = (PathBuf, Option<Object>)>,
+) -> usize {
     let previous = previous(state);
-    targets_of(state, runs)
+    targets_of(state, holds, runs)
         .0
         .iter()
         .filter(|t| !known_merged(previous.get(&key(&t.repo, t.pr)), t))

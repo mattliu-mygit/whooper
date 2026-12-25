@@ -69,7 +69,7 @@ describe("the page's tabs", () => {
     // Prompting Time lists the reviews, so the page reads only the status and today's reviews.
     expect(host.calls("status")).toEqual([[]]);
     expect(host.calls("reviews")).toEqual([["--since", expect.any(String)]]);
-    expect(host.calls("show-review")).toEqual([]);
+    expect(host.reviewCalls()).toEqual([]);
   });
 
   it("lists one row per pull request, its newest review: earlier failed attempts are no rows, change no count, and open from the version menu", async () => {
@@ -165,7 +165,7 @@ describe("the page's tabs", () => {
     expect(screen.getByRole("button", { name: "Needs a look · 1" })).toHaveAttribute("aria-expanded", "false");
     fireEvent.click(screen.getByRole("button", { name: "Needs a look · 1" }));
     expect(titlesIn(await list("Needs a look"))).toEqual(["fix(store): make writers honor version constraints"]);
-    expect(host.calls("show-review")).toEqual([[RUN]]);
+    expect(host.reviewCalls()).toEqual([[RUN]]);
   });
 
   it("reruns a removed review from Past reviews, which puts it back in the list", async () => {
@@ -218,7 +218,7 @@ describe("the page's tabs", () => {
 
     await choose(TITLE, "Open");
     expect(await screen.findByRole("button", { name: "Back to the list" })).toBeInTheDocument();
-    expect(host.calls("show-review")).toEqual([[RUN]]);
+    expect(host.reviewCalls()).toEqual([[RUN]]);
   }, 30_000);
 
   it("offers only the row actions whooper-status lists for the review, such as Park alone while it runs", async () => {
@@ -284,7 +284,7 @@ describe("the page's tabs", () => {
     press("Enter");
     expect(await screen.findByRole("button", { name: "Back to the list" })).toBeInTheDocument();
     // The second open reads the review again once the first open's read ends.
-    await waitFor(() => expect(host.calls("show-review")).toEqual([[RUN], [RUN]]));
+    await waitFor(() => expect(host.reviewCalls()).toEqual([[RUN], [RUN]]));
   });
 
   it("moves through Past reviews with j and k, and leaves the list alone while a row's menu is open, which Escape closes from anywhere", async () => {
@@ -403,7 +403,7 @@ describe("selecting rows to act on several reviews at once", () => {
       fireEvent.click(box(1));
       expect(bar()).toBeNull();
       await new Promise((resolve) => setTimeout(resolve, 0));
-      expect(host.calls("show-review")).toEqual([]);
+      expect(host.reviewCalls()).toEqual([]);
 
       press("k");
       press("x");

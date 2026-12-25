@@ -40,6 +40,8 @@ import {
   type StuckItem,
   type Submitted,
   type UserStart,
+  type StatusReview,
+  type StatusWithReviews,
   type WhooperStatus,
 } from "./protocol";
 import { commentLabel, startWords } from "./text";
@@ -108,7 +110,7 @@ export interface FakeHostOptions {
   /** Top-level fields of what status prints that replace the fixture's, as a test's variation of the
    * status, such as an older Whooper's without rounds_by_day. Its reviews and items are every review
    * whooper-reviews lists; status, as Whooper's, lists at most 50 items. */
-  status?: Partial<WhooperStatus>;
+  status?: Partial<StatusWithReviews>;
   /** Parts of what whooper processes prints that replace the fixture's (fixtures.processes); the
    * status's stuck counts its stuck items unless `status` sets it. */
   processes?: Partial<Processes>;
@@ -552,15 +554,37 @@ export function createFakeWhooper(options: FakeHostOptions = {}) {
   /** Whether whooper processes --clear removed what was left behind. */
   let leftCleared = false;
 
-  /** What bin/whooper-status --json prints, with the user's marks and submissions since. */
+  /** What bin/whooper status prints, with the user's marks and submissions since: no reviews, which
+   * whooper reviews and show --versions give, and the reviews a cause holds back in cause_reviews. */
   function status(): WhooperStatus {
-    const all = marked();
+    const { reviews, ...all } = marked();
+    const seen = new Set<string>();
+    // As whooper status's cause_reviews: each PR's, or local branch's, newest review that waits or
+    // failed at a cause, unless the user removed, posted, parked, or marked it done.
+    const atCause = reviews.filter((review) => {
+      const key = review.local ? `${review.repo} ${review.local.path} ${review.local.branch}` : `${review.repo}#${review.pr}`;
+      if (seen.has(key)) return false;
+      seen.add(key);
+      return !review.removed_by_user && review.submitted === null && review.hold === null && (review.outcome === "waiting" || review.outcome === "failed") && review.cause !== null;
+    });
     return {
       ...all,
+      cause_reviews: atCause,
       stuck: options.status?.stuck ?? processes().stuck.length,
       items: all.items.slice(0, STATUS_ITEMS),
       truncated: all.items.length > STATUS_ITEMS,
     };
+  }
+
+  /** What whooper show <run> --versions prints: every review of the run's PR, or of its checkout's
+   * branch for local work, newest first, with no stack. */
+  function versionsOf(runId: string): { versions: StatusReview[] } {
+    const reviews = marked().reviews;
+    const open = reviews.find((review) => review.run_id === runId);
+    if (!open) return { versions: [] };
+    const same = (review: StatusReview) =>
+      review.repo === open.repo && (open.local ? review.local?.path === open.local.path && review.local?.branch === open.local.branch : !review.local && review.pr === open.pr);
+    return { versions: reviews.filter(same).map((review) => ({ ...review, stack: null })) };
   }
 
   /** What bin/whooper processes --json prints, without what the page's buttons ended since: the failed
@@ -646,8 +670,8 @@ export function createFakeWhooper(options: FakeHostOptions = {}) {
   }
 
   /** The status with the user's marks and submissions since, its items all of them. */
-  function marked(): WhooperStatus {
-    const base: WhooperStatus = { ...fixtures.status(), ...structuredClone(options.status) };
+  function marked(): StatusWithReviews {
+    const base: StatusWithReviews = { ...fixtures.status(), ...structuredClone(options.status) };
     if (base.cleanups) base.cleanups = base.cleanups.filter((c) => !cleaned.has(c.id));
     for (const review of base.reviews) {
       review.hold = parked.has(prOf(review)) ? "parked" : done.has(prOf(review)) ? "done" : null;
@@ -1472,6 +1496,7 @@ export function createFakeWhooper(options: FakeHostOptions = {}) {
           const saved = shownAsSaved(runId);
           return { run_id: runId, activity: saved.activity ?? [], setup_tail: saved.setup_tail ?? null };
         }
+        if (rest[0] === "--versions") return versionsOf(runId);
         return rest[0] === "--asks" ? { run_id: runId, chats: show(runId).chats ?? [] } : show(runId);
       case "local-follow-up":
         // As whooper review-local-work --from-page: the follow-up started, as its own run.
@@ -1804,13 +1829,16 @@ export function createFakeWhooper(options: FakeHostOptions = {}) {
     starts: () => link.calls.filter((m) => m.type === "start").length,
     /** The calls of action the page made, each with its arguments. */
     calls: (action: string) => link.calls.flatMap((m) => (m.type === "call" && m.action === action ? [m.args] : [])),
+    /** The page's show-review calls but its reads of the open review's versions (show-review <run>
+     * --versions), which it sends beside each read of the lists. */
+    reviewCalls: () => link.calls.flatMap((m) => (m.type === "call" && m.action === "show-review" && !m.args.includes("--versions") ? [m.args] : [])),
     /** Opens a route, as when the user opens a row or Command-J in Prompting Time. */
     open: (route: string) => post({ type: "open", route }),
     /** Says files changed, as Prompting Time's watch does, such as after a whooper-show's files changed. */
     changed: (files: string[] | null) => post({ type: "changed", files }),
     /** Replaces top-level fields of what status prints, as Whooper's state changes on its own, such as
      * a queued review that starts, and says round.json changed. */
-    setStatus(fields: Partial<WhooperStatus>) {
+    setStatus(fields: Partial<StatusWithReviews>) {
       options.status = { ...options.status, ...fields };
       post({ type: "changed", files: ["round.lock/round.json"] });
     },

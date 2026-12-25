@@ -1,4 +1,4 @@
-import type { Approval, Cause, Connections, DescriptionImage, Drafts, Dot, Examples, FindingsResult, Overview, PrDetails, Processes, QueuedReview, RequestedPr, SavedStack, Shown, StatusItem, StatusReview, TestGaps, WhooperStatus } from "./protocol";
+import type { Approval, Cause, Connections, DescriptionImage, Drafts, Dot, Examples, FindingsResult, Overview, PrDetails, Processes, QueuedReview, RequestedPr, SavedStack, Shown, StatusItem, StatusReview, StatusWithReviews, TestGaps, WhooperStatus } from "./protocol";
 import { plural } from "./text";
 import REGIONS_PATCH_TEXT from "./regionsFixture.patch?raw";
 
@@ -945,7 +945,7 @@ export function notReviewed(): { records: RunRecord[]; reviews: StatusReview[]; 
 /** One day of whooper-status's rounds_by_day: how many of its rounds ended with each result. */
 const day = (date: string, done: number, poll_failed = 0, interrupted = 0, skipped = 0) => ({ date, done, poll_failed, interrupted, skipped });
 
-export function status(): WhooperStatus {
+export function status(): StatusWithReviews {
   return {
     paused: false,
     next_round: "2031-07-27T15:45:00-07:00",
@@ -1130,7 +1130,7 @@ export function queuedReview(pr: number, when: "this-round" | "next-round", ahea
 
 /** The fixture's reviews, with PRs 150, 151, and 152 waiting in the running round's queue, behind PR
  * 120's review, which runs, and PR 160 waiting for the next round. */
-export function queuedReviews(): Pick<WhooperStatus, "reviews" | "items" | "queued"> {
+export function queuedReviews(): Pick<StatusWithReviews, "reviews" | "items" | "queued"> {
   const base = status();
   return {
     reviews: base.reviews,
@@ -1160,7 +1160,7 @@ export function devinApproval(): Approval {
 /** The fixture's reviews with NAME_RUN's as a review of local work (whooper review-local-work) on
  * branch search-v2 of a long checkout path, with uncommitted changes, which ran on CoreWeave and lists
  * in Your local work. */
-export function localReviews(): Pick<WhooperStatus, "reviews" | "items"> {
+export function localReviews(): Pick<StatusWithReviews, "reviews" | "items"> {
   const base = status();
   const local = { path: "/Users/sam/src/example-org/widgets-worktrees/search-v2-with-a-long-name", branch: "search-v2", snapshot: true };
   return {
@@ -1174,7 +1174,7 @@ export function localReviews(): Pick<WhooperStatus, "reviews" | "items"> {
 }
 
 /** The fixture's reviews with NAME_RUN's review running and its agent waiting on approval. */
-export function approvalReviews(approval: Approval = devinApproval(), now = new Date()): Pick<WhooperStatus, "reviews" | "items"> {
+export function approvalReviews(approval: Approval = devinApproval(), now = new Date()): Pick<StatusWithReviews, "reviews" | "items"> {
   const base = status();
   const ago = (ms: number) => new Date(now.getTime() - ms).toISOString();
   const words = `Waiting on your approval since 11:58 AM · ${approval.title}`;
@@ -1212,7 +1212,7 @@ export function approvalReviews(approval: Approval = devinApproval(), now = new 
   };
 }
 
-export function manyReviews(now = new Date()): Pick<WhooperStatus, "reviews" | "items"> {
+export function manyReviews(now = new Date()): Pick<StatusWithReviews, "reviews" | "items"> {
   const done: Standing[] = ["approved", "commented", "merged", "approved", "unsubmitted", "merged", "approved", "commented"];
   const standings: Standing[] = [
     ...Array<Standing>(6).fill("ready"),
@@ -1273,7 +1273,7 @@ export function manyReviews(now = new Date()): Pick<WhooperStatus, "reviews" | "
 /** manyReviews with two invented stacks among them, each listed bottom first by PR number: four
  * widgets PRs, failed, needs a look, ready, and queued, and three billing PRs, two that need a look and
  * one under review. */
-export function stackedReviews(now = new Date()): Pick<WhooperStatus, "reviews" | "items"> {
+export function stackedReviews(now = new Date()): Pick<StatusWithReviews, "reviews" | "items"> {
   const all = manyReviews(now);
   const stacks: [string, string, number[]][] = [
     ["example-org/widgets", "main", [215, 206, 203, 221]],
@@ -1298,7 +1298,7 @@ export function stackedReviews(now = new Date()): Pick<WhooperStatus, "reviews" 
 /** The fake host's own widgets reviews as one stack of five onto main, for the dev page's
  * ?reviews=stack, whose reviews open: 101 ready, 107 needs a look, 120 under review, 131 and 133 ready,
  * bottom first, each with its size and the reason its review gives. */
-export function ownStack(): Pick<WhooperStatus, "reviews" | "items"> {
+export function ownStack(): Pick<StatusWithReviews, "reviews" | "items"> {
   const all = status();
   const prs = [101, 107, 120, 131, 133];
   const reasons: Record<number, string> = {

@@ -97,7 +97,12 @@ struct Cli {
 #[derive(Subcommand)]
 enum Command {
     /// Prints Whooper's status as JSON.
-    Status,
+    Status {
+        /// Adds reviews: every review of the last 30 days, each PR's older ones too, which the page
+        /// reads from whooper reviews and whooper show --versions instead.
+        #[arg(long)]
+        reviews: bool,
+    },
     /// Lists what is stuck, the Whooper processes that run, and what stopped reviews left behind;
     /// as JSON with --json. --stop <id> stops one running item it lists, and --clear removes what it
     /// lists as left behind.
@@ -113,12 +118,17 @@ enum Command {
         clear: bool,
     },
     /// Prints one review run as JSON, or with --asks only its asks, or with --activity only its
-    /// steps and setup.log's last lines, or with --file lines of one of its changed files at its head
-    /// or merge base, or with --image one image of its PR description.
+    /// steps and setup.log's last lines, or with --versions every review of its PR, or with --file
+    /// lines of one of its changed files at its head or merge base, or with --image one image of its
+    /// PR description.
     Show {
         run_id: String,
-        #[arg(long, conflicts_with_all = ["file", "image", "capture"])]
+        #[arg(long, conflicts_with_all = ["file", "image", "capture", "activity"])]
         asks: bool,
+        /// Every review of the run's PR, or of its checkout's branch for local work, newest first,
+        /// as whooper status --reviews gives them.
+        #[arg(long, conflicts_with_all = ["asks", "activity", "file", "image", "capture"])]
+        versions: bool,
         #[arg(long, conflicts_with_all = ["asks", "file", "image", "capture"])]
         activity: bool,
         /// One side, base or head, of a frame of a capture, both counted from 0: <n> <frame> <side>.
@@ -919,11 +929,11 @@ fn run(cli: Cli) -> Result<()> {
             let repos = &config::Reviewed::of(&config.values);
             let state = config::state_dir()?;
             match command {
-                Command::Status => {
+                Command::Status { reviews } => {
                     let unset = status::unset(&config.values);
                     println!(
                         "{}",
-                        fsx::pretty(&status::read_status(&state, repos, &unset)?)
+                        fsx::pretty(&status::read_status(&state, repos, &unset, reviews)?)
                     )
                 }
                 Command::Show {
@@ -977,6 +987,14 @@ fn run(cli: Cli) -> Result<()> {
                 Command::Show {
                     run_id, asks: true, ..
                 } => println!("{}", fsx::pretty(&status::show_asks(&state, &run_id)?)),
+                Command::Show {
+                    run_id,
+                    versions: true,
+                    ..
+                } => println!(
+                    "{}",
+                    fsx::pretty(&status::show_versions(&state, repos, &run_id)?)
+                ),
                 Command::Show {
                     run_id,
                     activity: true,
@@ -1226,10 +1244,10 @@ fn run(cli: Cli) -> Result<()> {
 /// The usage line each command prints for arguments it does not take.
 fn usage(command: &str) -> Option<&'static str> {
     Some(match command {
-        "status" => "usage: whooper status",
+        "status" => "usage: whooper status [--reviews]",
         "processes" => "usage: whooper processes [--json] | --stop <id> | --clear",
         "show" => {
-            "usage: whooper show <run-id> [--asks | --activity | --image <n> | --capture <n> <frame> base|head | --file <path> [--side head|base] [--lines <first>-<last>]]"
+            "usage: whooper show <run-id> [--asks | --activity | --versions | --image <n> | --capture <n> <frame> base|head | --file <path> [--side head|base] [--lines <first>-<last>]]"
         }
         "details" => "usage: whooper details <run-id>",
         "draft" => submit::DRAFT_USAGE,

@@ -145,7 +145,7 @@ fn show_file_refuses_paths_outside_the_diff_bad_ranges_and_binary_files() {
     assert!(refusal(&w, &["--file", "data.bin"]).contains("data.bin at "));
     assert!(refusal(&w, &["--file", "data.bin"]).ends_with("is a binary file"));
     assert!(refusal(&w, &["--file", "app.go", "--asks"]).starts_with(
-        "usage: whooper show <run-id> [--asks | --activity | --image <n> | --capture"
+        "usage: whooper show <run-id> [--asks | --activity | --versions | --image <n> | --capture"
     ));
 }
 

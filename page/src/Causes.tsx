@@ -8,22 +8,9 @@ import { reviewedRef, shortDate, waitingText } from "./text";
 
 /** The newest review of each PR, or of each branch of local work, that waits or failed at cause,
  * which stops every review, newest first, leaving out one the user removed: the reviews the cause
- * holds back. */
+ * holds back, of those whooper-status gives in cause_reviews. */
 export function newestAtCause(store: PageStore, cause: string) {
-  const seen = new Set<string>();
-  return (store.state.status?.reviews ?? []).filter((review) => {
-    // Local work has no PR: its newest review is that of its checkout and branch.
-    const key = review.local ? `${review.local.path} ${review.local.branch}` : `${review.repo}#${review.pr}`;
-    if (seen.has(key)) return false;
-    seen.add(key);
-    return (
-      !review.removed_by_user &&
-      review.submitted === null &&
-      review.hold === null &&
-      (review.outcome === "waiting" || review.outcome === "failed") &&
-      review.cause?.id === cause
-    );
-  });
+  return (store.state.status?.cause_reviews ?? []).filter((review) => review.cause?.id === cause);
 }
 
 /**

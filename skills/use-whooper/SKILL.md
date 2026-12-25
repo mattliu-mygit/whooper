@@ -39,15 +39,16 @@ To review your own work before a PR, and to review it again after fixing what th
 ## See reviews
 
 ```sh
-whooper status                              # every review of the last 30 days, newest first, and what's queued
+whooper status --reviews                    # every review of the last 30 days, newest first, and what's queued
 whooper reviews --since 2031-07-30          # each PR's newest review since then, and older ones that wait on you
 whooper show <run-id>                       # one run: findings, drafts, overview, fixes, captures, failure
+whooper show <run-id> --versions            # every review of its PR, newest first
 whooper show <run-id> --asks                # only its chats, each in eevee-chat's format 1
 whooper show <run-id> --activity            # a running or failed review's steps and setup.log's last lines
 whooper processes --json                    # what runs, what is stuck, and what stopped reviews left
 ```
 
-In `status`, each review says its verdict (`approve_once_ci_passes` or `look_first`), its number of
+In `status --reviews`, each review says its verdict (`approve_once_ci_passes` or `look_first`), its number of
 findings, `safe_to_approve`, what was submitted, and `needs_you`. A running review waiting on an
 approval lists it in `progress.approvals`. `rerun`, `stop`, `park`, `done`, and `remove` take a run
 ID or `owner/repo#123`; `--undo` reverses `park`, `done`, and `remove`.

@@ -522,8 +522,10 @@ impl Whooper {
         String::from_utf8_lossy(&out.stdout).into_owned()
     }
 
+    /// whooper status with --reviews, which adds every review of the last 30 days that the page
+    /// reads elsewhere (whooper reviews, show --versions) and these tests check.
     pub fn status(&self) -> Value {
-        serde_json::from_str(&self.ok(&["status"])).unwrap()
+        serde_json::from_str(&self.ok(&["status", "--reviews"])).unwrap()
     }
 
     pub fn fake(&self, name: &str, body: &str) {

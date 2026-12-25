@@ -23,8 +23,15 @@ function slowPage(options: FakeHostOptions = {}) {
   return { host, store };
 }
 
-const reads = (host: ReturnType<typeof createFakeWhooper>) =>
-  ["status", "reviews", "show-review", "draft"].map((action) => host.calls(action).length);
+/** How many reads of the status, the lists, the open review, and its drafts the page sent, and last its
+ * reads of the open review's versions (show-review --versions), which go with each read of the lists. */
+const reads = (host: ReturnType<typeof createFakeWhooper>) => [
+  host.calls("status").length,
+  host.calls("reviews").length,
+  host.reviewCalls().length,
+  host.calls("draft").length,
+  host.calls("show-review").length - host.reviewCalls().length,
+];
 
 describe("the page's reads", () => {
   beforeEach(() => vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout"] }));
@@ -34,7 +41,7 @@ describe("the page's reads", () => {
     const { host, store } = slowPage();
     store.open(`/reviews/${NAME_RUN}`);
     await vi.advanceTimersByTimeAsync(5000);
-    expect(reads(host)).toEqual([1, 1, 1, 0]);
+    expect(reads(host)).toEqual([1, 1, 1, 0, 1]);
 
     // Ten seconds of changes, 40 events, while a park, the drafts, and a pause change from a terminal.
     const burst = host.burst(RUNNING, 40);
@@ -49,15 +56,16 @@ describe("the page's reads", () => {
     await vi.advanceTimersByTimeAsync(20_000);
     flush();
 
-    expect(host.mostInFlight()).toBeLessThanOrEqual(4);
+    expect(host.mostInFlight()).toBeLessThanOrEqual(5);
     // One status read runs at a time, each 4 s, so 10 s of changes and the tail read status 5 times
     // more at most. Only the 4 events that say null bear on the open review, whose drafts.json
-    // changes read only the drafts.
-    const [status, reviews, shown, drafts] = reads(host);
+    // changes read only the drafts; its versions read as often as the lists at most.
+    const [status, reviews, shown, drafts, versions] = reads(host);
     expect(status).toBeLessThanOrEqual(1 + 5);
     expect(reviews).toBeLessThanOrEqual(1 + 10);
     expect(shown).toBeLessThanOrEqual(1 + 4);
     expect(drafts).toBeLessThanOrEqual(2);
+    expect(versions).toBeLessThanOrEqual(1 + 10);
     expect(store.state.status?.paused).toBe(true);
     expect(store.state.listed?.reviews.find((review) => review.run_id === SKIPPED)?.hold).toBe("parked");
     expect(store.state.review?.drafts.findings["1"].text).toBe("the latest words");
@@ -72,7 +80,8 @@ describe("the page's reads", () => {
       await vi.advanceTimersByTimeAsync(250);
     }
     await vi.advanceTimersByTimeAsync(20_000);
-    expect(host.mostInFlight()).toBeLessThanOrEqual(3);
+    // The status, the lists, the open review, and its versions.
+    expect(host.mostInFlight()).toBeLessThanOrEqual(4);
     const [status, reviews, shown] = reads(host);
     expect(status).toBeLessThanOrEqual(1 + 5);
     expect(reviews).toBeLessThanOrEqual(1 + 10);

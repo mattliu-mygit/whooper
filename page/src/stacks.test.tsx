@@ -1,7 +1,7 @@
 import { fireEvent as dom, screen, waitFor, within } from "@testing-library/dom";
 import { flush } from "solid-js";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import type { GithubReview, ListStack, StatusItem, StatusReview, WhooperStatus } from "./protocol";
+import type { GithubReview, ListStack, StatusItem, StatusReview, StatusWithReviews } from "./protocol";
 import { githubWords } from "./stacks";
 import * as fixtures from "./fixtures";
 import { renderWithFakeHost } from "./test/connect";
@@ -56,7 +56,7 @@ function review(pr: number, kind: Kind, minute: number, fields: Partial<StatusRe
     actions: ["rerun", "park", "remove"], dot: "idle", group: "look", ...ITEMS[kind] }];
 }
 
-function statusOf(...pairs: [StatusReview, StatusItem | null][]): Partial<WhooperStatus> {
+function statusOf(...pairs: [StatusReview, StatusItem | null][]): Partial<StatusWithReviews> {
   const sorted = [...pairs].sort((a, b) => Date.parse(b[0].started_at) - Date.parse(a[0].started_at));
   return { blocked: null, blockers: [], agent: { words: "Running", dot: "idle" }, reviews: sorted.map(([r]) => r), items: sorted.flatMap(([, item]) => (item ? [item] : [])) };
 }

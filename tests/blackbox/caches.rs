@@ -1,6 +1,6 @@
 //! Black-box tests of Whooper's caches (src/cache.rs): whooper status, reviews, and show print the same
-//! with them as without, a cached value goes as soon as a file it came from changes, a damaged cache or
-//! a new build reads as empty, and whooper cache clear deletes them.
+//! with them as without, a cached value goes as soon as a file it came from changes, a damaged cache, a
+//! new build's values but the indexes, and a new cache layout read as empty, and whooper cache clear deletes them.
 
 use std::fs;
 use std::path::{Path, PathBuf};
@@ -21,9 +21,9 @@ fn cache_folder(w: &Whooper) -> PathBuf {
     w.root().join("cache/whooper/derived")
 }
 
-/// The index of run summaries in w's cache folder.
+/// The index of run summaries in w's cache folder, which keeps its indexes in index/.
 fn runs_index(w: &Whooper) -> PathBuf {
-    fsx_entries(&cache_folder(w))
+    fsx_entries(&cache_folder(w).join("index"))
         .into_iter()
         .find(|p| {
             p.file_name()
@@ -164,7 +164,7 @@ fn running(w: &Whooper, run: &Path) -> Holder {
 }
 
 fn status_reviews(w: &Whooper) -> Value {
-    let status: Value = serde_json::from_str(&w.ok(&["status"])).unwrap();
+    let status: Value = serde_json::from_str(&w.ok(&["status", "--reviews"])).unwrap();
     status["reviews"].clone()
 }
 
@@ -177,6 +177,7 @@ fn status_and_reviews_print_the_same_with_the_cache_as_without_and_the_cache_sav
     let since = jiff::Zoned::now().date().to_string();
     for args in [
         vec!["status"],
+        vec!["status", "--reviews"],
         vec!["reviews"],
         vec!["reviews", "--since", &since],
     ] {
@@ -207,13 +208,23 @@ fn status_and_reviews_print_the_same_with_the_cache_as_without_and_the_cache_sav
     saved["folders"][&first]["value"]["title"] = json!("From the cache");
     fs::write(&index, saved.to_string()).unwrap();
     assert_eq!(status_reviews(&w)[8]["title"], "From the cache");
-    // A new build of Whooper empties the cache folder first, so it never reads an older build's values.
-    fs::write(cache_folder(&w).join("BUILD"), "an older build").unwrap();
+    // A new build of Whooper keeps the summaries, whose index names the version of what they hold,
+    // so the first command after an update reads no run again.
+    let build = fs::read_to_string(cache_folder(&w).join("BUILD")).unwrap();
+    let layout = build.split(' ').next().unwrap();
+    fs::write(
+        cache_folder(&w).join("BUILD"),
+        format!("{layout} an older build"),
+    )
+    .unwrap();
+    assert_eq!(status_reviews(&w)[8]["title"], "From the cache");
+    // A new layout of the cache folder empties it, the summaries too.
+    fs::write(cache_folder(&w).join("BUILD"), "0 an older build").unwrap();
     assert_eq!(status_reviews(&w)[8]["title"], "Old title");
     assert!(!read_json(&runs_index(&w))["folders"][&first]["value"].is_null());
     // A damaged index reads as empty, and the next command writes it whole.
     fs::write(runs_index(&w), "{\"key\": ").unwrap();
-    let (cached, uncached) = both(&w, &["status"]);
+    let (cached, uncached) = both(&w, &["status", "--reviews"]);
     assert_eq!(cached, uncached);
     assert!(
         read_json(&runs_index(&w))["folders"]
@@ -228,7 +239,7 @@ fn status_and_reviews_print_the_same_with_the_cache_as_without_and_the_cache_sav
         format!("Deleted {}\n", cache_folder(&w).display())
     );
     assert!(!cache_folder(&w).exists());
-    assert_eq!(w.ok(&["status"]), uncached);
+    assert_eq!(w.ok(&["status", "--reviews"]), uncached);
 }
 
 #[test]
@@ -243,7 +254,7 @@ fn a_change_to_any_file_a_run_summary_comes_from_shows_at_once_even_at_the_same_
         // Fill the cache, change one file, and read again.
         review(&w);
         change();
-        let (cached, uncached) = both(&w, &["status"]);
+        let (cached, uncached) = both(&w, &["status", "--reviews"]);
         assert_eq!(cached, uncached, "{field}");
         let now = review(&w);
         assert_eq!(now[field], want, "{field}");
@@ -353,10 +364,10 @@ fn a_review_that_rewrites_its_files_while_status_reads_them_leaves_no_stale_summ
         }
     });
     while !writer.is_finished() {
-        w.ok(&["status"]);
+        w.ok(&["status", "--reviews"]);
     }
     writer.join().unwrap();
-    let (cached, uncached) = both(&w, &["status"]);
+    let (cached, uncached) = both(&w, &["status", "--reviews"]);
     assert_eq!(cached, uncached);
 }
 

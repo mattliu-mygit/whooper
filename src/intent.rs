@@ -36,7 +36,7 @@ impl Intent {
         }
     }
 
-    fn of_json(value: &Value) -> Option<Intent> {
+    pub(crate) fn of_json(value: &Value) -> Option<Intent> {
         let at = value["at"].as_i64()?;
         let head = || value["head"].as_str().map(String::from);
         match value["state"].as_str()? {

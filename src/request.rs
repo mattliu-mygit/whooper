@@ -357,7 +357,10 @@ pub fn read_github_stack(repo: &str, number: i64) -> Result<std::result::Result<
 /// The PRs a body lists as its stack, top first as ghstack and Graphite write them: the list items
 /// that follow a line naming a stack, each a `#123` of the body's repo or a PR URL.
 fn body_stack(body: &str, repo: &str) -> Vec<Ref> {
-    let item = Regex::new(r"^\s*(?:[*-]|\d+\.)\s").unwrap();
+    // Compiled once: the lists link 400 PRs at a time, and compiling it for each took 20 ms.
+    static ITEM: std::sync::LazyLock<Regex> =
+        std::sync::LazyLock::new(|| Regex::new(r"^\s*(?:[*-]|\d+\.)\s").unwrap());
+    let item = &*ITEM;
     let mut found = vec![];
     let mut in_list = false;
     for line in body.lines() {
@@ -514,17 +517,23 @@ struct Parent {
 
 fn parents(found: &Found) -> HashMap<Ref, Parent> {
     let mut out = HashMap::new();
+    // The open PRs of each repo and head branch, in found's order, so the lists' 400 PRs take a lookup
+    // each rather than a pass over all of them.
+    let mut by_head: HashMap<(&str, &str), Vec<&Pr>> = HashMap::new();
+    for p in found.prs.iter().filter(|p| !p.fork && p.open()) {
+        by_head
+            .entry((p.repo.as_str(), p.head_ref.as_str()))
+            .or_default()
+            .push(p);
+    }
     for pr in &found.prs {
         if pr.fork {
             continue;
         }
-        if let Some(parent) = found.prs.iter().find(|p| {
-            p.repo == pr.repo
-                && p.number != pr.number
-                && !p.fork
-                && p.head_ref == pr.base_ref
-                && p.open()
-        }) {
+        if let Some(parent) = by_head
+            .get(&(pr.repo.as_str(), pr.base_ref.as_str()))
+            .and_then(|heads| heads.iter().find(|p| p.number != pr.number))
+        {
             out.insert(
                 pr.key(),
                 Parent {

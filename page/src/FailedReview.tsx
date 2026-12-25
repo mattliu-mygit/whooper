@@ -64,7 +64,7 @@ export function FailedReview(props: { store: PageStore; shown: Shown }) {
   const blocking = () => (props.shown.cause?.scope === "all" ? props.shown.cause : null);
   // The rerun whooper-reviews lists for this review, queued and not yet started.
   const rerun = () =>
-    (store.state.listed?.reviews ?? store.state.status?.reviews ?? []).find((review) => review.run_id === props.shown.run_id && review.rerun_queued_at);
+    [...(store.state.listed?.reviews ?? []), ...store.versions()].find((review) => review.run_id === props.shown.run_id && review.rerun_queued_at);
   // The PRs whose newest review waits or failed at the same cause, which the cause's screen lists.
   const sameCause = () => {
     const cause = blocking();
@@ -197,7 +197,7 @@ export function NotReviewed(props: { store: PageStore; shown: Shown }) {
   const reason = () => props.shown.findings?.skip_reason?.trim() || "The review agent didn't say why.";
   // The review whooper-reviews lists for this run, with the rerun it queued, not yet started.
   const queued = () =>
-    (store.state.listed?.reviews ?? store.state.status?.reviews ?? []).find((review) => review.run_id === props.shown.run_id && review.rerun_queued_at);
+    [...(store.state.listed?.reviews ?? []), ...store.versions()].find((review) => review.run_id === props.shown.run_id && review.rerun_queued_at);
   const busy = () => store.held() || feedback.pending();
   const reviewAnyway = () => {
     if (store.heldNow()) return;

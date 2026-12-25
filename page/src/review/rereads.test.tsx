@@ -38,7 +38,7 @@ describe("a live re-read", () => {
     const lines = drawnLines();
 
     host.changed(null);
-    await waitFor(() => expect(host.calls("show-review")).toHaveLength(2));
+    await waitFor(() => expect(host.reviewCalls()).toHaveLength(2));
     await settle();
     expect(lines.every((line) => line.isConnected)).toBe(true);
 
@@ -46,7 +46,7 @@ describe("a live re-read", () => {
     shown[RUN] = { ...shown[RUN], diff: ORDERS_PATCH.replace("path := order.Path", "path := order.Field") };
     expect(shown[RUN].diff).not.toBe(ORDERS_PATCH);
     host.changed([`runs/${RUN}/diff.patch`]);
-    await waitFor(() => expect(host.calls("show-review")).toHaveLength(3));
+    await waitFor(() => expect(host.reviewCalls()).toHaveLength(3));
     await settle();
     expect(lines.every((line) => line.isConnected)).toBe(true);
 
@@ -66,7 +66,7 @@ describe("a live re-read", () => {
     const lines = drawnLines();
 
     host.changed(null);
-    await waitFor(() => expect(host.calls("show-review")).toHaveLength(2));
+    await waitFor(() => expect(host.reviewCalls()).toHaveLength(2));
     await settle();
     expect(lines.every((line) => line.isConnected)).toBe(true);
 
@@ -88,7 +88,7 @@ describe("a live re-read", () => {
     const lines = drawnLines(code);
 
     host.changed(null);
-    await waitFor(() => expect(host.calls("show-review")).toHaveLength(2));
+    await waitFor(() => expect(host.reviewCalls()).toHaveLength(2));
     await settle();
     expect(lines.every((line) => line.isConnected)).toBe(true);
   }, 30_000);

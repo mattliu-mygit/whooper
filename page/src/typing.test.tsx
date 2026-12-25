@@ -75,7 +75,7 @@ describe("typing while running reviews change their files", () => {
     for (const [round, box] of [editor(card), follow].entries()) {
       box.focus();
       fireEvent.input(box, { target: { value: "ab" } });
-      const before = host.calls("show-review").filter((args) => args.length === 1).length;
+      const before = host.reviewCalls().filter((args) => args.length === 1).length;
       for (const [n, so_far] of texts.slice(round * 3, round * 3 + 3).entries()) {
         const typed = `a${"x".repeat(n + 1)}b`;
         fireEvent.input(box, { target: { value: typed } });
@@ -89,7 +89,7 @@ describe("typing while running reviews change their files", () => {
         expect([box.selectionStart, box.selectionEnd]).toEqual([n + 2, n + 2]);
       }
       // Only the chats were read: the review's read would wait for the focus to leave the box.
-      expect(host.calls("show-review").filter((args) => args.length === 1).length).toBe(before);
+      expect(host.reviewCalls().filter((args) => args.length === 1).length).toBe(before);
     }
   }, 30_000);
 });

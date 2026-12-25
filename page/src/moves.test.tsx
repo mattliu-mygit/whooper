@@ -2,7 +2,7 @@ import { fireEvent as dom, screen, waitFor, within } from "@testing-library/dom"
 import { flush } from "solid-js";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import * as fixtures from "./fixtures";
-import type { WhooperStatus } from "./protocol";
+import type { StatusWithReviews } from "./protocol";
 import { renderWithFakeHost } from "./test/connect";
 import { getStatus } from "./test/status";
 
@@ -19,7 +19,7 @@ const PR = (pr: number) => `example-org/widgets#${pr}`;
 
 /** The fixture's reviews and queue as whooper status gives them: Mark done on each that ends and waits
  * on the user, PR 101 parked, PR 109 marked done, and PR 107's re-review queued behind PRs 150-152. */
-function moving(): Partial<WhooperStatus> {
+function moving(): Partial<StatusWithReviews> {
   const base = fixtures.queuedReviews();
   return {
     reviews: base.reviews.map((review) =>

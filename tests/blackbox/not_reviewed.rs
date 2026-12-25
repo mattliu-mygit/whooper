@@ -34,7 +34,7 @@ fn item_of(status: &Value, run_id: &str) -> Value {
 }
 
 fn read_status(w: &Whooper) -> Value {
-    serde_json::from_str(&w.ok(&["status"])).unwrap()
+    serde_json::from_str(&w.ok(&["status", "--reviews"])).unwrap()
 }
 
 #[test]

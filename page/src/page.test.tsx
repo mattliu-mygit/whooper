@@ -46,7 +46,7 @@ describe("Whooper's page with the fake host", () => {
     expect(await screen.findByRole("heading", { name: "refactor(cache): separate the cache configuration" })).toBeInTheDocument();
     // Prompting Time lists the reviews, so the page reads only the status and the review it opened.
     expect(host.received.filter((m) => m.type === "ready")).toHaveLength(1);
-    expect(host.calls("show-review")).toEqual([[RUN]]);
+    expect(host.reviewCalls()).toEqual([[RUN]]);
     expect(host.calls("status")).toEqual([[]]);
     expect(screen.queryByRole("button", { name: "Back to the queue" })).not.toBeInTheDocument();
     expect(screen.queryByRole("region", { name: "Needs you" })).not.toBeInTheDocument();
@@ -456,7 +456,7 @@ describe("Whooper's page with the fake host", () => {
     // A file of the run changed, so the page reads the review again, and a change from a terminal,
     // which the page reads as the drafts alone. Neither changes what the diff shows, so it keeps its elements.
     host.changed([`runs/${RUN}/findings.json`]);
-    await waitFor(() => expect(host.calls("show-review")).toHaveLength(2));
+    await waitFor(() => expect(host.reviewCalls()).toHaveLength(2));
     host.changeFromElsewhere(RUN, "leave-out", "2");
     await waitFor(() => expect(within(screen.getByRole("region", { name: "Submit review" })).getByText("1 included · 1 left out")).toBeInTheDocument());
     expect(slot).toBeInTheDocument();
@@ -681,9 +681,9 @@ describe("Whooper's page with the fake host", () => {
     host.changed(["poll/github.json"]);
     await waitFor(() => expect(host.calls("status")).toHaveLength(2));
     // Nothing of the run changed, so the page reads neither the review nor its drafts.
-    expect([host.calls("show-review").length, host.calls("draft").length]).toEqual([1, 0]);
+    expect([host.reviewCalls().length, host.calls("draft").length]).toEqual([1, 0]);
     host.changed(null);
-    await waitFor(() => expect(host.calls("show-review")).toHaveLength(2));
+    await waitFor(() => expect(host.reviewCalls()).toHaveLength(2));
   });
 
   describe("the diff of a review's patch", () => {

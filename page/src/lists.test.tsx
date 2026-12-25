@@ -2,7 +2,7 @@ import { fireEvent as dom, screen, waitFor, within } from "@testing-library/dom"
 import { flush } from "solid-js";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { manyReviews } from "./fixtures";
-import type { StatusItem, StatusReview, WhooperStatus } from "./protocol";
+import type { StatusItem, StatusReview, StatusWithReviews } from "./protocol";
 import { renderWithFakeHost } from "./test/connect";
 import { usePageCss } from "./test/layout";
 import { getStatus } from "./test/status";
@@ -56,7 +56,7 @@ const parked = (pr: number) =>
 const many = (kind: (pr: number) => [StatusReview, StatusItem], first: number, count: number) => Array.from({ length: count }, (_, i) => kind(first + i));
 
 /** The status the fake host starts from: these reviews, newest first, and no cause that stops them. */
-function statusOf(...pairs: [StatusReview, StatusItem | null][]): Partial<WhooperStatus> {
+function statusOf(...pairs: [StatusReview, StatusItem | null][]): Partial<StatusWithReviews> {
   const sorted = [...pairs].sort((a, b) => Date.parse(b[0].started_at) - Date.parse(a[0].started_at));
   return {
     blocked: null,
@@ -172,6 +172,27 @@ describe("the span the lists show, and their counts", () => {
     click(tab("Past reviews"));
     expect(await screen.findByText("No past reviews")).toBeInTheDocument();
     expect(screen.getByRole("button", { name: "All time" })).toBeInTheDocument();
+  });
+
+  it("keeps the span's rows while the read of a wider span runs, busy, then shows the wider span's", async () => {
+    let held = false;
+    let release = () => {};
+    const parkedOne = review(43, at(24, 10), { hold: "parked", needs_you: false }, { group: "parked", dot: "idle", actions: ["rerun", "remove"] });
+    renderWithFakeHost({
+      openOnReady: "/",
+      status: statusOf(...today(3), parkedOne),
+      wait: (action) => (action === "reviews" && held ? new Promise<void>((go) => (release = go)) : undefined),
+    });
+    await list("Needs a look");
+    held = true;
+    await pickSpan("Today", "Last 7 days");
+    const body = () => document.querySelector(".w-tab-body")!;
+    await waitFor(() => expect(body()).toHaveAttribute("aria-busy", "true"));
+    expect(allRows()).toHaveLength(3);
+    expect(line()).toHaveTextContent(/^3 reviews from today$/);
+    release();
+    await waitFor(() => expect(line()).toHaveTextContent(/^4 reviews from the last 7 days$/));
+    expect(body()).not.toHaveAttribute("aria-busy");
   });
 
   it("offers a wider span when today has nothing, and says nothing matches a search", async () => {
@@ -494,7 +515,7 @@ describe("the sections, one per status", () => {
 
     (document.activeElement as HTMLElement).blur();
     press("Enter");
-    await waitFor(() => expect(host.calls("show-review")).toEqual([[expect.stringMatching(/Z-60$/)]]));
+    await waitFor(() => expect(host.reviewCalls()).toEqual([[expect.stringMatching(/Z-60$/)]]));
   });
 
   it("keeps what an action did, its Undo, and why any of it failed in view with the list's line, wherever the list scrolled to", async () => {

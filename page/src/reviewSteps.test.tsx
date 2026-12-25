@@ -100,7 +100,7 @@ describe("a review's steps", () => {
     await waitFor(() => expect(log("Agent")).toHaveTextContent("Running go test 2"));
     expect(row("Agent")).toHaveAttribute("aria-expanded", "false");
     expect(row("Fetching")).toHaveAttribute("aria-expanded", "true");
-    expect(host.calls("show-review")).toContainEqual([RUNNING, "--activity"]);
+    expect(host.reviewCalls()).toContainEqual([RUNNING, "--activity"]);
   });
 
   it("shows the steps on a failed review's card", async () => {
@@ -121,7 +121,7 @@ describe("a finished review's Steps view", () => {
     step("connections", "Connections", { status: "failed", started_at: NOW - 470, ended_at: NOW - 460, summary: "no connections.json", lines: [{ at: NOW - 460, line: "gopls exited 2" }] }),
     step("agent", "Agent", { started_at: NOW - 470, ended_at: NOW - 100, summary: "2 findings", lines: [{ at: NOW - 390, line: "Reading diff.patch" }] }),
   ];
-  const activityReads = (host: ReturnType<typeof renderWithFakeHost>) => host.calls("show-review").filter((args) => args.includes("--activity")).length;
+  const activityReads = (host: ReturnType<typeof renderWithFakeHost>) => host.reviewCalls().filter((args) => args.includes("--activity")).length;
   const stepsButton = () => screen.findByRole("button", { name: "Steps" }, { timeout: 15_000 });
 
   it("reads the steps only as it opens, with the failed step open and the rest closed", async () => {
@@ -157,9 +157,9 @@ describe("a finished review's Steps view", () => {
     await waitFor(() => expect(row("Teardown")).toBeInTheDocument());
     expect(activityReads(host)).toBe(2);
     // A read of the whole review, which comes without the steps of one that ended well, keeps them.
-    const reads = host.calls("show-review").length;
+    const reads = host.reviewCalls().length;
     host.changed([`runs/${RETRY_RUN}/findings.json`]);
-    await waitFor(() => expect(host.calls("show-review").length).toBeGreaterThan(reads));
+    await waitFor(() => expect(host.reviewCalls().length).toBeGreaterThan(reads));
     await new Promise((done) => setTimeout(done, 50));
     expect(row("Teardown")).toBeInTheDocument();
     // Back on the walkthrough, a change reads nothing.

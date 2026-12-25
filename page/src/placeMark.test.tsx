@@ -1,7 +1,7 @@
 import { screen, waitFor, within } from "@testing-library/dom";
 import { describe, expect, it } from "vitest";
 import { NAME_RUN, reviewRecords, status } from "./fixtures";
-import type { LocalWork, WhooperStatus } from "./protocol";
+import type { LocalWork, StatusWithReviews } from "./protocol";
 import { renderWithFakeHost } from "./test/connect";
 import { usePageCss } from "./test/layout";
 import { SLOW } from "./test/review";
@@ -15,12 +15,12 @@ const TITLE = "refactor(cache): separate the cache configuration";
 const LOCAL: LocalWork = { path: "/Users/sam/widgets", branch: "search-v2", snapshot: true };
 
 /** The fixture's status with RUN's review run on CoreWeave. */
-function onCoreWeave(): Partial<WhooperStatus> {
+function onCoreWeave(): Partial<StatusWithReviews> {
   return { reviews: status().reviews.map((r) => (r.run_id === RUN ? { ...r, provider: "coreweave" } : r)) };
 }
 
 /** The fixture's status with NAME_RUN's review as local work that ran on CoreWeave. */
-function localOnCoreWeave(): Partial<WhooperStatus> {
+function localOnCoreWeave(): Partial<StatusWithReviews> {
   const all = status();
   return {
     reviews: all.reviews.map((r) =>

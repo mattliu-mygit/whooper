@@ -73,7 +73,7 @@ describe("a re-read that brings new data", () => {
 
     shown[RUN] = { findings: { ...moved, approval: { ...moved.approval, reason: "Read again." } } };
     host.changed([`runs/${RUN}/findings.json`]);
-    await waitFor(() => expect(host.calls("show-review")).toHaveLength(2));
+    await waitFor(() => expect(host.reviewCalls()).toHaveLength(2));
     await pause(100);
     expect(card.isConnected).toBe(true);
     expect(box.isConnected).toBe(true);
@@ -117,7 +117,7 @@ describe("a re-read that changes the status", () => {
     // Something the review shows changes, so the page takes the new read, with new objects for the same asks.
     options.shown![NAME_RUN] = { co_change: [{ path: "internal/projects/slug.go", partner: "internal/projects/name.go", ratio: 0.8, commits: 4 }] };
     host.changed(null);
-    await waitFor(() => expect(host.calls("show-review").length).toBeGreaterThan(1));
+    await waitFor(() => expect(host.reviewCalls().length).toBeGreaterThan(1));
     await pause(100);
     expect(await screen.findByText(/slug\.go/)).toBeInTheDocument();
     expect(answer.isConnected).toBe(true);

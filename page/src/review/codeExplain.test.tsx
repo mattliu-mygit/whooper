@@ -129,7 +129,7 @@ describe("Explain this code", () => {
     expect(host.calls("explain-code").at(-1)).toEqual([RUN, "--file", GO, "--name", "parseKs", "--stop"]);
     // The stopped call ends; its error says no more than the card does.
     hold.release();
-    await waitFor(() => expect(host.calls("show-review").length).toBeGreaterThan(2));
+    await waitFor(() => expect(host.reviewCalls().length).toBeGreaterThan(2));
     expect(explained).toHaveTextContent("Stopped before it finished; nothing was saved.");
     fireEvent.click(within(explained).getByRole("button", { name: "Try again" }));
     await waitFor(() => expect(explained).toHaveTextContent("Reading github.json"));

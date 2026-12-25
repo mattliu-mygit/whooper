@@ -1,7 +1,7 @@
 import { fireEvent, screen, waitFor, within } from "@testing-library/dom";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { approvalReviews, devinApproval, NAME_RUN } from "./fixtures";
-import type { Approval, WhooperStatus } from "./protocol";
+import type { Approval, StatusWithReviews } from "./protocol";
 import { renderWithFakeHost } from "./test/connect";
 import { openReview, SLOW } from "./test/review";
 
@@ -25,7 +25,7 @@ const approval: Approval = {
 };
 
 /** The fixtures' status with NAME_RUN's review running and waiting on the approval. */
-const waitingStatus = (waiting: Approval = approval): Partial<WhooperStatus> => approvalReviews(waiting, NOW);
+const waitingStatus = (waiting: Approval = approval): Partial<StatusWithReviews> => approvalReviews(waiting, NOW);
 
 const row = () => document.querySelector<HTMLElement>(`[data-row="${NAME_RUN}"]`)!;
 

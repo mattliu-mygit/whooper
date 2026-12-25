@@ -521,7 +521,7 @@ fn reviews_and_status_show_a_queued_rerun_until_its_review_starts() {
         )
     );
     // whooper status gives the review and its item the same way.
-    let status: Value = serde_json::from_str(&r.w.ok(&["status"])).unwrap();
+    let status: Value = serde_json::from_str(&r.w.ok(&["status", "--reviews"])).unwrap();
     assert_eq!(
         status["reviews"][0]["rerun_queued_at"],
         queued["rerun_queued_at"]
@@ -580,7 +580,7 @@ fn reviews_and_status_show_a_queued_rerun_until_its_review_starts() {
     let started = listed(&r.w);
     assert_eq!(started.len(), 1);
     let new = &started[0];
-    let status: Value = serde_json::from_str(&r.w.ok(&["status"])).unwrap();
+    let status: Value = serde_json::from_str(&r.w.ok(&["status", "--reviews"])).unwrap();
     let old = &status["reviews"][1];
     assert_eq!(old["run_id"], json!(id));
     assert_eq!(

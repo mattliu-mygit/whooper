@@ -477,7 +477,7 @@ bin/whooper sandbox run -- make test   # runs a build or test of this checkout i
 bin/whooper pause          # whooper-run skips each round it comes to, and logs that it did
 bin/whooper resume         # ends the pause
 bin/whooper restart        # restarts whooper-run in place with bin/whooper as it is now; running reviews go on
-bin/whooper status  # what runs, whether Whooper is paused, the next and last rounds, each of the last 15 days' rounds by result, and the reviews
+bin/whooper status  # what runs, whether Whooper is paused, the next and last rounds, each of the last 15 days' rounds by result; with --reviews, the reviews
 ```
 
 A pause lasts until whooper-resume ends it or whooper-run starts again: whooper-run deletes the
@@ -636,11 +636,26 @@ of reviews at once. Prompting Time's settings form and the Settings tab of
 
 ## See reviews
 
-`bin/whooper status` lists, as `reviews`, the review runs in `<state>/runs` that started in
-the last 30 days, newest first: each one's PR, the PR's title and author, its size (`additions`,
+`bin/whooper status --reviews` lists, as `reviews`, the review runs in `<state>/runs` that started in
+the last 30 days, newest first, each PR's older runs too, then each local branch's newest: each one's
+PR, the PR's title and author, its size (`additions`,
 `deletions`, and `changed_files`, counted in the run's `diff.patch` as the review's header counts
 them, null before the run fetched it), and times, how it went, its verdict and number of findings,
-whether it is safe to approve, what whooper-submit posted, and whether it needs you.
+whether it is safe to approve, what whooper-submit posted, and whether it needs you. Without
+`--reviews`, as Prompting Time and the page run it, it leaves them out: they were 2.4 of its 3 MB,
+which the page read again on every change of files. The page reads its lists from whooper-reviews,
+a review's other versions from `bin/whooper show <run-id> --versions`, and the reviews the Causes tab
+lists from `cause_reviews`: the newest review of each PR, or of each local branch, that waits or
+failed at a cause, leaving out one you removed, posted, parked, or marked done. To work out its other
+fields, whooper-status records only each PR's newest review of the 30 days, the older ones that still
+run or whose fixes pushed while the post failed, and the newest ones that ended at the cause that
+stops every review, and needs nothing else of the rest.
+
+`bin/whooper show <run-id> --versions` prints every review of the run's PR, or for local work of its
+checkout's branch, newest first, older than 30 days too, each with the fields `status --reviews`
+gives it and `stack` null: the review's page numbers them in its version menu (Review 1 of 3) and
+reads the open review's hold, the PR's head, and a queued rerun from them, which change outside its
+run folder.
 
 `findings` counts only the findings the review itself drafted. A re-review also carries the drafts
 of the PR's earlier review that you did not submit ([Drafts carried into the next
@@ -687,13 +702,21 @@ whooper-reviews lists what [Whooper's page](#whoopers-page) shows, with none lef
 PR, its newest run, newest first, when that run started since `--since`, a time with its offset such as
 `2031-07-30T00:00:00-07:00` or a date, which starts at midnight here, always without it, or when it
 started earlier and still waits on you, so a short window never hides one. A PR's older runs are no
-rows: they are earlier attempts, which whooper-status lists and the review's page opens from its
+rows: they are earlier attempts, which `whooper show <run-id> --versions` lists and the review's page opens from its
 version menu. So a PR whose review failed at 3:02 PM, was interrupted at 3:20 PM, and succeeded at
 3:31 PM lists once, as the 3:31 PM review, and no longer shows in Review failed. Each review has the
 fields whooper-status gives it and `item`, its status format 2 item, or null once you removed it. For
 example, with `--since` this morning, a review of #12 that ended yesterday with a finding and still
 waits on you is listed after today's, in group `look`, while yesterday's parked review of #13 is not. It prints `since` as it read it, in local time. It reads
 files only, as whooper-status does. Prompting Time runs it as the manifest's `reviews` action.
+
+To stay fast however long the span, whooper-reviews lists `<state>/runs` once and reads the files of
+only the runs that can be rows, from the names: a run's ID starts with the time it started and ends
+with its PR's number, or `local` for local work, so it reads each PR's newest run, whenever it
+started, since an older one may still wait on you, and each local branch's newest that started since
+`--since`, and leaves every other run unread. Each run's repo, and a local review's branch and
+checkout, come from its saved summary, as no later write changes them. With 2,000 runs, a list of 30
+days took 0.6–0.75 s before and about 0.1 s of CPU after, whatever the span.
 
 ### Reviews that start soon
 
@@ -2515,7 +2538,7 @@ per group status format 2 puts them in, in this order: Ready to approve, Needs a
 which wait on you, then Not reviewed, Reviewing, Waiting, Parked, and Done, each newest first, under a line that counts them
 all, such as `73 reviews from today`, with a search by title, repo, PR number, or author. A group with
 no review has no section. A menu beside the search widens both lists to the last 7 days, the last 30
-days, or all time. Older reviews that still wait on you fold to one line that counts them, such as `3
+days, or all time; the rows shown stay, marked busy, until the new span's list arrives. Older reviews that still wait on you fold to one line that counts them, such as `3
 reviews from today · 82 older ones still wait on you`, and Show them lists them too, in their sections,
 each with the day it ran. A section's header has the group's dot, name, and count, such as `Needs a look
 · 12`, which a click folds to that line and another unfolds; a checkbox that selects all of its reviews,
@@ -4731,19 +4754,31 @@ about the reviews that read it find those skills missing.
 
 - whooper-status and whooper-reviews read each run's review from its files: `run.json`,
   `findings.json` checked against the schema, `diff.patch` for the PR's size, and the rest. They save
-  what they read in one index a state directory, `runs-<hash>.json`, with the device, inode, size,
-  and modification and change times in nanoseconds of each of those files, and read a run's files
-  again once any of them changes, appears, or goes. Every write sets a file's change time and nothing
-  can set it back, so a rewrite of the same size within the same second still counts. The heads that
-  each PR's records under `prs/` name are saved the same way, in `prs-<hash>.json`.
+  a summary of what they read in one index a state directory, `index/runs-<hash>.json`, with the
+  device, inode, size, and modification and change times in nanoseconds of each of those files, and
+  read a run's files again once any of them changes, appears, or goes. Every write sets a file's
+  change time and nothing can set it back, so a rewrite of the same size within the same second still
+  counts. Each summary also keeps the run folder's own stamp: adding, removing, or renaming a file in
+  a folder changes the folder's times, so while the folder's stamp is the saved one, the same files
+  exist, and a command checks only those, one `stat` each, rather than listing the folder; listing
+  2,000 run folders took most of a status read. A folder that changed in the last 2 seconds is listed
+  anyway, as a file system with a coarse clock can leave its times as they were. A summary leaves out
+  what of `run.json` no list reads, such as the skills, which were half of 13 MB of summaries. What
+  whooper-reviews reads of the stacks and of what each run posted (`submit.json`, `pr-details.json`,
+  `stack.json`) is saved the same way, in `index/lists-<hash>.json`, and what the lists read of each
+  PR's folder under `prs/`, the heads its records name and its intent, in `index/prs-<hash>.json`.
 - whooper-show reads 90 days of the repo's history from the review's merge base to find the files
   that change together with the PR's (`co_change`). A commit's history cannot change once its full
   hash names it, so whooper-show saves the answer under the merge base, the start of the 90 days, and
   the PR's files in `co-change/`, and reads the history once a run instead of on every show. A git
   that fails, as for a merge base the clone lacks yet, saves nothing.
 
-Every key also holds the stamp of the running `bin/whooper`, so a new build never uses an older
-one's values, and the first command of a new build empties the folder. Nothing that posts to GitHub
+An index names the version of what its values hold, such as `SUMMARY_VERSION` in `src/status.rs`,
+so a new build keeps it, and a change to how a summary is worked out bumps that version
+(`a_summary_is_what_summary_version_names` pins one summary): reading all 2,000 runs again took 11 s
+on the first command after each update. Every other key holds the stamp of the running
+`bin/whooper`, so a new build never uses an older one's values, and the first command of a new build
+deletes them, the indexes apart; a change to the folder's layout deletes the indexes too. Nothing that posts to GitHub
 reads a cache: whooper-submit reads the drafts, findings, and the PR's head fresh each time.
 
 ## Disk use

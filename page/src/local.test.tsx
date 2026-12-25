@@ -1,7 +1,7 @@
 import { fireEvent, screen, waitFor, within } from "@testing-library/dom";
 import { describe, expect, it } from "vitest";
 import { NAME_RUN, reviewRecords, status } from "./fixtures";
-import type { LocalWork, WhooperStatus } from "./protocol";
+import type { LocalWork, StatusWithReviews } from "./protocol";
 import { renderWithFakeHost } from "./test/connect";
 import { SLOW, walkthrough } from "./test/review";
 
@@ -10,7 +10,7 @@ import { SLOW, walkthrough } from "./test/review";
 
 const LOCAL: LocalWork = { path: "/Users/sam/widgets", branch: "search-v2", snapshot: true };
 
-function localStatus(): Partial<WhooperStatus> {
+function localStatus(): Partial<StatusWithReviews> {
   const all = status();
   return {
     reviews: all.reviews.map((r) => (r.run_id === NAME_RUN ? { ...r, pr: null, url: null, title: "search-v2 · local work", needs_you: false, local: LOCAL } : r)),

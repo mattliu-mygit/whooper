@@ -168,103 +168,11 @@ export interface WhooperStatus {
   /** The home folder, which local work's checkout path shows as ~, such as ~/code/widgets; null when
    * HOME is unset or empty. An older Whooper leaves it out. */
   home?: string | null;
-  /** The review runs that started in the last 30 days, newest first. */
-  reviews: {
-    run_id: string;
-    /** <owner>/<repo> */
-    repo: string | null;
-    /** The PR's number; null for a review of local work, which local says. */
-    pr: number | null;
-    /** For a review of work in one of the user's checkouts (whooper review-local-work), the checkout,
-     * its branch, and whether the review took in uncommitted changes; absent for a PR's review. */
-    local?: LocalWork | null;
-    /** The provider the review ran on, as run.json's place names it once the review starts there,
-     * such as "coreweave"; null for a review that ran on this Mac. An older Whooper leaves it out. */
-    provider?: string | null;
-    title: string | null;
-    author: string | null;
-    /** The lines the run's diff.patch adds and removes and the files it changes, null before the run
-     * fetched it. An older Whooper leaves them out. */
-    additions?: number | null;
-    deletions?: number | null;
-    changed_files?: number | null;
-    url: string | null;
-    started_at: string;
-    ended_at: string | null;
-    /** not_reviewed when GitHub merged or closed the PR before the review got its commits; an older
-     * Whooper never says it. */
-    outcome: "running" | "waiting" | "reviewed" | "failed" | "not_reviewed";
-    /** For a not_reviewed review, what its row says, such as "Merged before the review started ·
-     * nothing to review"; else null. An older Whooper leaves it out. */
-    nothing_to_review?: string | null;
-    verdict: Verdict | null;
-    /** Why the verdict is what it is, as the review's verdict banner says it: the overview's reason,
-     * else findings.json's; null without findings. An older Whooper leaves it out. */
-    verdict_reason?: string | null;
-    skipped: boolean;
-    /** The findings the review itself drafted; a re-review's carried drafts are carried_drafts. */
-    findings: number;
-    /** The drafts carried in from the PR's earlier reviews that still apply: each carried comment the
-     * drafts include, as whooper draft lists them. An older Whooper leaves it out. */
-    carried_drafts?: number;
-    safe_to_approve: boolean;
-    /** A running review's progress, else null; an older Whooper leaves it out. */
-    progress?: Progress | null;
-    /** The user's review on GitHub and its decision now, as Decision says; null before a submit. */
-    submitted: { event: Decision; at: string } | null;
-    needs_you: boolean;
-    cause: Cause | null;
-    head_sha: string | null;
-    pr_head_sha: string | null;
-    /** "parked" while the user parked the review's PR (whooper park); "done" or "removed" while the user
-     * marked it done (whooper done) or took it off the lists (whooper remove) at this review's head; else
-     * null. */
-    hold: "parked" | "done" | "removed" | null;
-    removed_by_user: boolean;
-    /** The PR's state as the last sync read it, or null. */
-    pr_state?: "open" | "merged" | "closed" | null;
-    /** How many commits the PR has after this review's head, by the last sync, or null. */
-    new_commits?: number | null;
-    /** rebased.json: the newer head of the PR a rebase that changed no code carried this review to, which
-     * Submit posts on, else null. An older Whooper leaves it out. */
-    rebased?: Rebased | null;
-    /** When whooper-rerun queued another review of the PR, while this is the PR's newest review and
-     * that review has not started; else null. An older Whooper leaves it out. */
-    rerun_queued_at?: string | null;
-    /** Whether the round that runs now runs that queued review, rather than the next round. */
-    rerun_runs_now?: boolean;
-    /** How that queued review starts: starting, within moments; waits in the running round's queue
-     * for a review to finish, behind rerun_ahead others; paused; or stopped while whooper run isn't
-     * running. Null without a queued review; an older Whooper leaves them out. */
-    rerun_start?: UserStart | null;
-    rerun_ahead?: number | null;
-    /** How its row words that, such as "Rerun starting…" or "Rerun queued · 2 ahead"; null without a
-     * queued review. An older Whooper leaves it out. */
-    rerun_words?: string | null;
-    /** Whether whooper request queued that review, which its item's line says with its place in the
-     * stack. An older Whooper leaves it out. */
-    rerun_requested?: boolean;
-    /** Where that requested review's PR sits in its stack, such as "2 of 4 in stack", or null. */
-    stack_words?: string | null;
-    /** Whether Review anyway queued that review, a full review the agent may not skip. An older
-     * Whooper leaves it out. */
-    rerun_forced?: boolean;
-    /** Why the review agent declined to review the PR, for a review in Not reviewed; else null. An
-     * older Whooper leaves it out. */
-    not_reviewed_reason?: string | null;
-    /** For a failed review with a known head, whether a later round reviews the PR again on its own:
-     * next_round, head_sha, the head that review takes, or this review's when none comes, and
-     * failures, how many reviews failed at that head, of the max_failures select allows. Else null.
-     * An older Whooper leaves it out. */
-    retry?: { next_round: boolean; head_sha: string; failures: number; max_failures: number } | null;
-    /** For a PR's newest review, the re-review or follow-up the recheck list holds for its PR at a
-     * newer head, such as one a sync queued after new commits, until it starts; else null. An older
-     * Whooper leaves it out. */
-    next_review?: NextReview | null;
-    /** Where the PR sits in a stack of two or more of the PRs its list shows, for a PR's newest
-     * review; else null. An older Whooper leaves it out. */
-    stack?: ListStack | null;
-  }[];
+  /** The newest review of each PR, or of each branch of local work, that waits or failed at a
+   * cause, leaving out one the user removed, posted, parked, or marked done, newest first: the reviews
+   * the Causes tab lists under the cause that holds them back. An older Whooper leaves it out and gives
+   * every review of the last 30 days in reviews instead, which this page no longer reads. */
+  cause_reviews?: StatusReview[];
   /** How many rounds started on each of the last 15 local days, oldest first and today last, by how
    * they ended: date is the local day, such as 2031-07-30. An older Whooper leaves it out. */
   rounds_by_day?: { date: string; done: number; poll_failed: number; interrupted: number; skipped: number }[];
@@ -428,7 +336,108 @@ export interface Approval {
 }
 
 /** One review in the reviews of `bin/whooper-status --json`. */
-export type StatusReview = WhooperStatus["reviews"][number];
+/** What `bin/whooper status --reviews` prints, for a terminal or a test: the status with every review
+ * of the last 30 days, each PR's older ones too, newest first, then local work's newest. The page reads
+ * the status without them, and the fake host keeps its reviews in this form. */
+export type StatusWithReviews = WhooperStatus & { reviews: StatusReview[] };
+
+/** A review as `bin/whooper-status --reviews`, whooper-reviews, and `show-review --versions` give it. */
+export interface StatusReview {
+  run_id: string;
+  /** <owner>/<repo> */
+  repo: string | null;
+  /** The PR's number; null for a review of local work, which local says. */
+  pr: number | null;
+  /** For a review of work in one of the user's checkouts (whooper review-local-work), the checkout,
+   * its branch, and whether the review took in uncommitted changes; absent for a PR's review. */
+  local?: LocalWork | null;
+  /** The provider the review ran on, as run.json's place names it once the review starts there,
+   * such as "coreweave"; null for a review that ran on this Mac. An older Whooper leaves it out. */
+  provider?: string | null;
+  title: string | null;
+  author: string | null;
+  /** The lines the run's diff.patch adds and removes and the files it changes, null before the run
+   * fetched it. An older Whooper leaves them out. */
+  additions?: number | null;
+  deletions?: number | null;
+  changed_files?: number | null;
+  url: string | null;
+  started_at: string;
+  ended_at: string | null;
+  /** not_reviewed when GitHub merged or closed the PR before the review got its commits; an older
+   * Whooper never says it. */
+  outcome: "running" | "waiting" | "reviewed" | "failed" | "not_reviewed";
+  /** For a not_reviewed review, what its row says, such as "Merged before the review started ·
+   * nothing to review"; else null. An older Whooper leaves it out. */
+  nothing_to_review?: string | null;
+  verdict: Verdict | null;
+  /** Why the verdict is what it is, as the review's verdict banner says it: the overview's reason,
+   * else findings.json's; null without findings. An older Whooper leaves it out. */
+  verdict_reason?: string | null;
+  skipped: boolean;
+  /** The findings the review itself drafted; a re-review's carried drafts are carried_drafts. */
+  findings: number;
+  /** The drafts carried in from the PR's earlier reviews that still apply: each carried comment the
+   * drafts include, as whooper draft lists them. An older Whooper leaves it out. */
+  carried_drafts?: number;
+  safe_to_approve: boolean;
+  /** A running review's progress, else null; an older Whooper leaves it out. */
+  progress?: Progress | null;
+  /** The user's review on GitHub and its decision now, as Decision says; null before a submit. */
+  submitted: { event: Decision; at: string } | null;
+  needs_you: boolean;
+  cause: Cause | null;
+  head_sha: string | null;
+  pr_head_sha: string | null;
+  /** "parked" while the user parked the review's PR (whooper park); "done" or "removed" while the user
+   * marked it done (whooper done) or took it off the lists (whooper remove) at this review's head; else
+   * null. */
+  hold: "parked" | "done" | "removed" | null;
+  removed_by_user: boolean;
+  /** The PR's state as the last sync read it, or null. */
+  pr_state?: "open" | "merged" | "closed" | null;
+  /** How many commits the PR has after this review's head, by the last sync, or null. */
+  new_commits?: number | null;
+  /** rebased.json: the newer head of the PR a rebase that changed no code carried this review to, which
+   * Submit posts on, else null. An older Whooper leaves it out. */
+  rebased?: Rebased | null;
+  /** When whooper-rerun queued another review of the PR, while this is the PR's newest review and
+   * that review has not started; else null. An older Whooper leaves it out. */
+  rerun_queued_at?: string | null;
+  /** Whether the round that runs now runs that queued review, rather than the next round. */
+  rerun_runs_now?: boolean;
+  /** How that queued review starts: starting, within moments; waits in the running round's queue
+   * for a review to finish, behind rerun_ahead others; paused; or stopped while whooper run isn't
+   * running. Null without a queued review; an older Whooper leaves them out. */
+  rerun_start?: UserStart | null;
+  rerun_ahead?: number | null;
+  /** How its row words that, such as "Rerun starting…" or "Rerun queued · 2 ahead"; null without a
+   * queued review. An older Whooper leaves it out. */
+  rerun_words?: string | null;
+  /** Whether whooper request queued that review, which its item's line says with its place in the
+   * stack. An older Whooper leaves it out. */
+  rerun_requested?: boolean;
+  /** Where that requested review's PR sits in its stack, such as "2 of 4 in stack", or null. */
+  stack_words?: string | null;
+  /** Whether Review anyway queued that review, a full review the agent may not skip. An older
+   * Whooper leaves it out. */
+  rerun_forced?: boolean;
+  /** Why the review agent declined to review the PR, for a review in Not reviewed; else null. An
+   * older Whooper leaves it out. */
+  not_reviewed_reason?: string | null;
+  /** For a failed review with a known head, whether a later round reviews the PR again on its own:
+   * next_round, head_sha, the head that review takes, or this review's when none comes, and
+   * failures, how many reviews failed at that head, of the max_failures select allows. Else null.
+   * An older Whooper leaves it out. */
+  retry?: { next_round: boolean; head_sha: string; failures: number; max_failures: number } | null;
+  /** For a PR's newest review, the re-review or follow-up the recheck list holds for its PR at a
+   * newer head, such as one a sync queued after new commits, until it starts; else null. An older
+   * Whooper leaves it out. */
+  next_review?: NextReview | null;
+  /** Where the PR sits in a stack of two or more of the PRs its list shows, for a PR's newest
+   * review; else null. An older Whooper leaves it out. */
+  stack?: ListStack | null;
+}
 
 /** One review of `bin/whooper reviews`, its PR's newest run: the fields whooper-status gives it, and
  * its status format 2 item, or null once the user removed it. */

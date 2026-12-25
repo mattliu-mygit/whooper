@@ -83,10 +83,16 @@ export interface PageState {
   processes: Processes | null;
   /** How far back the lists go; today until the user picks another span. */
   span: Span;
-  /** What whooper-reviews printed for the span, or null while it is read. */
+  /** What whooper-reviews printed for listedSpan, or null before the first read. */
   listed: ReviewList | null;
+  /** The span listed holds, which the lists' counts name: it trails span while the read of a span the
+   * user just picked runs, so the rows of the span before stay until the new ones arrive. */
+  listedSpan: Span;
   /** What whooper-show printed for the open review, or null while it is read. */
   shown: Shown | null;
+  /** Every review of the open review's PR, or of its checkout's branch for local work, newest first, as
+   * `show-review <run> --versions` printed them for run, or null before the first read. */
+  versions: { run_id: string; versions: StatusReview[] } | null;
   /** The open review, when it finished with findings, which the diff draws. */
   review: Review | null;
   /** For a review with several sessions, the session whose overview the user switched to, by run;
@@ -416,7 +422,9 @@ export function createPageStore(link: HostLink) {
     processes: null,
     span: "today",
     listed: null,
+    listedSpan: "today",
     shown: null,
+    versions: null,
     review: null,
     sessions: {},
     loadError: null,
@@ -552,9 +560,10 @@ export function createPageStore(link: HostLink) {
         // A read that a move in the queue overtook may give the queue from before it, which the page
         // already shows moved; the read after the last move gives it.
         if (moving > 0 || movesSent !== movedBefore) return;
-        if (!listed || span !== asked || same(state.listed, listed)) return;
+        if (!listed || span !== asked || (state.listedSpan === asked && same(state.listed, listed))) return;
         setState((s) => {
           s.listed = listed;
+          s.listedSpan = asked;
         });
       } catch (e) {
         if (span === asked)
@@ -707,6 +716,30 @@ export function createPageStore(link: HostLink) {
             s.review = reviewOf(shown, s.sessions[id]);
             s.loadError = null;
           });
+        });
+      } catch (e) {
+        if (openRun() === id)
+          setState((s) => {
+            s.loadError = message(e);
+          });
+      }
+    });
+  }
+
+  /** Reads every review of the open review's PR (whooper show --versions), which the version menu
+   * numbers and the page reads the open review's hold, PR head, and queued review from: they change
+   * outside its run folder, so it reads them again on every change of files, as it does the lists. */
+  function readVersions(id: string) {
+    const key = `versions ${id}`;
+    return coalesce(key, async () => {
+      if (openRun() !== id) return;
+      try {
+        const read = (await retried(key, () => readCall("show-review", [id, "--versions"]))) as { versions: StatusReview[] } | null;
+        if (!read || openRun() !== id) return;
+        const next = { run_id: id, versions: read.versions };
+        if (same(state.versions, next)) return;
+        setState((s) => {
+          s.versions = next;
         });
       } catch (e) {
         if (openRun() === id)
@@ -965,11 +998,9 @@ export function createPageStore(link: HostLink) {
   function listOf(runId: string): "reviews" | "past" {
     const listed = state.listed?.reviews.find((review) => review.run_id === runId);
     if (listed) return listed.item ? "reviews" : "past";
-    const reviews = state.status?.reviews ?? [];
-    const review = reviews.find((r) => r.run_id === runId);
-    if (!review) return "reviews";
-    const newest = reviews.find((r) => r.repo === review.repo && r.pr === review.pr) ?? review;
-    return newest.removed_by_user ? "past" : "reviews";
+    const versions = state.versions?.versions ?? [];
+    if (!versions.some((r) => r.run_id === runId)) return "reviews";
+    return versions[0].removed_by_user ? "past" : "reviews";
   }
   /** The route of the list a review belongs to, which Back to the list opens. */
   const listRoute = (runId: string) => (listOf(runId) === "past" ? "/past" : "/");
@@ -1000,7 +1031,10 @@ export function createPageStore(link: HostLink) {
     if (placeOf(next)?.kind === "processes") void readProcesses();
     // The check of the PR's head waits for the review's read, so opening many reviews in a row checks
     // only the one still open once its read ends.
-    if (id) void readReview(id).then(() => checkHead(id));
+    if (id) {
+      void readVersions(id);
+      void readReview(id).then(() => checkHead(id));
+    }
   }
 
   /** Reads again what the files bear on: the lists always, and the open review when one of its run's
@@ -1011,6 +1045,7 @@ export function createPageStore(link: HostLink) {
     if (placeOf(route)?.kind === "processes") void readProcesses();
     const id = openRun();
     if (!id) return;
+    void readVersions(id);
     const mine = files === null ? null : [...files].filter((file) => file.startsWith(`runs/${id}/`));
     if (mine !== null && mine.length === 0) return;
     if (mine !== null && mine.every((file) => file === `runs/${id}/drafts.json`)) void readDrafts(id);
@@ -1045,18 +1080,19 @@ export function createPageStore(link: HostLink) {
     else if (gathered !== null) gathered = new Set([...(gathered ?? []), ...read]);
   }
 
-  /** The open review as whooper-status lists it, or null before the status arrives or once the review
-   * is older than the reviews it lists. */
-  const entry = (): StatusReview | null => state.status?.reviews.find((review) => review.run_id === shownRun()) ?? null;
-  /** Every run of the open review's PR that whooper-status lists, oldest first, so the first is Review 1. */
-  const versions = (): StatusReview[] => {
-    const open = entry();
-    if (!open) return [];
-    // A review of local work's versions are the reviews of the same checkout's branch.
-    const same = (review: StatusReview) =>
-      open.local ? review.local?.path === open.local.path && review.local?.branch === open.local.branch : review.pr === open.pr;
-    return state.status!.reviews.filter((review) => review.repo === open.repo && same(review)).reverse();
+  /** The open review's versions (readVersions), newest first, or none before they arrive: those read
+   * for another review of the same PR, as the version menu opened, hold it too until its own read. */
+  const shownVersions = (): StatusReview[] => {
+    const read = state.versions?.versions ?? [];
+    return read.some((review) => review.run_id === shownRun()) ? read : [];
   };
+  /** The open review as whooper show --versions lists it, or before that read arrives as the lists
+   * do, or null. */
+  const entry = (): StatusReview | null =>
+    shownVersions().find((review) => review.run_id === shownRun()) ?? state.listed?.reviews.find((review) => review.run_id === shownRun()) ?? null;
+  /** Every review of the open review's PR, or of local work's checkout's branch, oldest first, so the
+   * first is Review 1. */
+  const versions = (): StatusReview[] => [...shownVersions()].reverse();
   /** Whether the open review is of local work (whooper review-local-work), which has no PR to submit
    * to and only shows here, read-only, since the agent that ran it reads its results. */
   const isLocal = () => !!(entry()?.local ?? (state.shown?.run_id === shownRun() ? state.shown?.run?.local : null));
@@ -1451,13 +1487,13 @@ export function createPageStore(link: HostLink) {
      * checked, or the one its row's ⋯ menu acts on. */
     actOn,
     moveQueued,
-    /** Shows the lists' reviews from span on, which reads them again. */
+    /** Shows the lists' reviews from span on, which reads them again; the rows shown stay until the
+     * read arrives. */
     setSpan: (next: Span) => {
       if (next === span) return;
       span = next;
       setState((s) => {
         s.span = next;
-        s.listed = null;
       });
       void readReviews();
     },

@@ -1,5 +1,5 @@
-//! What whooper-status, whooper-reviews, and whooper-show print: the reviews of the last 30 days, the
-//! round history, and what blocks every review; each PR's newest review since a time and each older
+//! What whooper-status, whooper-reviews, and whooper-show print: the round history, what blocks every
+//! review, and with --reviews the reviews of the last 30 days; each PR's newest review since a time and each older
 //! one that waits on the user; and one review in full, read from the state folder without calling GitHub,
 //! Slack, or a model.
 
@@ -415,18 +415,68 @@ pub(crate) fn modified_unix(path: &Path) -> Option<u64> {
     )
 }
 
+/// The version of what summarize saves, which the saved summaries keep across new builds
+/// (cache::Index): bump it with any change that makes summarize, or what it calls, give another
+/// value for the same files, or a summary saved before the change goes on serving.
+/// tests::a_summary_is_what_summary_version_names pins one.
+const SUMMARY_VERSION: u32 = 1;
+
+/// The fields of run.json that the agents and the review read and no list does, which a summary
+/// leaves out: the skills alone were half of 13 MB of summaries, which every list parsed. Of its
+/// place a summary keeps the provider, and of its stack's PRs the branches (branches_of), which is all
+/// the lists read of them.
+const UNLISTED_ITEM: &[&str] = &[
+    "skills",
+    "skill_sources",
+    "review_skills",
+    "worktrees",
+    "slack",
+    "reason",
+    "merge_base",
+    "base_sha",
+    "scope",
+];
+
+/// run.json without what no list reads (UNLISTED_ITEM), as a summary keeps it.
+fn listed_item(mut item: Object) -> Object {
+    item.retain(|key, _| !UNLISTED_ITEM.contains(&key.as_str()));
+    if let Some(place) = item.get_mut("place").filter(|p| p.is_object()) {
+        let provider = place["provider"].clone();
+        *place = json!({ "provider": provider });
+    }
+    for entry in item
+        .get_mut("stack")
+        .and_then(|s| s.get_mut("prs"))
+        .and_then(Value::as_array_mut)
+        .into_iter()
+        .flatten()
+    {
+        if let Some(entry) = entry.as_object_mut() {
+            entry.retain(|key, _| {
+                matches!(
+                    key.as_str(),
+                    "repo" | "pr" | "state" | "fork" | "base_ref" | "head_ref"
+                )
+            });
+        }
+    }
+    item
+}
+
 /// What whooper status and whooper reviews read from a run folder's files, SUMMARY_FILES, for its
 /// review: read_review's review as it reads with no review running, and the PR's title, author, and
 /// size, with times in Unix seconds, so the saved summary holds nothing that depends on the time zone
-/// or on what else runs. Reader::record works out the rest. A run is the same in every command, so its
-/// summary is saved (cache::Index) and worked out again only once one of the files changes.
+/// or on what else runs. Its item is run.json as listed_item keeps it. Reader::record works out the
+/// rest. A run is the same in every command, so its summary is saved (cache::Index) and worked out
+/// again only once one of the files changes.
 fn summarize(run: &Path, schema: &Value) -> Value {
     let review = read_review(run, &HashMap::new(), schema);
     let (title, author) = title_and_author(run);
     let (additions, deletions, changed_files) = patch_size(run);
     let f = review.findings.as_ref();
+    let item = review.item.map(listed_item);
     json!({
-        "item": review.item,
+        "item": item,
         "outcome": review.outcome,
         "verdict": f.map(|f| f["approval"]["verdict"].clone()),
         "verdict_reason": verdict_reason(run, f),
@@ -477,14 +527,17 @@ fn verdict_reason(run: &Path, findings: Option<&Value>) -> Value {
     kept.unwrap_or_else(|| findings["approval"]["reason"].clone())
 }
 
-/// The run summaries of the state folder (summarize), saved while their files are unchanged and while
-/// the findings schema they were checked against is.
+/// The run summaries of the state folder (summarize), saved while their files are unchanged, while
+/// SUMMARY_VERSION is, and while the findings schema they were checked against is.
 fn summaries(state: &Path, schema: &Value) -> cache::Index {
     cache::Index::open(
         "runs",
         &state.join("runs"),
         |name| SUMMARY_FILES.contains(&name),
-        &format!("schema {}", cache::hash(&schema.to_string())),
+        &format!(
+            "summary {SUMMARY_VERSION} schema {}",
+            cache::hash(&schema.to_string())
+        ),
     )
 }
 
@@ -694,6 +747,20 @@ fn is_record(name: &str) -> bool {
     Path::new(name).extension().is_some_and(|e| e == "json") && name != crate::intent::FILE
 }
 
+/// The files of a PR's folder under prs/ that the lists read (pr_files): its records and its intent.
+fn is_pr_file(name: &str) -> bool {
+    Path::new(name).extension().is_some_and(|e| e == "json")
+}
+
+/// What the lists read of a PR's folder under prs/: {heads, its recorded_heads, and intent, the
+/// intent's JSON (crate::intent) or null}.
+fn pr_files(folder: &Path) -> Value {
+    json!({
+        "heads": recorded_heads(folder),
+        "intent": fsx::read_json(&folder.join(crate::intent::FILE)),
+    })
+}
+
 /// The heads a PR's records name, from their file names, each dated by the record's started_at in
 /// Unix seconds, as [[seconds, head], ...]; a record without a start time names none.
 fn recorded_heads(folder: &Path) -> Value {
@@ -737,6 +804,64 @@ pub fn branches_of(repo: &str, pr: i64, entry: &Value) -> Option<Branches> {
     })
 }
 
+/// The run files only whooper reviews reads, for the stacks and the user's GitHub reviews
+/// (list_files): reading them from every listed run took a third of a list's time.
+const LIST_FILES: &[&str] = &["submit.json", crate::details::FILE, crate::stack::FILE];
+
+/// The version of what list_files saves, which saved values keep across new builds (cache::Index);
+/// bump it as SUMMARY_VERSION.
+const LIST_FILES_VERSION: u32 = 1;
+
+/// What whooper reviews reads of a run's LIST_FILES: {posted, the review submit.json says it posted,
+/// with its response's submitted_at, state, and commit_id and its decision's changes, or null;
+/// details, pr-details.json's reviewers, head_sha, and fetched_at, or null; stack, stack.json with
+/// each PR's pr, state, fork, branches, title, draft, head_sha, and reviews, or null}.
+fn list_files(run: &Path) -> Value {
+    let posted = read_object(&run.join("submit.json"))
+        .filter(|s| str_of(s, "status") == Some("posted"))
+        .map(|s| {
+            let r = s.get("response").unwrap_or(&Value::Null);
+            json!({
+                "response": {"submitted_at": r["submitted_at"], "state": r["state"], "commit_id": r["commit_id"]},
+                crate::review_decision::CHANGES: s.get(crate::review_decision::CHANGES),
+            })
+        });
+    let details = fsx::read_json(&run.join(crate::details::FILE)).map(|d| {
+        json!({"reviewers": d["reviewers"], "head_sha": d["head_sha"], "fetched_at": d["fetched_at"]})
+    });
+    let stack = crate::stack::read(run).map(|mut stack| {
+        for entry in stack["prs"].as_array_mut().into_iter().flatten() {
+            if let Some(entry) = entry.as_object_mut() {
+                entry.retain(|key, _| {
+                    matches!(
+                        key.as_str(),
+                        "pr" | "state"
+                            | "fork"
+                            | "base_ref"
+                            | "head_ref"
+                            | "title"
+                            | "draft"
+                            | "head_sha"
+                            | "reviews"
+                    )
+                });
+            }
+        }
+        json!({"prs": stack["prs"], "cut": stack["cut"], "fetched_at": stack["fetched_at"]})
+    });
+    json!({"posted": posted, "details": details, "stack": stack})
+}
+
+/// The runs' list_files, saved while their files are unchanged and while LIST_FILES_VERSION is.
+fn list_files_index(state: &Path) -> cache::Index {
+    cache::Index::open(
+        "lists",
+        &state.join("runs"),
+        |name| LIST_FILES.contains(&name),
+        &format!("list files {LIST_FILES_VERSION}"),
+    )
+}
+
 /// The open PRs of the stacks Whooper saved for some runs (stack.json, src/stack.rs), each once, as
 /// the newest read of them has it: branches, which link them as set_stacks does the listed PRs; info,
 /// each one's saved entry, for its title, draft, head, and reviews, with the read's fetched_at; and
@@ -751,11 +876,19 @@ struct SavedStacks {
 }
 
 impl SavedStacks {
-    /// The stacks saved in each of runs, for the repo of each.
-    fn of<'a>(runs: impl IntoIterator<Item = &'a RunFolder>) -> SavedStacks {
+    /// The stacks saved in each of runs, for the repo of each, from their list_files in files.
+    fn of<'a>(
+        runs: impl IntoIterator<Item = &'a RunFolder>,
+        files: &mut cache::Index,
+    ) -> SavedStacks {
         let mut read: Vec<(String, Value)> = runs
             .into_iter()
-            .filter_map(|run| Some((run.repo.clone()?, crate::stack::read(&run.path)?)))
+            .filter_map(|run| {
+                let repo = run.repo.clone()?;
+                let name = fsx::name_of(&run.path);
+                let stack = files.value(&name, || list_files(&run.path))["stack"].clone();
+                stack.is_object().then_some((repo, stack))
+            })
             .collect();
         // Newest read first, so a PR a later restack moved takes the branches GitHub gave last.
         read.sort_by(|a, b| b.1["fetched_at"].as_str().cmp(&a.1["fetched_at"].as_str()));
@@ -789,39 +922,80 @@ impl SavedStacks {
     }
 }
 
-/// The review run folders under runs/, newest first. Each run's repo is the one its run.json names. A
-/// run that stopped before it wrote run.json, as one interrupted while it fetched, takes the repo of
-/// the run of the same PR number nearest in time that names one, so it counts as one more run of that
-/// PR rather than of a PR of its own; with no such run its repo is None. Two repos with PRs of the same
-/// number, each with runs, could claim such a run for the wrong one; tell them apart by the PR's lock or
+/// A run folder under runs/ as its name and its saved summary tell it, before any of its files is
+/// read (list_runs).
+struct Listed {
+    path: PathBuf,
+    name: String,
+    started: Timestamp,
+    /// The PR number its ID names, 0 for local work.
+    pr: i64,
+    local: bool,
+    repo: Option<String>,
+    /// For local work, the branch and checkout its run.json names, which tell its reviews apart.
+    branch: Value,
+    checkout: Value,
+    /// Whether it is its PR's newest run, or for local work its checkout's branch's.
+    newest: bool,
+}
+
+impl Listed {
+    /// The PR it reviews, or for local work its checkout and branch, as the lists tell reviews apart.
+    fn reviewed(&self) -> (Option<String>, i64, Value, Value) {
+        (
+            self.repo.clone(),
+            self.pr,
+            self.branch.clone(),
+            self.checkout.clone(),
+        )
+    }
+}
+
+/// Every review run folder under runs/, of PRs and of local work, newest first, from one listing of
+/// runs/ and the saved summaries, reading no run's files: a run's repo, and a local review's branch and
+/// checkout, come from its run.json, which the review writes as it starts and whose repo, branch, and
+/// checkout no later write changes, so a saved summary that names them gives them. Only a run with no
+/// saved summary, or one saved before its run.json named a repo, is summarized here. A PR's run that
+/// stopped before it wrote run.json, as one interrupted while it fetched, takes the repo of the run of
+/// the same PR number nearest in time that names one, so it counts as one more run of that PR rather
+/// than of a PR of its own; with no such run its repo is None. Two repos with PRs of the same number,
+/// each with runs, could claim such a run for the wrong one; tell them apart by the PR's lock or
 /// record if that happens.
-fn run_folders(state: &Path, summaries: &mut cache::Index, schema: &Value) -> Vec<RunFolder> {
-    let mut runs: Vec<RunFolder> = fsx::entries(&state.join("runs"))
+fn list_runs(state: &Path, summaries: &mut cache::Index, schema: &Value) -> Vec<Listed> {
+    let base = state.join("runs");
+    let mut names: Vec<String> = fs::read_dir(&base)
+        .into_iter()
+        .flatten()
+        .flatten()
+        .filter(|e| e.file_type().is_ok_and(|t| t.is_dir()))
+        .map(|e| e.file_name().to_string_lossy().into_owned())
+        .collect();
+    names.sort();
+    summaries.keep(names.iter().cloned().collect());
+    let mut runs: Vec<Listed> = names
         .into_iter()
         .rev()
-        .filter_map(|path| {
-            let name = fsx::name_of(&path);
-            let (started, pr) = parse_run_id(&name)?;
-            if !path.is_dir() {
-                return None;
-            }
-            let summary = match summaries.value(&name, || summarize(&path, schema)) {
-                Value::Object(summary) => summary,
-                _ => summarize(&path, schema)
-                    .as_object()
-                    .cloned()
-                    .unwrap_or_default(),
+        .filter_map(|name| {
+            let (started, pr, local) = match parse_run_id(&name) {
+                Some((started, pr)) => (started, pr, false),
+                None => (parse_local_run_id(&name)?, 0, true),
             };
-            let repo = summary["item"]
-                .get("repo")
-                .and_then(Value::as_str)
-                .map(String::from);
-            Some(RunFolder {
-                path,
+            let path = base.join(&name);
+            let named = |item: &Value| item.get("repo").and_then(Value::as_str).is_some();
+            let item = match summaries.saved(&name).map(|s| &s["item"]) {
+                Some(item) if named(item) => item.clone(),
+                _ => summaries.value(&name, || summarize(&path, schema))["item"].clone(),
+            };
+            Some(Listed {
                 started,
                 pr,
-                repo,
-                summary,
+                local,
+                repo: item["repo"].as_str().map(String::from),
+                branch: item["local"]["branch"].clone(),
+                checkout: item["local"]["path"].clone(),
+                newest: false,
+                path,
+                name,
             })
         })
         .collect();
@@ -830,16 +1004,48 @@ fn run_folders(state: &Path, summaries: &mut cache::Index, schema: &Value) -> Ve
         .map(|run| {
             run.repo.clone().or_else(|| {
                 runs.iter()
-                    .filter(|r| r.pr == run.pr && r.repo.is_some())
+                    .filter(|r| !run.local && !r.local && r.pr == run.pr && r.repo.is_some())
                     .min_by_key(|r| (r.started.as_second() - run.started.as_second()).abs())
                     .and_then(|r| r.repo.clone())
             })
         })
         .collect();
+    let mut seen = HashSet::new();
     for (run, repo) in runs.iter_mut().zip(claimed) {
         run.repo = repo;
+        run.newest = seen.insert(run.reviewed());
     }
     runs
+}
+
+/// The run folders of listed that keep takes, newest first, each with its summary, which checks the
+/// run's files (summarize, cache::Index); the PRs' runs first, then local work's.
+fn run_folders(
+    listed: &[Listed],
+    summaries: &mut cache::Index,
+    schema: &Value,
+    keep: impl Fn(&Listed) -> bool,
+) -> (Vec<RunFolder>, Vec<RunFolder>) {
+    let (mut prs, mut local) = (vec![], vec![]);
+    for run in listed.iter().filter(|r| keep(r)) {
+        let summary = match summaries.value(&run.name, || summarize(&run.path, schema)) {
+            Value::Object(summary) => summary,
+            _ => Object::new(),
+        };
+        let folder = RunFolder {
+            path: run.path.clone(),
+            started: run.started,
+            pr: run.pr,
+            repo: run.repo.clone(),
+            summary,
+        };
+        if run.local {
+            local.push(folder);
+        } else {
+            prs.push(folder);
+        }
+    }
+    (prs, local)
 }
 
 /// For run_id, a PR's run that stopped before it wrote run.json, the repo of the run of the same PR
@@ -858,59 +1064,17 @@ fn nearest_repo(state: &Path, run_id: &str, pr: i64) -> Option<String> {
         .map(|(_, repo)| repo)
 }
 
-/// The local reviews' run folders under runs/ (whooper review-local-work), newest first, each with
-/// its summary and the repo its run.json names, as run_folders reads a PR's.
-fn local_run_folders(state: &Path) -> Result<Vec<RunFolder>> {
-    let schema = findings_schema()?;
-    let mut summaries = summaries(state, &schema);
-    Ok(fsx::entries(&state.join("runs"))
-        .into_iter()
-        .rev()
-        .filter_map(|path| {
-            let name = fsx::name_of(&path);
-            let started = parse_local_run_id(&name).filter(|_| path.is_dir())?;
-            let summary = match summaries.value(&name, || summarize(&path, &schema)) {
-                Value::Object(summary) => summary,
-                _ => summarize(&path, &schema)
-                    .as_object()
-                    .cloned()
-                    .unwrap_or_default(),
-            };
-            let repo = summary["item"]
-                .get("repo")
-                .and_then(Value::as_str)
-                .map(String::from);
-            Some(RunFolder {
-                path,
-                started,
-                pr: 0,
-                repo,
-                summary,
-            })
-        })
-        .collect())
-}
-
-/// The newest local review of each repo and branch whose run started at or after since, newest first,
-/// as the lists show them: a review's record without the PR's parts, with its local table, which puts
-/// it in the lists' group of local work (crate::decide::section).
-fn local_reviews(state: &Path, reader: &Reader, since: Option<Timestamp>) -> Result<Vec<Object>> {
-    let mut seen = HashSet::new();
+/// The local reviews of runs, each the newest of its repo, checkout, and branch, newest first, as the
+/// lists show them: a review's record without the PR's parts, with its local table, which puts it in
+/// the lists' group of local work (crate::decide::section).
+fn local_reviews(runs: &[RunFolder], reader: &Reader) -> Vec<Object> {
     let mut reviews = Vec::new();
-    for run in local_run_folders(state)? {
+    for run in runs {
         let local = run.summary["item"]
             .get("local")
             .cloned()
             .unwrap_or(json!({}));
-        if !seen.insert((
-            run.repo.clone(),
-            local["branch"].clone(),
-            local["path"].clone(),
-        )) || since.is_some_and(|s| run.started < s)
-        {
-            continue;
-        }
-        let mut review = reader.record(&run, false);
+        let mut review = reader.record(run, false);
         for key in ["pr", "url", "pr_head_sha", "retry", "next_review"] {
             review.insert(key.into(), Value::Null);
         }
@@ -927,7 +1091,7 @@ fn local_reviews(state: &Path, reader: &Reader, since: Option<Timestamp>) -> Res
         review.insert("local".into(), local);
         reviews.push(review);
     }
-    Ok(reviews)
+    reviews
 }
 
 /// The PR a run reviews, as the lists tell PRs apart.
@@ -961,8 +1125,12 @@ struct Reader<'a> {
     closed: HashSet<String>,
     /// Each PR's newest head (pr_head) once a run of it asked, since a PR has many runs.
     pr_heads: RefCell<HashMap<(String, i64), Value>>,
-    /// The heads each PR's records name (recorded_heads), saved while its records are unchanged.
+    /// What each PR's folder under prs/ gives (pr_files), saved while its files are unchanged.
     records: RefCell<cache::Index>,
+    /// pr_files of each PR once a run of it asked.
+    pr_folders: RefCell<HashMap<(String, i64), Value>>,
+    /// The names of the files in rechecks/, so a PR the recheck list doesn't hold takes no read.
+    rechecks: HashSet<String>,
     /// The reviews that start soon (Reader::queue), which read_runs sets once it has the runs.
     queue: Vec<Queued>,
 }
@@ -1113,9 +1281,34 @@ impl<'a> Reader<'a> {
             round: round_pid.and(round),
             closed: closed_on_github(state),
             pr_heads: RefCell::default(),
-            records: RefCell::new(cache::Index::open("prs", &state.join("prs"), is_record, "")),
+            records: RefCell::new(cache::Index::open(
+                "prs",
+                &state.join("prs"),
+                is_pr_file,
+                "pr files 1",
+            )),
+            pr_folders: RefCell::default(),
+            rechecks: fs::read_dir(state.join("rechecks"))
+                .into_iter()
+                .flatten()
+                .flatten()
+                .map(|e| e.file_name().to_string_lossy().into_owned())
+                .collect(),
             queue: vec![],
         })
+    }
+
+    /// What repo's PR pr's folder under prs/ gives (pr_files), read once a PR.
+    fn pr_folder(&self, repo: &str, pr: i64) -> Value {
+        self.pr_folders
+            .borrow_mut()
+            .entry((repo.to_string(), pr))
+            .or_insert_with(|| {
+                let folder = records_folder(self.state, repo, pr);
+                let name = fsx::name_of(&folder);
+                self.records.borrow_mut().value(&name, || pr_files(&folder))
+            })
+            .clone()
     }
 
     /// The newest head Whooper knows of repo's PR pr (see pr_head), read once a PR.
@@ -1123,16 +1316,23 @@ impl<'a> Reader<'a> {
         self.pr_heads
             .borrow_mut()
             .entry((repo.to_string(), pr))
-            .or_insert_with(|| {
-                let folder = records_folder(self.state, repo, pr);
-                let name = fsx::name_of(&folder);
-                let recorded = self
-                    .records
-                    .borrow_mut()
-                    .value(&name, || recorded_heads(&folder));
-                pr_head(&self.polled, &recorded, repo, pr)
-            })
+            .or_insert_with(|| pr_head(&self.polled, &self.pr_folder(repo, pr)["heads"], repo, pr))
             .clone()
+    }
+
+    /// The hold of repo's PR pr at head (crate::decide::hold_at), from its saved intent.
+    fn hold_at(&self, repo: &str, pr: i64, head: &str) -> crate::decide::Hold {
+        let intent = crate::intent::Intent::of_json(&self.pr_folder(repo, pr)["intent"]);
+        crate::decide::hold(intent.as_ref(), head)
+    }
+
+    /// The recheck list's item for item's PR (crate::work::recheck_path), None when it holds none.
+    fn recheck(&self, item: &Object) -> Option<Object> {
+        let path = crate::work::recheck_path(self.state, item);
+        if !self.rechecks.contains(&fsx::name_of(&path)) {
+            return None;
+        }
+        read_object(&path)
     }
 
     /// Sets each listed PR's "stack" to its place in its stack, as request::list_stacks finds it among
@@ -1171,7 +1371,7 @@ impl<'a> Reader<'a> {
             at.insert("pr".into(), json!(pr));
             let items = [
                 run.cloned(),
-                read_object(&crate::work::recheck_path(self.state, &at))
+                self.recheck(&at)
                     .filter(|i| str_of(i, "source") == Some("request")),
             ];
             for entry in items
@@ -1250,7 +1450,7 @@ impl<'a> Reader<'a> {
         key.insert("repo".into(), json!(repo));
         key.insert("pr".into(), json!(run.pr));
         let path = crate::work::recheck_path(self.state, &key);
-        let listed = read_object(&path)?;
+        let listed = self.recheck(&key)?;
         let record = read_object(&crate::work::record_path(self.state, &listed))?;
         let at = written_at(&path)?;
         let left = written_at(&run.path.join("waiting.json")).unwrap_or(0.0);
@@ -1600,7 +1800,7 @@ impl<'a> Reader<'a> {
             item.get("pr").and_then(Value::as_i64)?,
         );
         let queued_head = self.requested.heads.get(&key).cloned().or_else(|| {
-            read_object(&crate::work::recheck_path(self.state, item))
+            self.recheck(item)
                 .as_ref()
                 .and_then(|i| str_of(i, "head_sha"))
                 .map(String::from)
@@ -1663,7 +1863,7 @@ impl<'a> Reader<'a> {
                         .unwrap_or("")
                         .to_string(),
                 };
-                crate::decide::hold_at(self.state, repo, run.pr, &at)
+                self.hold_at(repo, run.pr, &at)
             }
             _ => crate::decide::Hold::None,
         };
@@ -1697,7 +1897,7 @@ impl<'a> Reader<'a> {
             let mut key = Object::new();
             key.insert("repo".into(), json!(r));
             key.insert("pr".into(), json!(pr));
-            read_object(&crate::work::recheck_path(self.state, &key))
+            self.recheck(&key)
         });
         let pr_state = synced
             .and_then(|e| e.get("state"))
@@ -1724,7 +1924,11 @@ impl<'a> Reader<'a> {
         let local = |at: &Value| at.as_i64().map(local_time);
         // What a running review's watchdog says: its step, the command it waits on, its last
         // activity, and whether it stalled (src/watch.rs).
-        let mut progress = crate::watch::read(&run.path.join(PROGRESS));
+        let mut progress = if running {
+            crate::watch::read(&run.path.join(PROGRESS))
+        } else {
+            Value::Null
+        };
         // And the approvals its agent waits on (src/answer.rs).
         if running && progress.is_object() {
             let state = run
@@ -1824,31 +2028,60 @@ fn rebased(run: &Path) -> Value {
         .unwrap_or(Value::Null)
 }
 
-/// The review run folders, newest first, each with its summary, and the reader of their reviews,
-/// made after run_folders listed them (see Reader::new).
-/// repos is the config's [repos], which decides what the queue holds (Reader::queue).
+/// The review runs a command reads, newest first, with the reader of their reviews.
+struct Runs<'a> {
+    /// The PRs' runs that the command keeps, each PR's newest among them, with their summaries.
+    prs: Vec<RunFolder>,
+    /// Local work's runs that the command keeps, with their summaries.
+    local: Vec<RunFolder>,
+    /// Every run under runs/, as list_runs lists them without reading their files.
+    listed: Vec<Listed>,
+    reader: Reader<'a>,
+}
+
+/// The review runs keep takes, and every PR's newest run, which the queue reads (Reader::queue),
+/// each with its summary, and the reader of their reviews, made after list_runs listed them (see
+/// Reader::new). The other runs' files go unread, which keeps a list of a few days from reading
+/// 2,000 run folders. repos is the config's [repos], which decides what the queue holds.
 fn read_runs<'a>(
     state: &'a Path,
     repos: &crate::config::Reviewed,
-) -> Result<(Vec<RunFolder>, Reader<'a>)> {
+    keep: impl Fn(&Listed) -> bool,
+) -> Result<Runs<'a>> {
     let schema = findings_schema()?;
     let mut summaries = summaries(state, &schema);
-    let runs = run_folders(state, &mut summaries, &schema);
+    let listed = list_runs(state, &mut summaries, &schema);
+    let (prs, local) = run_folders(&listed, &mut summaries, &schema, |run| {
+        (run.newest && !run.local) || keep(run)
+    });
     drop(summaries);
     let mut reader = Reader::new(state)?;
-    reader.queue = reader.queue(&runs, repos);
-    Ok((runs, reader))
+    reader.queue = reader.queue(&prs, repos);
+    Ok(Runs {
+        prs,
+        local,
+        listed,
+        reader,
+    })
 }
 
-/// The reviews of the runs that started in the last REVIEW_DAYS, newest first, then local work's, as
-/// whooper status reads them for its stuck count, for whooper processes, which finds the stuck ones in
-/// them.
+/// When the last REVIEW_DAYS started, which whooper status's reviews go back to.
+fn review_days_ago() -> Timestamp {
+    fsx::now().timestamp() - jiff::SignedDuration::from_hours(24 * REVIEW_DAYS)
+}
+
+/// The runs whooper status reads: those that started in the last REVIEW_DAYS, local work's newest of
+/// each checkout's branch alone.
+fn recent(since: Timestamp) -> impl Fn(&Listed) -> bool {
+    move |run| run.started >= since && (run.newest || !run.local)
+}
+
+/// The reviews of the runs that started in the last REVIEW_DAYS, as whooper status reads them
+/// (status_reviews), for whooper processes, which finds the stuck ones in them.
 pub(crate) fn recent_reviews(state: &Path, repos: &crate::config::Reviewed) -> Result<Vec<Object>> {
-    let (runs, reader) = read_runs(state, repos)?;
-    let since = fsx::now().timestamp() - jiff::SignedDuration::from_hours(24 * REVIEW_DAYS);
-    let mut reviews = reviews_since(runs, &reader, since);
-    reviews.extend(local_reviews(state, &reader, Some(since))?);
-    Ok(reviews)
+    let since = review_days_ago();
+    let runs = read_runs(state, repos, recent(since))?;
+    Ok(status_reviews(&runs, since))
 }
 
 /// The reviews that wait to start, in the order they start: whooper status's queued, which whooper
@@ -1857,8 +2090,9 @@ pub fn queued(
     state: &Path,
     repos: &crate::config::Reviewed,
 ) -> Result<Vec<crate::queue_order::Waiting>> {
-    let (_, reader) = read_runs(state, repos)?;
-    Ok(reader
+    let runs = read_runs(state, repos, |_| false)?;
+    Ok(runs
+        .reader
         .queue
         .into_iter()
         .map(|q| crate::queue_order::Waiting {
@@ -1869,14 +2103,54 @@ pub fn queued(
         .collect())
 }
 
-/// The reviews of the runs that started at or after since, newest first. Each PR's newest run says where
-/// its PR sits in a stack among the other PRs' newest runs, those the user removed apart from the
-/// rest, as the page's two lists show them; an older run's stack is null.
-fn reviews_since(runs: Vec<RunFolder>, reader: &Reader, since: Timestamp) -> Vec<Object> {
-    let runs: Vec<RunFolder> = runs
-        .into_iter()
-        .filter(|run| run.started >= since)
-        .collect();
+/// The reviews whooper status works out its blocked cause, stuck count, and format 2 items from, of
+/// the runs that started at or after since, newest first, then local work's: each PR's newest run,
+/// and of its older runs those whooper processes may call stuck, one that still runs or whose fixes
+/// pushed while its post failed (processes::stuck), and those read_blocked reads, the newest runs
+/// that ended, while they stopped at the cause the newest stopped at, and the one after them. A
+/// record takes time for each run, and these are all that the status says anything of; an older
+/// run's superseded record no longer needs the user.
+fn status_reviews(runs: &Runs, since: Timestamp) -> Vec<Object> {
+    let reader = &runs.reader;
+    let running = |run: &RunFolder| reader.running.contains_key(&fsx::name_of(&run.path));
+    // The cause read_blocked follows through the newest runs that ended, while one, and whether its
+    // run of them ended.
+    let mut chain: Option<Value> = None;
+    let mut chain_open = true;
+    let mut newer = HashSet::new();
+    let mut reviews = vec![];
+    for run in runs.prs.iter().filter(|run| run.started >= since) {
+        let newest = newer.insert(pr_of(run));
+        let mut follows = false;
+        if chain_open && !running(run) {
+            let cause = &run.summary["cause"];
+            match &chain {
+                None => {
+                    chain = Some(cause["id"].clone());
+                    follows = true;
+                    chain_open = !cause.is_null();
+                }
+                Some(id) => {
+                    follows = true;
+                    chain_open = cause["id"] == *id;
+                }
+            }
+        }
+        if newest || follows || running(run) || run.summary["unposted"] == true {
+            let mut review = reader.record(run, !newest);
+            review.insert("stack".into(), Value::Null);
+            reviews.push(review);
+        }
+    }
+    reviews.extend(local_reviews(&runs.local, reader));
+    reviews
+}
+
+/// The reviews of the runs that started at or after since, newest first, with each PR's newest run's
+/// place in a stack among the other PRs' newest runs, those the user removed apart from the rest; an
+/// older run's stack is null: what whooper status --reviews prints in reviews.
+fn reviews_since(runs: &[RunFolder], reader: &Reader, since: Timestamp) -> Vec<Object> {
+    let runs: Vec<&RunFolder> = runs.iter().filter(|run| run.started >= since).collect();
     let mut newer = HashSet::new();
     let mut reviews: Vec<(Object, bool)> = runs
         .iter()
@@ -1887,11 +2161,13 @@ fn reviews_since(runs: Vec<RunFolder>, reader: &Reader, since: Timestamp) -> Vec
             (review, newest)
         })
         .collect();
+    let mut files = list_files_index(reader.state);
     let saved = SavedStacks::of(
         runs.iter()
             .zip(&reviews)
             .filter(|(_, (_, newest))| *newest)
-            .map(|(run, _)| run),
+            .map(|(run, _)| *run),
+        &mut files,
     );
     for removed in [false, true] {
         let mut listed: Vec<(&mut Object, Option<&Object>)> = reviews
@@ -1903,6 +2179,44 @@ fn reviews_since(runs: Vec<RunFolder>, reader: &Reader, since: Timestamp) -> Vec
         reader.set_stacks(&mut listed, &saved);
     }
     reviews.into_iter().map(|(r, _)| r).collect()
+}
+
+/// whooper show <run-id> --versions: every review of the run's PR, or for local work of its
+/// checkout's branch, newest first, each as whooper status --reviews gives it, with its stack null:
+/// the review page numbers a PR's reviews by them and reads the open review's hold, PR head, and
+/// queued review from them, which change outside its run folder. A run of no PR or checkout Whooper
+/// can tell is its own only version.
+pub fn show_versions(state: &Path, repos: &crate::config::Reviewed, run_id: &str) -> Result<Value> {
+    let run = run_dir(state, run_id, "whooper-show")?;
+    let ran = read_object(&run.join("run.json")).unwrap_or_default();
+    let (pr, local) = match parse_run_id(run_id) {
+        Some((_, pr)) => (pr, false),
+        None => (0, true),
+    };
+    let repo = str_of(&ran, "repo")
+        .map(String::from)
+        .or_else(|| (!local).then(|| nearest_repo(state, run_id, pr)).flatten());
+    let local_of = |key: &str| ran.get("local").map_or(Value::Null, |l| l[key].clone());
+    let key = (repo, pr, local_of("branch"), local_of("path"));
+    let runs = read_runs(state, repos, |r| {
+        r.name == run_id || (r.local == local && r.reviewed() == key)
+    })?;
+    let versions: Vec<Object> = if local {
+        local_reviews(&runs.local, &runs.reader)
+    } else {
+        let mut newer = false;
+        runs.prs
+            .iter()
+            .filter(|r| fsx::name_of(&r.path) == run_id || (r.repo == key.0 && r.pr == pr))
+            .map(|r| {
+                let mut review = runs.reader.record(r, newer);
+                newer = true;
+                review.insert("stack".into(), Value::Null);
+                review
+            })
+            .collect()
+    };
+    Ok(json!({ "versions": versions }))
 }
 
 /// The groups of status format 2 whose reviews wait on the user: those prompting-time-plugin.json
@@ -1948,7 +2262,14 @@ pub fn list_reviews(
     login: &str,
     since: Option<Timestamp>,
 ) -> Result<Value> {
-    let (runs, reader) = read_runs(state, repos)?;
+    let Runs {
+        prs: runs,
+        local,
+        listed: all,
+        reader,
+    } = read_runs(state, repos, |run| {
+        run.newest && (!run.local || since.is_none_or(|s| run.started >= s))
+    })?;
     let now = fsx::now();
     let mut newer = HashSet::new();
     let mut listed: Vec<(Object, Option<&Object>)> = Vec::new();
@@ -1977,7 +2298,9 @@ pub fn list_reviews(
     let listed_prs: HashSet<(Option<String>, i64)> = listed_runs.iter().map(|r| pr_of(r)).collect();
     // The stacks of each list apart: Reviews, with the queued requests, and Past reviews; both take
     // the PRs of every stack the listed runs saved.
-    let saved = SavedStacks::of(listed_runs);
+    let mut files = list_files_index(state);
+    files.keep(all.iter().map(|run| run.name.clone()).collect());
+    let saved = SavedStacks::of(listed_runs, &mut files);
     let (mut current, mut past): (Vec<_>, Vec<_>) = listed
         .iter_mut()
         .map(|(review, run)| (review, *run))
@@ -1990,10 +2313,15 @@ pub fn list_reviews(
     // Each stack PR's user review on GitHub, and the newest review of each stack PR the lists leave
     // out, as one before since that waits on no one, which the stack panel opens rather than calling
     // the PR not reviewed.
-    let mut by_pr: HashMap<(Option<String>, i64), Vec<&RunFolder>> = HashMap::new();
-    for run in &runs {
-        by_pr.entry(pr_of(run)).or_default().push(run);
+    let mut by_pr: HashMap<(Option<String>, i64), Vec<&Path>> = HashMap::new();
+    for run in all.iter().filter(|run| !run.local) {
+        by_pr
+            .entry((run.repo.clone(), run.pr))
+            .or_default()
+            .push(&run.path);
     }
+    let newest: HashMap<(Option<String>, i64), &RunFolder> =
+        runs.iter().map(|run| (pr_of(run), run)).collect();
     let mut github: HashMap<(String, i64), Value> = HashMap::new();
     let mut stack_reviews = vec![];
     for list in ["reviews", "past"] {
@@ -2019,11 +2347,19 @@ pub fn list_reviews(
                     repo: key.0.clone(),
                     pr,
                 };
-                let found =
-                    github_review(login, pr_runs, saved.info.get(&r), reader.synced.get(&key));
+                let pr_files: Vec<Value> = pr_runs
+                    .iter()
+                    .map(|run| files.value(&fsx::name_of(run), || list_files(run)))
+                    .collect();
+                let found = github_review(
+                    login,
+                    &pr_files,
+                    saved.info.get(&r),
+                    reader.synced.get(&key),
+                );
                 github.insert(key.clone(), found);
-                if let Some(run) = pr_runs
-                    .first()
+                if let Some(run) = newest
+                    .get(&(Some(key.0.clone()), pr))
                     .filter(|run| !listed_prs.contains(&pr_of(run)))
                 {
                     let mut review = reader.record(run, false);
@@ -2038,7 +2374,7 @@ pub fn list_reviews(
         }
     }
     let mut reviews: Vec<Object> = listed.into_iter().map(|(r, _)| r).collect();
-    for mut review in local_reviews(state, &reader, since)? {
+    for mut review in local_reviews(&local, &reader) {
         let item = crate::decide::section(&review).map(|group| review_item(&review, group, &now));
         review.insert("item".into(), item.unwrap_or(Value::Null));
         review.insert("stack".into(), Value::Null);
@@ -2070,11 +2406,11 @@ const REVIEW_STATES: [&str; 3] = ["approved", "commented", "changes_requested"];
 /// (request::reviews_of). A read without a review of the user's counts too, as after their review
 /// was dismissed; a stack.json from before stacks saved reviews tells nothing, nor does a read
 /// without login, [user] github_login. The PR's head is likewise the newest of what those reads and
-/// the review itself saw. runs are the PR's runs, newest first; synced, the last sync's entry for
-/// the PR.
+/// the review itself saw. runs are the list_files of the PR's runs, newest first; synced, the last
+/// sync's entry for the PR.
 fn github_review(
     login: &str,
-    runs: &[&RunFolder],
+    runs: &[Value],
     info: Option<&Value>,
     synced: Option<&Object>,
 ) -> Value {
@@ -2095,11 +2431,10 @@ fn github_review(
     let mut heads: Vec<(Timestamp, String)> = vec![];
     // A follow-up that posted only replies has no response, since it posted no review.
     for run in runs {
-        let Some(posted) = read_object(&run.path.join("submit.json"))
-            .filter(|s| str_of(s, "status") == Some("posted"))
-        else {
+        let posted = &run["posted"];
+        if !posted.is_object() {
             continue;
-        };
+        }
         let response = &posted["response"];
         if let (Some(at), Some(state)) =
             (time(&response["submitted_at"]), response["state"].as_str())
@@ -2124,7 +2459,7 @@ fn github_review(
     }
     let reads = [
         runs.iter()
-            .find_map(|run| fsx::read_json(&run.path.join(crate::details::FILE)))
+            .find_map(|run| Some(&run["details"]).filter(|d| d.is_object()))
             .map(|d| {
                 (
                     d["reviewers"].clone(),
@@ -2701,10 +3036,32 @@ fn local_item(review: &Object, now: &Zoned) -> Value {
     item
 }
 
+/// The newest review of each PR, or of each branch of local work, among reviews, newest first, that
+/// waits or failed at a cause, leaving out one the user removed, posted, parked, or marked done: the
+/// reviews the Causes tab lists under the cause that holds them back.
+fn cause_reviews(reviews: &[Object]) -> Vec<Value> {
+    let mut seen = HashSet::new();
+    reviews
+        .iter()
+        .filter(|review| {
+            let local = review
+                .get("local")
+                .map(|l| format!("{} {}", l["branch"], l["path"]));
+            seen.insert((review["repo"].to_string(), review["pr"].to_string(), local))
+                && review["removed_by_user"] != true
+                && review["submitted"].is_null()
+                && review.get("hold").is_none_or(Value::is_null)
+                && matches!(review["outcome"].as_str(), Some("waiting" | "failed"))
+                && !review["cause"].is_null()
+        })
+        .map(|review| Value::Object(review.clone()))
+        .collect()
+}
+
 /// The fields of Prompting Time's status format 2: Whooper's agent row, the causes that stop every
 /// review as blockers, unset's first, and the newest review of each PR the user did not remove as
 /// items, at most 50, those still current before the finished ones and each part newest first.
-fn status_v2(status: &Object, unset: &[Value], now: &Zoned) -> Object {
+fn status_v2(status: &Object, reviews: &[Object], unset: &[Value], now: &Zoned) -> Object {
     let (blocked, last, round) = (&status["blocked"], &status["last_round"], &status["round"]);
     let agent = if !blocked.is_null() {
         json!({"words": format!("Can't review · {}", blocked["summary"].as_str().unwrap_or_default()), "dot": "error"})
@@ -2740,8 +3097,7 @@ fn status_v2(status: &Object, unset: &[Value], now: &Zoned) -> Object {
     };
     let mut seen = HashSet::new();
     let mut items = Vec::new();
-    for review in status["reviews"].as_array().into_iter().flatten() {
-        let review = review.as_object().unwrap();
+    for review in reviews {
         // A local review is told apart by its branch and checkout, as it has no PR.
         let local = review
             .get("local")
@@ -2818,16 +3174,20 @@ fn status_v2(status: &Object, unset: &[Value], now: &Zoned) -> Object {
 /// Whooper's status for whooper-status: whether whooper-run's round runs and what it reviews, whether
 /// Whooper is paused, when the next scheduled round starts, the reviews that start soon (queued, see
 /// Reader::queue), how the last round ended, what blocks every review (unset first, the causes the
-/// settings give), the reviews of the last 30 days, the home folder, how many rounds
+/// settings give), the reviews a cause holds back (cause_reviews), the home folder, how many rounds
 /// started on each of the last 15 local days by result, and beside them the same status in Prompting
-/// Time's status format 2.
+/// Time's status format 2; with all_reviews, whooper status --reviews, the reviews of the last 30
+/// days too.
 pub fn read_status(
     state: &Path,
     repos: &crate::config::Reviewed,
     unset: &[Value],
+    all_reviews: bool,
 ) -> Result<Value> {
     let read = |name: &str| fsx::read_text(&state.join(name));
-    let (runs, reader) = read_runs(state, repos)?;
+    let since = review_days_ago();
+    let runs = read_runs(state, repos, recent(since))?;
+    let reader = &runs.reader;
     let (next_round, current, record) =
         (reader.next_round, reader.round_holder, reader.round.clone());
     let last = read("last-round.json")
@@ -2859,14 +3219,32 @@ pub fn read_status(
             }
         }
     }
+    // The sync reads each PR's newest run, which read_runs keeps, whenever it started.
+    // A review whose summary says it posted nothing, or posted an approval, can't follow its removal.
+    let posted: HashMap<&Path, bool> = runs
+        .prs
+        .iter()
+        .map(|run| {
+            let posted = &run.summary["posted"];
+            (
+                run.path.as_path(),
+                posted.is_object() && posted["event"] != "APPROVE",
+            )
+        })
+        .collect();
+    let hold = |repo: &str, pr: i64, head: &str| reader.hold_at(repo, pr, head);
+    let may_follow = |run: &Path| posted.get(run).copied().unwrap_or(true);
     let to_ask = crate::sync::to_ask(
         state,
-        runs.iter()
+        &crate::sync::Holds {
+            hold: &hold,
+            may_follow: &may_follow,
+        },
+        runs.prs
+            .iter()
             .map(|run| (run.path.clone(), run.summary["item"].as_object().cloned())),
     );
-    let since = now.timestamp() - jiff::SignedDuration::from_hours(24 * REVIEW_DAYS);
-    let mut reviews = reviews_since(runs, &reader, since);
-    reviews.extend(local_reviews(state, &reader, Some(since))?);
+    let reviews = status_reviews(&runs, since);
     let stuck = crate::processes::stuck_count(state, &reviews);
     let local = |v: &Value| v.as_i64().map(local_time);
     let last_round = last.map(|mut l| {
@@ -2899,7 +3277,8 @@ pub fn read_status(
         "cleanups": crate::cleanups::list(state),
         // How many items the Processes tab lists as stuck (whooper processes), the sidebar's count.
         "stuck": stuck,
-        "reviews": reviews,
+        // The reviews a cause holds back, which the Causes tab lists (cause_reviews).
+        "cause_reviews": cause_reviews(&reviews),
         // The home folder, which the page shows as ~ at the start of local work's checkout path, as
         // in ~/code/widgets; null when HOME is unset or empty.
         "home": std::env::var("HOME").ok().filter(|home| !home.is_empty()),
@@ -2915,8 +3294,18 @@ pub fn read_status(
     .as_object()
     .cloned()
     .unwrap();
-    let v2 = status_v2(&status, unset, &now);
+    let v2 = status_v2(&status, &reviews, unset, &now);
     status.extend(v2);
+    // Every review of the last REVIEW_DAYS for a terminal or a test that asks with --reviews, which
+    // the page doesn't: it was 2.4 of the status's 3 MB, read again on every change of files.
+    if all_reviews {
+        let mut all = reviews_since(&runs.prs, reader, since);
+        all.extend(local_reviews(&runs.local, reader));
+        status.insert(
+            "reviews".into(),
+            Value::Array(all.into_iter().map(Value::Object).collect()),
+        );
+    }
     Ok(Value::Object(status))
 }
 
@@ -3476,6 +3865,52 @@ pub fn show_review(state: &Path, run_id: &str, login: &str) -> Result<Value> {
 mod tests {
     use super::*;
 
+    /// A run folder's summary, with the times that come from its files' modification times left out:
+    /// a change here means summaries saved before it no longer hold what summarize gives, so bump
+    /// SUMMARY_VERSION along with this pin, or the saved ones go on serving after an update.
+    #[test]
+    fn a_summary_is_what_summary_version_names() {
+        let state = tempfile::tempdir().unwrap();
+        let run = state.path().join("runs").join("20310727T010246Z-12");
+        fs::create_dir_all(&run).unwrap();
+        let write =
+            |name: &str, value: Value| fs::write(run.join(name), value.to_string()).unwrap();
+        write(
+            "run.json",
+            json!({"repo": "example-org/example-repo", "pr": 12, "head_sha": "h1", "base_ref": "main",
+                "skills": ["a"], "merge_base": "m", "place": {"provider": "p", "sandbox": "s"}}),
+        );
+        write(
+            "findings.json",
+            json!({"status": "reviewed", "skip_reason": "", "findings": [],
+                "approval": {"verdict": "approve_once_ci_passes", "reason": "Ran the tests."}}),
+        );
+        write(
+            "github.json",
+            json!({"pr": {"title": "Return 422", "author": "alice"}}),
+        );
+        fs::write(
+            run.join("diff.patch"),
+            "diff --git a/a.go b/a.go\n--- a/a.go\n+++ b/a.go\n@@ -1 +1 @@\n-a\n+b\n",
+        )
+        .unwrap();
+        let mut summary = summarize(&run, &findings_schema().unwrap());
+        summary["ended_at"] = Value::Null;
+        assert_eq!(SUMMARY_VERSION, 1);
+        assert_eq!(
+            summary,
+            json!({"item": {"repo": "example-org/example-repo", "pr": 12, "head_sha": "h1",
+                    "base_ref": "main", "place": {"provider": "p"}},
+                "outcome": "reviewed", "verdict": "approve_once_ci_passes",
+                "verdict_reason": "Ran the tests.", "not_reviewed_reason": null,
+                "nothing_to_review": null, "findings": 0, "carried_drafts": 0, "safe": true,
+                "posted": null, "cause": null, "title": "Return 422", "author": "alice",
+                "additions": 1, "deletions": 1, "changed_files": 1, "ended_at": null,
+                "rebased": null, "follow_up": null, "unposted": false}),
+            "{summary}"
+        );
+    }
+
     #[test]
     fn a_review_that_wrote_its_findings_and_only_cleans_up_no_longer_counts_as_running() {
         let state = tempfile::tempdir().unwrap();
@@ -3690,11 +4125,15 @@ mod tests {
 
     fn v2(reviews: Vec<Value>, fields: Value) -> Object {
         let mut status = json!({"blocked": null, "last_round": null, "round": {"running": false, "reviewing": []},
-            "paused": false, "next_round": null, "reviews": reviews});
+            "paused": false, "next_round": null});
         for (k, v) in fields.as_object().unwrap() {
             status[k] = v.clone();
         }
-        status_v2(status.as_object().unwrap(), &[], &v2_now())
+        let reviews: Vec<Object> = reviews
+            .into_iter()
+            .map(|r| r.as_object().unwrap().clone())
+            .collect();
+        status_v2(status.as_object().unwrap(), &reviews, &[], &v2_now())
     }
 
     fn with_fields(a: Value, b: Value) -> Value {
@@ -3984,8 +4423,12 @@ mod tests {
         let unset = [cause("no_github_login"), model.clone()];
         let status = json!({"blocked": with_fields(unset[0].clone(), json!({"since": null, "waiting": 1})),
             "last_round": null, "round": {"running": false, "reviewing": []}, "paused": false,
-            "next_round": null, "reviews": waited(json!({"cause": model}))});
-        let status = status_v2(status.as_object().unwrap(), &unset, &v2_now());
+            "next_round": null});
+        let reviews: Vec<Object> = waited(json!({"cause": model}))
+            .into_iter()
+            .map(|r| r.as_object().unwrap().clone())
+            .collect();
+        let status = status_v2(status.as_object().unwrap(), &reviews, &unset, &v2_now());
         let got: Vec<Value> = status["blockers"]
             .as_array()
             .unwrap()

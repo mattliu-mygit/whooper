@@ -2,7 +2,7 @@ import { fireEvent as dom, screen, waitFor, within } from "@testing-library/dom"
 import { flush } from "solid-js";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { notReviewed, status } from "./fixtures";
-import type { StatusItem, StatusReview, WhooperStatus } from "./protocol";
+import type { StatusItem, StatusReview, StatusWithReviews } from "./protocol";
 import { renderWithFakeHost } from "./test/connect";
 import { getStatus } from "./test/status";
 
@@ -41,7 +41,7 @@ const running = (pr: number) =>
   review(pr, { outcome: "running", ended_at: null, needs_you: false, verdict: null },
     { group: "reviewing", dot: "running", actions: ["park"], detail: `widgets#${pr} · @alex · reviewing since 8:00 AM` });
 
-function statusOf(...pairs: [StatusReview, StatusItem][]): Partial<WhooperStatus> {
+function statusOf(...pairs: [StatusReview, StatusItem][]): Partial<StatusWithReviews> {
   const sorted = [...pairs].sort((a, b) => Date.parse(b[0].started_at) - Date.parse(a[0].started_at));
   return { blocked: null, blockers: [], agent: { words: "Running", dot: "idle" }, reviews: sorted.map(([r]) => r), items: sorted.map(([, i]) => i) };
 }

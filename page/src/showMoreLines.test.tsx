@@ -22,7 +22,7 @@ const settle = async () => {
     await new Promise((resolve) => setTimeout(resolve, 20));
   }
 };
-const fileCalls = (host: ReturnType<typeof openReview>) => host.calls("show-review").filter((args) => args.includes("--file"));
+const fileCalls = (host: ReturnType<typeof openReview>) => host.reviewCalls().filter((args) => args.includes("--file"));
 
 describe("Show more lines", () => {
   it("in the Diff, shows bars above, between, and below the hunks, and each reads only the head lines it lacks", async () => {
@@ -60,7 +60,7 @@ describe("Show more lines", () => {
     // A live re-read keeps the lines shown and reads none again.
     const calls = fileCalls(host).length;
     host.changed(null);
-    await waitFor(() => expect(host.calls("show-review").length).toBeGreaterThan(calls + 1), SLOW);
+    await waitFor(() => expect(host.reviewCalls().length).toBeGreaterThan(calls + 1), SLOW);
     await settle();
     expect(drawnText()).toContain("// line 22 of config_test.go, unchanged");
     expect(fileCalls(host)).toHaveLength(calls);

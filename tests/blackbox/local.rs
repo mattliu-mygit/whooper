@@ -188,7 +188,7 @@ fn a_local_review_reviews_the_branch_and_uncommitted_work_without_changing_the_c
                "project": null, "updated_at": review["ended_at"], "route": format!("/reviews/{run_id}"),
                "actions": ["remove"]})
     );
-    let status: Value = serde_json::from_str(&w.ok(&["status"])).unwrap();
+    let status: Value = serde_json::from_str(&w.ok(&["status", "--reviews"])).unwrap();
     // The home folder, which the page's header shows as ~ at the start of the checkout's path.
     assert_eq!(status["home"], w.home.to_str().unwrap(), "{status}");
     assert!(
@@ -528,7 +528,7 @@ fn a_failed_teardown_is_listed_and_cleanup_runs_it_again() {
         String::from_utf8_lossy(&out.stderr)
     );
 
-    let status: Value = serde_json::from_str(&w.ok(&["status"])).unwrap();
+    let status: Value = serde_json::from_str(&w.ok(&["status", "--reviews"])).unwrap();
     let failed = &status["cleanups"][0];
     assert_eq!(failed["kind"], "review");
     assert_eq!(failed["why"], "exited 3");
@@ -558,7 +558,7 @@ fn a_failed_teardown_is_listed_and_cleanup_runs_it_again() {
         fs::read_to_string(w.root().join("password")).unwrap(),
         "secret-pw\n"
     );
-    let status: Value = serde_json::from_str(&w.ok(&["status"])).unwrap();
+    let status: Value = serde_json::from_str(&w.ok(&["status", "--reviews"])).unwrap();
     assert_eq!(status["cleanups"], serde_json::json!([]));
 }
 

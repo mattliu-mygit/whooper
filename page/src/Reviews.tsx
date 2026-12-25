@@ -724,14 +724,14 @@ export function ReviewsTab(props: { store: PageStore; filters: ListFilters; stac
   const summary = () => {
     const fromSpan = recent().length;
     const earlier = older().length;
-    if (!f.older() || earlier === 0) return countWords(fromSpan, "review", store.state.span);
-    const span = spanOf(store.state.span).words;
+    if (!f.older() || earlier === 0) return countWords(fromSpan, "review", store.state.listedSpan);
+    const span = spanOf(store.state.listedSpan).words;
     return `${plural(fromSpan + earlier, "review")}: ${fromSpan} ${span} and ${earlier} older ${earlier === 1 ? "one that still waits" : "ones that still wait"} on you`;
   };
   return (
     <>
       <TabHeader store={store} title="Reviews" words={words()} />
-      <div class="w-tab-body">
+      <div class="w-tab-body" aria-busy={store.state.listedSpan !== store.state.span ? "true" : undefined}>
         <Loaded store={store}>
           <div class="w-toolbar">
             <SearchBox label="Search reviews" value={f.query()} onInput={f.setQuery} />
@@ -747,7 +747,7 @@ export function ReviewsTab(props: { store: PageStore; filters: ListFilters; stac
             summary={
               <>
                 <span>{summary()}</span>
-                <Show when={older().length > 0 && store.state.span !== "all"}>
+                <Show when={older().length > 0 && store.state.listedSpan !== "all"}>
                   <Show
                     when={f.older()}
                     fallback={
@@ -825,7 +825,7 @@ export function PastTab(props: { store: PageStore; filters: ListFilters; stackPa
   return (
     <>
       <TabHeader store={store} title="Past reviews" words="Reviews you removed" />
-      <div class="w-tab-body">
+      <div class="w-tab-body" aria-busy={store.state.listedSpan !== store.state.span ? "true" : undefined}>
         <Loaded store={store}>
           <div class="w-toolbar">
             <SearchBox label="Search past reviews" value={f.pastQuery()} onInput={f.setPastQuery} />
@@ -837,7 +837,7 @@ export function PastTab(props: { store: PageStore; filters: ListFilters; stackPa
             stackPanel={props.stackPanel}
             sections={sections()}
             view={f.past}
-            summary={<span>{countWords(total(), "past review", store.state.span)}</span>}
+            summary={<span>{countWords(total(), "past review", store.state.listedSpan)}</span>}
             empty={<Nothing store={store} filters={f} filtered={f.pastQuery() !== ""} noun="past review" />}
           />
         </Loaded>
@@ -846,7 +846,8 @@ export function PastTab(props: { store: PageStore; filters: ListFilters; stackPa
   );
 }
 
-/** Its children once whooper-reviews answered for the span, else that it reads, or why a read failed. */
+/** Its children once whooper-reviews answered, busy while the read of a span the user just picked
+ * runs, else that it reads, or why a read failed. */
 function Loaded(props: { store: PageStore; children: unknown }) {
   return (
     <Show
