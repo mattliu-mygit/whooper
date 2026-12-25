@@ -14,6 +14,7 @@ import { GlossaryProvider, Inline, plural, TITLE } from "../text";
 import { PostedMessage, postedReview } from "../PostedMessage";
 import type { DiffLines } from "../Review";
 import { createSameMemo } from "../same";
+import { patchDiffs } from "../patch";
 import { ConnectionsSummary } from "./Connections";
 import { DecideBar } from "./DecideBar";
 import { CaptureLine } from "./Capture";
@@ -420,7 +421,8 @@ function WalkthroughView(props: Props) {
   // line back to its start.
   const overview = createSameMemo(() => snapshot(review().overview));
   const findings = createSameMemo(() => snapshot(draftFindings(review())));
-  const patchFiles = createSameMemo(() => (review().patch ? parsePatchFiles(review().patch).flatMap((parsed) => parsed.files) : []));
+  // Read a file section at a time, so each part of a big diff that arrives reads only its own files.
+  const patchFiles = createSameMemo(() => (review().patch ? patchDiffs(review().patch) : []));
   const placesPatchFiles = createSameMemo(() => {
     const text = review().places_patch;
     return text ? parsePatchFiles(text).flatMap((parsed) => parsed.files) : [];
@@ -455,7 +457,13 @@ function WalkthroughView(props: Props) {
    * ranges hold it, so one in a file that two layers show, such as at line 7 when layer 1 shows
    * lines 1–8 and layer 3 lines 6–8, shows once, in layer 1. */
   const holderAt = (path: string, line: number) =>
-    layers().flatMap((entry) => entry.files).find((file) => file.path === path && file.ranges.some((range) => line >= range.start && line <= range.end));
+    filesByPath().get(path)?.find((file) => file.ranges.some((range) => line >= range.start && line <= range.end));
+  /** Each path's layer files, in the layers' order: every file block asks holderAt of each finding. */
+  const filesByPath = createMemo(() => {
+    const byPath = new Map<string, LayerFile[]>();
+    for (const file of layers().flatMap((entry) => entry.files)) byPath.set(file.path, [...(byPath.get(file.path) ?? []), file]);
+    return byPath;
+  });
 
   const [read, setReadValue] = createSignal<ReadonlySet<string>>(readLayers.get(runId) ?? new Set());
   const [reopened, setReopened] = createSignal<ReadonlySet<string>>(new Set());

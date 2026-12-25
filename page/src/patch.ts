@@ -40,7 +40,7 @@ const HUNK_HEADER = /^@@ /;
 export function readPatch(patch: string): ReadPatch {
   let diffs: FileDiffMetadata[];
   try {
-    diffs = parsePatchFiles(patch).flatMap((parsed) => parsed.files);
+    diffs = patchDiffs(patch);
   } catch (error) {
     return { files: [], problem: `the patch could not be parsed (${error instanceof Error ? error.message : String(error)})` };
   }
@@ -52,6 +52,36 @@ export function readPatch(patch: string): ReadPatch {
     diff,
   }));
   return { files, problem: patchProblem(patch, files) };
+}
+
+/** Each file section of the patches read lately, `diff --git` to the next, with the files Pierre read
+ * from it. A big diff arrives in parts, and each part makes a longer patch that the page reads again,
+ * in several places: reading only the sections it hasn't read made the 212 files of a 2.8 MB diff
+ * take one read of each, not one of the whole patch per part. Pierre's files are plain data, which
+ * nothing changes, so two reads can share them. */
+let sections = new Map<string, FileDiffMetadata[]>();
+const SECTIONS_KEPT = 4000;
+
+/** The files of patch, each section read once (sections). A patch with text before its first
+ * `diff --git` line, such as git format-patch's commit message, is read whole. */
+export function patchDiffs(patch: string): FileDiffMetadata[] {
+  if (!patch.startsWith("diff --git ")) return parsePatchFiles(patch).flatMap((parsed) => parsed.files);
+  const out: FileDiffMetadata[] = [];
+  let at = 0;
+  while (at < patch.length) {
+    const next = patch.indexOf("\ndiff --git ", at);
+    const end = next < 0 ? patch.length : next + 1;
+    const text = patch.slice(at, end);
+    let files = sections.get(text);
+    if (!files) {
+      files = parsePatchFiles(text).flatMap((parsed) => parsed.files);
+      if (sections.size >= SECTIONS_KEPT) sections = new Map();
+      sections.set(text, files);
+    }
+    out.push(...files);
+    at = end;
+  }
+  return out;
 }
 
 function patchProblem(patch: string, files: PatchFile[]): string | null {

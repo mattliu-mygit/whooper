@@ -25,6 +25,7 @@ import {
   type SavedImage,
   type PastList,
   type ReviewList,
+  type DiffFileEntry,
   type DiffParts,
   type Shown,
   type StatusReview,
@@ -1237,7 +1238,17 @@ export function createPageStore(link: HostLink) {
     // The diff, which each arriving part changes, so a caller asks again then.
     if (!shown?.diff_files || shown.diff === undefined) return false;
     const read = diffParts.get(shown.run_id);
-    return shown.diff_files.some((file) => (file.path === path || file.old_path === path) && !read?.parts.has(file.index));
+    return (partsByPath(shown.diff_files).get(path) ?? []).some((index) => !read?.parts.has(index));
+  };
+  // The parts of each path of the last diff_files asked about, as each file block of a big diff asks.
+  let byPath: { files: readonly DiffFileEntry[]; parts: Map<string, number[]> } | null = null;
+  const partsByPath = (files: readonly DiffFileEntry[]) => {
+    if (byPath?.files !== files) {
+      const parts = new Map<string, number[]>();
+      for (const file of files) for (const path of new Set([file.path, file.old_path])) if (path) parts.set(path, [...(parts.get(path) ?? []), file.index]);
+      byPath = { files, parts };
+    }
+    return byPath.parts;
   };
   /** How many files of the open review's big diff.patch the page read of how many, while it reads
    * them; null for a diff printed whole or read in full. */

@@ -69,9 +69,18 @@ export function createCodeRegions(props: {
   };
   /** What the Diff's last highlight made of the lines it draws. */
   const [tokens, setTokens] = createSignal<DiffTokens | null>(null);
+  // The file, worked out once a scan or a fold needs it: an excerpt reads its file's lines again, and
+  // a walkthrough of 200 files has as many blocks, most of them not drawn yet.
+  const file = createMemo(() => props.file(), { lazy: true });
   createEffect(
-    () => ({ file: props.file(), path: props.path(), tokens: tokens() }),
+    () => {
+      const path = props.path();
+      const drawn = tokens();
+      // A language with regions waits for the Diff's tokens, so a block not drawn reads no file.
+      return { path, tokens: drawn, file: drawn || !languageOf(path) ? file() : undefined };
+    },
     ({ file, path, tokens }) => {
+      if (file === undefined) return;
       if (!file) {
         setScanned(null);
         return;
@@ -102,10 +111,11 @@ export function createCodeRegions(props: {
   // The rows of Explain this code, once the scan of this file ended, so they don't move as it does.
   const units = createMemo((): ExplainUnit[] => {
     const now = scanned();
-    const file = props.file();
-    return now && file && now.path === props.path() ? explainUnits(props.path(), file, now.scan) : [];
+    if (!now || now.path !== props.path()) return [];
+    const drawn = file();
+    return drawn ? explainUnits(props.path(), drawn, now.scan) : [];
   });
-  const isNew = () => props.file()?.type === "new";
+  const isNew = () => file()?.type === "new";
 
   // Folds.
   const [opened, setOpened] = createSignal<ReadonlySet<number>>(new Set());
@@ -206,10 +216,10 @@ export function createCodeRegions(props: {
 
   // The find bar reads a folded region's hidden lines from here, as if just below its first line, and skips their rows in the diff.
   provideHidden((): Hidden[] => {
-    const file = props.file();
     const folded = regions().filter(isFolded);
-    if (!file || folded.length === 0) return [];
-    const texts = lineTexts(file);
+    const drawn = folded.length > 0 ? file() : null;
+    if (!drawn) return [];
+    const texts = lineTexts(drawn);
     const shadow = props.root()?.querySelector("diffs-container")?.shadowRoot ?? null;
     return folded.map((region) => ({
       at: shadow?.querySelector(diffLineSelector(region.start)) ?? props.root(),

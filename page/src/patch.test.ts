@@ -1,3 +1,4 @@
+import { parsePatchFiles } from "solid-ditto";
 import { describe, expect, it } from "vitest";
 import { ORDERS_PATCH } from "./fixtures";
 import { readPatch, showsLine } from "./patch";
@@ -43,6 +44,25 @@ describe("readPatch", () => {
     const { files, problem } = readPatch(patch);
     expect(files.map((f) => f.path)).toEqual(["logo.png", "run.sh"]);
     expect(problem).toBeNull();
+  });
+});
+
+describe("readPatch of a patch that grows by parts", () => {
+  it("reads the same files as Pierre reads from the whole patch, and keeps those of the parts it read", () => {
+    const whole = parsePatchFiles(ORDERS_PATCH).flatMap((parsed) => parsed.files);
+    const cut = ORDERS_PATCH.indexOf("\ndiff --git ", ORDERS_PATCH.indexOf("\ndiff --git ") + 1) + 1;
+    const first = readPatch(ORDERS_PATCH.slice(0, cut)).files;
+    const all = readPatch(ORDERS_PATCH).files;
+    expect(all.map((file) => file.diff)).toEqual(whole);
+    // The files of the first part are the same objects, so a diff drawn from them isn't drawn again.
+    expect(first).toHaveLength(2);
+    expect(all.slice(0, 2).map((file) => file.diff)).toEqual(first.map((file) => file.diff));
+    expect(all[0].diff).toBe(first[0].diff);
+  });
+
+  it("reads a patch with text before its first file, such as a commit message, whole", () => {
+    const mail = `From 1234 Mon Sep 17 00:00:00 2001\nSubject: [PATCH] Sort orders\n\n---\n${ORDERS_PATCH}`;
+    expect(readPatch(mail).files.map((file) => file.path)).toEqual(readPatch(ORDERS_PATCH).files.map((file) => file.path));
   });
 });
 
