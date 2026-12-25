@@ -2921,7 +2921,9 @@ gh release create v<version> --verify-tag --title "Wooper <version>" --generate-
 ```
 
 `page/package.json` may not install a local (`file:`) package. `.github/workflows/release.yml` does
-the same steps if Actions are turned back on.
+the same steps if Actions are turned back on, building the Linux binary on a Linux runner in the same
+image, since GitHub's macOS runners have no Docker, and handing it to `scripts/build-release` as
+`LINUX_BINARY`.
 
 ## What counts as work
 

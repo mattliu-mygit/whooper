@@ -1,8 +1,10 @@
 # When a version tag such as v0.1.0 is pushed, builds Wooper's release archives, the repo plus the
 # built page, for a Mac and for Linux, with scripts/build-release, and attaches them and their
 # SHA-256s to the tag's GitHub release, which Prompting Time installs from. The repo tracks no build
-# output. The Linux build runs in Docker, which GitHub's macOS runners lack, so this workflow needs
-# a runner with Docker before it can build a release.
+# output. GitHub's macOS runners have no Docker, so the Linux binary builds on a Linux runner, in the
+# image scripts/build-release would run, and the Mac job packs it with LINUX_BINARY. A tag whose
+# release already exists fails at the last step, so a pushed-again tag never replaces the archives
+# Prompting Time pinned by checksum.
 name: Release
 
 on:
@@ -13,7 +15,31 @@ permissions:
   contents: write
 
 jobs:
+  linux:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    # build-release's linux_image: Debian trixie, as Prompting Time's server image, for its glibc.
+    container: rust:1.99.0-trixie
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+        with:
+          persist-credentials: false
+
+      # --help runs the binary, so a build that can't start on Linux fails here.
+      - name: Build bin/wooper for Linux on x86_64
+        run: |
+          cargo build --release --locked --bin wooper
+          target/release/wooper --help > /dev/null
+
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: wooper-linux-x86_64
+          path: target/release/wooper
+          if-no-files-found: error
+          retention-days: 1
+
   release:
+    needs: linux
     runs-on: macos-15
     timeout-minutes: 30
     steps:
@@ -69,7 +95,14 @@ jobs:
           npx playwright install webkit
           npm run check:webkit
 
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: wooper-linux-x86_64
+          path: ${{ runner.temp }}/linux
+
       - name: Build the archive
+        env:
+          LINUX_BINARY: ${{ runner.temp }}/linux/wooper
         run: scripts/build-release "$GITHUB_REF_NAME"
 
       - name: Attach it to the release
