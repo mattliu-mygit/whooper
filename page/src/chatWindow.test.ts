@@ -6,7 +6,19 @@ type Chat = AskChat["chat"];
 const user = (seq: number, text = `q${seq}`) => ({ kind: "user" as const, id: `i${seq}`, text, at: seq });
 /** A window of a chat of `total` items, from seq `first`, each item a question named by its seq. */
 const windowOf = (first: number, count: number, total: number, text?: (seq: number) => string): Chat =>
-  ({ format: 1, status: "idle", queue: [], items: Array.from({ length: count }, (_, i) => user(first + i, text?.(first + i))), first_seq: first, has_older: first > 0, has_newer: false, total }) as unknown as Chat;
+  ({
+    format: 1,
+    id: "c1",
+    status: "idle",
+    queue: [],
+    queue_held: false,
+    context: null,
+    items: Array.from({ length: count }, (_, i) => user(first + i, text?.(first + i))),
+    first_seq: first,
+    has_older: first > 0,
+    has_newer: false,
+    total,
+  });
 const seqs = (chat: Chat) => chat.items.map((item) => (item as { at: number }).at);
 
 describe("a long chat's window", () => {

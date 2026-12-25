@@ -21,14 +21,14 @@
 //                              as Preview, for Open in Preview on an image of a PR's description.
 //                              Prompting Time opens only an image or PDF inside a folder of Wooper's
 //                              state folder that prompting-time-plugin.json lists in page.open_files
-//                              (runs), and answers as for open_url. solid-ditto's connectHost stops
-//                              waiting for the answer after its ANSWER_TIMEOUT_MS.
+//                              (runs), and answers as for open_url. solid-ditto's connectHost waits
+//                              for that answer.
 //   start {id}                 Asks Prompting Time to start bin/wooper-run, Wooper's start command, as
 //                              its Start does, for Check now's Start while wooper-run isn't running.
 //                              Prompting Time starts only the page's own plugin's start command, does
 //                              nothing while it runs, and answers with result (json null) once it
 //                              runs, or error with why it did not start, such as a missing program,
-//                              and connectHost stops waiting after ANSWER_TIMEOUT_MS, as for open_file.
+//                              and connectHost waits for that answer, as for open_file.
 // Host -> page:
 //   result {reply_to, json}    What the action printed: JSON when it printed JSON, else the text.
 //   error {reply_to?, message, stage?, exit_code?, stderr?}
@@ -135,7 +135,7 @@
 //   get-settings               bin/wooper-settings get: the settings, for the Settings tab
 //   save-settings <json>       bin/wooper-settings set: saves the changed settings, or refuses why
 
-import type { ChatState } from "solid-ditto/chat";
+import type { ChatWindow } from "solid-ditto/chat";
 
 export type RoundStep = "sync" | "fetch" | "poll" | "start" | "reviews";
 
@@ -1091,7 +1091,7 @@ export interface AskChat {
   /** The chat in eevee-chat's format 1, with only a window of its items, its newest 80 unless the
    * page read older ones (show-review <run> --asks --chat <id> --before <seq>): `items[i]` is the
    * chat's item `first_seq + i`. */
-  chat: ChatState & ChatWindowFields;
+  chat: ChatWindow;
   /** For an Ask conversation whose window leaves out its first item, the question it started with. */
   first_message?: string;
   /** What the chat is for: a question the user asked (ask, or left out in the 129 of 401 chats
@@ -1129,14 +1129,6 @@ export interface AsksShown {
   /** What a new Ask conversation about the review starts with: the choice ask-choose made without
    * --chat, else [jobs] ask's AI at its ask_model; null when that names no AI eevee-chat knows. */
   next_choice: AskChoice | null;
-}
-
-/** What eevee-chat's ChatWindow adds to a chat: where its items sit among the chat's. */
-export interface ChatWindowFields {
-  first_seq: number;
-  has_older: boolean;
-  has_newer: boolean;
-  total: number;
 }
 
 /** What stands in for the PR in a review of local work (wooper review-local-work). */

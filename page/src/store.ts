@@ -1375,8 +1375,8 @@ export function createPageStore(link: HostLink) {
   }
 
   /** Asks Prompting Time to start wooper-run, as its Start does, which does nothing while it runs.
-   * Rejects with Prompting Time's refusal, such as "Prompting Time did not start Wooper: Missing gh.",
-   * or after ANSWER_TIMEOUT_MS without an answer. */
+   * Waits for Prompting Time's answer and rejects with its refusal, such as "Prompting Time did not
+   * start Wooper: Missing gh.". */
   const start = () => host.start();
 
   /** check, once wooper-run, which Prompting Time just started, holds run.lock, which wooper check
@@ -1649,7 +1649,7 @@ export function createPageStore(link: HostLink) {
     openUrl: (url: string) => host.openUrl(url),
     /** Asks Prompting Time to open path, an image Wooper saved under runs/, in the Mac's default app
      * for it, such as Preview, which it does only for a folder the manifest's page.open_files lists;
-     * rejects with its refusal, or after ANSWER_TIMEOUT_MS without an answer. */
+     * waits for its answer and rejects with its refusal. */
     openFile: (path: string) => host.openFile(path),
     /** Park, Remove, and Rerun review act on the open review. */
     park: (undo = false) => act("park", [runId(), ...(undo ? ["--undo"] : [])]),
