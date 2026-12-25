@@ -51,6 +51,16 @@ describe("Ask why on a failed review", () => {
     expect(await screen.findByText("It stopped at the 45-minute limit.", undefined, SLOW)).toBeInTheDocument();
   }, 30_000);
 
+  it("names a long Ask why by its first question, which the page's newest items no longer hold", async () => {
+    // 41 questions and answers, 123 items: whooper show sends the newest 80, and the first question beside them.
+    const items = Array.from({ length: 41 }, (_, i) => answered(i === 0 ? "Did it run out of time?" : `And then ${i}?`, `Answer ${i}.`)).flatMap((turn, i) =>
+      turn.map((item) => ({ ...item, id: `${item.id}-${i}` })),
+    );
+    renderWithFakeHost({ openOnReady: `/reviews/${FAILED}`, shown: { [FAILED]: { chats: [chat("3".repeat(32), items)] } } });
+    await failedHeading();
+    expect(await screen.findByRole("region", { name: "Conversation: Did it run out of time?" }, SLOW)).toHaveTextContent("Answer 40.");
+  }, 30_000);
+
   it("shows an Ask why that whooper run converted from the old format, with its note", async () => {
     const note = "Converted from Whooper's earlier format for Ask conversations; the original is in asks.bak-20311201-101500/ of the review's folder.";
     renderWithFakeHost({

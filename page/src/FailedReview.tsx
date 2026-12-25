@@ -3,7 +3,7 @@ import { Button, StatusDot, Textarea, createFeedback, FeedbackLine } from "solid
 import { newestAtCause } from "./Causes";
 import { ReviewSteps } from "./ReviewSteps";
 import { AskChatView } from "./review/Ask";
-import { type Shown, type StatusReview } from "./protocol";
+import { type AskChat, type Shown, type StatusReview } from "./protocol";
 import { type PageStore } from "./store";
 import { shortSha, startedText, startOf, startWords, waitingText } from "./text";
 
@@ -13,9 +13,11 @@ function ColumnTitle(props: { shown: Shown }) {
   return <Show when={!props.shown.run && props.shown.title}>{(title) => <h1>{title()}</h1>}</Show>;
 }
 
-/** A chat's first question, which names its conversation on the screen. */
-function chatTitle(chat: { chat: { items: readonly { kind: string; text?: string }[] } }): string {
-  return chat.chat.items.find((i) => i.kind === "user")?.text?.split("\n")[0] ?? "Ask why";
+/** A chat's first question, which names its conversation on the screen: of a long chat, whose
+ * newest items alone the page holds, the one whooper show gives as first_message. */
+function chatTitle(chat: AskChat): string {
+  const first = chat.chat.has_older ? chat.first_message : chat.chat.items.find((i) => i.kind === "user")?.text;
+  return first?.split("\n")[0] ?? "Ask why";
 }
 
 /** What a running review reviews: the PR, owner/repo#123, or "your local work on search-v2". */

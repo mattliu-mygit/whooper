@@ -338,7 +338,6 @@ export interface Approval {
   asked_at: string;
 }
 
-/** One review in the reviews of `bin/whooper-status --json`. */
 /** One file of a big diff.patch as whooper show lists it: its part's number in the patch, its paths,
  * its part's size in bytes, and the lines it adds and removes. */
 export interface DiffFileEntry {
