@@ -180,6 +180,12 @@ describe("an Ask conversation's composer", () => {
   }
   const picker = () => within(panel()!).queryByRole("button", { name: /^Agent: / });
   const ring = () => within(panel()!).queryByRole("button", { name: /^Context: / });
+  /** The level chip, which no click changes, so no button: its words with what they let the agent do as the tooltip, read as `label`. */
+  const levelChip = (label: string) => {
+    const chip = within(panel()!).getByText(label).closest<HTMLElement>(".sc-composer-chip")!;
+    expect(chip.tagName).toBe("SPAN");
+    return chip;
+  };
 
   it("a plain Ask conversation shows the picker, ring, and level chip; a swarm chat shows no picker", async () => {
     openReview(RUN, { chats: [chat(PLAIN, "Who calls ValidateName?"), chat(SWARM, "Break it", { kind: "swarm", angle: "inputs" })] });
@@ -187,7 +193,7 @@ describe("an Ask conversation's composer", () => {
     // The picker by Send names the model, the ring how full the context is, the chip how the agent runs.
     await waitFor(() => expect(picker()).toHaveTextContent(/^Opus 5\.5 High$/));
     expect(ring()).toBeInTheDocument();
-    const chip = within(panel()!).getByRole("button", { name: "Permissions: Auto" });
+    const chip = levelChip("Permissions: Auto");
     expect(chip.getAttribute("title")).toMatch(/Claude Code's auto mode/);
     // A job keeps the model it started with: the ring and the chip, but no picker.
     fireEvent.click(within(panel()!).getByText(/^Other conversations/));
@@ -195,7 +201,7 @@ describe("an Ask conversation's composer", () => {
     await waitFor(() => expect(panel()).toHaveTextContent("Answer to Break it"));
     expect(picker()).toBeNull();
     expect(ring()).toBeInTheDocument();
-    expect(within(panel()!).getByRole("button", { name: "Permissions: Auto" })).toBeInTheDocument();
+    expect(levelChip("Permissions: Auto")).toBeInTheDocument();
   }, 30_000);
 
   it("choosing a model calls ask-choose with the chat", async () => {
@@ -272,7 +278,7 @@ describe("an Ask conversation's composer", () => {
   it("an ask on a provider says Full, in the review's sandbox", async () => {
     openReview(RUN, { chats: [chat(PLAIN, "Who calls ValidateName?", { agent: "devin", ai: "devin", choice: { ai: "devin" }, level: "full", place: "provider" })] });
     await openChat(/Who calls ValidateName/);
-    const chip = within(panel()!).getByRole("button", { name: "Permissions: Full, in the review's sandbox" });
+    const chip = levelChip("Permissions: Full, in the review's sandbox");
     expect(chip.getAttribute("title")).toMatch(/no GitHub login/);
     expect(chip.getAttribute("title")).toMatch(/work network/);
   }, 30_000);
@@ -285,9 +291,9 @@ describe("an Ask conversation's composer", () => {
       ],
     });
     await openChat(/On Devin/);
-    expect(within(panel()!).getByRole("button", { name: "Permissions: Smart" }).getAttribute("title")).toMatch(/Devin's smart mode/);
+    expect(levelChip("Permissions: Smart").getAttribute("title")).toMatch(/Devin's smart mode/);
     fireEvent.click(within(panel()!).getByText(/^Other conversations/));
     fireEvent.click(within(panel()!).getByRole("button", { name: /On Codex/ }));
-    await waitFor(() => expect(within(panel()!).getByRole("button", { name: "Permissions: Workspace" }).getAttribute("title")).toMatch(/Codex's workspace-write sandbox/));
+    await waitFor(() => expect(levelChip("Permissions: Workspace").getAttribute("title")).toMatch(/Codex's workspace-write sandbox/));
   }, 30_000);
 });

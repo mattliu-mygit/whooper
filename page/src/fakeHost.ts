@@ -367,7 +367,7 @@ export function createFakeWooper(options: FakeHostOptions = {}) {
   }
   /** What each run's next new Ask conversation starts with, once ask-choose chose it. */
   const nextChoices = new Map<string, AskChoice>();
-  const nextChoiceOf = (runId: string): AskChoice => nextChoices.get(runId) ?? options.shown?.[runId]?.next_choice ?? { ai: "claude", model: fixtures.ASK_MODELS.claude };
+  const nextChoiceOf = (runId: string): AskChoice => nextChoices.get(runId) ?? options.shown?.[runId]?.next_choice ?? { ai: "claude", model: fixtures.ASK_MODELS.claude, effort: "medium" };
   /** The runs wooper stop stopped. */
   const stopped = new Set<string>();
   const submitted = new Map<string, string>();
@@ -890,7 +890,7 @@ export function createFakeWooper(options: FakeHostOptions = {}) {
       nothing_to_review: null,
       diff_files: null,
       chats: [],
-      next_choice: { ai: "claude", model: fixtures.ASK_MODELS.claude },
+      next_choice: { ai: "claude", model: fixtures.ASK_MODELS.claude, effort: "medium" },
       ask_models: structuredClone(fixtures.ASK_MODELS),
       captures: [],
       fixes: { jobs: [], comments: {} },
