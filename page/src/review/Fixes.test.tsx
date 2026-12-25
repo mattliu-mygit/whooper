@@ -76,6 +76,20 @@ describe("fixes", () => {
     expect(within(await fixesLine()).queryByRole("button", { name: /Generate/ })).toBeNull();
   }, 30_000);
 
+  it("Generate fixes opens the Ask panel on the fix agent's conversation", async () => {
+    openReview(RUN, { findings: findings() });
+    await walkthrough();
+    fireEvent.click(screen.getByRole("button", { name: /^Decide / }));
+    fireEvent.click(within(await fixesLine()).getByRole("button", { name: "Generate fixes" }));
+    const panel = await waitFor(() => {
+      const found = document.getElementById("ask-panel");
+      if (!found) throw new Error("no Ask panel yet");
+      return found;
+    }, SLOW);
+    await waitFor(() => expect(panel).toHaveTextContent("Fixes"), SLOW);
+    await waitFor(() => expect(panel).toHaveTextContent("make the fix for each review comment"), SLOW);
+  }, 30_000);
+
   it("says a fix agent is starting in the status line's own text, with no notice box", async () => {
     let go!: () => void;
     const started = new Promise<void>((resolve) => (go = resolve));

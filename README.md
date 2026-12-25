@@ -1732,7 +1732,8 @@ drafts.json), else whether it is fixed, current, and either applies alone or dep
 that are included, by your choice or this same rule. So a fix that needs another starts included with
 it, and leaving that one out leaves it out too.
 
-**On the page.** The decision bars offer Generate fixes, and say while the agent runs, or that it
+**On the page.** The decision bars offer Generate fixes, which opens the Ask panel on the fix agent's
+conversation, and say while the agent runs, or that it
 waits on your approval, whose request shows at the top of the review with Approve, Reject, and
 Guide, as a review's does. Under each
 comment with a fix, its status and reason, "carried from the earlier review" for a carried one, and
