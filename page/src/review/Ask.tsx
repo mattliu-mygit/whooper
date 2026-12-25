@@ -518,7 +518,8 @@ function withBudget(choice: AskChoice, budget: number | undefined): AskChoice {
  * The picker by Send: Ditto's compact AgentPicker over the models `choice.ai` offers (ask-choices),
  * read when the AI changes and fetched again once when the list Wooper kept comes back stale.
  * Choosing a model, effort, or Fast calls onChoose; choosing another AI, onNewChat, since a
- * conversation can't move between AIs. Why a list couldn't be read goes to onError.
+ * conversation can't move between AIs. Why a list couldn't be read goes to onError. Until the new
+ * AI's list arrives, `choices` still holds the previous AI's, which AgentPicker counts as not loaded.
  */
 function AskPicker(props: {
   store: PageStore;

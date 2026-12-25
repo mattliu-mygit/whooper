@@ -226,6 +226,27 @@ describe("an Ask conversation's composer", () => {
     await waitFor(() => expect(picker()?.getAttribute("title")).toMatch(/^Codex/));
   }, 30_000);
 
+  it("after choosing another AI, the menu lists none of the previous AI's models while the new list loads", async () => {
+    const codexListed = gate();
+    const host = openReview(RUN, {}, { wait: (action, args) => (action === "ask-choices" && args.at(-1) === "codex" ? codexListed.promise : undefined) });
+    await walkthrough();
+    fireEvent.click(screen.getByRole("button", { name: "Ask · PR · A" }));
+    await waitFor(() => expect(host.calls("ask-choices")).toContainEqual(["claude"]));
+    fireEvent.click(picker()!);
+    // Claude Code's list is in the menu before the AI changes.
+    await within(await screen.findByRole("menu")).findByRole("menuitemradio", { name: "Sonnet 5" });
+    fireEvent.click(within(screen.getByRole("menu")).getByRole("menuitemradio", { name: "Codex CLI" }));
+    await waitFor(() => expect(host.calls("ask-choices")).toContainEqual(["codex"]));
+    await waitFor(() => expect(picker()?.getAttribute("title")).toMatch(/^Codex/));
+    // Codex's list hasn't come back: a reopened menu shows none of Claude Code's models.
+    if (!screen.queryByRole("menu")) fireEvent.click(picker()!);
+    const menu = await screen.findByRole("menu");
+    expect(within(menu).queryByRole("menuitemradio", { name: "Sonnet 5" })).toBeNull();
+    expect(within(menu).queryByRole("menuitemradio", { name: /^Opus 5\.5/ })).toBeNull();
+    codexListed.open();
+    await waitFor(() => expect(within(screen.getByRole("menu")).queryByRole("menuitemradio", { name: /^GPT-5\.5/ })).not.toBeNull());
+  }, 30_000);
+
   it("a conversation from before Wooper let it choose shows its AI, and says to start a new one to choose", async () => {
     const { ai: _, ...old } = chat(OLD, "An old question", { choice: { ai: "claude" } });
     openReview(RUN, { chats: [old] });
