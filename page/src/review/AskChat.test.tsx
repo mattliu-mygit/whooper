@@ -132,3 +132,129 @@ describe("an Ask conversation on eevee-chat", () => {
     expect(panel()).toHaveTextContent("Question 60");
   }, 30_000);
 });
+
+describe("an Ask conversation's composer", () => {
+  const PLAIN = "d".repeat(32);
+  const SWARM = "e".repeat(32);
+  const OLD = "f".repeat(32);
+  /** A chat of the review that asked `text` and got an answer, its context 120k of 200k tokens. */
+  const chat = (id: string, text: string, more: Partial<AskChat> = {}): AskChat => ({
+    id,
+    run_id: RUN,
+    agent: "claude",
+    ai: "claude",
+    choice: { ai: "claude", model: "opus", effort: "high" },
+    level: "auto",
+    place: "mac",
+    quote: null,
+    from: null,
+    finding: null,
+    started_at: "2031-07-27T01:00:00Z",
+    context: "Wooper review: example-org/widgets#133",
+    chat: {
+      format: 1,
+      id,
+      status: "idle",
+      items: [
+        { kind: "user", id: `${id}-u`, text, at: 0 },
+        { kind: "assistant", id: `${id}-a`, text: `Answer to ${text}`, streaming: false },
+      ],
+      queue: [],
+      queue_held: false,
+      context: { used: 120_000, window: 200_000, compacts_at: 160_000, last_turn: null, turns_total: { input: 0, cache_read: 0, cache_write: 0, output: 0 } },
+      first_seq: 0,
+      has_older: false,
+      has_newer: false,
+      total: 2,
+    },
+    ...more,
+  });
+  /** Opens the Ask panel and the conversation Other conversations names `name`. */
+  async function openChat(name: RegExp) {
+    await walkthrough();
+    fireEvent.click(screen.getByRole("button", { name: "Ask · PR · A" }));
+    const others = await within(panel()!).findByText(/^Other conversations/, undefined, { timeout: 15_000 });
+    fireEvent.click(others);
+    fireEvent.click(within(panel()!).getByRole("button", { name }));
+    await within(panel()!).findByText(/^Answer to/, undefined, { timeout: 15_000 });
+  }
+  const picker = () => within(panel()!).queryByRole("button", { name: /^Agent: / });
+  const ring = () => within(panel()!).queryByRole("button", { name: /^Context: / });
+
+  it("a plain Ask conversation shows the picker, ring, and level chip; a swarm chat shows no picker", async () => {
+    openReview(RUN, { chats: [chat(PLAIN, "Who calls ValidateName?"), chat(SWARM, "Break it", { kind: "swarm", angle: "inputs" })] });
+    await openChat(/Who calls ValidateName/);
+    // The picker by Send names the model, the ring how full the context is, the chip how the agent runs.
+    await waitFor(() => expect(picker()).toHaveTextContent(/^Opus 5\.5 High$/));
+    expect(ring()).toBeInTheDocument();
+    const chip = within(panel()!).getByRole("button", { name: "Auto" });
+    expect(chip.getAttribute("title")).toMatch(/Claude Code's auto mode/);
+    // A job keeps the model it started with: the ring and the chip, but no picker.
+    fireEvent.click(within(panel()!).getByText(/^Other conversations/));
+    fireEvent.click(within(panel()!).getByRole("button", { name: /Swarm · Edge-case inputs/ }));
+    await waitFor(() => expect(panel()).toHaveTextContent("Answer to Break it"));
+    expect(picker()).toBeNull();
+    expect(ring()).toBeInTheDocument();
+    expect(within(panel()!).getByRole("button", { name: "Auto" })).toBeInTheDocument();
+  }, 30_000);
+
+  it("choosing a model calls ask-choose with the chat", async () => {
+    const host = openReview(RUN, { chats: [chat(PLAIN, "Who calls ValidateName?")] });
+    await openChat(/Who calls ValidateName/);
+    await waitFor(() => expect(picker()).toHaveTextContent(/^Opus 5\.5 High$/));
+    expect(host.calls("ask-choices")).toContainEqual(["claude"]);
+    fireEvent.click(picker()!);
+    const menu = await screen.findByRole("menu");
+    fireEvent.click(within(menu).getByRole("menuitemradio", { name: "Sonnet 5" }));
+    await waitFor(() => expect(host.calls("ask-choose")).toHaveLength(1));
+    const [run, flag, id, choice] = host.calls("ask-choose")[0];
+    expect([run, flag, id]).toEqual([RUN, "--chat", PLAIN]);
+    expect(JSON.parse(choice)).toMatchObject({ ai: "claude", model: "sonnet" });
+    // The chat as Wooper read it again shows the model it runs from its next message.
+    await waitFor(() => expect(picker()).toHaveTextContent(/^Sonnet 5/));
+  }, 30_000);
+
+  it("choosing another AI makes it the next conversation's and opens a new question on it", async () => {
+    const host = openReview(RUN, { chats: [chat(PLAIN, "Who calls ValidateName?")] });
+    await openChat(/Who calls ValidateName/);
+    fireEvent.click((await waitFor(() => picker()))!);
+    const menu = await screen.findByRole("menu");
+    fireEvent.click(within(menu).getByRole("menuitemradio", { name: "Codex CLI" }));
+    await waitFor(() => expect(host.calls("ask-choose")).toEqual([[RUN, JSON.stringify({ ai: "codex" })]]));
+    // A new question, whose picker shows the AI it starts on.
+    await within(panel()!).findByRole("textbox", { name: "Question" });
+    await waitFor(() => expect(picker()?.getAttribute("title")).toMatch(/^Codex/));
+  }, 30_000);
+
+  it("a conversation from before Wooper let it choose shows its AI, and says to start a new one to choose", async () => {
+    const { ai: _, ...old } = chat(OLD, "An old question", { choice: { ai: "claude" } });
+    openReview(RUN, { chats: [old] });
+    await openChat(/An old question/);
+    expect(picker()).toBeNull();
+    const fixed = within(panel()!).getByText("Claude Code");
+    expect(fixed).toHaveAttribute("title", "Start a new conversation to choose its model");
+    expect(ring()).toBeInTheDocument();
+  }, 30_000);
+
+  it("an ask on a provider says Full, in the review's sandbox", async () => {
+    openReview(RUN, { chats: [chat(PLAIN, "Who calls ValidateName?", { agent: "devin", ai: "devin", choice: { ai: "devin" }, level: "full", place: "provider" })] });
+    await openChat(/Who calls ValidateName/);
+    const chip = within(panel()!).getByRole("button", { name: "Full, in the review's sandbox" });
+    expect(chip.getAttribute("title")).toMatch(/no GitHub login/);
+    expect(chip.getAttribute("title")).toMatch(/work network/);
+  }, 30_000);
+
+  it("on this Mac names each AI's ask mode: Smart for Devin, Workspace for Codex", async () => {
+    openReview(RUN, {
+      chats: [
+        chat(PLAIN, "On Devin", { agent: "devin", ai: "devin", choice: { ai: "devin" } }),
+        chat(SWARM, "On Codex", { agent: "codex", ai: "codex", choice: { ai: "codex" } }),
+      ],
+    });
+    await openChat(/On Devin/);
+    expect(within(panel()!).getByRole("button", { name: "Smart" }).getAttribute("title")).toMatch(/Devin's smart mode/);
+    fireEvent.click(within(panel()!).getByText(/^Other conversations/));
+    fireEvent.click(within(panel()!).getByRole("button", { name: /On Codex/ }));
+    await waitFor(() => expect(within(panel()!).getByRole("button", { name: "Workspace" }).getAttribute("title")).toMatch(/Codex's workspace-write sandbox/));
+  }, 30_000);
+});

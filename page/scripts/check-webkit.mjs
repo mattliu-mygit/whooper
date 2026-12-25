@@ -20,7 +20,8 @@
 // review and no longer says to select text in it, the walkthrough's scroller ends above the folded
 // Decide button, and the Diff is unified, and that at 440 and 320 pixels each details line, a row's
 // and a review header's, keeps to one line, dropping whole what doesn't fit, and the header's PR link
-// shows its whole focus ring there. Run
+// shows its whole focus ring there, and that at 320 pixels an Ask conversation's composer keeps its
+// level chip, context ring, model picker, and Send side by side. Run
 // `npx playwright install webkit` once, then `npm run check:webkit`.
 import { cpSync, mkdtempSync, readdirSync, readFileSync, rmSync, statSync } from "node:fs";
 import { createServer } from "node:http";
@@ -727,6 +728,34 @@ async function main() {
       await pane.frame.getByRole("group", { name: "Diff layout" }).getByRole("button", { name: "Unified", pressed: true }).waitFor();
       await pane.tab.close();
       console.log("ok: in a 480-pixel pane the list's buttons stay inside it, the Ask panel covers the review without its hint to select text in it, the walkthrough ends above the Decide button, and the Diff is unified");
+    }
+
+    // At the Ask panel's narrowest, 320 pixels, an Ask conversation's composer row keeps its level
+    // chip, its longest "Full, in the review's sandbox", the context ring, the model picker, and Send
+    // side by side inside the composer, none over another.
+    {
+      const pane = await open({ width: 320, height: 800 });
+      await pane.tab.goto(`${origin}/host/index.html?asks=provider&review=${NAME_RUN}`);
+      await pane.frame.locator(".ask-rail").click();
+      await pane.frame.getByText(/^Other conversations/).click();
+      await pane.frame.getByRole("button", { name: /Who calls ValidateName/ }).click();
+      await pane.frame.getByRole("button", { name: /^Agent: / }).waitFor();
+      const row = await pane.pageFrame().evaluate(() => {
+        const composer = document.querySelector(".ask-chat .sc-composer-box");
+        const box = (selector) => composer.querySelector(selector).getBoundingClientRect();
+        const parts = [
+          ["the level chip", box(".sc-composer-toolbar .sc-composer-chip")],
+          ["the context ring", box(".sc-context-ring")],
+          ["the model picker", box(".sc-agent-picker-compact > button")],
+          ["Send", box(".sc-composer-send")],
+        ];
+        const edge = composer.getBoundingClientRect();
+        const bad = parts.filter(([, b], i) => b.width < 1 || b.left < edge.left - 0.5 || b.right > edge.right + 0.5 || (i > 0 && b.left < parts[i - 1][1].right - 0.5));
+        return bad.map(([name, b]) => `${name} at ${Math.round(b.left)}–${Math.round(b.right)}`);
+      });
+      if (row.length > 0) throw new Error(`At 320 pixels an Ask conversation's composer row overlaps or overflows: ${row.join(", ")}.`);
+      await pane.tab.close();
+      console.log("ok: at 320 pixels an Ask conversation's composer keeps its level chip, ring, picker, and Send side by side inside it");
     }
 
     // Each details line, a list row's and a review header's, keeps to one line at 440 and 320 pixels

@@ -174,7 +174,7 @@ export function FailedReview(props: { store: PageStore; shown: Shown }) {
           <Show when={chats().find((c) => c.id === id)}>
             {(chat) => (
               <section class="w-card failed-review-chat" aria-label={`Conversation: ${chatTitle(chat())}`}>
-                <AskChatView store={store} chat={chat()} drafts={false} />
+                <AskChatView store={store} chat={chat()} drafts={false} onNewChat={() => setAsking(true)} />
               </section>
             )}
           </Show>

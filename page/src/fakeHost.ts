@@ -4,9 +4,12 @@ import * as fixtures from "./fixtures";
 import type { FileDiffMetadata } from "solid-ditto";
 import { readPatch, showsLine } from "./patch";
 import { CallError, createFakeHost } from "solid-ditto/plugin-page";
+import type { Ai } from "solid-ditto/chat";
 import {
   fixIncluded,
   type AskChat,
+  type AskChoice,
+  type AsksShown,
   type BatchResults,
   type Drafts,
   type FileLines,
@@ -362,6 +365,9 @@ export function createFakeWooper(options: FakeHostOptions = {}) {
     if (!chats.has(runId)) chats.set(runId, structuredClone(options.shown?.[runId]?.chats ?? []));
     return chats.get(runId)!;
   }
+  /** What each run's next new Ask conversation starts with, once ask-choose chose it. */
+  const nextChoices = new Map<string, AskChoice>();
+  const nextChoiceOf = (runId: string): AskChoice => nextChoices.get(runId) ?? options.shown?.[runId]?.next_choice ?? { ai: "claude" };
   /** The runs wooper stop stopped. */
   const stopped = new Set<string>();
   const submitted = new Map<string, string>();
@@ -884,6 +890,7 @@ export function createFakeWooper(options: FakeHostOptions = {}) {
       nothing_to_review: null,
       diff_files: null,
       chats: [],
+      next_choice: { ai: "claude" },
       captures: [],
       fixes: { jobs: [], comments: {} },
       own_pr: false,
@@ -910,6 +917,7 @@ export function createFakeWooper(options: FakeHostOptions = {}) {
       ...structuredClone(r.extras),
       ...structuredClone(options.shown?.[runId]),
       ...(chats.has(runId) ? { chats: structuredClone(chats.get(runId)!) } : {}),
+      ...(nextChoices.has(runId) ? { next_choice: structuredClone(nextChoices.get(runId)!) } : {}),
       ...(activities.has(runId) ? { activity: structuredClone(activities.get(runId)!) } : {}),
       ...(captures.has(runId) ? { captures: structuredClone(captures.get(runId)!) } : {}),
       ...fixesShown(runId),
@@ -1271,6 +1279,7 @@ export function createFakeWooper(options: FakeHostOptions = {}) {
       id,
       run_id: runId,
       agent: "claude",
+      ai: "claude",
       choice: { ai: "claude" },
       level: "auto",
       place: "mac",
@@ -1297,11 +1306,14 @@ export function createFakeWooper(options: FakeHostOptions = {}) {
     if (chatId !== undefined) return chatAction(runId, chatId, rest.filter((_, i) => rest[i] !== "--chat" && rest[i - 1] !== "--chat"));
     const id = (chatsOf(runId).length + 1).toString(16).padStart(32, "0");
     const r = record(runId);
+    // It starts with the review's next choice (ask-choose), on that choice's AI.
+    const choice = nextChoiceOf(runId);
     const chat: AskChat = {
       id,
       run_id: runId,
-      agent: "claude",
-      choice: { ai: "claude" },
+      agent: choice.ai,
+      ai: choice.ai,
+      choice: structuredClone(choice),
       level: "auto",
       place: "mac",
       quote: flag("--quote") ?? null,
@@ -1314,6 +1326,30 @@ export function createFakeWooper(options: FakeHostOptions = {}) {
     chatsOf(runId).push(chat);
     startTurn(runId, chat, rest[0]);
     return { chat: id, state: structuredClone(chat.chat) };
+  }
+
+  /** wooper ask-choose <run-id> [--chat <id>] <choice-json>: with --chat, the Ask conversation's
+   * model, effort, and budget, printed as show --asks lists it; either way what the review's next
+   * new conversation starts with, printed as {run_id, next_choice} without --chat. It refuses as
+   * Wooper does: a job's chat, a chat from before Wooper recorded its AI, and another AI. */
+  function askChoose(args: string[]): unknown {
+    const [runId, ...rest] = args;
+    const chatId = rest[0] === "--chat" ? rest[1] : undefined;
+    const choice = JSON.parse(rest.at(-1)!) as AskChoice;
+    if (chatId === undefined) {
+      nextChoices.set(runId, choice);
+      changed([`runs/${runId}/asks/choice.json`]);
+      return { run_id: runId, next_choice: choice };
+    }
+    const chat = chatsOf(runId).find((c) => c.id === chatId);
+    if (!chat) throw new CallError(`wooper ask-choose: review ${runId} has no chat ${chatId}`);
+    if ((chat.kind ?? "ask") !== "ask") throw new CallError(`wooper ask-choose: nothing chosen: chat ${chatId} is a job's, which keeps the model its job started with`);
+    if (!chat.ai) throw new CallError(`wooper ask-choose: nothing chosen: chat ${chatId} started before Wooper let a conversation choose its model; start a new one to choose`);
+    if (choice.ai !== chat.ai) throw new CallError(`wooper ask-choose: chat ${chatId} runs on ${chat.ai}; start a new chat to run ${choice.ai}`);
+    chat.choice = choice;
+    nextChoices.set(runId, choice);
+    changed([`chats/${chat.id}/head.json`, `runs/${runId}/asks/choice.json`]);
+    return windowed(chat, WINDOW_DEFAULT);
   }
 
   let chatItems = 0;
@@ -1622,9 +1658,21 @@ export function createFakeWooper(options: FakeHostOptions = {}) {
           const all = (shownAsSaved(runId).chats ?? []).filter((chat) => only === undefined || chat.id === only);
           if (only !== undefined && all.length === 0) throw new Error(`wooper-show: run ${runId} has no chat ${only}`);
           const before = flag("--before");
-          return { run_id: runId, chats: all.map((chat) => windowed(chat, Number(flag("--limit") ?? WINDOW_DEFAULT), before === undefined ? undefined : Number(before))) };
+          return {
+            run_id: runId,
+            chats: all.map((chat) => windowed(chat, Number(flag("--limit") ?? WINDOW_DEFAULT), before === undefined ? undefined : Number(before))),
+            next_choice: nextChoiceOf(runId),
+          } satisfies AsksShown;
         }
         return show(runId);
+      case "ask-choices": {
+        // As wooper ask-choices [--refresh] <ai>: the AI's models, kept for an hour.
+        const ai = args.at(-1) as Ai;
+        if (!["claude", "codex", "devin"].includes(ai)) throw new CallError(`wooper ask-choices: ${ai} is not an AI eevee-chat runs`);
+        return fixtures.modelChoices(ai);
+      }
+      case "ask-choose":
+        return askChoose(args);
       case "local-follow-up":
         // As wooper review-local-work --from-page: the follow-up started, as its own run.
         return `Reviewing ${record(runId).repo} as run 20310801T000000Z-local; wooper review-local-work --wait waits for the result, and Wooper's page shows it.\n`;

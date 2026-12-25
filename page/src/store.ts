@@ -5,6 +5,8 @@ import {
   fixIncluded,
   type AddedComment,
   type AskChat,
+  type AskChoice,
+  type AsksShown,
   type BatchResults,
   type SwarmStarted,
   type CaptureSide,
@@ -34,6 +36,7 @@ import {
   type WooperStatus,
 } from "./protocol";
 import type { FeedbackState } from "solid-ditto";
+import type { AgentChoices, Ai } from "solid-ditto/chat";
 import { keepSame } from "./same";
 import { heldWith, withHeld, type Held } from "./chatWindow";
 import type { ListData } from "./stacks";
@@ -884,12 +887,14 @@ export function createPageStore(link: HostLink) {
   async function readChats(id: string) {
     if (openRun() !== id) return;
     try {
-      const got = (await read("show-review", [id, "--asks"])) as { chats: AskChat[] } | null;
+      const got = (await read("show-review", [id, "--asks"])) as AsksShown | null;
       if (!got || openRun() !== id || state.shown?.run_id !== id) return;
       const chats = withOlder(got.chats);
-      if (same(state.shown.chats, chats)) return;
+      if (same(state.shown.chats, chats) && same(state.shown.next_choice, got.next_choice)) return;
       setState((s) => {
-        if (s.shown) s.shown.chats = chats;
+        if (!s.shown) return;
+        s.shown.chats = chats;
+        s.shown.next_choice = got.next_choice;
       });
     } catch {
       // The chat's next change, or the review's read once it ends, reads the chats again.
@@ -1588,6 +1593,17 @@ export function createPageStore(link: HostLink) {
       }
       if (openRun() === id) await readChats(id);
       return { chat: started.chat };
+    },
+    /** The models and efforts `ai` offers an Ask conversation (wooper ask-choices), for its picker;
+     * with refresh, fetched from the AI again rather than from the list kept for an hour. */
+    askChoices: async (ai: Ai, refresh: boolean) => (await call("ask-choices", [...(refresh ? ["--refresh"] : []), ai])) as AgentChoices,
+    /** Chooses the AI, model, effort, and context budget (wooper ask-choose): of Ask conversation
+     * `chat` from its next message, and either way of the open review's next new conversation, then
+     * reads the review's chats again, so the picker shows it. Rejects with why Wooper refused. */
+    askChoose: async (chat: string | null, choice: AskChoice) => {
+      const id = runId();
+      await call("ask-choose", [id, ...(chat ? ["--chat", chat] : []), JSON.stringify(choice)]);
+      if (openRun() === id) await readChats(id);
     },
     /** What AgentChat does to Ask conversation `chat` of the open review (AskChatActions), each a call
      * of wooper ask --chat, after which the review's asks are read again. Rejects with why it refused. */

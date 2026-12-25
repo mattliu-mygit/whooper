@@ -25,10 +25,16 @@ export function verdictText(verdict: Verdict): string {
 /** The AI CLIs by the names wooper records them by, as the settings name them. */
 const AI_NAMES: Record<string, string> = { claude: "Claude Code", devin: "Devin", codex: "Codex CLI" };
 
+/** The AIs an Ask conversation can run on, as eevee-chat names them, for its picker. */
+export const ASK_AIS = (["claude", "codex", "devin"] as const).map((id) => ({ id, label: AI_NAMES[id] }));
+
+/** The name of AI `name`, such as "Codex CLI" for codex. */
+export const aiName = (name: string) => AI_NAMES[name] ?? name;
+
 /** "AI: Codex CLI", the small label that says which AI ran a review or answers an ask; null for a
  * record from before Wooper saved its AI. */
 export function aiLabel(name: string | null | undefined): string | null {
-  return name ? `AI: ${AI_NAMES[name] ?? name}` : null;
+  return name ? `AI: ${aiName(name)}` : null;
 }
 
 /** What a review that builds on an earlier one read, as its header says: "Reviewed what changed since

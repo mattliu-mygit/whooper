@@ -2075,9 +2075,11 @@ process, beside the round's reviews and outside `[review] local_parallel`. It re
 has no `github.json`, PR details, or stack, and its prompt says the work is local, with the branch,
 the checkout, and its commits since the merge base, the snapshot last. It writes no PR record. On the
 page its row names the branch and the repo, its header the checkout too, with your home folder as
-`~` (`~/code/widgets`), which wooper-status gives as `home`, and it is read-only: no decision, Submit,
-Park, Rerun review, draft edits, Ask question box, Swarm, or Capture, since what they start would not
-reach the agent; the Ask panel shows the swarm's and the capture's conversations. It starts no fix
+`~` (`~/code/widgets`), which wooper-status gives as `home`, and it is read-only but for Ask: no decision, Submit,
+Park, Rerun review, draft edits, Comment, Swarm, or Capture, since what they start would not
+reach the agent. You can ask about it, from the selection bar's Ask or the Ask panel's question box,
+as about a PR's review; the Ask panel shows those conversations beside the swarm's and the
+capture's. It starts no fix
 agent, whatever `[fixes] auto` says ([Fix the comments](#fix-the-comments-fixes)). Once it ends, Remove
 on its row or in its header takes it off the list, as for a PR's review, and Restore in Past reviews
 puts it back. `review-local-work` reviews it again, and once it finished, its header's

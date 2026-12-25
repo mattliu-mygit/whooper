@@ -87,8 +87,8 @@
 //                              Ask conversation, eevee-chat's Choices, for its picker
 //   ask-choose <run-id> [--chat <id>] <choice-json>
 //                              bin/wooper ask-choose: an Ask conversation's model, effort, and
-//                              context budget from its next message, printed as an AskChat; without
-//                              --chat, the review's next_choice, printed as {run_id, next_choice}
+//                              context budget from its next message, printed as an AskChat; either
+//                              way the review's next_choice, printed as {run_id, next_choice} without --chat
 //   answer-approval <run-id> <request> <option> --chat <id> [--guide <text>] [--answer <text>]...
 //                              bin/wooper approval, after Prompting Time's confirmation: answers
 //                              what an Ask conversation's agent asks
@@ -135,7 +135,7 @@
 //   get-settings               bin/wooper-settings get: the settings, for the Settings tab
 //   save-settings <json>       bin/wooper-settings set: saves the changed settings, or refuses why
 
-import type { ChatWindow } from "solid-ditto/chat";
+import type { AgentChoice, ChatWindow } from "solid-ditto/chat";
 
 export type RoundStep = "sync" | "fetch" | "poll" | "start" | "reviews";
 
@@ -841,6 +841,8 @@ export interface Shown {
   /** The review's chats on eevee-chat (src/ask_chat.rs), oldest first: each Ask conversation the
    * user started and each job Wooper started as one, such as a swarm agent's. */
   chats: AskChat[];
+  /** What a new Ask conversation about the review starts with, as show --asks gives it (AsksShown). */
+  next_choice: AskChoice | null;
   /** The agents' captures of what the change does (wooper capture), oldest first. */
   captures: Capture[];
   /** The fixes made for the review's comments (wooper fixes). */
@@ -1081,6 +1083,9 @@ export interface AskChat {
   run_id: string;
   /** The AI the conversation runs on, such as claude. */
   agent: string;
+  /** The same AI, as eevee-chat's choice names it, which Wooper records since it let a conversation
+   * choose its model; left out of a chat started before, whose model ask-choose can't change. */
+  ai?: string;
   /** Text the user selected in the review, and where it sits, which the conversation is about. */
   quote: string | null;
   from: string | null;
@@ -1114,20 +1119,15 @@ export interface AskChat {
 }
 
 /** An AI, model, effort, and context budget (the size in tokens at which the agent compacts the
- * conversation), as ask-choose takes it and eevee-chat's Choice holds it. */
-export interface AskChoice {
-  ai: string;
-  model?: string;
-  effort?: string;
-  context_budget?: number;
-}
+ * conversation), as ask-choose takes it and eevee-chat's Choice holds it: Ditto's AgentChoice. */
+export type AskChoice = AgentChoice;
 
 /** What show-review <run-id> --asks prints. */
 export interface AsksShown {
   run_id: string;
   chats: AskChat[];
-  /** What a new Ask conversation about the review starts with: the choice ask-choose made without
-   * --chat, else [jobs] ask's AI at its ask_model; null when that names no AI eevee-chat knows. */
+  /** What a new Ask conversation about the review starts with: the choice ask-choose made last, with
+   * --chat or without, else [jobs] ask's AI at its ask_model; null when that names no AI eevee-chat knows. */
   next_choice: AskChoice | null;
 }
 

@@ -1,5 +1,5 @@
 import { createFakeWooper } from "../src/fakeHost";
-import { approvalReviews, localReviews, HUNKS_PATCH, longFlow, manyReviews, MEDIA_DESCRIPTION, MEDIA_DESCRIPTION_HTML, mediaDescriptionImages, ownStack, queuedReviews, REGIONS_PATCH, RETRY_RUN, retryExplainer, retryLeftOut, retryOverview, retryOverviewWithExtras, stackedReviews, widgetsStack, wrapFlow } from "../src/fixtures";
+import { approvalReviews, askChats, localReviews, HUNKS_PATCH, NAME_RUN, longFlow, manyReviews, MEDIA_DESCRIPTION, MEDIA_DESCRIPTION_HTML, mediaDescriptionImages, ownStack, queuedReviews, REGIONS_PATCH, RETRY_RUN, retryExplainer, retryLeftOut, retryOverview, retryOverviewWithExtras, stackedReviews, widgetsStack, wrapFlow } from "../src/fixtures";
 
 // Shows the page as Prompting Time will: in an iframe sandboxed to scripts only, so the page has an
 // opaque origin and talks to this window through postMessage alone, here with the fake host. As in
@@ -33,6 +33,9 @@ import { approvalReviews, localReviews, HUNKS_PATCH, longFlow, manyReviews, MEDI
 // ?submitted=on shows review 101 and the retry review as submitted, an approval with a message and a
 // comment without one, to edit the approval's message on GitHub and add a comment on the PR for the
 // other, which window.confirm stands in for.
+// ?asks=on gives the names review (NAME_RUN) two Ask conversations on this Mac, a question on Claude
+// Code whose context is 61% full and a swarm agent's, to see their composers' picker, ring, and chip;
+// ?asks=provider the same on Devin in the review's sandbox.
 // ?theme=dark or ?theme=light sets the theme, as Prompting Time's would. Explain this code answers
 // with PARSE_LIMIT_EXPLANATION for parseLimit; add ?slow=explain-code to see it explaining.
 // What Explain this code says of a function: of parseLimit in ?patch=regions's handler.go, an
@@ -87,6 +90,7 @@ const host = createFakeWooper({
     ...(query.get("patch") === "hunks" ? { "20310727T010246Z-101": { diff: HUNKS_PATCH } } : {}),
     ...(query.get("patch") === "regions" ? { "20310727T010246Z-101": { diff: REGIONS_PATCH } } : {}),
     ...(query.get("drafts") === "left-out" ? { [RETRY_RUN]: retryLeftOut() } : {}),
+    ...(query.get("asks") === "on" || query.get("asks") === "provider" ? { [NAME_RUN]: { chats: askChats(NAME_RUN, query.get("asks") === "on" ? "mac" : "provider") } } : {}),
     ...(query.has("stack") ? { [RETRY_RUN]: { overview: retryOverviewWithExtras(query.get("stack") !== "chain"), stack: widgetsStack() } } : {}),
     ...(query.get("explainer") === "on"
       ? {

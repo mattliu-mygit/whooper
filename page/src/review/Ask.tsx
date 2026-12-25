@@ -1,12 +1,12 @@
 import { createEffect, createSignal, For, onSettled, Show, untrack } from "solid-js";
-import { Button, ChevronsLeftIcon, ChevronsRightIcon, IconButton, Markdown, createFeedback, FeedbackLine } from "solid-ditto";
-import { AgentChat, Composer, EmptyState, ErrorNotice, Message, Quote, Thread } from "solid-ditto/chat";
+import { Button, ChevronsLeftIcon, ChevronsRightIcon, IconButton, Markdown, ShieldIcon, createFeedback, FeedbackLine } from "solid-ditto";
+import { AgentChat, AgentPicker, Composer, ComposerChip, CONTEXT_BUDGETS, EmptyState, ErrorNotice, Message, Quote, Thread, type AgentChoices, type Ai } from "solid-ditto/chat";
 import { overlayOpen, typing } from "../keys";
 import { readPatch, showsLine } from "../patch";
-import type { AskChat, Review } from "../protocol";
+import type { AskChat, AskChoice, Review } from "../protocol";
 import { createSameMemo } from "../same";
 import type { PageStore } from "../store";
-import { answerMarkdown, TITLE } from "../text";
+import { aiName, answerMarkdown, ASK_AIS, TITLE } from "../text";
 import { ASK_WIDTH, askWidth, fitAskWidth, type AskWidth } from "./askWidth";
 import { EDIT_DRAFT } from "../DraftThread";
 import { placeCommentBox } from "./commentBox";
@@ -369,11 +369,9 @@ export function SelectionBar(props: { ask: AskState; root: () => HTMLElement | u
       <Show when={selected()}>
         {(at) => (
           <div class="ask-bar" role="toolbar" aria-label="Selected text" style={place(at().rect, 36)} onMouseDown={(event) => event.preventDefault()}>
-            <Show when={!store.isLocal()}>
-              <button type="button" class="ask-bar-button" onClick={ask}>
-                Ask <kbd>A</kbd>
-              </button>
-            </Show>
+            <button type="button" class="ask-bar-button" onClick={ask}>
+              Ask <kbd>A</kbd>
+            </button>
             <Show when={!store.locked()}>
               <button type="button" class="ask-bar-button" onClick={comment}>
                 Comment <kbd>C</kbd>
@@ -510,6 +508,94 @@ const ANGLE_TITLES: Record<string, string> = {
   tests: "The PR's own tests",
 };
 
+/** `choice` compacting at `budget`, or at its AI's default without one. */
+function withBudget(choice: AskChoice, budget: number | undefined): AskChoice {
+  const { context_budget: _, ...rest } = choice;
+  return budget === undefined ? rest : { ...rest, context_budget: budget };
+}
+
+/**
+ * The picker by Send: Ditto's compact AgentPicker over the models `choice.ai` offers (ask-choices),
+ * read when the AI changes and fetched again once when the list Wooper kept comes back stale.
+ * Choosing a model, effort, or Fast calls onChoose; choosing another AI, onNewChat, since a
+ * conversation can't move between AIs. Why a list couldn't be read goes to onError.
+ */
+function AskPicker(props: {
+  store: PageStore;
+  choice: AskChoice;
+  onChoose(choice: AskChoice): void;
+  onNewChat(ai: Ai): void;
+  onError(message: string): void;
+}) {
+  const [choices, setChoices] = createSignal<AgentChoices | undefined>(undefined);
+  const [loading, setLoading] = createSignal(false);
+  const refreshed = new Set<Ai>();
+  const list = async (ai: Ai, refresh: boolean) => {
+    if (refresh) setLoading(true);
+    try {
+      const listed = await props.store.askChoices(ai, refresh);
+      if (untrack(() => props.choice.ai) === ai) setChoices(listed);
+      if (listed.stale && !refreshed.has(ai)) {
+        refreshed.add(ai);
+        void list(ai, true);
+      }
+    } catch (e) {
+      props.onError(`Can't list ${aiName(ai)}'s models: ${e instanceof Error ? e.message : String(e)}`);
+    } finally {
+      if (refresh) setLoading(false);
+    }
+  };
+  createEffect(
+    () => props.choice.ai,
+    (ai) => void list(ai, false),
+  );
+  return (
+    <AgentPicker
+      variant="compact"
+      ais={ASK_AIS}
+      choice={props.choice}
+      choices={choices()}
+      loading={loading()}
+      onChoose={props.onChoose}
+      onNewChat={props.onNewChat}
+      onRefresh={() => void list(untrack(() => props.choice.ai), true)}
+    />
+  );
+}
+
+/** What a conversation's agent may do in each AI's ask mode on this Mac. */
+const ASK_MODES: Record<string, { label: string; title: string }> = {
+  claude: { label: "Auto", title: "Claude Code's auto mode: it runs what the mode judges safe and asks you about the rest." },
+  devin: { label: "Smart", title: "Devin's smart mode: it runs what the mode judges safe and refuses the rest." },
+  codex: { label: "Workspace", title: "Codex's workspace-write sandbox: its commands write only in the review's workspace and run without asking, and one the sandbox blocks fails." },
+};
+
+/** What the agent may do at each level eevee names. */
+const LEVELS: Record<string, { label: string; title: string }> = {
+  full: { label: "Full", title: "It runs without asking." },
+  auto: { label: "Auto", title: "It runs what its mode judges safe." },
+  ask: { label: "Ask", title: "Each call its mode won't run on its own waits for your answer." },
+};
+
+/**
+ * The chip on the left of a conversation's composer: how its agent runs, with what that lets it
+ * do as the tooltip. On this Mac, an ask runs in its AI's ask mode, named as that AI names it, and
+ * a job at its own level, such as the fix agent's fixes_level; on the provider its review ran on,
+ * in an environment there. Nothing on the page changes it (AGENTS.md, "Why `ask` has no
+ * confirmation"), so the chip offers no menu.
+ */
+export function levelChip(chat: Pick<AskChat, "agent" | "level" | "place">): { label: string; title: string } {
+  const level = LEVELS[chat.level] ?? { label: chat.level, title: "" };
+  if (chat.place === "provider")
+    return {
+      label: `${level.label}, in the review's sandbox`,
+      title: `${level.title} It runs in an environment on the provider the review ran on, which has no GitHub login and reaches only the work network.`,
+    };
+  const mode = chat.level === "auto" ? ASK_MODES[chat.agent] : undefined;
+  const local = chat.level === "full" ? { ...level, title: "It runs without asking, but for the commands and files Wooper refuses on this Mac." } : level;
+  return mode ? { label: mode.label, title: `${mode.title} It reads GitHub only through Wooper.` } : local;
+}
+
 /**
  * An Ask conversation on eevee-chat (src/ask_chat.rs): AgentChat draws the chat wooper show read,
  * with its composer, queue, Stop, and the approvals and questions its agent's mode asks about, whose
@@ -518,7 +604,7 @@ const ANGLE_TITLES: Record<string, string> = {
  * review's message, as an ask's does, unless `drafts` is false, as on a failed review's screen,
  * which has no drafts. Why Wooper refused an action shows under it.
  */
-export function AskChatView(props: { store: PageStore; chat: AskChat; drafts?: boolean }) {
+export function AskChatView(props: { store: PageStore; chat: AskChat; drafts?: boolean; onNewChat?(ai: Ai): void }) {
   const feedback = createFeedback();
   const [refused, setRefused] = createSignal<string | null>(null);
   const go = (work: () => Promise<void>) => {
@@ -547,6 +633,19 @@ export function AskChatView(props: { store: PageStore; chat: AskChat; drafts?: b
     return said.text;
   };
   const added = () => (props.store.state.review!.drafts.comments ?? []).some((c) => c.chat === props.chat.id && c.text === answer()?.trim());
+  // A question's conversation chooses its model, effort, and budget; a job's keeps what its job
+  // started with, as does a question from before Wooper recorded its AI, which ask-choose refuses.
+  const question = () => (props.chat.kind ?? "ask") === "ask";
+  const choosable = () => question() && props.chat.ai !== undefined;
+  const choose = (choice: AskChoice) => go(() => props.store.askChoose(props.chat.id, choice));
+  // Another AI takes a new conversation: the review's next one starts on it.
+  const newChat = (ai: Ai) =>
+    go(async () => {
+      await props.store.askChoose(null, { ai });
+      props.onNewChat?.(ai);
+    });
+  const chip = () => levelChip(props.chat);
+  const model = () => [aiName(props.chat.choice.ai), props.chat.choice.model].filter(Boolean).join(" · ");
   return (
     <>
       <AgentChat
@@ -557,6 +656,28 @@ export function AskChatView(props: { store: PageStore; chat: AskChat; drafts?: b
         onLoadOlder={() => on().loadOlder()}
         label="Ask a follow-up"
         renderText={(text) => <Markdown content={answerMarkdown(text())} />}
+        composerToolbar={
+          <ComposerChip icon={<ShieldIcon />} title={chip().title}>
+            {chip().label}
+          </ComposerChip>
+        }
+        contextBudgets={choosable() ? CONTEXT_BUDGETS[props.chat.choice.ai] : undefined}
+        contextBudget={props.chat.choice.context_budget}
+        onContextBudget={(budget) => choose(withBudget(props.chat.choice, budget))}
+        composerToolbarEnd={
+          <Show when={question()}>
+            <Show
+              when={choosable()}
+              fallback={
+                <span class="ask-model-fixed" title="Start a new conversation to choose its model">
+                  {model()}
+                </span>
+              }
+            >
+              <AskPicker store={props.store} choice={props.chat.choice} onChoose={choose} onNewChat={newChat} onError={setRefused} />
+            </Show>
+          </Show>
+        }
       />
       <Show when={props.drafts !== false && answer() && !props.store.locked() ? answer() : null}>
         {(text) => (
@@ -646,6 +767,12 @@ export function AskPanel(props: { ask: AskState; width?: AskWidth }) {
     return chat?.quote ? { text: chat.quote, from: chat.from ?? "the review" } : null;
   };
   const otherChats = () => chats().filter((c) => c.id !== shownChat()?.id);
+  // What a new question starts with, from its composer's picker (ask-choose without --chat).
+  const [pickError, setPickError] = createSignal<string | null>(null);
+  const chooseNext = (choice: AskChoice) => {
+    setPickError(null);
+    store.askChoose(null, choice).catch((e: unknown) => setPickError(e instanceof Error ? e.message : String(e)));
+  };
 
   /** Sends the question in the box, or `asked` in its place, as a question queued from elsewhere: in
    * the shown conversation, or as a new one, which the panel then shows. A new question refused before
@@ -798,24 +925,22 @@ export function AskPanel(props: { ask: AskState; width?: AskWidth }) {
           <FeedbackLine line={swarming.line()} held={false} />
           <Show when={!quote() && !asked()}>
             <EmptyState>
-              <Show when={!store.isLocal()} fallback="Your agent reviewed this local work. Its swarm and capture agents' conversations show here; ask from the agent with wooper review-local-work.">
               {/* A narrow pane's panel covers the review, where no text can be selected, so the hint hides there (review.css). */}
-              Ask anything about this pull request<span class="ask-select-hint">, or select text in the review and press A</span>. {TITLE}'s agent answers from the review's record. Swarm starts agents that each try to break the PR from one angle, as many as Settings sets. Nothing posts.
-              </Show>
+              Ask anything about this {store.isLocal() ? "work" : "pull request"}<span class="ask-select-hint">, or select text in the review and press A</span>. {TITLE}'s agent answers from the review's record.
+              <Show when={!store.isLocal()}> Swarm starts agents that each try to break the PR from one angle, as many as Settings sets.</Show> Nothing posts.
             </EmptyState>
           </Show>
         </Thread>
         {/* ⌘↵ sends, as everywhere on the page; plain Enter types a newline, so the footer names the key,
-            as the page's other buttons show theirs, since the box's send button is an icon. A review of
-            local work only shows its conversations: the agent that ran review-local-work asks. */}
-        <Show when={!store.isLocal()}>
+            as the page's other buttons show theirs, since the box's send button is an icon. The picker
+            by Send chooses what the new conversation starts with. */}
         <Composer
           class="ask-composer"
           label="Ask a question"
           fieldLabel="Question"
           rows={3}
           sendKey="mod-enter"
-          placeholder={quote() ? "Ask about the selected text" : "Ask about this PR"}
+          placeholder={quote() ? "Ask about the selected text" : store.isLocal() ? "Ask about this work" : "Ask about this PR"}
           value={question()}
           onInput={setQuestion}
           onSubmit={() => void send()}
@@ -827,8 +952,13 @@ export function AskPanel(props: { ask: AskState; width?: AskWidth }) {
             </p>
           }
           textareaRef={(element) => (box = element)}
+          toolbarEnd={
+            <Show when={store.state.shown?.next_choice}>
+              {(next) => <AskPicker store={store} choice={next()} onChoose={chooseNext} onNewChat={(ai) => chooseNext({ ai })} onError={setPickError} />}
+            </Show>
+          }
+          notice={<Show when={pickError()}>{(why) => <ErrorNotice title="Wooper refused that">{why()}</ErrorNotice>}</Show>}
         />
-        </Show>
         </>
           }
         >
@@ -836,7 +966,7 @@ export function AskPanel(props: { ask: AskState; width?: AskWidth }) {
             <div class="ask-chat-view">
               {otherConversations()}
               <Show when={quote()}>{(q) => <Quote source={`Selected in ${q().from}`}>{q().text}</Quote>}</Show>
-              <Show when={chats().find((c) => c.id === id())}>{(chat) => <AskChatView store={store} chat={chat()} />}</Show>
+              <Show when={chats().find((c) => c.id === id())}>{(chat) => <AskChatView store={store} chat={chat()} onNewChat={() => props.ask.ask(null)} />}</Show>
             </div>
           )}
         </Show>

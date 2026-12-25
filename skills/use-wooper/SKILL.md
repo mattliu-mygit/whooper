@@ -70,6 +70,19 @@ wooper ask <run-id> --chat <chat id> --stop                                # end
 wooper ask <run-id> --chat <chat id> --queue-resume                        # let the queue go again
 ```
 
+A review of local work takes questions too. To change the model, effort, or context budget (the
+size in tokens at which the agent compacts the conversation) of a question's conversation from its
+next message, and of the review's next new one, as the page's picker does:
+
+```sh
+wooper ask-choices claude                                   # the models and efforts Claude Code offers
+wooper ask-choose <run-id> --chat <chat id> '{"ai": "claude", "model": "sonnet", "effort": "high"}'
+wooper ask-choose <run-id> '{"ai": "codex"}'                # only what the next new conversation runs on
+```
+
+Neither changes the level the agent runs at. `ask-choose --chat` refuses another AI (start a new
+conversation), a job's chat, and a chat from before Wooper let a conversation choose its model.
+
 `--wait` fails when the turn failed, was stopped, or waits on the user's answer. Wooper's own
 jobs are chats too, so `--chat` continues them: a swarm agent's, a capture's, and the fix agent's,
 which `wooper show <run-id> --asks` lists with their `kind` (`swarm`, `capture`, or `fixes`).

@@ -1,4 +1,5 @@
 import { fireEvent, screen, waitFor, within } from "@testing-library/dom";
+import { flush } from "solid-js";
 import { describe, expect, it } from "vitest";
 import { NAME_RUN, reviewRecords, status } from "./fixtures";
 import type { LocalWork, StatusWithReviews } from "./protocol";
@@ -90,12 +91,55 @@ describe("a review of local work", () => {
     for (const name of ["Park", "Rerun review"]) expect(screen.queryByRole("button", { name })).toBeNull();
     expect(screen.getByRole("button", { name: "Remove" })).toBeEnabled();
     expect(screen.queryByRole("region", { name: "Submit review" })).toBeNull();
-    // The Ask panel shows the agent's conversations, with no question box or Swarm, and no capture starts here.
+    // The Ask panel has no Swarm, and no capture starts here.
     fireEvent.click(screen.getByRole("button", { name: /^Ask · / }));
     const panel = await screen.findByRole("complementary", { name: /^Ask about/ }, SLOW);
-    expect(within(panel).queryByRole("textbox", { name: "Question" })).toBeNull();
     expect(within(panel).queryByRole("button", { name: "Swarm" })).toBeNull();
     expect(screen.queryByRole("button", { name: /Capture/ })).toBeNull();
+  }, 30_000);
+
+  it("the Ask panel on a local review has a message box, which asks about the review", async () => {
+    const run = record();
+    const host = renderWithFakeHost({
+      openOnReady: `/reviews/${NAME_RUN}`,
+      status: localStatus(),
+      shown: { [NAME_RUN]: { title: null, run: { repo: run.repo, pr: 0, head_sha: run.head_sha ?? undefined, local: LOCAL } } },
+      answer: (question) => `Answer to ${question}`,
+    });
+    await walkthrough();
+    fireEvent.click(screen.getByRole("button", { name: /^Ask · / }));
+    const panel = await screen.findByRole("complementary", { name: /^Ask about/ }, SLOW);
+    expect(panel).not.toHaveTextContent("ask from the agent with wooper review-local-work");
+    fireEvent.input(within(panel).getByRole("textbox", { name: "Question" }), { target: { value: "Why a new slug?" } });
+    flush();
+    fireEvent.click(within(panel).getByRole("button", { name: /^Ask/ }));
+    await within(panel).findByText("Answer to Why a new slug?", undefined, SLOW);
+    expect(host.calls("ask")[0]).toEqual([NAME_RUN, "Why a new slug?", "--json"]);
+  }, 30_000);
+
+  it("on a local review, selecting text offers Ask but not Comment", async () => {
+    const run = record();
+    renderWithFakeHost({
+      openOnReady: `/reviews/${NAME_RUN}`,
+      status: localStatus(),
+      shown: { [NAME_RUN]: { title: null, run: { repo: run.repo, pr: 0, head_sha: run.head_sha ?? undefined, local: LOCAL } } },
+    });
+    await walkthrough();
+    const text = document.createTreeWalker(screen.getByRole("region", { name: "Description" }).querySelector("p")!, NodeFilter.SHOW_TEXT).nextNode()!;
+    const range = document.createRange();
+    range.setStart(text, 0);
+    range.setEnd(text, 23);
+    document.getSelection()!.removeAllRanges();
+    document.getSelection()!.addRange(range);
+    fireEvent.mouseUp(text.parentElement!);
+    const bar = await screen.findByRole("toolbar", { name: "Selected text" });
+    expect(within(bar).getByRole("button", { name: "Ask A" })).toBeInTheDocument();
+    expect(within(bar).queryByRole("button", { name: "Comment C" })).toBeNull();
+    fireEvent.click(within(bar).getByRole("button", { name: "Ask A" }));
+    const panel = await screen.findByRole("complementary", { name: /^Ask about/ }, SLOW);
+    expect(panel).toHaveTextContent("Selected in Description");
+    expect(within(panel).getByRole("textbox", { name: "Question" })).toHaveAttribute("placeholder", "Ask about the selected text");
+    document.getSelection()!.removeAllRanges();
   }, 30_000);
 
   it("offers Review again as a follow-up once it finished, which starts one of its run alone", async () => {

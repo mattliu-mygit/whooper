@@ -1,5 +1,6 @@
-import type { Approval, Cause, Connections, DescriptionImage, Drafts, Dot, Examples, FindingsResult, Overview, PrDetails, Processes, QueuedReview, RequestedPr, SavedStack, Shown, StatusItem, StatusReview, StatusWithReviews, TestGaps, WooperStatus } from "./protocol";
+import type { Approval, AskChat, Cause, Connections, DescriptionImage, Drafts, Dot, Examples, FindingsResult, Overview, PrDetails, Processes, QueuedReview, RequestedPr, SavedStack, Shown, StatusItem, StatusReview, StatusWithReviews, TestGaps, WooperStatus } from "./protocol";
 import { plural } from "./text";
+import type { AgentChoices, Ai } from "solid-ditto/chat";
 import REGIONS_PATCH_TEXT from "./regionsFixture.patch?raw";
 
 // Invented reviews for the fake host: made-up repos, people, and code, never a real PR.
@@ -1166,6 +1167,77 @@ export function devinApproval(): Approval {
     ],
     asked_at: "2031-07-27T03:07:00Z",
   };
+}
+
+/** The models and efforts `ai` offers an Ask conversation, as wooper ask-choices lists them:
+ * Claude Code's and Codex's one model with efforts apart, Devin's each effort a model of its own. */
+export function modelChoices(ai: Ai): AgentChoices {
+  const efforts = (model: string, label: string, list: string[], window: number) =>
+    list.map((effort) => ({ model, effort, fast: false, label: `${label} ${effort[0].toUpperCase()}${effort.slice(1)}`, window }));
+  const families =
+    ai === "codex"
+      ? [{ id: "gpt-5.5", label: "GPT-5.5", options: efforts("gpt-5.5", "GPT-5.5", ["low", "medium", "high"], 400_000) }]
+      : ai === "devin"
+        ? [
+            {
+              id: "claude-opus-5.5",
+              label: "Claude Opus 5.5",
+              options: ["medium", "high"].map((effort) => ({ model: `claude-opus-5-5-${effort}`, effort, fast: false, label: `Claude Opus 5.5 ${effort[0].toUpperCase()}${effort.slice(1)}`, window: 200_000 })),
+            },
+            { id: "swe-1.6", label: "SWE-1.6", options: [{ model: "swe-1-6", effort: null, fast: false, label: "SWE-1.6", window: 128_000 }] },
+          ]
+        : [
+            { id: "opus", label: "Opus 5.5", options: efforts("opus", "Opus 5.5", ["low", "medium", "high"], 200_000) },
+            { id: "sonnet", label: "Sonnet 5", options: efforts("sonnet", "Sonnet 5", ["medium", "high"], 1_000_000) },
+            { id: "haiku", label: "Haiku 4.5", options: [{ model: "haiku", effort: null, fast: false, label: "Haiku 4.5", window: 200_000 }] },
+          ];
+  return { ai, fetchedAt: "2031-07-27T09:00:00Z", stale: false, families };
+}
+
+/** Ask conversations about review `runId`, as wooper show --asks lists them, to see their
+ * composers: a question on Claude Code at Opus 5.5 High whose context is 61% full, and a swarm
+ * agent's, on this Mac; or, with place "provider", the same on Devin in the review's sandbox. */
+export function askChats(runId: string, place: "mac" | "provider" = "mac"): AskChat[] {
+  const devin = place === "provider";
+  const chat = (n: number, text: string, answer: string, more: Partial<AskChat>): AskChat => {
+    const id = n.toString(16).padStart(32, "a");
+    return {
+      id,
+      run_id: runId,
+      agent: devin ? "devin" : "claude",
+      ai: devin ? "devin" : "claude",
+      choice: devin ? { ai: "devin", model: "claude-opus-5-5-high" } : { ai: "claude", model: "opus", effort: "high" },
+      level: devin ? "full" : "auto",
+      place,
+      quote: null,
+      from: null,
+      finding: null,
+      started_at: "2031-07-27T01:00:00Z",
+      context: "Wooper review: example-org/widgets#133",
+      chat: {
+        format: 1,
+        id,
+        status: "idle",
+        items: [
+          { kind: "user", id: `${id}-u`, text, at: 0 },
+          { kind: "assistant", id: `${id}-a`, text: answer, streaming: false },
+          { kind: "ended", id: `${id}-e`, reason: "completed", error: null },
+        ],
+        queue: [],
+        queue_held: false,
+        context: { used: 122_000, window: 200_000, compacts_at: 160_000, last_turn: { input: 3_200, cache_read: 118_000, cache_write: 800, output: 900 }, turns_total: { input: 9_100, cache_read: 240_000, cache_write: 5_200, output: 2_700 } },
+        first_seq: 0,
+        has_older: false,
+        has_newer: false,
+        total: 3,
+      },
+      ...more,
+    };
+  };
+  return [
+    chat(1, "Who calls ValidateName now?", "Two callers: `CreateProject` and the import job, both through `slugify`.", {}),
+    chat(2, "Try to break the PR with edge-case inputs.", "A name of only dashes now gives an empty slug.", { kind: "swarm", angle: "inputs" }),
+  ];
 }
 
 /** The fixture's reviews with NAME_RUN's as a review of local work (wooper review-local-work) on
