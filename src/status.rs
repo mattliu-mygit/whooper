@@ -4048,9 +4048,45 @@ mod tests {
                 "20310727T010251Z-12",
                 &[(crate::rebase::REBASED, json!({"head_sha": "h3"}))],
             ),
+            // A follow-up whose overview judged its comments: the counts, and the overview's verdict
+            // reason.
             variant(
                 "20310727T010252Z-12",
-                &[(crate::follow_up::FILE, json!({"items": []}))],
+                &[
+                    (
+                        crate::follow_up::FILE,
+                        json!({"items": [{"id": "r1-c1", "round": 1, "kind": "comment"},
+                    {"id": "r1-c2", "round": 1, "kind": "comment"}]}),
+                    ),
+                    (
+                        "overview.json",
+                        json!({"verdict_reason": "From the overview", "places": [], "layers": [],
+                    "flow": null, "checked": [], "not_checked": [], "follow_up": {"summary": "s", "comments": [
+                        {"id": "r1-c1", "summary": "s", "status": "fixed", "evidence": "e", "problem": "p"},
+                        {"id": "r1-c2", "summary": "s", "status": "fixed_incorrectly", "evidence": "e", "problem": "p"}]}}),
+                    ),
+                ],
+            ),
+            // A review the agent declined.
+            variant(
+                "20310727T010255Z-12",
+                &[(
+                    "findings.json",
+                    json!({"status": "skipped", "skip_reason": "Not small or mechanical.", "findings": [],
+                    "approval": {"verdict": "look_first", "reason": "r"}}),
+                )],
+            ),
+            // A draft carried in from an earlier review, included.
+            variant(
+                "20310727T010254Z-12",
+                &[
+                    (crate::carried::FILE, json!({})),
+                    (
+                        "drafts.json",
+                        json!({"event": "COMMENT", "message": "", "comments": [{"id": "c1", "carried": {"from": "r"}}],
+                    "findings": {"c1": {"included": true}}}),
+                    ),
+                ],
             ),
             variant(
                 "20310727T010253Z-12",
@@ -4105,7 +4141,7 @@ mod tests {
                 1,
                 1,
                 1,
-                "1c3bfe347c38dd67e680dc346b24697bf2cbc62f0d7556f869bc8eba39b4d3b7".to_string()
+                "c198d9e91ad67f30abf65357e857bb1505952cd8b91f460bb55a7172e62392cd".to_string()
             ),
             "{given}"
         );
