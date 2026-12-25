@@ -1121,7 +1121,11 @@ fn show_prints_a_finished_review() {
         Some(json!({"jobs": [], "comments": {}}))
     );
     // Past json!'s limit of keys in one object.
-    for (key, value) in [("own_pr", json!(false)), ("unposted", Value::Null)] {
+    for (key, value) in [
+        ("own_pr", json!(false)),
+        ("unposted", Value::Null),
+        ("chats", json!([])),
+    ] {
         assert_eq!(rest.as_object_mut().unwrap().remove(key), Some(value));
     }
     assert_eq!(
@@ -1148,6 +1152,7 @@ fn show_prints_a_review_that_failed_stopped_early_or_still_runs() {
     // Past json!'s limit of keys in one object.
     nothing["own_pr"] = json!(false);
     nothing["unposted"] = Value::Null;
+    nothing["chats"] = json!([]);
     let with = |extra: Value| {
         let mut v = nothing.clone();
         for (k, x) in extra.as_object().unwrap() {
@@ -1746,7 +1751,7 @@ fn show_refuses_an_unknown_run() {
             (
                 Some(1),
                 String::new(),
-                "usage: whooper show <run-id> [--asks | --activity | --versions | --diff <parts> | --image <n> | --capture <n> <frame> base|head | --file <path> [--side head|base] [--lines <first>-<last>]]\n".into()
+                "usage: whooper show <run-id> [--asks [--chat <id> [--before <seq>]] [--limit <n>] | --activity | --versions | --diff <parts> | --image <n> | --capture <n> <frame> base|head | --file <path> [--side head|base] [--lines <first>-<last>]]\n".into()
             )
         );
     }

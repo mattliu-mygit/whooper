@@ -835,15 +835,16 @@ Take off the queue in a waiting row's ⋯ menu, or for the rows you selected.
 
 ```sh
 bin/whooper show <run-id>   # one review in full, for its review screen
-bin/whooper show <run-id> --asks   # only its asks, as the page reads them while an answer streams in
+bin/whooper show <run-id> --asks [--limit <n>]   # only its chats, each its newest 80 items, as the page reads them while an answer streams in
+bin/whooper show <run-id> --asks --chat <id> --before <seq> [--limit <n>]   # that chat's items before seq, as the page reads a long chat's older ones
 bin/whooper show <run-id> --file <path> [--side head|base] [--lines 40-59]   # lines of a changed file
 bin/whooper show <run-id> --diff 0-3,7   # those files' parts of a big diff.patch, which show lists in diff_files
 bin/whooper show <run-id> --versions   # every review of its PR, newest first
 ```
 
 whooper-show prints the run's `run.json`, the PR's title and author, its outcome, `findings.json`,
-the drafts whooper-draft prints for it, `diff.patch`, `failure.txt`, each of whooper-ask's answers in
-number order, and the review whooper-submit posted. `overview` is the overview the run wrote in
+the drafts whooper-draft prints for it, `diff.patch`, `failure.txt`, its Ask conversations in `chats`
+as `--asks` prints them, each with its newest 80 items, and the review whooper-submit posted. `overview` is the overview the run wrote in
 `overview.json` ([How a review run works](#how-a-review-run-works)), without the parts that break a
 rule and with lines that reach past their hunk trimmed, checked again at each read, as for a review
 stopped before whooper-review checked it. `overview_problems` lists each part Whooper left out,
@@ -1540,7 +1541,7 @@ bin/whooper ask <run-id> --chat <id> '<message>' [--wait]   # runs now, or queue
 bin/whooper ask <run-id> --chat <id> --stop                 # ends the turn; the queue waits
 bin/whooper ask <run-id> --chat <id> --steer '<text>' | --steer-queued <qid>
 bin/whooper ask <run-id> --chat <id> --queue-edit <qid> '<text>' | --queue-remove <qid> | --queue-resume
-bin/whooper show <run-id> --asks                            # "chats": each in eevee-chat's format 1
+bin/whooper show <run-id> --asks                            # "chats": each in eevee-chat's format 1, its newest 80 items
 ```
 
 `--wait` prints the answer once the turn ends, and fails when the turn failed, was stopped, or waits

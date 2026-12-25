@@ -283,6 +283,64 @@ fn a_question_runs_as_a_chat_whose_follow_ups_resume_its_session_in_its_checkout
 }
 
 #[test]
+fn show_asks_reads_a_window_of_each_chat_and_older_items_by_seq() {
+    let c = Chat::new();
+    c.ok(&["hi there", "--wait"]);
+    let id = c.chats()[0]["id"].as_str().unwrap().to_string();
+    c.ok(&["--chat", &id, "and then?", "--wait"]);
+    let show = |args: &[&str]| -> Value {
+        let mut all = vec!["show", RUN_ID, "--asks"];
+        all.extend(args);
+        serde_json::from_str(&c.w.ok(&all)).unwrap()
+    };
+    let kinds = |chat: &Value| -> Vec<String> {
+        chat["chat"]["items"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .map(|i| i["kind"].as_str().unwrap().to_string())
+            .collect()
+    };
+    // The newest 2 of its 6 items, seqs 4 and 5, with the question that started it, which they
+    // leave out.
+    let newest = &show(&["--limit", "2"])["chats"][0];
+    assert_eq!(kinds(newest), ["assistant", "ended"]);
+    assert_eq!(newest["chat"]["first_seq"], 4);
+    assert_eq!(newest["chat"]["has_older"], true);
+    assert_eq!(newest["chat"]["has_newer"], false);
+    assert_eq!(newest["chat"]["total"], 6);
+    assert_eq!(newest["chat"]["status"], "idle");
+    assert_eq!(newest["first_message"], "hi there");
+    // The 3 before seq 4, which the page reads as the reader scrolls up.
+    let older = show(&["--chat", &id, "--before", "4", "--limit", "3"]);
+    let older = &older["chats"].as_array().unwrap()[..];
+    assert_eq!(older.len(), 1);
+    assert_eq!(kinds(&older[0]), ["assistant", "ended", "user"]);
+    assert_eq!(older[0]["chat"]["first_seq"], 1);
+    assert_eq!(older[0]["chat"]["has_newer"], true);
+    // Without --limit, the newest 80: all 6, and no first_message beside the question itself.
+    let whole = &show(&[])["chats"][0];
+    assert_eq!(kinds(whole).len(), 6);
+    assert_eq!(whole["chat"]["has_older"], false);
+    assert!(whole.get("first_message").is_none(), "{whole}");
+    // The review's show holds its chats, each its newest 80 items, as the page opens it.
+    let review: Value = serde_json::from_str(&c.w.ok(&["show", RUN_ID])).unwrap();
+    assert_eq!(review["chats"][0]["id"], id.as_str());
+    assert_eq!(kinds(&review["chats"][0]).len(), 6);
+    assert_eq!(review["chats"][0]["chat"]["first_seq"], 0);
+    // A chat the run doesn't have, and --before without --chat, are refused.
+    let out =
+        c.w.run(&["show", RUN_ID, "--asks", "--chat", &"0".repeat(32)]);
+    assert!(!out.status.success());
+    assert!(
+        String::from_utf8_lossy(&out.stderr).contains("has no chat"),
+        "{out:?}"
+    );
+    let out = c.w.run(&["show", RUN_ID, "--asks", "--before", "4"]);
+    assert!(!out.status.success());
+}
+
+#[test]
 fn without_whooper_run_the_command_hosts_the_chat_until_it_has_no_work() {
     let c = Chat::without_run();
     let answer = c.ok(&["hi there", "--wait"]);

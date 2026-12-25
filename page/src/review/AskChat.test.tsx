@@ -88,4 +88,41 @@ describe("an Ask conversation on eevee-chat", () => {
     expect(panel()).toHaveTextContent("Other conversations · 1");
     expect(within(panel()!).getByRole("button", { name: /Still running/ })).toBeInTheDocument();
   }, 30_000);
+
+  it("draws a long chat's newest items, and reads the ones before them as the reader asks", async () => {
+    const id = "c".repeat(32);
+    const items: AskChat["chat"]["items"] = Array.from({ length: 60 }, (_, i) => [
+      { kind: "user" as const, id: `u${i}`, text: `Question ${i + 1}`, at: i },
+      { kind: "assistant" as const, id: `a${i}`, text: `Answer ${i + 1}`, at: i, streaming: false },
+    ]).flat();
+    const long: AskChat = {
+      id,
+      run_id: RUN,
+      agent: "claude",
+      quote: null,
+      from: null,
+      finding: null,
+      started_at: "2031-07-27T01:00:00Z",
+      context: "Whooper review: example-org/widgets#133",
+      chat: { format: 1, id, status: "running", items, queue: [], queue_held: false, context: null },
+    };
+    const host = openReview(RUN, { chats: [long] });
+    await walkthrough();
+    await waitFor(() => expect(panel()).toHaveTextContent("Question 60"), { timeout: 15_000 });
+    // Whooper sent the newest 80 of its 120 items, from Question 21's.
+    const question = (n: number) => within(panel()!).queryByText(`Question ${n}`);
+    await waitFor(() => expect(question(21)).not.toBeNull());
+    expect(question(20)).toBeNull();
+    // Scrolled to the top, or with Show older messages, the page reads the 80 before them.
+    await waitFor(
+      () => {
+        const older = within(panel()!).queryByRole("button", { name: /Show older messages/ });
+        if (older) fireEvent.click(older);
+        expect(question(1)).not.toBeNull();
+      },
+      { timeout: 15_000 },
+    );
+    expect(host.calls("show-review")).toContainEqual([RUN, "--asks", "--chat", id, "--before", "40"]);
+    expect(panel()).toHaveTextContent("Question 60");
+  }, 30_000);
 });

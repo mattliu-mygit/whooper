@@ -75,7 +75,7 @@ use std::time::Duration;
 
 use eevee::events::EndReason;
 use eevee_chat::format::{Item, Status};
-use eevee_chat::store::{FileStore, Steer, Store};
+use eevee_chat::store::{FileStore, Steer, Store, Window};
 use eevee_chat::tools::ToolServer;
 use eevee_chat::{ChatId, Closed, Keep, Opening, Plan, Product, actions, host};
 use serde_json::{Value, json};
@@ -562,9 +562,12 @@ pub fn command(state: &Path, run_id: &str, args: &[String]) -> Result<()> {
     told(&store, &chat, wait && sent, as_json)
 }
 
-/// The review's chats for whooper show --asks: each with its settings, context, and the chat in
-/// format 1, oldest first; a chat the store no longer has is left out.
-pub fn show(state: &Path, run: &Path) -> Vec<Value> {
+/// The review's chats for whooper show --asks: each with its settings, context, and a window of the
+/// chat in format 1 (eevee-chat's ChatWindow: `items` holds only `window`'s, with `first_seq`,
+/// `has_older`, `has_newer`, and `total`), oldest first; with `only`, that chat alone. A chat the
+/// store no longer has is left out. An Ask conversation whose window leaves out its first item also
+/// gets `first_message`, the question it started with, which names it in Other conversations.
+pub fn show(state: &Path, run: &Path, window: &Window, only: Option<&str>) -> Vec<Value> {
     let ids = chats_of(run);
     if ids.is_empty() {
         return Vec::new();
@@ -573,12 +576,29 @@ pub fn show(state: &Path, run: &Path) -> Vec<Value> {
         return Vec::new();
     };
     ids.iter()
+        .filter(|id| only.is_none_or(|only| id.as_str() == only))
         .filter_map(|id| {
             let stored = store.read(id).ok()?;
-            let chat = actions::read(&store, id).ok()?;
+            let chat = actions::read_window(&store, id, *window).ok()?;
             let mut shown = stored.head.settings.clone();
             shown["id"] = json!(id.as_str());
             shown["context"] = json!(stored.head.context);
+            let asks = Settings::of(&stored.head.settings).is_some_and(|s| s.kind == Kind::Ask);
+            if asks && chat.has_older {
+                let first = actions::read_window(
+                    &store,
+                    id,
+                    Window {
+                        before: Some(1),
+                        after: None,
+                        limit: 1,
+                    },
+                )
+                .ok()?;
+                if let Some(Item::User { text, .. }) = first.chat.items.first() {
+                    shown["first_message"] = json!(text);
+                }
+            }
             shown["chat"] = serde_json::to_value(chat).ok()?;
             Some(shown)
         })

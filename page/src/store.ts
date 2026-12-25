@@ -33,6 +33,7 @@ import {
 } from "./protocol";
 import type { FeedbackState } from "solid-ditto";
 import { keepSame } from "./same";
+import { heldWith, withHeld, type Held } from "./chatWindow";
 import { assemble, changedPaths, firstPaths, nextBatch, partsArg, type ReadParts } from "./diffParts";
 import { warm } from "./highlighter";
 import { commentLabel, TITLE } from "./text";
@@ -140,6 +141,8 @@ export interface AskChatActions {
   queueRemove(id: string): Promise<void>;
   queueResume(): Promise<void>;
   answer(request: string, reply: { option: string; guidance?: string } | { answers: string[] }): Promise<void>;
+  /** Reads the items before the oldest the chat shows, for AgentChat's onLoadOlder. */
+  loadOlder(): Promise<void>;
 }
 
 /** What one call of an action printed for run `id`, or the host's error message when it failed. */
@@ -690,6 +693,7 @@ export function createPageStore(link: HostLink) {
       const shown = (await retried(() => read("show-review", [id]))) as Shown | null;
       if (!shown || openRun() !== id) return;
       if (shown.diff_files) shown.diff = assemble(shown.diff_files, partsOf(id, shown.diff_stamp));
+      if (shown.chats) shown.chats = withOlder(shown.chats);
       if (shown.pr_details === null && shown.run?.repo && !detailsOnOpen.has(id)) {
         detailsOnOpen.add(id);
         void readDetails(id).catch(() => {});
@@ -807,13 +811,49 @@ export function createPageStore(link: HostLink) {
     try {
       const got = (await read("show-review", [id, "--asks"])) as { chats: AskChat[] } | null;
       if (!got || openRun() !== id || state.shown?.run_id !== id) return;
-      if (same(state.shown.chats ?? [], got.chats)) return;
+      const chats = withOlder(got.chats);
+      if (same(state.shown.chats ?? [], chats)) return;
       setState((s) => {
-        if (s.shown) s.shown.chats = got.chats;
+        if (s.shown) s.shown.chats = chats;
       });
     } catch {
       // The chat's next change, or the review's read once it ends, reads the chats again.
     }
+  }
+
+  // Each chat's items the page holds since the reader asked for items before its newest window
+  // (loadOlderChat), by the chat's id, which every read of the chat's newest window keeps in front.
+  const heldChats = new Map<string, Held>();
+  /** chats, each its newest window as Whooper read it, with the older items the page holds in front. */
+  function withOlder(chats: AskChat[]): AskChat[] {
+    return chats.map((chat) => {
+      const held = heldChats.get(chat.id);
+      if (!held) return chat;
+      const next = withHeld(chat.chat, held);
+      if (next.held) heldChats.set(chat.id, next.held);
+      else heldChats.delete(chat.id);
+      return { ...chat, chat: next.chat };
+    });
+  }
+  /** Reads the items before the oldest chat `chat` of review id shows, which come in front of them. */
+  async function loadOlderChat(id: string, chat: string) {
+    const shown = state.shown?.run_id === id ? state.shown.chats?.find((c) => c.id === chat) : undefined;
+    if (!shown?.chat.has_older) return;
+    const before = shown.chat.first_seq ?? 0;
+    const got = (await readCall("show-review", [id, "--asks", "--chat", chat, "--before", String(before)])) as { chats: AskChat[] };
+    const older = got.chats[0];
+    const now = state.shown?.run_id === id ? state.shown.chats?.find((c) => c.id === chat) : undefined;
+    // A read meanwhile that moved the chat's first item makes this one moot.
+    if (!older || !now || (now.chat.first_seq ?? 0) !== before) return;
+    const held = heldWith(older.chat, snapshot(now.chat) as AskChat["chat"]);
+    heldChats.set(chat, held);
+    setState((s) => {
+      const target = s.shown?.run_id === id ? s.shown.chats?.find((c) => c.id === chat) : undefined;
+      if (!target) return;
+      target.chat.items = held.items;
+      target.chat.first_seq = held.first_seq;
+      target.chat.has_older = held.first_seq > 0;
+    });
   }
 
   // The review whose Steps view shows (watchSteps), whose steps the page reads though it ended.
@@ -1484,6 +1524,7 @@ export function createPageStore(link: HostLink) {
           await act("answer-approval", [id, request, option, "--chat", chat, ...rest]);
           if (openRun() === id) await readChats(id);
         },
+        loadOlder: () => loadOlderChat(id, chat),
       };
     },
     startSwarm,

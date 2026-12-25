@@ -56,9 +56,10 @@
 //   reviews [--since <time>]   bin/whooper reviews: every review since the start of the span the
 //                              lists show, and each older one that still waits on you, for the tabs
 //   show-review <run-id>       bin/whooper-show --json <run-id>: the review the page shows
-//   show-review <run-id> --asks
-//                              bin/whooper-show --asks: only the review's chats, for an answer
-//                              that streams in
+//   show-review <run-id> --asks [--chat <id> --before <seq>]
+//                              bin/whooper-show --asks: only the review's chats, each its newest
+//                              80 items, for an answer that streams in; with --chat and --before,
+//                              that chat's items before seq, for AgentChat's onLoadOlder
 //   show-review <run-id> --activity
 //                              bin/whooper show --activity: only the review's steps and the end of
 //                              its setup.log, for a running review's step list and the Steps
@@ -1075,13 +1076,26 @@ export interface AskChat {
   started_at: string;
   /** "Whooper review: owner/repo#123". */
   context: string | null;
-  chat: ChatState;
+  /** The chat in eevee-chat's format 1, with only a window of its items, its newest 80 unless the
+   * page read older ones (show-review <run> --asks --chat <id> --before <seq>): `items[i]` is the
+   * chat's item `first_seq + i`. An older Whooper sends every item and none of the window's fields. */
+  chat: ChatState & ChatWindowFields;
+  /** For an Ask conversation whose window leaves out its first item, the question it started with. */
+  first_message?: string;
   /** What the chat is for: a question the user asked (ask, or left out by an older Whooper), or a
    * job Whooper started with a brief of its own: a swarm agent (whooper swarm) with its angle, a
    * capture of the change (whooper capture) with its number, or the review's fix agent (whooper fixes). */
   kind?: "ask" | "swarm" | "capture" | "fixes";
   angle?: string;
   capture?: number;
+}
+
+/** What eevee-chat's ChatWindow adds to a chat: where its items sit among the chat's. */
+export interface ChatWindowFields {
+  first_seq?: number;
+  has_older?: boolean;
+  has_newer?: boolean;
+  total?: number;
 }
 
 /** What stands in for the PR in a review of local work (whooper review-local-work). */

@@ -535,6 +535,8 @@ export function AskChatView(props: { store: PageStore; chat: AskChat; drafts?: b
     queueRemove: (id: string) => go(() => on().queueRemove(id)),
     queueResume: () => go(() => on().queueResume()),
   };
+  // AgentChat draws the newest 80 rows of the chat, and asks for the items before the window Whooper
+  // read as the reader scrolls up past them.
   const anchor = () => codeAnchor(props.store.state.review!, props.chat.from);
   // The agent's last message, once its turn ended as completed, with nothing after it but that end.
   const answer = () => {
@@ -551,6 +553,8 @@ export function AskChatView(props: { store: PageStore; chat: AskChat; drafts?: b
         class="ask-chat"
         state={props.chat.chat}
         actions={actions}
+        hasOlder={props.chat.chat.has_older ?? false}
+        onLoadOlder={() => on().loadOlder()}
         label="Ask a follow-up"
         renderText={(text) => <Markdown content={answerMarkdown(text())} />}
       />
@@ -577,20 +581,22 @@ export function AskChatView(props: { store: PageStore; chat: AskChat; drafts?: b
 }
 
 /** A chat's name in Other conversations: a job's by what it does, as a swarm agent's by its angle's
- * title, and a question's by its first message, cut to a line. */
+ * title, and a question's by its first message, cut to a line, which Whooper names when the items the
+ * page holds leave it out. */
 export function chatName(chat: AskChat): string {
   if (chat.kind === "capture") return OWN_AGENTS.capture;
   if (chat.kind === "fixes") return OWN_AGENTS.fixes;
   if (chat.kind === "swarm") return `Swarm · ${ANGLE_TITLES[chat.angle ?? ""] ?? chat.angle ?? "agent"}`;
-  const first = chat.chat.items.find((i) => i.kind === "user");
-  return first && "text" in first ? first.text.split("\n")[0] : "A conversation";
+  const first = chat.chat.has_older ? chat.first_message : chat.chat.items.find((i) => i.kind === "user")?.text;
+  return first ? first.split("\n")[0] : "A conversation";
 }
 
-/** What Other conversations says of a chat: how many messages, and what its turn does. */
+/** What Other conversations says of a chat: how many messages, and what its turn does. Of a long chat
+ * the page holds only the newest items, so it counts the questions in those, and says more came before. */
 function chatLabel(chat: AskChat): string {
   const count = chat.chat.items.filter((i) => i.kind === "user").length;
   const word = { idle: "", waiting: "waiting…", running: "asking…", needs_you: "needs you", stopping: "stopping…" }[chat.chat.status];
-  const messages = count === 1 ? "1 question" : `${count} questions`;
+  const messages = chat.chat.has_older ? `${count}+ questions` : count === 1 ? "1 question" : `${count} questions`;
   return word ? `${messages} · ${word}` : messages;
 }
 

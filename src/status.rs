@@ -9,6 +9,7 @@ use std::fs;
 use std::path::{Path, PathBuf};
 use std::sync::LazyLock;
 
+use eevee_chat::store::Window;
 use jiff::{Timestamp, Zoned, civil::Date, tz::TimeZone};
 use regex::Regex;
 use serde_json::{Value, json};
@@ -3579,9 +3580,10 @@ pub fn show_lines(
     }))
 }
 
-/// The chats of one review run, as whooper show --asks lists them, for the page to read many times a second
-/// while an answer streams in, without the rest of the review, which takes a second to read.
-pub fn show_asks(state: &Path, run_id: &str) -> Result<Value> {
+/// The chats of one review run, as whooper show --asks lists them, for the page to read many times a
+/// second while an answer streams in, without the rest of the review, which takes a second to read:
+/// each chat's `window` of items, and with `only`, that chat alone, which must be one of the run's.
+pub fn show_asks(state: &Path, run_id: &str, window: &Window, only: Option<&str>) -> Result<Value> {
     let run = state.join("runs").join(run_id);
     if !is_run_id(run_id) || !run.is_dir() {
         fail!(
@@ -3589,9 +3591,15 @@ pub fn show_asks(state: &Path, run_id: &str) -> Result<Value> {
             state.join("runs").display()
         )
     }
+    let chats = crate::ask_chat::show(state, &run, window, only);
+    if let Some(id) = only
+        && chats.is_empty()
+    {
+        fail!("whooper-show: run {run_id} has no chat {id}")
+    }
     Ok(json!({
         "run_id": run_id,
-        "chats": crate::ask_chat::show(state, &run),
+        "chats": chats,
     }))
 }
 
@@ -3945,6 +3953,14 @@ pub fn show_review(state: &Path, run_id: &str, login: &str) -> Result<Value> {
     shown["unposted"] = unposted(&run);
     // The fixes made for the review's comments, with their patches (src/fixes.rs).
     shown["fixes"] = crate::fixes::read_all(&run);
+    // The review's chats, each its newest items, as show --asks prints them; the page reads older
+    // items of a long one with show --asks --chat <id> --before <seq>.
+    shown["chats"] = json!(crate::ask_chat::show(
+        state,
+        &run,
+        &Window::newest(eevee_chat::store::WINDOW_DEFAULT),
+        None
+    ));
     // The review's steps and their lines, and setup.log's last lines (src/activity.rs), while it runs
     // or once it failed, whose cards list them; a review that ended well leaves them to show
     // --activity, which the page reads only as its Steps view opens.

@@ -318,6 +318,23 @@ const CONFIRMS: Record<string, "confirmSubmit" | "confirmEdit" | "confirmComment
   "answer-approval": "confirmApproval",
 };
 
+
+/** How many of a chat's newest items whooper show sends, as eevee-chat's WINDOW_DEFAULT. */
+const WINDOW_DEFAULT = 80;
+/** The chat with only a window of its items, as eevee-chat's read_window gives it: the newest `limit`,
+ * or the newest `limit` before seq `before`. */
+function windowed(chat: AskChat, limit: number, before?: number): AskChat {
+  const items = chat.chat.items;
+  const end = Math.min(before ?? items.length, items.length);
+  const first = Math.max(0, end - limit);
+  const { first_message: _, ...rest } = chat;
+  const firstUser = items[0]?.kind === "user" ? items[0].text : undefined;
+  return {
+    ...rest,
+    ...((chat.kind ?? "ask") === "ask" && first > 0 && firstUser !== undefined ? { first_message: firstUser } : {}),
+    chat: { ...chat.chat, items: items.slice(first, end), first_seq: first, has_older: first > 0, has_newer: end < items.length, total: items.length },
+  };
+}
 export function createFakeWhooper(options: FakeHostOptions = {}) {
   // A test's findings and drafts stand for the run's own, which drafts and submits read too.
   const records = new Map(
@@ -765,6 +782,7 @@ export function createFakeWhooper(options: FakeHostOptions = {}) {
    * review that ended well without its steps, which only --activity reads. */
   function show(runId: string): Shown {
     const shown = shownAsSaved(runId);
+    if (shown.chats) shown.chats = shown.chats.map((chat) => windowed(chat, WINDOW_DEFAULT));
     if (shown.outcome === "reviewed" || shown.outcome === "not_reviewed") {
       delete shown.activity;
       delete shown.setup_tail;
@@ -1525,7 +1543,17 @@ export function createFakeWhooper(options: FakeHostOptions = {}) {
           });
           return { run_id: runId, diff_stamp: "fake stamp", parts: wanted.map((index) => ({ index, text: all[index] })) };
         }
-        return rest[0] === "--asks" ? { run_id: runId, chats: show(runId).chats ?? [] } : show(runId);
+        if (rest[0] === "--asks") {
+          // As whooper show --asks [--chat <id> [--before <seq>]] [--limit <n>]: each chat's newest
+          // items, or those before seq of one.
+          const flag = (name: string) => (rest.includes(name) ? rest[rest.indexOf(name) + 1] : undefined);
+          const only = flag("--chat");
+          const all = (shownAsSaved(runId).chats ?? []).filter((chat) => only === undefined || chat.id === only);
+          if (only !== undefined && all.length === 0) throw new Error(`whooper-show: run ${runId} has no chat ${only}`);
+          const before = flag("--before");
+          return { run_id: runId, chats: all.map((chat) => windowed(chat, Number(flag("--limit") ?? WINDOW_DEFAULT), before === undefined ? undefined : Number(before))) };
+        }
+        return show(runId);
       case "local-follow-up":
         // As whooper review-local-work --from-page: the follow-up started, as its own run.
         return `Reviewing ${record(runId).repo} as run 20310801T000000Z-local; whooper review-local-work --wait waits for the result, and Whooper's page shows it.\n`;

@@ -117,15 +117,24 @@ enum Command {
         #[arg(long)]
         clear: bool,
     },
-    /// Prints one review run as JSON, or with --asks only its asks, or with --activity only its
-    /// steps and setup.log's last lines, or with --versions every review of its PR, or with --diff
-    /// parts of its diff.patch, or with --file
-    /// lines of one of its changed files at its head or merge base, or with --image one image of its
-    /// PR description.
+    /// Prints one review run as JSON, or with --asks only its chats, each its newest items, or with
+    /// --activity only its steps and setup.log's last lines, or with --versions every review of its
+    /// PR, or with --diff parts of its diff.patch, or with --file lines of one of its changed files at
+    /// its head or merge base, or with --image one image of its PR description.
     Show {
         run_id: String,
         #[arg(long, conflicts_with_all = ["file", "image", "capture", "activity"])]
         asks: bool,
+        /// With --asks: only this chat of the run, by its id.
+        #[arg(long, requires = "asks")]
+        chat: Option<String>,
+        /// With --asks --chat: only the chat's items before this seq, the newest --limit of them, as
+        /// the page reads a long chat's older items.
+        #[arg(long, requires = "chat")]
+        before: Option<u64>,
+        /// With --asks: the most items of each chat, its newest, from 1; 80 without it, at most 500.
+        #[arg(long, requires = "asks", value_parser = clap::value_parser!(u64).range(1..))]
+        limit: Option<u64>,
         /// Every review of the run's PR, or of its checkout's branch for local work, newest first,
         /// as whooper status --reviews gives them.
         #[arg(long, conflicts_with_all = ["asks", "activity", "file", "image", "capture"])]
@@ -998,8 +1007,21 @@ fn run(cli: Cli) -> Result<()> {
                     )
                 }
                 Command::Show {
-                    run_id, asks: true, ..
-                } => println!("{}", fsx::pretty(&status::show_asks(&state, &run_id)?)),
+                    run_id,
+                    asks: true,
+                    chat,
+                    before,
+                    limit,
+                    ..
+                } => {
+                    let window = eevee_chat::store::Window {
+                        before,
+                        after: None,
+                        limit: limit.map_or(eevee_chat::store::WINDOW_DEFAULT, |n| n as usize),
+                    };
+                    let shown = status::show_asks(&state, &run_id, &window, chat.as_deref())?;
+                    println!("{}", fsx::pretty(&shown));
+                }
                 Command::Show {
                     run_id,
                     versions: true,
@@ -1260,7 +1282,7 @@ fn usage(command: &str) -> Option<&'static str> {
         "status" => "usage: whooper status [--reviews]",
         "processes" => "usage: whooper processes [--json] | --stop <id> | --clear",
         "show" => {
-            "usage: whooper show <run-id> [--asks | --activity | --versions | --diff <parts> | --image <n> | --capture <n> <frame> base|head | --file <path> [--side head|base] [--lines <first>-<last>]]"
+            "usage: whooper show <run-id> [--asks [--chat <id> [--before <seq>]] [--limit <n>] | --activity | --versions | --diff <parts> | --image <n> | --capture <n> <frame> base|head | --file <path> [--side head|base] [--lines <first>-<last>]]"
         }
         "details" => "usage: whooper details <run-id>",
         "draft" => submit::DRAFT_USAGE,
