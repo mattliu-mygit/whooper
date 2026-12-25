@@ -11,7 +11,7 @@
 //! wooper show <run-id> --asks                                 each chat in eevee-chat's format 1 (chats),
 //!                                                             with its choice, level, and place (show)
 //! wooper ask-choices [--refresh] <ai>                         eevee-chat's model list (choices)
-//! wooper ask-choose <run-id> [--chat <id>] <choice>           a chat's next model, or a new one's (choose)
+//! wooper ask-choose <run-id> [--chat <id>] <choice>           a chat's next model, and a new one's (choose)
 //! wooper approval <run-id> <request> <option> --chat <id>     answer_text / answer_apply, confirmed (src/answer.rs)
 //! wooper run                                                  Host: eevee_chat::host::run, CONCURRENCY at once
 //! wooper chat-host                                            the same until no chat has work (host_now)
@@ -657,11 +657,11 @@ pub fn choices(ai: &str, refresh: bool) -> Result<Choices> {
 }
 
 /// The file in a review's asks folder holding the choice its new Ask conversations start with
-/// (next_choice), which ask-choose without --chat writes.
+/// (next_choice), which ask-choose writes, with --chat or without, as Trubbish's chat-choose does.
 const NEXT_CHOICE: &str = "asks/choice.json";
 
 /// The choice a new Ask conversation about the review in run starts with: the one the user chose
-/// for it (choose without a chat), else ask_agent, [jobs] ask's AI, on its own ask_model; None when
+/// for it last (choose), else ask_agent, [jobs] ask's AI, on its own ask_model; None when
 /// neither names an AI eevee-chat knows.
 pub fn next_choice(run: &Path, ask_agent: &str) -> Option<Choice> {
     fsx::read_json(&run.join(NEXT_CHOICE))
@@ -696,8 +696,9 @@ fn unrunnable(choice: &Choice) -> Option<String> {
 /// `{"ai": "devin", "model": "claude-opus-5-5-medium-fast", "context_budget": 500000}`: with chat,
 /// the Ask conversation's model, effort, and context budget (the size at which its agent compacts
 /// the conversation), which its next message runs with (eevee_chat::actions::choose), returned as
-/// show prints the chat; without, the choice the review's new conversations start with
-/// (next_choice), returned as `{"run_id", "next_choice"}`. Refused for a chat of a job, a swarm
+/// show prints the chat; either way the choice the review's new conversations start with
+/// (next_choice), as Trubbish's chat-choose does, which without a chat returns
+/// `{"run_id", "next_choice"}`. Refused for a chat of a job, a swarm
 /// agent's, a capture's, or the fix agent's, which keeps the model its job started with; for
 /// another AI than the chat's, which takes a new conversation; for a model or effort the AI's kept
 /// list doesn't offer; and for a budget the AI doesn't take. The level the conversation runs at
@@ -713,10 +714,7 @@ pub fn choose(state: &Path, run_id: &str, chat: Option<&str>, choice: &str) -> R
         if let Some(why) = unrunnable(&choice) {
             return Err(die(format!("nothing chosen: {why}")));
         }
-        let _held = crate::lock::folder(&run)?;
-        let path = run.join(NEXT_CHOICE);
-        fs::create_dir_all(path.parent().expect("a folder"))?;
-        eevee_os::fs::write_atomic(&path, fsx::pretty(&json!(choice)).as_bytes(), 0o600)?;
+        remember(&run, &choice)?;
         return Ok(json!({"run_id": run_id, "next_choice": choice}));
     };
     let chat: ChatId = chat.parse().map_err(failed)?;
@@ -743,7 +741,8 @@ pub fn choose(state: &Path, run_id: &str, chat: Option<&str>, choice: &str) -> R
             "nothing chosen: chat {chat} started before Wooper let a conversation choose its model; start a new one to choose"
         )));
     }
-    actions::choose(&store, &chat, choice, &lists()).map_err(failed)?;
+    actions::choose(&store, &chat, choice.clone(), &lists()).map_err(failed)?;
+    remember(&run, &choice)?;
     show(
         state,
         &run,
@@ -752,6 +751,15 @@ pub fn choose(state: &Path, run_id: &str, chat: Option<&str>, choice: &str) -> R
     )
     .pop()
     .ok_or_else(|| die(format!("review {run_id} has no chat {chat}")))
+}
+
+/// Records `choice` as the one the review's next new Ask conversation starts with (next_choice).
+fn remember(run: &Path, choice: &Choice) -> Result<()> {
+    let _held = crate::lock::folder(run)?;
+    let path = run.join(NEXT_CHOICE);
+    fs::create_dir_all(path.parent().expect("a folder"))?;
+    eevee_os::fs::write_atomic(&path, fsx::pretty(&json!(choice)).as_bytes(), 0o600)?;
+    Ok(())
 }
 
 /// The AI, model, effort, and context budget a chat's settings choose (eevee_chat::choice); a chat

@@ -824,6 +824,9 @@ fn ask_choose_sets_the_next_messages_model() {
     assert_eq!(shown["id"], id.as_str());
     assert_eq!(shown["choice"], chosen);
     assert_eq!(c.chat(&id)["choice"], chosen);
+    // As Trubbish's chat does, it is also what the review's next new conversation starts with.
+    let shown: Value = serde_json::from_str(&c.w.ok(&["show", RUN_ID, "--asks"])).unwrap();
+    assert_eq!(shown["next_choice"], chosen);
 
     // The next message runs on it, resuming the same session.
     c.ok(&["--chat", &id, "and then?", "--wait"]);

@@ -382,7 +382,7 @@ enum Command {
     },
     /// Chooses the model, effort, and context budget, as JSON such as {"ai": "devin", "model": "m"},
     /// that the Ask conversation --chat names runs from its next message, printing it as show --asks
-    /// does; without --chat, the choice the review's new Ask conversations start with. Refused for a
+    /// does; either way the choice the review's new Ask conversations start with. Refused for a
     /// swarm agent's, a capture's, or the fix agent's chat, another AI than the chat's, a model or
     /// effort the AI doesn't list, and a budget it doesn't take (src/ask_chat.rs).
     #[command(name = "ask-choose")]

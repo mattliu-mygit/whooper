@@ -1558,14 +1558,15 @@ bin/wooper ask <run-id> --chat <id> --steer '<text>' | --steer-queued <qid>
 bin/wooper ask <run-id> --chat <id> --queue-edit <qid> '<text>' | --queue-remove <qid> | --queue-resume
 bin/wooper show <run-id> --asks                            # "chats": each in eevee-chat's format 1, its newest 80 items
 bin/wooper ask-choices [--refresh] <claude|codex|devin>    # the models and efforts the AI offers
-bin/wooper ask-choose <run-id> --chat <id> '<choice-json>' # its model, effort, and budget from its next message
-bin/wooper ask-choose <run-id> '<choice-json>'             # what the review's new conversations start with
+bin/wooper ask-choose <run-id> --chat <id> '<choice-json>' # its model, effort, and budget from its next message, and a new one's
+bin/wooper ask-choose <run-id> '<choice-json>'             # only what the review's new conversations start with
 ```
 
 `wooper show --asks` gives each chat its `choice` (`{"ai", "model", "effort", "context_budget"}`,
 the AI's own default for what it leaves out), its `level` as eevee names it (`auto` on this Mac,
 `full` on a provider, a job's own level), and its `place` (`mac` or `provider`); and the review's
-`next_choice`, what a new conversation starts with. A choice such as
+`next_choice`, what a new conversation starts with: the last choice `ask-choose` made, with
+`--chat` or without, as Trubbish's chat does. A choice such as
 `{"ai": "claude", "model": "sonnet", "effort": "high", "context_budget": 300000}` changes only the
 model, effort, and context budget (the size in tokens at which the agent compacts the
 conversation), never the level, and `ask-choose` refuses another AI than the chat's, which takes a
