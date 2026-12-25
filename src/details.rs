@@ -212,9 +212,13 @@ pub fn fetch(repo: &str, pr: i64) -> Result<std::result::Result<Value, String>> 
 }
 
 /// wooper details <run-id>: reads the details of the run's PR now, saves them in the run folder, and
-/// prints them; fails, keeping the details saved before, when the read fails.
+/// prints them; fails, keeping the details saved before, when the read fails, and for a review of
+/// local work, which has no PR.
 pub fn command(state: &Path, run_id: &str) -> Result<()> {
     let run = crate::status::run_dir(state, run_id, "wooper-details")?;
+    if crate::status::parse_local_run_id(run_id).is_some() {
+        crate::fail!("wooper-details: run {run_id} reviewed local work, which has no PR to read");
+    }
     let item = read_object(&run.join("run.json")).unwrap_or_default();
     let Some(repo) = str_of(&item, "repo") else {
         crate::fail!(

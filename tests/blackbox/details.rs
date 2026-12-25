@@ -162,6 +162,28 @@ fn a_failed_read_says_why_and_keeps_the_details_saved_before() {
     assert_eq!(d.calls().lines().count(), 2);
 }
 
+/// A review of local work has no PR, so details reads nothing from GitHub rather than asking for
+/// PR 0, as the page's read of a local review's missing details once did.
+#[test]
+fn details_of_local_work_reads_no_pr() {
+    let d = Details::new();
+    let local = "20310727T010246Z-local";
+    let run = d.w.state.join("runs").join(local);
+    fs::create_dir_all(&run).unwrap();
+    fs::write(
+        run.join("run.json"),
+        json!({"repo": REPO, "kind": "local", "run_id": local, "local": {"path": "/home/user/work", "branch": "main"}}).to_string(),
+    )
+    .unwrap();
+    let out = d.w.run(&["details", local]);
+    assert_eq!(out.status.code(), Some(1));
+    assert_eq!(
+        String::from_utf8_lossy(&out.stderr).trim(),
+        format!("wooper-details: run {local} reviewed local work, which has no PR to read")
+    );
+    assert_eq!(d.calls(), "");
+}
+
 #[test]
 fn a_review_saves_the_prs_details_as_it_starts_and_goes_on_when_the_read_fails() {
     let w = Wooper::new();

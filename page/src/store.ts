@@ -771,7 +771,8 @@ export function createPageStore(link: HostLink) {
       if (!shown || openRun() !== id) return;
       if (shown.diff_files) shown.diff = assemble(shown.diff_files, partsOf(id, shown.diff_stamp));
       if (shown.chats) shown.chats = withOlder(shown.chats);
-      if (shown.pr_details === null && shown.run?.repo && !detailsOnOpen.has(id)) {
+      // Local work has no PR to read details of.
+      if (shown.pr_details === null && shown.run?.repo && !shown.run.local && !detailsOnOpen.has(id)) {
         detailsOnOpen.add(id);
         void readDetails(id).catch(() => {});
       }

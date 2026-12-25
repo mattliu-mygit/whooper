@@ -170,6 +170,15 @@ describe("the Ask panel's PR tab", () => {
     expect(prPanel()).toHaveTextContent("ReviewersNone yet");
   });
 
+  it("reads no PR details for a review of local work, which has no PR", async () => {
+    const local = { path: "/home/user/widgets", branch: "search-v2", snapshot: true };
+    const host = openReview(NAME_RUN, { pr_details: null, run: { repo: "example-org/widgets", local } });
+    await walkthrough();
+    await waitFor(() => expect(host.calls("show-review").length).toBeGreaterThan(0));
+    await new Promise((settle) => setTimeout(settle, 50));
+    expect(host.calls("details")).toEqual([]);
+  });
+
   it("reads the PR's details once on its own when Wooper never read them, saying Loading images… meanwhile", async () => {
     let release: () => void = () => {};
     const held = new Promise<void>((go) => (release = go));
