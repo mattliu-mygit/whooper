@@ -1,11 +1,12 @@
-import type { GithubReview, ListedReview, QueuedRequest, ReviewList } from "./protocol";
+import type { GithubReview, ListedReview, ListStacks, QueuedRequest } from "./protocol";
 import { plural } from "./text";
 
 /** The list a stack is in: Reviews', with the reviews whooper request queued, or Past reviews'. */
 export type StackList = "reviews" | "past";
 
-/** Whether a review is in list: Reviews' holds those with an item, Past reviews' those the user removed. */
-export const inList = (review: ListedReview, list: StackList) => (list === "past" ? review.item === null : review.item !== null);
+/** What a list read gives a stack panel: the list's rows, its stacks and the reviews of their PRs the
+ * rows leave out, and for Reviews the queued requests. */
+export type ListData = ListStacks & { reviews: ListedReview[]; requests?: QueuedRequest[] };
 
 /** One PR of a whole stack as a list sees it: its place, bottom first; the title and draft its saved
  * stack gives, null without one; where Whooper has it, if anywhere: review, its newest review in
@@ -41,34 +42,41 @@ export function githubWords(review: GithubReview): string {
 
 const key = (repo: string | null | undefined, pr: number) => `${repo ?? ""}#${pr}`;
 
-/** The newest review of repo's PR pr that whooper reviews gives: in either list, or, for a PR of a
- * stack, the one the lists leave out (stack_reviews). */
-export const reviewOfPr = (listed: ReviewList, repo: string, pr: number): ListedReview | undefined =>
-  [...listed.reviews, ...(listed.stack_reviews ?? [])].find((review) => review.repo === repo && review.pr === pr);
+/** The newest review of repo's PR pr that the page read: a row of a list, or, for a PR of a list's
+ * stack, the one its rows leave out (stack_reviews). */
+export const reviewOfPr = (lists: readonly (ListData | null)[], repo: string, pr: number): ListedReview | undefined =>
+  lists.flatMap((list) => (list ? [...list.reviews, ...(list.stack_reviews ?? [])] : [])).find((review) => review.repo === repo && review.pr === pr);
 
-/** The user's GitHub review of repo's PR pr, from any stack whooper reviews gives the PR in; null
- * without one. */
-export function githubOf(listed: ReviewList, repo: string, pr: number): GithubReview | null {
-  for (const stacks of Object.values(listed.stacks ?? {}))
-    for (const stack of Object.values(stacks)) {
-      const found = stack.prs.find((p) => p.repo === repo && p.pr === pr);
-      if (found?.github) return found.github;
-    }
+/** The user's GitHub review of repo's PR pr, from any stack the page read the PR in; null without one. */
+export function githubOf(lists: readonly (ListData | null)[], repo: string, pr: number): GithubReview | null {
+  for (const list of lists)
+    for (const stacks of Object.values(list?.stacks ?? {}))
+      for (const stack of Object.values(stacks ?? {})) {
+        const found = stack.prs.find((p) => p.repo === repo && p.pr === pr);
+        if (found?.github) return found.github;
+      }
   return null;
 }
 
 /** The PRs of stack `id` in `list`, bottom first, as whooper reviews gives them (`stacks`): every one
- * the reviews' saved stacks know, whether the list shows it or not; null from an older Whooper, which
- * gives only the list's own PRs their places. */
-export function wholeStack(listed: ReviewList, list: StackList, id: string): StackPr[] | null {
-  const stack = listed.stacks?.[list]?.[id];
+ * the reviews' saved stacks know, whether the list's rows show it or not, each where whooper reviews
+ * says its newest review is (stack_reviews' list); null from an older Whooper, which gives only the
+ * list's own PRs their places. A review of the list that the rows leave out, as one the search or a
+ * page of Past reviews not read yet holds, counts as the list's. */
+export function wholeStack(data: ListData, list: StackList, id: string): StackPr[] | null {
+  const stack = data.stacks?.[list]?.[id];
   if (!stack) return null;
   const here = new Map<string, ListedReview>();
   const there = new Map<string, ListedReview>();
+  const outside = new Map<string, ListedReview>();
   // A local review (pr null) is in no stack.
-  for (const review of listed.reviews) if (review.pr !== null) (inList(review, list) ? here : there).set(key(review.repo, review.pr), review);
-  const outside = new Map((listed.stack_reviews ?? []).flatMap((review) => (review.pr === null ? [] : [[key(review.repo, review.pr), review] as const])));
-  const requests = new Map(list === "past" ? [] : (listed.requests ?? []).map((request) => [key(request.repo, request.pr), request]));
+  for (const review of data.reviews) if (review.pr !== null) here.set(key(review.repo, review.pr), review);
+  for (const review of data.stack_reviews ?? []) {
+    if (review.pr === null) continue;
+    const where = review.list === list ? here : review.list ? there : outside;
+    if (!here.has(key(review.repo, review.pr))) where.set(key(review.repo, review.pr), review);
+  }
+  const requests = new Map(list === "past" ? [] : (data.requests ?? []).map((request) => [key(request.repo, request.pr), request]));
   return stack.prs.map((p, i) => {
     const k = key(p.repo, p.pr);
     const review = here.get(k);

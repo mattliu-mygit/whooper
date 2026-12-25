@@ -336,8 +336,9 @@ fn the_lists_take_positions_size_and_prs_from_a_saved_stack_with_prs_they_leave_
     fs::write(run13.join("stack.json"), stack.to_string()).unwrap();
     w.ok(&["remove", &run_id(15)]);
     let listed: Value = serde_json::from_str(&w.ok(&["reviews"])).unwrap();
-    let place = |pr: i64| {
-        let r = listed["reviews"]
+    let past: Value = serde_json::from_str(&w.ok(&["reviews", "--past"])).unwrap();
+    let place = |list: &Value, pr: i64| {
+        let r = list["reviews"]
             .as_array()
             .unwrap()
             .iter()
@@ -347,14 +348,30 @@ fn the_lists_take_positions_size_and_prs_from_a_saved_stack_with_prs_they_leave_
         (s["id"].clone(), s["position"].clone(), s["size"].clone())
     };
     let id = json!(format!("{REPO}#10"));
-    assert_eq!(place(11), (id.clone(), json!(2), json!(6)));
-    assert_eq!(place(13), (id.clone(), json!(4), json!(6)));
+    assert_eq!(place(&listed, 11), (id.clone(), json!(2), json!(6)));
+    assert_eq!(place(&listed, 13), (id.clone(), json!(4), json!(6)));
     assert_eq!(
-        place(15),
+        place(&past, 15),
         (id.clone(), json!(6), json!(6)),
         "Past reviews too"
     );
+    // Each list gives the newest review of each stack PR its rows leave out, with the list that
+    // holds it: Reviews', 15's in Past reviews, and Past reviews', 11's and 13's in Reviews.
+    let held = |list: &Value| -> Vec<(i64, Value)> {
+        list["stack_reviews"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .map(|r| (r["pr"].as_i64().unwrap(), r["list"].clone()))
+            .collect()
+    };
+    assert_eq!(held(&listed), [(15, json!("past"))]);
+    assert_eq!(
+        held(&past),
+        [(11, json!("reviews")), (13, json!("reviews"))]
+    );
     let prs = |list: &str| -> Vec<(i64, Value, Value)> {
+        let listed = if list == "past" { &past } else { &listed };
         listed["stacks"][list][format!("{REPO}#10")]["prs"]
             .as_array()
             .unwrap()
@@ -437,7 +454,7 @@ fn the_lists_take_positions_size_and_prs_from_a_saved_stack_with_prs_they_leave_
             .iter()
             .all(|r| r["stack"].is_null())
     );
-    assert_eq!(listed["stacks"], json!({"reviews": {}, "past": {}}));
+    assert_eq!(listed["stacks"], json!({"reviews": {}}));
 }
 
 /// Makes branch in the test's origin from from, with files written, and returns its commit; GitHub's
@@ -776,11 +793,36 @@ fn the_lists_give_each_stack_pr_the_users_github_review_and_the_newest_review_of
     );
     assert_eq!(github(14), Value::Null, "the approval was dismissed since");
 
-    // With every review in the list, none is left out.
+    // Both are before the span, so no list holds them.
+    let lists: Vec<&Value> = listed["stack_reviews"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|r| &r["list"])
+        .collect();
+    assert_eq!(lists, [&Value::Null, &Value::Null]);
+
+    // In all time Reviews holds every review but 11's, which Past reviews holds; the page of Past
+    // reviews gives its stack, with the reviews in Reviews.
     let listed: Value = serde_json::from_str(&w.ok(&["reviews"])).unwrap();
-    assert_eq!(listed["stack_reviews"], json!([]));
+    let left: Vec<(i64, Value)> = listed["stack_reviews"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|r| (r["pr"].as_i64().unwrap(), r["list"].clone()))
+        .collect();
+    assert_eq!(left, [(11, json!("past"))]);
+    let past: Value = serde_json::from_str(&w.ok(&["reviews", "--past"])).unwrap();
     assert_eq!(
-        listed["stacks"]["past"][format!("{REPO}#10")]["prs"][1]["github"]["state"],
+        past["stacks"]["past"][format!("{REPO}#10")]["prs"][1]["github"]["state"],
         "approved"
     );
+    let mut left: Vec<(i64, Value)> = past["stack_reviews"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|r| (r["pr"].as_i64().unwrap(), r["list"].clone()))
+        .collect();
+    left.sort_by_key(|(pr, _)| *pr);
+    assert_eq!(left, [(13, json!("reviews")), (14, json!("reviews"))]);
 }

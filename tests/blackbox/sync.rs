@@ -655,13 +655,15 @@ unsafe extern "C" {
 /// A review's place in its stack: position, size, parent, and children.
 type Place = (i64, i64, Value, Value);
 
-/// Each review's stack in whooper reviews, by PR, or None.
+/// Each review's stack in whooper reviews and a page of --past, by PR, or None.
 fn stacks(w: &Whooper) -> Vec<(i64, Option<Place>)> {
     let listed: Value = serde_json::from_str(&w.ok(&["reviews"])).unwrap();
+    let past: Value = serde_json::from_str(&w.ok(&["reviews", "--past"])).unwrap();
     let mut out: Vec<_> = listed["reviews"]
         .as_array()
         .unwrap()
         .iter()
+        .chain(past["reviews"].as_array().unwrap())
         .map(|r| {
             let s = &r["stack"];
             (

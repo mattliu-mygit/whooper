@@ -204,10 +204,25 @@ enum Command {
         #[command(subcommand)]
         action: ReviewDecisionAction,
     },
-    /// Prints each PR's newest review that started since a time, and each older one that still waits on you, as JSON.
+    /// Prints each PR's newest review that started since a time, and each older one that still waits
+    /// on you, as JSON; with --past, a page of those you removed.
     Reviews {
         #[arg(long)]
         since: Option<String>,
+        /// A page of the reviews you removed that started since, newest first, which Past reviews
+        /// shows, in place of the Reviews tab's.
+        #[arg(long)]
+        past: bool,
+        /// With --past: only the reviews whose title, repo, PR number, author, or branch hold every
+        /// word of it, ignoring case.
+        #[arg(long, requires = "past")]
+        query: Option<String>,
+        /// With --past: the most reviews the page holds, 50 without it, at most 500.
+        #[arg(long, requires = "past", value_parser = clap::value_parser!(u64).range(1..=500))]
+        limit: Option<u64>,
+        /// With --past: the next_cursor the page before printed, for the page after it.
+        #[arg(long, requires = "past")]
+        cursor: Option<String>,
     },
     /// Queues another review of each PR, by a run ID or owner/repo#123, and asks whooper run to start
     /// it now; it unparks the PR, and unmarks it as done or removed.
@@ -1169,13 +1184,26 @@ fn run(cli: Cli) -> Result<()> {
                         expect,
                     },
                 )?,
-                Command::Reviews { since } => {
+                Command::Reviews {
+                    since,
+                    past,
+                    query,
+                    limit,
+                    cursor,
+                } => {
                     let since = since.as_deref().map(status::since_time).transpose()?;
                     let login = config::github_login(&config.values);
-                    println!(
-                        "{}",
-                        fsx::pretty(&status::list_reviews(&state, repos, &login, since)?)
-                    )
+                    let wanted = if past {
+                        status::Wanted::Past {
+                            query: query.as_deref().unwrap_or(""),
+                            limit: limit.map_or(status::PAST_LIMIT, |n| n as usize),
+                            cursor: cursor.as_deref(),
+                        }
+                    } else {
+                        status::Wanted::Reviews
+                    };
+                    let listed = status::list_reviews(&state, repos, &login, since, wanted)?;
+                    println!("{}", fsx::pretty(&listed))
                 }
                 Command::Rerun { item, pr_ref, full } => {
                     // Each rerun is queued first, then whooper run is asked once to start them all.
@@ -1289,7 +1317,9 @@ fn usage(command: &str) -> Option<&'static str> {
         "submit" => {
             "whooper-submit: usage: whooper submit <run-id> [--print] [--allow-mentions] [--approve-anyway] [--with-fixes] [--expect <fingerprint>] | <run-id> --post-only [--print | --expect <fingerprint>] | <run-id> --posted-by-hand"
         }
-        "reviews" => "usage: whooper reviews [--since <time>]",
+        "reviews" => {
+            "usage: whooper reviews [--since <time>] [--past [--query <text>] [--limit <n>] [--cursor <next_cursor>]]"
+        }
         "review-message" => {
             "usage: whooper review-message show <run-id> | edit <run-id> (<text> | --file <path>) [--was <sha256>] [--print] [--expect <fingerprint>] | comment <run-id> (<text> | --file <path>) [--print] [--expect <fingerprint>]"
         }

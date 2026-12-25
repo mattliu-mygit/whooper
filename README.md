@@ -696,6 +696,7 @@ reads format 2 alone; whooper-status's header lists each field of both.
 
 ```sh
 bin/whooper reviews --since 2031-07-30   # each PR's newest review since then, and each older one that waits on you
+bin/whooper reviews --since 2031-07-30 --past [--query <text>] [--limit 50] [--cursor <next_cursor>]   # a page of those you removed
 ```
 
 whooper-reviews lists what [Whooper's page](#whoopers-page) shows, with none left out: one review per
@@ -705,10 +706,22 @@ started earlier and still waits on you, so a short window never hides one. A PR'
 rows: they are earlier attempts, which `whooper show <run-id> --versions` lists and the review's page opens from its
 version menu. So a PR whose review failed at 3:02 PM, was interrupted at 3:20 PM, and succeeded at
 3:31 PM lists once, as the 3:31 PM review, and no longer shows in Review failed. Each review has the
-fields whooper-status gives it and `item`, its status format 2 item, or null once you removed it. For
+fields whooper-status gives it and `item`, its status format 2 item. For
 example, with `--since` this morning, a review of #12 that ended yesterday with a finding and still
-waits on you is listed after today's, in group `look`, while yesterday's parked review of #13 is not. It prints `since` as it read it, in local time. It reads
-files only, as whooper-status does. Prompting Time runs it as the manifest's `reviews` action.
+waits on you is listed after today's, in group `look`, while yesterday's parked review of #13 is not.
+A review you removed is no row: `removed` counts those of the span, which Past reviews holds. It
+prints `since` as it read it, in local time. It reads files only, as whooper-status does. Prompting
+Time runs it as the manifest's `reviews` action.
+
+With `--past` it prints a page of the reviews of the span you removed, newest first, for Past
+reviews, in place of the Reviews tab's: those whose title, repo, PR number (`#12`, `12`, or
+`example-repo#12`), author (`@alice`), or branch (the PR's head branch as the last sync read it, or
+local work's branch and folder) hold every word of `--query`, ignoring case; at most `--limit`, 50
+without it and 500 at most; and after `--cursor`, the `next_cursor` the page before printed. Beside
+`reviews` it prints `total`, how many match, `query`, and `next_cursor`, null after the last page. Each
+review has `item` null. Whooper decides which list holds a review, so the page reads none it doesn't
+show: in a span of 30 days with 650 reviews, 640 of them removed, the Reviews tab's read went from
+1.2 MB to 22 KB, and Past reviews reads 50 at a time.
 
 To stay fast however long the span, whooper-reviews lists `<state>/runs` once and reads the files of
 only the runs that can be rows, from the names: a run's ID starts with the time it started and ends
@@ -2426,7 +2439,8 @@ requests, and Past reviews' removed ones; without a `stack.json`, a PR the list 
 never reviewed, splits its stack there. A stack linked only by its PRs' descriptions, as ghstack's,
 shows in the lists only as far as their branches link it.
 
-whooper-reviews also gives `stacks`: for `reviews` and `past`, each stack of that list by `id`, with
+whooper-reviews also gives `stacks`: for its list, `reviews`, or `past` with `--past`, each stack of
+that list's rows by `id`, with
 `prs`, its PRs bottom first, each `repo`, `pr`, the `title` and `draft` its `stack.json` saved
 (null without one), and `github`, your own review of the PR on GitHub, or null; and `cut`, true when
 a read that saved one of them stopped at 40 PRs. `github` is `state` (`approved`, `commented`, or
@@ -2435,8 +2449,10 @@ past it since, and `new_commits`, how many commits came after it by the last syn
 takes the newest of what it knows: the reviews you posted with whooper submit, the reviewers in the
 `pr-details.json` that reviews and syncs read, and the reviews in the newest `stack.json`; a read
 that no longer finds yours, as after GitHub dismissed it, makes it null. Beside them,
-`stack_reviews` gives the newest review of each PR of those stacks that `reviews` leaves out, as one
-from before `--since` that waits on no one, removed or not.
+`stack_reviews` gives the newest review of each PR of those stacks that its rows leave out, each with
+`list`, the list that holds it for the span: `reviews`, `past` for one you removed, or null for neither,
+as one from before `--since` that waits on no one. The stack panel opens them, and a list's stack
+counts those of the other list, "2 in Past reviews".
 
 The page shows each stack as one block in each section, its rows at their places in the whole stack;
 when one author wrote two or more of its rows there, its header says `by @alex` once and the rows
@@ -2585,9 +2601,14 @@ runs once. A stack panel's request for a PR Whooper never reviewed asks for re-r
 slots free.`, and each queued PR shows in Reviewing, as `Review starting… · 2 of 4 in stack`, or
 `Review queued · 1 ahead`, a row that opens the PR on GitHub until its
 review starts. Escape or Cancel closes the box, and why anything failed shows as
-`Failed:` in red. Past
+`Failed:` in red. Reviews' line counts the span's reviews you removed, such as `· 641 removed`,
+which opens Past reviews. Past
 reviews, at `/past`, lists the reviews of the same span that you removed, which a row's ⋯ menu or the
-section's link, such as `Restore all 5 to the list`, restores. Both tabs have one row per pull request,
+section's link, such as `Restore all 5 to the list`, restores. Whooper sends them 50 at a time
+(`whooper reviews --past`): the section's header counts them all, `Removed · 641`, its actions run on
+the rows read, `Restore 50 of 641 to the list`, and Show 50 more reads the next page. Its search goes to
+Whooper a quarter second after you stop typing, which finds a review by title, repo, PR number,
+author, or branch among them all. Both tabs have one row per pull request,
 its newest review, so the counts, `3 of 7`, and select-all count pull requests: an earlier review of a
 pull request, such as an attempt that failed before a newer one succeeded, is no row, and opens from
 the newer review's version menu, `Review 2 · 426396c · 11:36 AM ▾`. Causes, at `/causes`, lists each cause

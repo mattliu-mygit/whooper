@@ -174,6 +174,27 @@ describe("the span the lists show, and their counts", () => {
     expect(screen.getByRole("button", { name: "All time" })).toBeInTheDocument();
   });
 
+  it("counts the span's removed reviews, which Past reviews reads a page at a time and searches through Whooper", async () => {
+    const removed = (pr: number) => [review(pr, morning(pr), { removed_by_user: true, needs_you: false })[0], null] as [StatusReview, null];
+    const host = renderWithFakeHost({ openOnReady: "/", status: statusOf(look(1), removed(60), removed(61), removed(62)) });
+    await list("Needs a look");
+    // The Reviews tab's read holds no removed review, only how many.
+    expect(allRows()).toHaveLength(1);
+    expect(line()).toHaveTextContent(/^1 review from today · 3 removed$/);
+    click(within(line() as HTMLElement).getByRole("button", { name: "3 removed" }));
+    await list("Removed");
+    const midnight = new Date(2031, 6, 27).toISOString();
+    expect(host.calls("reviews").at(-1)).toEqual(["--past", "--since", midnight, "--limit", "50"]);
+    expect(titles(document)).toEqual(["Change number 62", "Change number 61", "Change number 60"]);
+    // A search reads once, a moment after the last keystroke, and shows what Whooper found.
+    const box = screen.getByRole("searchbox", { name: "Search past reviews" });
+    dom.input(box, { target: { value: "number 6" } });
+    dom.input(box, { target: { value: "number 61" } });
+    await waitFor(() => expect(titles(document)).toEqual(["Change number 61"]));
+    expect(host.calls("reviews").filter((args) => args.includes("--query"))).toEqual([["--past", "--since", midnight, "--query", "number 61", "--limit", "50"]]);
+    expect(line()).toHaveTextContent("1 past review from today matches “number 61”");
+  });
+
   it("keeps the span's rows while the read of a wider span runs, busy, then shows the wider span's", async () => {
     let held = false;
     let release = () => {};
@@ -322,8 +343,12 @@ describe("the sections, one per status", () => {
     await said(/^Removed 64 reviews from the list\.$/);
     click(tab("Past reviews"));
     await list("Removed");
+    // Whooper sends them 50 at a time: the header counts all 64, and the actions run on those read.
     expect(headings()).toEqual(["Removed · 64"]);
-    expect(link("removed")).toHaveTextContent(/^Restore all 64 to the list$/);
+    expect(link("removed")).toHaveTextContent(/^Restore 50 of 64 to the list$/);
+    click(screen.getByRole("button", { name: "Show 14 more" }));
+    await waitFor(() => expect(link("removed")).toHaveTextContent(/^Restore all 64 to the list$/));
+    expect(screen.queryByRole("button", { name: /^Show \d+ more$/ })).toBeNull();
     // Rerun, the section's other action, is in its ⋯ menu.
     click(screen.getByRole("button", { name: "Actions for Removed" }));
     expect((await screen.findAllByRole("menuitem")).map((item) => item.textContent)).toContain("Rerun all 64");

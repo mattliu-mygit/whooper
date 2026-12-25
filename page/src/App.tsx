@@ -150,7 +150,7 @@ export function App(props: { store: PageStore }) {
                   },
                 );
                 // The open review's place in its stack, as its list finds it, for the header's Stack chip.
-                const stack = () => store.state.listed?.reviews.find((r) => r.run_id === runId)?.stack ?? null;
+                const stack = () => [store.state.listed, store.state.past].flatMap((list) => list?.reviews ?? []).find((r) => r.run_id === runId)?.stack ?? null;
                 let content: HTMLDivElement | undefined;
                 let body: HTMLDivElement | undefined;
                 const find = createFind();

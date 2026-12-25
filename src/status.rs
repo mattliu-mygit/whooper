@@ -2249,24 +2249,120 @@ pub fn since_time(text: &str) -> Result<Timestamp> {
     }
 }
 
-/// What whooper-reviews prints for Whooper's page: one review per PR, its newest run, when that run
-/// started at or after since, or always without since, or when it started before since and waits on
-/// the user, so that no window leaves one out; newest first. A PR's older runs are left out: they are
-/// earlier attempts, which the review's page reaches from whooper show --versions, and a run that
-/// failed before a newer one succeeded no longer needs the user. Each has the fields whooper status
-/// --reviews gives its reviews and item, its status format 2 item, or null once the user removed it.
-/// It prints the whole window at once, about 1 KB a review, so Prompting Time's 8 MiB output limit
-/// holds about 8,000; page the output if a window nears that.
-/// Beside them it gives the queued requests, the reviews that start soon (queued, as whooper-status
-/// gives them), and the lists' stacks, each PR with the user's own GitHub review of it (github,
-/// github_review); and stack_reviews, the newest review of each PR in those stacks that reviews leaves
-/// out, before since and waiting on no one, which the stack panel opens. login is [user] github_login.
+/// Which of the page's lists whooper reviews prints (list_reviews).
+pub enum Wanted<'a> {
+    /// The Reviews tab's: every review it shows.
+    Reviews,
+    /// A page of the Past reviews tab's, the reviews the user removed, newest first: those that
+    /// match query, at most limit, after cursor, the run_id the page before ended with.
+    Past {
+        query: &'a str,
+        limit: usize,
+        cursor: Option<&'a str>,
+    },
+}
+
+/// How many rows a page of Past reviews holds when the page names none; --limit takes up to 500.
+pub const PAST_LIMIT: usize = 50;
+
+/// The list of the page's that holds a review for the span, which whooper reviews decides so the page
+/// needs no review it doesn't show: Reviews, for a PR's newest review that started since the span's
+/// start, or before it and still waits on the user; Past, for one the user removed that started
+/// since; none for any other, as one before since that waits on no one.
+#[derive(Clone, Copy, PartialEq)]
+enum List {
+    Reviews,
+    Past,
+}
+
+impl List {
+    fn of(removed: bool, in_window: bool, waits: bool) -> Option<List> {
+        match (removed, in_window) {
+            (true, true) => Some(List::Past),
+            (true, false) => None,
+            (false, _) => (in_window || waits).then_some(List::Reviews),
+        }
+    }
+
+    fn name(list: Option<List>) -> Value {
+        match list {
+            Some(List::Reviews) => json!("reviews"),
+            Some(List::Past) => json!("past"),
+            None => Value::Null,
+        }
+    }
+}
+
+/// A PR's newest run, with its review as whooper reviews prints it and the list that holds it.
+struct Newest<'a> {
+    review: Object,
+    run: &'a RunFolder,
+    list: Option<List>,
+}
+
+/// Whether every word of query, ignoring case, is in what a user would search a review by: its
+/// title, repo, PR number (#123 or 123, and widgets#123), author (@name), and branch, its PR's head
+/// branch as the last sync read it, or local work's branch and folder.
+fn matches_query(review: &Object, branch: Option<&str>, query: &str) -> bool {
+    let repo = str_of(review, "repo").unwrap_or("");
+    let pr = review.get("pr").and_then(Value::as_i64);
+    let local = review.get("local").filter(|l| l.is_object());
+    let haystack = [
+        str_of(review, "title").map(String::from),
+        Some(repo.to_string()),
+        pr.map(|pr| format!("{}#{pr}", repo.rsplit('/').next().unwrap_or(""))),
+        str_of(review, "author").map(|a| format!("@{a}")),
+        branch.map(String::from),
+        local.and_then(|l| l["branch"].as_str()).map(String::from),
+        local.and_then(|l| l["path"].as_str()).map(String::from),
+    ]
+    .into_iter()
+    .flatten()
+    .collect::<Vec<_>>()
+    .join(" ")
+    .to_lowercase();
+    query
+        .to_lowercase()
+        .split_whitespace()
+        .all(|word| haystack.contains(word))
+}
+
+/// What whooper-reviews prints for Whooper's page, the reviews one of its lists shows (List): one
+/// review per PR, its newest run, or per local checkout and branch, newest first. A PR's older runs
+/// are left out: they are earlier attempts, which the review's page reaches from whooper show
+/// --versions, and a run that failed before a newer one succeeded no longer needs the user. Each has
+/// the fields whooper status --reviews gives its reviews and item, its status format 2 item, or null
+/// once the user removed it.
+///
+/// For Reviews, every review the Reviews tab holds (since is the span's start, or none for all time),
+/// with removed, how many reviews of the span the user removed, which Past reviews holds; beside them
+/// the queued requests and the reviews that start soon (queued, as whooper-status gives them). About
+/// 1 KB a review, so Prompting Time's 8 MiB output limit holds about 8,000; page them if a span nears
+/// that, as Past does.
+///
+/// For Past, one page of the reviews of the span the user removed that match query, newest first,
+/// with next_cursor, the run_id to pass for the next page, null after the last, and total, how many
+/// match.
+///
+/// Either gives the list's stacks, each PR with the user's own GitHub review of it (github,
+/// github_review), and stack_reviews, the newest review of each PR of those stacks that the rows
+/// leave out, each with the list that holds it ("reviews", "past", or null for neither, as one before
+/// since that waits on no one), which the stack panel opens and counts. login is [user] github_login.
 pub fn list_reviews(
     state: &Path,
     repos: &crate::config::Reviewed,
     login: &str,
     since: Option<Timestamp>,
+    wanted: Wanted,
 ) -> Result<Value> {
+    if let Wanted::Past {
+        cursor: Some(cursor),
+        ..
+    } = wanted
+        && !is_run_id(cursor)
+    {
+        fail!("whooper-reviews: --cursor takes the next_cursor a page printed, not {cursor}")
+    }
     let Runs {
         prs: runs,
         local,
@@ -2276,11 +2372,11 @@ pub fn list_reviews(
         run.newest && (!run.local || since.is_none_or(|s| run.started >= s))
     })?;
     let now = fsx::now();
-    let mut newer = HashSet::new();
-    let mut listed: Vec<(Object, Option<&Object>)> = Vec::new();
-    let mut listed_runs: Vec<&RunFolder> = Vec::new();
+    // Each PR's newest run with its review and the list that holds it, newest first.
+    let mut seen = HashSet::new();
+    let mut entries: Vec<Newest> = Vec::new();
     for run in &runs {
-        if !newer.insert(pr_of(run)) {
+        if !seen.insert(pr_of(run)) {
             continue;
         }
         let mut review = reader.record(run, false);
@@ -2289,35 +2385,117 @@ pub fn list_reviews(
         let waits = item
             .as_ref()
             .is_some_and(|i| NEEDS_YOU.iter().any(|g| i["group"] == *g));
-        if in_window || waits {
-            review.insert("item".into(), item.unwrap_or(Value::Null));
-            listed.push((review, run.summary["item"].as_object()));
-            listed_runs.push(run);
-        }
+        let list = List::of(item.is_none(), in_window, waits);
+        review.insert("item".into(), item.unwrap_or(Value::Null));
+        entries.push(Newest { review, run, list });
     }
-    let mut requests: Vec<Object> = reader
-        .requests()
+    let locals: Vec<Object> = local_reviews(&local, &reader)
         .into_iter()
-        .filter_map(|r| r.as_object().cloned())
+        .map(|mut review| {
+            let item =
+                crate::decide::section(&review).map(|group| review_item(&review, group, &now));
+            review.insert("item".into(), item.unwrap_or(Value::Null));
+            review.insert("stack".into(), Value::Null);
+            review
+        })
         .collect();
-    let listed_prs: HashSet<(Option<String>, i64)> = listed_runs.iter().map(|r| pr_of(r)).collect();
-    // The stacks of each list apart: Reviews, with the queued requests, and Past reviews; both take
-    // the PRs of every stack the listed runs saved.
+    let listed = |list: List| move |entry: &&Newest| entry.list == Some(list);
+    // The stacks the reviews of either list saved, which each list's stacks take every PR of.
     let mut files = list_files_index(state);
     files.keep(all.iter().map(|run| run.name.clone()).collect());
-    let saved = SavedStacks::of(listed_runs, &mut files);
-    let (mut current, mut past): (Vec<_>, Vec<_>) = listed
-        .iter_mut()
-        .map(|(review, run)| (review, *run))
-        .partition(|(review, _)| !review["item"].is_null());
-    current.extend(requests.iter_mut().map(|r| (r, None)));
-    let mut stacks = json!({
-        "reviews": reader.set_stacks(&mut current, &saved),
-        "past": reader.set_stacks(&mut past, &saved),
-    });
-    // Each stack PR's user review on GitHub, and the newest review of each stack PR the lists leave
-    // out, as one before since that waits on no one, which the stack panel opens rather than calling
-    // the PR not reviewed.
+    let saved = SavedStacks::of(
+        entries.iter().filter(|e| e.list.is_some()).map(|e| e.run),
+        &mut files,
+    );
+    let branch_of = |review: &Object| {
+        let key = (
+            str_of(review, "repo")?.to_string(),
+            review.get("pr")?.as_i64()?,
+        );
+        reader.synced.get(&key)?.get("head_ref")?.as_str()
+    };
+    let mut out = json!({"since": since.map(|s| local_time(s.as_second()))});
+    // The rows, the list's stacks, and the runs of the rows.
+    let (rows, list, stacks, shown): (Vec<Object>, &str, Object, HashSet<String>) = match wanted {
+        Wanted::Reviews => {
+            let mut requests: Vec<Object> = reader
+                .requests()
+                .into_iter()
+                .filter_map(|r| r.as_object().cloned())
+                .collect();
+            let mut rows: Vec<(Object, Option<&Object>)> = entries
+                .iter()
+                .filter(listed(List::Reviews))
+                .map(|e| (e.review.clone(), e.run.summary["item"].as_object()))
+                .collect();
+            let mut current: Vec<(&mut Object, Option<&Object>)> = rows
+                .iter_mut()
+                .map(|(review, item)| (review, *item))
+                .collect();
+            current.extend(requests.iter_mut().map(|r| (r, None)));
+            let stacks = reader.set_stacks(&mut current, &saved);
+            let removed = entries.iter().filter(listed(List::Past)).count()
+                + locals.iter().filter(|r| r["item"].is_null()).count();
+            out["removed"] = json!(removed);
+            out["requests"] = json!(requests);
+            out["queued"] = json!(reader.queue.iter().map(Queued::to_json).collect::<Vec<_>>());
+            let mut rows: Vec<Object> = rows.into_iter().map(|(r, _)| r).collect();
+            rows.extend(locals.iter().filter(|r| !r["item"].is_null()).cloned());
+            let shown = rows
+                .iter()
+                .filter_map(|r| str_of(r, "run_id").map(String::from))
+                .collect();
+            (rows, "reviews", stacks, shown)
+        }
+        Wanted::Past {
+            query,
+            limit,
+            cursor,
+        } => {
+            // The removed reviews that match, newest first: a run's name starts with when it started.
+            let mut found: Vec<(&Object, Option<&Object>)> = entries
+                .iter()
+                .filter(listed(List::Past))
+                .map(|e| (&e.review, e.run.summary["item"].as_object()))
+                .chain(
+                    locals
+                        .iter()
+                        .filter(|r| r["item"].is_null())
+                        .map(|r| (r, None)),
+                )
+                .filter(|(review, _)| matches_query(review, branch_of(review), query))
+                .collect();
+            found.sort_by(|a, b| str_of(b.0, "run_id").cmp(&str_of(a.0, "run_id")));
+            out["query"] = json!(query);
+            out["total"] = json!(found.len());
+            let mut after = found.into_iter().filter(|(review, _)| {
+                cursor.is_none_or(|c| str_of(review, "run_id").is_some_and(|id| id < c))
+            });
+            let mut page: Vec<(Object, Option<&Object>)> = after
+                .by_ref()
+                .take(limit)
+                .map(|(review, item)| (review.clone(), item))
+                .collect();
+            out["next_cursor"] = match after.next() {
+                Some(_) => json!(page.last().and_then(|(r, _)| str_of(r, "run_id"))),
+                None => Value::Null,
+            };
+            let mut rows: Vec<(&mut Object, Option<&Object>)> = page
+                .iter_mut()
+                .map(|(review, item)| (review, *item))
+                .collect();
+            let stacks = reader.set_stacks(&mut rows, &saved);
+            let rows: Vec<Object> = page.into_iter().map(|(r, _)| r).collect();
+            let shown = rows
+                .iter()
+                .filter_map(|r| str_of(r, "run_id").map(String::from))
+                .collect();
+            (rows, "past", stacks, shown)
+        }
+    };
+    // Each stack PR's user review on GitHub, and the newest review of each stack PR the rows leave
+    // out, with the list that holds it, which the stack panel opens rather than calling the PR not
+    // reviewed, and counts in the other list.
     let mut by_pr: HashMap<(Option<String>, i64), Vec<&Path>> = HashMap::new();
     for run in all.iter().filter(|run| !run.local) {
         by_pr
@@ -2325,74 +2503,62 @@ pub fn list_reviews(
             .or_default()
             .push(&run.path);
     }
-    let newest: HashMap<(Option<String>, i64), &RunFolder> =
-        runs.iter().map(|run| (pr_of(run), run)).collect();
+    let newest: HashMap<(Option<String>, i64), &Newest> = entries
+        .iter()
+        .map(|entry| (pr_of(entry.run), entry))
+        .collect();
+    let mut stacks = Value::Object(stacks);
     let mut github: HashMap<(String, i64), Value> = HashMap::new();
     let mut stack_reviews = vec![];
-    for list in ["reviews", "past"] {
-        let entries = stacks[list]
-            .as_object_mut()
-            .into_iter()
-            .flat_map(|s| s.values_mut())
-            .filter_map(|stack| stack["prs"].as_array_mut())
-            .flatten();
-        for entry in entries {
-            let (Some(repo), Some(pr)) = (
-                entry["repo"].as_str().map(String::from),
-                entry["pr"].as_i64(),
-            ) else {
-                continue;
-            };
+    let entries_of = stacks
+        .as_object_mut()
+        .into_iter()
+        .flat_map(|s| s.values_mut())
+        .filter_map(|stack| stack["prs"].as_array_mut())
+        .flatten();
+    for entry in entries_of {
+        let (Some(repo), Some(pr)) = (
+            entry["repo"].as_str().map(String::from),
+            entry["pr"].as_i64(),
+        ) else {
+            continue;
+        };
+        let key = (repo, pr);
+        if !github.contains_key(&key) {
             let pr_runs = by_pr
-                .get(&(Some(repo.clone()), pr))
+                .get(&(Some(key.0.clone()), pr))
                 .map_or(&[][..], Vec::as_slice);
-            let key = (repo, pr);
-            if !github.contains_key(&key) {
-                let r = Ref {
-                    repo: key.0.clone(),
-                    pr,
-                };
-                let pr_files: Vec<Value> = pr_runs
-                    .iter()
-                    .map(|run| files.value(&fsx::name_of(run), || list_files(run)))
-                    .collect();
-                let found = github_review(
-                    login,
-                    &pr_files,
-                    saved.info.get(&r),
-                    reader.synced.get(&key),
-                );
-                github.insert(key.clone(), found);
-                if let Some(run) = newest
-                    .get(&(Some(key.0.clone()), pr))
-                    .filter(|run| !listed_prs.contains(&pr_of(run)))
-                {
-                    let mut review = reader.record(run, false);
-                    let item = crate::decide::section(&review)
-                        .map(|group| review_item(&review, group, &now));
-                    review.insert("item".into(), item.unwrap_or(Value::Null));
-                    review.insert("stack".into(), Value::Null);
-                    stack_reviews.push(review);
-                }
+            let r = Ref {
+                repo: key.0.clone(),
+                pr,
+            };
+            let pr_files: Vec<Value> = pr_runs
+                .iter()
+                .map(|run| files.value(&fsx::name_of(run), || list_files(run)))
+                .collect();
+            let found = github_review(
+                login,
+                &pr_files,
+                saved.info.get(&r),
+                reader.synced.get(&key),
+            );
+            github.insert(key.clone(), found);
+            if let Some(found) = newest
+                .get(&(Some(key.0.clone()), pr))
+                .filter(|e| str_of(&e.review, "run_id").is_none_or(|id| !shown.contains(id)))
+            {
+                let mut review = found.review.clone();
+                review.insert("stack".into(), Value::Null);
+                review.insert("list".into(), List::name(found.list));
+                stack_reviews.push(review);
             }
-            entry["github"] = github[&key].clone();
         }
+        entry["github"] = github[&key].clone();
     }
-    let mut reviews: Vec<Object> = listed.into_iter().map(|(r, _)| r).collect();
-    for mut review in local_reviews(&local, &reader) {
-        let item = crate::decide::section(&review).map(|group| review_item(&review, group, &now));
-        review.insert("item".into(), item.unwrap_or(Value::Null));
-        review.insert("stack".into(), Value::Null);
-        reviews.push(review);
-    }
-    Ok(json!({
-        "since": since.map(|s| local_time(s.as_second())),
-        "reviews": reviews,
-        "requests": requests,
-        "queued": reader.queue.iter().map(Queued::to_json).collect::<Vec<_>>(),
-        "stacks": stacks,
-        "stack_reviews": stack_reviews,
-    }))
+    out["reviews"] = json!(rows);
+    out["stacks"] = json!({ list: stacks });
+    out["stack_reviews"] = json!(stack_reviews);
+    Ok(out)
 }
 
 /// The states of the user's own GitHub review that the stack panel names; a dismissed review is none.

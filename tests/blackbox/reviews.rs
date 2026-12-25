@@ -1783,6 +1783,52 @@ fn listed_groups(listed: &Value) -> Vec<Value> {
 }
 
 #[test]
+fn reviews_past_pages_the_removed_reviews_newest_first_and_searches_them() {
+    let r = Reviews::new();
+    let runs: Vec<PathBuf> = (6..=8)
+        .map(|pr| {
+            let run = r.run((pr - 5) * HOUR, pr);
+            r.finish(&run, "look_first", vec![], "");
+            assert!(
+                r.command(&["remove", &Reviews::name(&run)])
+                    .status
+                    .success()
+            );
+            run
+        })
+        .collect();
+    let names: Vec<Value> = runs
+        .iter()
+        .map(|run| json!([Reviews::name(run), null]))
+        .collect();
+    assert_eq!(r.listed(&[])["removed"], 3);
+    // Two at a time, newest first, then the rest after the first page's cursor.
+    let first = r.listed(&["--past", "--limit", "2"]);
+    assert_eq!(listed_groups(&first), names[..2]);
+    assert_eq!(first["total"], 3);
+    assert_eq!(first["next_cursor"], Reviews::name(&runs[1]));
+    let cursor = first["next_cursor"].as_str().unwrap().to_string();
+    let second = r.listed(&["--past", "--limit", "2", "--cursor", &cursor]);
+    assert_eq!(listed_groups(&second), names[2..]);
+    assert!(second["next_cursor"].is_null());
+    // The search finds a PR by its repo and number, ignoring case, and every word must match.
+    for (query, found) in [
+        ("Example-Repo#7", &names[1..2]),
+        ("#8 alice", &names[2..]),
+        ("#8 bob", &[][..]),
+    ] {
+        let page = r.listed(&["--past", "--query", query]);
+        assert_eq!(listed_groups(&page), found, "{query}");
+        assert_eq!(page["total"], found.len(), "{query}");
+        assert_eq!(page["query"], query);
+    }
+    let bad = r.command(&["reviews", "--past", "--cursor", "not-a-run"]);
+    assert!(!bad.status.success());
+    assert!(String::from_utf8_lossy(&bad.stderr).contains("--cursor takes the next_cursor"));
+    assert!(!r.command(&["reviews", "--query", "x"]).status.success());
+}
+
+#[test]
 fn reviews_lists_each_prs_newest_review_since_a_time_and_each_older_one_that_still_waits_on_you() {
     let r = Reviews::new();
     // In the window, the day before now: PR 3's newest review and the one it replaced, which is no
@@ -1809,18 +1855,28 @@ fn reviews_lists_each_prs_newest_review_since_a_time_and_each_older_one_that_sti
     let since = r.now - 24 * HOUR;
     let listed = r.listed(&["--since", &local(since)]);
     assert_eq!(listed["since"], local(since));
+    // The removed review is no row of the Reviews tab's, which counts it; a page of --past holds it.
     assert_eq!(
         listed_groups(&listed),
         [
-            json!([Reviews::name(&removed), null]),
             json!([Reviews::name(&newest), "look"]),
             json!([Reviews::name(&waits), "look"]),
             json!([Reviews::name(&waits_too), "failed"]),
         ]
     );
+    assert_eq!(listed["removed"], 1);
+    let past = r.listed(&["--since", &local(since), "--past"]);
+    assert_eq!(
+        listed_groups(&past),
+        [json!([Reviews::name(&removed), null])]
+    );
+    assert_eq!(
+        (&past["total"], &past["next_cursor"]),
+        (&json!(1), &Value::Null)
+    );
     // Each review has the fields whooper status gives it, and its item is the one status lists.
     let status = r.status();
-    let first = &listed["reviews"][1];
+    let first = &listed["reviews"][0];
     let mut fields = first.clone();
     fields.as_object_mut().unwrap().remove("item");
     let in_status = status["reviews"]
@@ -1843,7 +1899,6 @@ fn reviews_lists_each_prs_newest_review_since_a_time_and_each_older_one_that_sti
     assert_eq!(
         listed_groups(&all),
         [
-            json!([Reviews::name(&removed), null]),
             json!([Reviews::name(&newest), "look"]),
             json!([Reviews::name(&waits), "look"]),
             json!([Reviews::name(&skipped), "parked"]),
@@ -1888,7 +1943,7 @@ fn reviews_lists_each_prs_newest_review_since_a_time_and_each_older_one_that_sti
         (
             Some(1),
             String::new(),
-            "usage: whooper reviews [--since <time>]\n".into()
+            "usage: whooper reviews [--since <time>] [--past [--query <text>] [--limit <n>] [--cursor <next_cursor>]]\n".into()
         )
     );
 }

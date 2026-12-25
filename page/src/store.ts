@@ -23,6 +23,7 @@ import {
   type Review,
   type RequestResult,
   type SavedImage,
+  type PastList,
   type ReviewList,
   type DiffParts,
   type Shown,
@@ -34,6 +35,7 @@ import {
 import type { FeedbackState } from "solid-ditto";
 import { keepSame } from "./same";
 import { heldWith, withHeld, type Held } from "./chatWindow";
+import type { ListData } from "./stacks";
 import { assemble, changedPaths, firstPaths, nextBatch, partsArg, type ReadParts } from "./diffParts";
 import { warm } from "./highlighter";
 import { commentLabel, TITLE } from "./text";
@@ -92,6 +94,13 @@ export interface PageState {
   /** The span listed holds, which the lists' counts name: it trails span while the read of a span the
    * user just picked runs, so the rows of the span before stay until the new ones arrive. */
   listedSpan: Span;
+  /** The pages of Past reviews the page read for pastFor's span and search, every one so far in
+   * order, or null before the Past reviews tab first shows. */
+  past: PastList | null;
+  /** The span and search past holds, which trail span and the search box while a read runs. */
+  pastFor: { span: Span; query: string } | null;
+  /** Whether a read of Past reviews runs: the first page's or a next page's. */
+  pastReading: boolean;
   /** What whooper-show printed for the open review, or null while it is read. */
   shown: Shown | null;
   /** Every review of the open review's PR, or of its checkout's branch for local work, newest first, as
@@ -377,6 +386,12 @@ export const HEAD_CHECK_MS = 60_000;
  * While reviews run, Prompting Time says files changed every 250 ms or so, and a read of the status
  * can take seconds. */
 export const GATHER_MS = 300;
+
+/** How many Past reviews a page of whooper reviews --past holds, the most a read of the pages the page
+ * holds asks for again, and how long after the last keystroke in its search box the page searches. */
+export const PAST_PAGE = 50;
+export const PAST_MAX = 500;
+export const PAST_SEARCH_MS = 250;
 /** How many times a read runs before the page says why it failed, and how long it waits between
  * them, since a read may fail for a moment, as when Whooper's status meets a review rewriting a file. */
 export const READ_TRIES = 3;
@@ -429,6 +444,9 @@ export function createPageStore(link: HostLink) {
     span: "today",
     listed: null,
     listedSpan: "today",
+    past: null,
+    pastFor: null,
+    pastReading: false,
     shown: null,
     versions: null,
     review: null,
@@ -620,6 +638,54 @@ export function createPageStore(link: HostLink) {
   function readLists() {
     void readStatus();
     void readReviews();
+    if (placeOf(route)?.kind === "past") void readPast();
+  }
+
+  // Past reviews: the search the box holds, which the page reads PAST_SEARCH_MS after the last
+  // keystroke, and the pages read so far, which each read for a change of files reads again whole.
+  let pastQuery = "";
+  let pastSearch: ReturnType<typeof setTimeout> | undefined;
+  /** Every page of Past reviews read so far, as one list: the next page's rows after the earlier
+   * ones, and the stacks and stack reviews of both. */
+  const joined = (before: PastList, next: PastList): PastList => ({
+    ...next,
+    reviews: [...before.reviews, ...next.reviews.filter((review) => !before.reviews.some((r) => r.run_id === review.run_id))],
+    stacks: { past: { ...before.stacks?.past, ...next.stacks?.past } },
+    stack_reviews: [...(before.stack_reviews ?? []), ...(next.stack_reviews ?? [])],
+  });
+  /**
+   * Reads Past reviews for the span and search: as many rows as the page holds, at least a page, so
+   * a change of files, such as a review removed or restored, shows in the rows read so far; or with
+   * `more`, the page after them. A reply for a span or search the user left is dropped.
+   */
+  async function readPast(more = false) {
+    const asked = { span, query: pastQuery };
+    const since = sinceOf(asked.span);
+    const held = state.pastFor?.span === asked.span && state.pastFor.query === asked.query ? state.past : null;
+    if (more && !held?.next_cursor) return;
+    const limit = more ? PAST_PAGE : Math.min(PAST_MAX, Math.max(PAST_PAGE, held?.reviews.length ?? 0));
+    const args = ["--past", ...(since === null ? [] : ["--since", since]), ...(asked.query ? ["--query", asked.query] : []), "--limit", String(limit), ...(more ? ["--cursor", held!.next_cursor!] : [])];
+    setState((s) => {
+      s.pastReading = true;
+    });
+    try {
+      const got = (await retried(() => read("reviews", args))) as PastList | null;
+      if (!got || span !== asked.span || pastQuery !== asked.query) return;
+      const next = more && state.past ? joined(snapshot(state.past) as PastList, got) : got;
+      if (state.pastFor?.span === asked.span && state.pastFor.query === asked.query && same(state.past, next)) return;
+      setState((s) => {
+        s.past = next;
+        s.pastFor = asked;
+      });
+    } catch (e) {
+      setState((s) => {
+        s.loadError = message(e);
+      });
+    } finally {
+      setState((s) => {
+        s.pastReading = false;
+      });
+    }
   }
 
   // The runs whose PR details whooper details reads now, for the page's Refresh or on its own.
@@ -1080,8 +1146,8 @@ export function createPageStore(link: HostLink) {
    * review, no row of either, opens from through the newest's version menu; Reviews for a review
    * neither lists. */
   function listOf(runId: string): "reviews" | "past" {
-    const listed = state.listed?.reviews.find((review) => review.run_id === runId);
-    if (listed) return listed.item ? "reviews" : "past";
+    if (state.listed?.reviews.some((review) => review.run_id === runId)) return "reviews";
+    if (state.past?.reviews.some((review) => review.run_id === runId)) return "past";
     const versions = state.versions?.versions ?? [];
     if (!versions.some((r) => r.run_id === runId)) return "reviews";
     return versions[0].removed_by_user ? "past" : "reviews";
@@ -1603,7 +1669,21 @@ export function createPageStore(link: HostLink) {
         s.span = next;
       });
       void readReviews();
+      if (placeOf(route)?.kind === "past") void readPast();
     },
+    /** Searches Past reviews for query through whooper reviews --past, PAST_SEARCH_MS after the last
+     * change, so typing a word reads once. */
+    searchPast: (query: string) => {
+      pastQuery = query.trim();
+      clearTimeout(pastSearch);
+      pastSearch = setTimeout(() => void readPast(), PAST_SEARCH_MS);
+    },
+    /** Reads the page of Past reviews after those the page holds. */
+    morePast: () => readPast(true),
+    /** What the page read for list: the Reviews tab's rows and stacks, or the pages of Past reviews. */
+    listData: (list: "reviews" | "past"): ListData | null => (list === "past" ? state.past : state.listed),
+    /** Both lists' reads, for a stack map that finds a PR's review in either. */
+    lists: (): (ListData | null)[] => [state.listed, state.past],
     /** The settings whooper-settings get prints, with Whooper's defaults for what config.toml leaves out. */
     readSettings: async () => (await call("get-settings")) as Record<string, unknown>,
     /** Saves changed settings with whooper-settings set, which checks them and rejects with its reason. */
@@ -1723,6 +1803,7 @@ export function createPageStore(link: HostLink) {
       stopWatchingTyping();
       clearTimeout(release);
       clearTimeout(gathering);
+      clearTimeout(pastSearch);
     },
   };
 }

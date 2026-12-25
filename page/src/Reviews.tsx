@@ -5,7 +5,7 @@ import { Button, ChevronDownIcon, ChevronRightIcon, ConfirmDialog, EllipsisIcon,
 import manifest from "../../prompting-time-plugin.json";
 import { Details, providerName } from "./Details";
 import type { Dot, ListedReview, ListStack, Progress, QueuedRequest, QueuedReview, StatusItem, StatusReview } from "./protocol";
-import { message, type Outcome, type PageStore, type QueueTo, type Span } from "./store";
+import { message, PAST_PAGE, type Outcome, type PageStore, type QueueTo, type Span } from "./store";
 import { overlayOpen, typing } from "./keys";
 import { RequestReview } from "./RequestReview";
 import { findKey } from "./review/find";
@@ -177,11 +177,15 @@ interface Section {
   rows: Row[];
   /** How many of its rows wait to start, which Reviewing's header counts apart, "Reviewing · 3 · 5 queued". */
   queued?: number;
+  /** How many reviews it holds, when that is more than the rows the page read, as Past reviews'
+   * pages: its header counts them, and its actions, which run on the rows read, say "50 of 64". */
+  total?: number;
 }
 
 /** A section's header after its name: how many rows it holds, or for Reviewing, how many run and how
  * many wait to start, "3 · 5 queued", "5 queued", or "3". */
 function countOf(section: Section): string {
+  if (section.total !== undefined) return `${section.total}`;
   const queued = section.queued ?? 0;
   const running = section.rows.length - queued;
   if (queued === 0) return `${running}`;
@@ -767,6 +771,17 @@ export function ReviewsTab(props: { store: PageStore; filters: ListFilters; stac
                     </button>
                   </Show>
                 </Show>
+                {/* The reviews of the span the user removed, which Past reviews reads a page at a time. */}
+                <Show when={store.state.listed?.removed}>
+                  {(removed) => (
+                    <>
+                      <span> · </span>
+                      <button type="button" class="w-link" onClick={() => store.open("/past")}>
+                        {removed()} removed
+                      </button>
+                    </>
+                  )}
+                </Show>
               </>
             }
             empty={<Nothing store={store} filters={f} filtered={f.query() !== ""} noun="review" />}
@@ -779,9 +794,11 @@ export function ReviewsTab(props: { store: PageStore; filters: ListFilters; stac
 
 /**
  * The Past reviews tab at /past: the reviews of the span the user removed, newest first, in one
- * section, which a row's ⋯ menu or the section's link restores. It shows 10 rows at first, as Reviews
- * does. Like Reviews it has one row per pull request, its newest review: an earlier review of a pull
- * request a newer one replaced is no row, and opens from the newer review's version menu.
+ * section, which a row's ⋯ menu or the section's link restores. Whooper sends them a page at a time
+ * (whooper reviews --past), the first as the tab opens, the next with Show more, and searches them
+ * itself by title, repo, PR number, author, or branch as the user types. Like Reviews it has one row
+ * per pull request, its newest review: an earlier review of a pull request a newer one replaced is no
+ * row, and opens from the newer review's version menu.
  */
 export function PastTab(props: { store: PageStore; filters: ListFilters; stackPanel: StackPanelState }) {
   const store = props.store;
@@ -808,30 +825,44 @@ export function PastTab(props: { store: PageStore; filters: ListFilters; stackPa
       provider: review.provider,
     };
   };
-  // whooper-reviews gives no item to a review the user removed, and to no other.
-  // As in Reviews, the sections track the list the store replaces whole, and the search.
+  // The section tracks the pages the store replaces whole on each read.
   const sections = createMemo(() => {
-    void [store.state.listed, f.pastQuery()];
-    return untrack((): Section[] => [
-      {
-        id: "removed",
-        title: "Removed",
-        dot: "idle",
-        rows: (store.state.listed?.reviews ?? [])
-          .filter((review) => review.item === null && inSpan(store, review))
-          .map(rowOf)
-          .filter((row) => matches(f.pastQuery(), row.text)),
-      },
-    ]);
+    void store.state.past;
+    return untrack((): Section[] => [{ id: "removed", title: "Removed", dot: "idle", rows: (store.state.past?.reviews ?? []).map(rowOf), total: store.state.past?.total }]);
   });
-  const total = () => sections().reduce((sum, section) => sum + section.rows.length, 0);
+  const searched = () => store.state.pastFor?.query ?? "";
+  const pastSpan = () => store.state.pastFor?.span ?? store.state.span;
+  const summary = () => {
+    const total = store.state.past?.total ?? 0;
+    if (!searched()) return countWords(total, "past review", pastSpan());
+    return `${plural(total, "past review")} ${spanOf(pastSpan()).words} ${total === 1 ? "matches" : "match"} “${searched()}”`.replace(/  +/g, " ");
+  };
+  const busy = () => store.state.pastReading || store.state.pastFor?.span !== store.state.span || searched() !== f.pastQuery().trim();
   return (
     <>
       <TabHeader store={store} title="Past reviews" words="Reviews you removed" />
-      <div class="w-tab-body" aria-busy={store.state.listedSpan !== store.state.span ? "true" : undefined}>
-        <Loaded store={store}>
+      <div class="w-tab-body" aria-busy={busy() ? "true" : undefined}>
+        <Show
+          when={store.state.past}
+          fallback={
+            <Show when={store.state.loadError} fallback={<p class="w-empty" role="status">Reading past reviews…</p>}>
+              {(error) => (
+                <p class="w-error" role="alert">
+                  {error()}
+                </p>
+              )}
+            </Show>
+          }
+        >
           <div class="w-toolbar">
-            <SearchBox label="Search past reviews" value={f.pastQuery()} onInput={f.setPastQuery} />
+            <SearchBox
+              label="Search past reviews"
+              value={f.pastQuery()}
+              onInput={(value) => {
+                f.setPastQuery(value);
+                store.searchPast(value);
+              }}
+            />
             <SpanMenu store={store} filters={f} />
           </div>
           <RowList
@@ -840,10 +871,20 @@ export function PastTab(props: { store: PageStore; filters: ListFilters; stackPa
             stackPanel={props.stackPanel}
             sections={sections()}
             view={f.past}
-            summary={<span>{countWords(total(), "past review", store.state.listedSpan)}</span>}
-            empty={<Nothing store={store} filters={f} filtered={f.pastQuery() !== ""} noun="past review" />}
+            whole
+            summary={<span>{summary()}</span>}
+            empty={<Nothing store={store} filters={f} filtered={searched() !== ""} noun="past review" />}
+            footer={
+              <Show when={store.state.past?.next_cursor}>
+                <div class="w-more">
+                  <Button disabled={store.state.pastReading} onClick={() => void store.morePast()}>
+                    {store.state.pastReading ? "Reading…" : `Show ${Math.min(PAST_PAGE, (store.state.past?.total ?? 0) - (store.state.past?.reviews.length ?? 0))} more`}
+                  </Button>
+                </div>
+              </Show>
+            }
           />
-        </Loaded>
+        </Show>
       </div>
     </>
   );
@@ -1007,6 +1048,10 @@ function RowList(props: {
   view: ListView;
   summary: JSX.Element;
   empty: JSX.Element;
+  /** Shows every row of each section, as for Past reviews, whose reads come in pages. */
+  whole?: boolean;
+  /** What follows the sections, such as Past reviews' Show more, which reads the next page. */
+  footer?: JSX.Element;
 }) {
   const store = props.store;
   const view = props.view;
@@ -1019,7 +1064,7 @@ function RowList(props: {
   // The sections a drag can drop its row on, which show while it drags, the empty ones too.
   const [targets, setTargets] = createSignal<ReadonlySet<string>>(new Set());
   const sections = createMemo(() => {
-    const listed = store.state.listed;
+    const listed = store.listData(props.list);
     return groupStacks(
       props.sections.filter((section) => section.rows.length > 0 || targets().has(section.id)),
       (id) => (listed ? wholeStack(listed, props.list, id) : null),
@@ -1029,7 +1074,7 @@ function RowList(props: {
   const groupKey = (group: StackGroup) => `stack:${group.section}:${group.id}`;
   const groupOpen = (group: StackGroup) => !view.folded(groupKey(group));
   /** The entries section shows: none while folded, else its first limit, a stack's group counting as one. */
-  const entriesIn = (section: ShownSection) => (view.folded(section.id) ? [] : section.entries.slice(0, view.limit(section.id)));
+  const entriesIn = (section: ShownSection) => (view.folded(section.id) ? [] : props.whole ? section.entries : section.entries.slice(0, view.limit(section.id)));
   /** The rows section shows, in order, an open group's among them. */
   const shownIn = (section: ShownSection) => entriesIn(section).flatMap((entry) => (entry.row ? [entry.row] : groupOpen(entry.group) ? entry.group.rows : []));
   const shown = createMemo(() => sections().flatMap(shownIn));
@@ -1298,7 +1343,7 @@ function RowList(props: {
   /** The action section's header shows as a link, when it fits at least one of the section's reviews. */
   const linkOf = (section: Section): RowAction | undefined => actionsFor(section.rows).find((action) => action === LINKED[section.id]);
   const sectionLabel = (section: Section, action: RowAction) =>
-    countedLabel(action, fitting(section.rows, action).length, section.rows.length);
+    countedLabel(action, fitting(section.rows, action).length, section.total ?? section.rows.length);
   const sectionItems = (section: Section): MenuItem[] =>
     actionsFor(section.rows)
       .filter((action) => action !== linkOf(section))
@@ -1815,6 +1860,7 @@ function RowList(props: {
           </For>
         </div>
       </Show>
+      {props.footer}
       {/* Mounted only while it asks, since the list's keys stand aside for any dialog in the page. */}
       <Show when={confirming()}>
         {(asked) => (

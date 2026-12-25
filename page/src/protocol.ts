@@ -54,7 +54,9 @@
 //   status                     bin/whooper-status --json: Whooper's row, the causes, and the reviews
 //                              of the last 30 days, for the open review's header
 //   reviews [--since <time>]   bin/whooper reviews: every review since the start of the span the
-//                              lists show, and each older one that still waits on you, for the tabs
+//                              lists show, and each older one that still waits on you, for the
+//                              Reviews tab; with --past [--query <text>] [--limit <n>]
+//                              [--cursor <c>], a page of those the user removed, for Past reviews
 //   show-review <run-id>       bin/whooper-show --json <run-id>: the review the page shows
 //   show-review <run-id> --asks [--chat <id> --before <seq>]
 //                              bin/whooper-show --asks: only the review's chats, each its newest
@@ -463,25 +465,48 @@ export interface StatusReview {
  * its status format 2 item, or null once the user removed it. */
 export type ListedReview = StatusReview & { item: StatusItem | null };
 
-/** `bin/whooper reviews [--since <time>]`: one review per PR, its newest run, newest first: each that
- * started since `since`, every one when it is null, and each that started earlier and waits on the
- * user. A PR's older runs are in whooper-status's reviews. */
-export interface ReviewList {
+/** The list of the page's that holds a review for the span, as whooper reviews decides it: Reviews',
+ * Past reviews' (those the user removed), or neither, as one before the span that waits on no one. */
+export type ListName = "reviews" | "past";
+
+/** A review of a stack's PR that a list's rows leave out, with the list that holds it, null for neither. */
+export type StackReview = ListedReview & { list?: ListName | null };
+
+/** What every list of `bin/whooper reviews` gives beside its rows: the stacks of its rows, by id,
+ * with every PR of each, those the rows leave out among them, and the newest review of each such PR
+ * that has one, which the stack panel opens and counts in the other list. */
+export interface ListStacks {
+  stacks?: Partial<Record<ListName, Record<string, ListedStack>>>;
+  stack_reviews?: StackReview[];
+}
+
+/** `bin/whooper reviews [--since <time>]`: the reviews the Reviews tab shows, one per PR, its newest
+ * run, newest first: each that started since `since`, every one when it is null, and each that started
+ * earlier and waits on the user; none the user removed, which a page of `--past` gives. A PR's older
+ * runs are in whooper-status's reviews. */
+export interface ReviewList extends ListStacks {
   since: string | null;
   reviews: ListedReview[];
+  /** How many reviews of the span the user removed, which Past reviews holds. */
+  removed?: number;
   /** The reviews whooper request queued for PRs with no review in the lists yet, until each starts.
    * An older Whooper leaves it out. */
   requests?: QueuedRequest[];
   /** The reviews that start soon, in the order they start, as whooper-status gives them. An older
    * Whooper leaves it out. */
   queued?: QueuedReview[];
-  /** Each list's stacks by id, with every PR of each: those the list shows, and from the stacks the
-   * reviews saved (stack.json), those it leaves out, as the other list's and those Whooper never
-   * reviewed. An older Whooper leaves it out. */
-  stacks?: Record<"reviews" | "past", Record<string, ListedStack>>;
-  /** The newest review of each PR of those stacks that reviews leaves out, as one from before since
-   * that waits on no one, which the stack panel opens. An older Whooper leaves it out. */
-  stack_reviews?: ListedReview[];
+}
+
+/** `bin/whooper reviews --past [--since <time>] [--query <text>] [--limit <n>] [--cursor <c>]`: a page
+ * of the reviews of the span the user removed whose title, repo, PR number, author, or branch hold
+ * every word of query, newest first, and next_cursor for the page after it, null after the last;
+ * total, how many match. The page holds every page it read, in order. */
+export interface PastList extends ListStacks {
+  since: string | null;
+  query: string;
+  reviews: ListedReview[];
+  next_cursor: string | null;
+  total: number;
 }
 
 /** One stack of a list, as whooper reviews gives it: prs, bottom first, each with the title and

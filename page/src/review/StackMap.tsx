@@ -47,8 +47,7 @@ export function stackEntries(stack: SavedStack, labels: Overview["stack_labels"]
 export function StackMap(props: { store: PageStore; entries: Entry[]; repo: string; cut: boolean }) {
   const areas = () => [...new Set(props.entries.flatMap((e) => (e.area ? [e.area] : [])))];
   const open = (pr: number) => {
-    const listed = props.store.state.listed;
-    const review = listed ? reviewOfPr(listed, props.repo, pr) : undefined;
+    const review = reviewOfPr(props.store.lists(), props.repo, pr);
     if (review) props.store.open(`/reviews/${review.run_id}`);
     else void props.store.openUrl(`https://github.com/${props.repo}/pull/${pr}`).catch(() => undefined);
   };
@@ -58,7 +57,7 @@ export function StackMap(props: { store: PageStore; entries: Entry[]; repo: stri
     const listed = props.store.state.listed;
     if (!listed) return false;
     const queued = (listed.requests ?? []).some((p) => p.repo === props.repo && p.pr === pr);
-    return !reviewOfPr(listed, props.repo, pr) && !queued && !githubOf(listed, props.repo, pr);
+    return !reviewOfPr(props.store.lists(), props.repo, pr) && !queued && !githubOf(props.store.lists(), props.repo, pr);
   };
   const Box = (boxProps: { entry: Entry }) => {
     const notes = () => [boxProps.entry.note, boxProps.entry.kind !== "this" && unreviewed(boxProps.entry.pr) ? "not reviewed" : null].filter(Boolean);

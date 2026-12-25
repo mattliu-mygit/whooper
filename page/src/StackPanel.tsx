@@ -7,7 +7,7 @@ import { ACTIONS, failedWords, GROUPS, leftWords, whatOf, type ListFilters } fro
 import { ResizeHandle } from "./review/Ask";
 import { askWidth, fitAskWidth } from "./review/askWidth";
 import type { Outcome, PageStore } from "./store";
-import { githubWords, inList, prUrl, wholeStack, type StackList, type StackPr } from "./stacks";
+import { githubWords, prUrl, wholeStack, type StackList, type StackPr } from "./stacks";
 import { commentsWords, plural, sizeWords, startedText, type Started } from "./text";
 
 export type { StackList };
@@ -193,12 +193,12 @@ function memberOf(p: StackPr, list: StackList, size: number): Member {
  * whatever the list's search and span show, those of the other list and those Whooper never reviewed
  * too; from an older Whooper, the list's own PRs of the stack. */
 function membersOf(store: PageStore, list: StackList, id: string): Member[] {
-  const listed = store.state.listed;
+  const listed = store.listData(list);
   if (!listed) return [];
   const whole = wholeStack(listed, list, id);
   if (whole) return whole.map((p) => memberOf(p, list, whole.length));
   const reviews: Member[] = listed.reviews
-    .filter((review) => review.stack?.id === id && inList(review, list))
+    .filter((review) => review.stack?.id === id)
     .map((review) => reviewMember(review, true, list, review.stack!.position, review.stack!.size));
   const requests: Member[] =
     list === "past"
@@ -232,8 +232,8 @@ export function StackPanel(props: { store: PageStore; panel: StackPanelState; fi
   const maxWidth = () => fitAskWidth(Number.POSITIVE_INFINITY, windowWidth());
   const members = createMemo(() => membersOf(store, props.list, props.id));
   /** The branch the stack's bottom PR merges into, from any review's place in it. */
-  const base = () => store.state.listed?.reviews.find((review) => review.stack?.id === props.id)?.stack?.bottom_base_ref ?? null;
-  const cut = () => store.state.listed?.stacks?.[props.list]?.[props.id]?.cut ?? false;
+  const base = () => store.listData(props.list)?.reviews.find((review) => review.stack?.id === props.id)?.stack?.bottom_base_ref ?? null;
+  const cut = () => store.listData(props.list)?.stacks?.[props.list]?.[props.id]?.cut ?? false;
   const unreviewed = () => members().filter((member) => member.request !== null).length;
   /** The open review's run, which the panel marks. */
   const current = () => {
@@ -376,7 +376,7 @@ export function StackPanel(props: { store: PageStore; panel: StackPanelState; fi
       <div class="stack-panel-body">
         <Show
           when={members().length > 0}
-          fallback={<p class="w-hint">{store.state.listed ? "This stack is no longer in the list." : "Reading reviews…"}</p>}
+          fallback={<p class="w-hint">{store.listData(props.list) ? "This stack is no longer in the list." : "Reading reviews…"}</p>}
         >
           <ol class="stack-members">
             <For each={members()} keyed={(member) => member.key}>

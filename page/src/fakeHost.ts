@@ -30,7 +30,10 @@ import {
   type RequestedPr,
   type RequestResult,
   type RoundStep,
+  type ListName,
+  type PastList,
   type ReviewList,
+  type StackReview,
   type MessageEdit,
   type PrComment,
   type PostedMessage,
@@ -655,15 +658,57 @@ export function createFakeWhooper(options: FakeHostOptions = {}) {
 
   /** What bin/whooper reviews prints: each PR's newest review, when it started since --since, always
    * without it, or when its item waits on the user. */
-  function reviewList(args: string[]): ReviewList {
-    const since = args[0] === "--since" ? args[1] : null;
+  /** What whooper reviews prints: the Reviews tab's rows, or with --past a page of the reviews the user
+   * removed, each list's stacks, and the newest review of each of their PRs the rows leave out, with
+   * the list that holds it. */
+  function reviewList(args: string[]): ReviewList | PastList {
+    const flag = (name: string) => (args.includes(name) ? args[args.indexOf(name) + 1] : undefined);
+    const since = flag("--since") ?? null;
     const all = marked();
     const items = new Map(all.items.map((item) => [item.id, item]));
     const prs = new Set<string>();
-    // As whooper reviews leaves out a PR's newest review before since that waits on no one, and gives
-    // it in stack_reviews when the PR is in one of the stacks.
-    const left: ListedReview[] = [];
-    const inStacks = new Set(Object.values(options.stacks ?? {}).flatMap((stacks) => Object.values(stacks).flatMap((stack) => stack.prs.map((p) => `${p.repo}#${p.pr}`))));
+    // Each PR's newest review, with the list that holds it, as whooper reviews decides it.
+    const newest = all.reviews.flatMap((review) => {
+      const pr = `${review.repo}#${review.pr}`;
+      // As whooper reviews lists local work: one review per checkout and branch, not per PR.
+      const key = review.local ? `${review.repo} ${review.local.path} ${review.local.branch}` : pr;
+      if (prs.has(key)) return [];
+      prs.add(key);
+      const item = items.get(review.run_id) ?? null;
+      const inSpan = since === null || Date.parse(review.started_at) >= Date.parse(since);
+      const list: ListName | null = item === null ? (inSpan ? "past" : null) : inSpan || NEEDS_YOU.has(item.group) ? "reviews" : null;
+      return [{ review: { ...review, item }, pr, list }];
+    });
+    const stackReviews = (list: ListName, shown: ListedReview[]) => {
+      const inStacks = new Set(Object.values(options.stacks?.[list] ?? {}).flatMap((stack) => stack.prs.map((p) => `${p.repo}#${p.pr}`)));
+      return newest.filter((e) => inStacks.has(e.pr) && !e.review.local && !shown.some((r) => r.run_id === e.review.run_id)).map((e): StackReview => ({ ...e.review, stack: null, list: e.list }));
+    };
+    if (args.includes("--past")) {
+      // As whooper reviews --past pages the removed reviews that match, newest first.
+      const query = flag("--query") ?? "";
+      const words = query.toLowerCase().split(/\s+/).filter(Boolean);
+      const found = newest
+        .filter((e) => e.list === "past")
+        .map((e) => e.review)
+        .filter((r) => {
+          const text = [r.title, r.repo, `${(r.repo ?? "").split("/").pop()}#${r.pr}`, r.author ? `@${r.author}` : null, r.local?.branch, r.local?.path].filter(Boolean).join(" ").toLowerCase();
+          return words.every((word) => text.includes(word));
+        })
+        .sort((a, b) => (a.run_id < b.run_id ? 1 : -1));
+      const cursor = flag("--cursor");
+      const after = found.filter((r) => cursor === undefined || r.run_id < cursor);
+      const limit = Number(flag("--limit") ?? 50);
+      const page = after.slice(0, limit);
+      return {
+        since,
+        query,
+        reviews: page,
+        next_cursor: after.length > limit ? page.at(-1)!.run_id : null,
+        total: found.length,
+        ...(options.stacks ? { stacks: { past: options.stacks.past ?? {} }, stack_reviews: stackReviews("past", page) } : {}),
+      };
+    }
+    const reviews = newest.filter((e) => e.list === "reviews").map((e) => e.review);
     return {
       since,
       // As whooper reviews lists them: a parked one in Parked, which reruns it or unparks it.
@@ -673,19 +718,9 @@ export function createFakeWhooper(options: FakeHostOptions = {}) {
         return { ...r, runs_now: roundStep !== null, start, ahead, words: startWords("Review", start, ahead), group: "reviewing" as const, actions: ["park", "unqueue"] };
       }),
       queued: all.queued ?? [],
-      reviews: all.reviews.flatMap((review) => {
-        const pr = `${review.repo}#${review.pr}`;
-        // As whooper reviews lists local work: one review per checkout and branch, not per PR.
-        const key = review.local ? `${review.repo} ${review.local.path} ${review.local.branch}` : pr;
-        if (prs.has(key)) return [];
-        prs.add(key);
-        const item = items.get(review.run_id) ?? null;
-        const inSpan = since === null || Date.parse(review.started_at) >= Date.parse(since);
-        if (inSpan || (item !== null && NEEDS_YOU.has(item.group))) return [{ ...review, item }];
-        if (inStacks.has(pr)) left.push({ ...review, item, stack: null });
-        return [];
-      }),
-      ...(options.stacks ? { stacks: options.stacks, stack_reviews: left } : {}),
+      reviews,
+      removed: newest.filter((e) => e.list === "past").length,
+      ...(options.stacks ? { stacks: { reviews: options.stacks.reviews ?? {} }, stack_reviews: stackReviews("reviews", reviews) } : {}),
     };
   }
 

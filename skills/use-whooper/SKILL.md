@@ -40,7 +40,8 @@ To review your own work before a PR, and to review it again after fixing what th
 
 ```sh
 whooper status --reviews                    # every review of the last 30 days, newest first, and what's queued
-whooper reviews --since 2031-07-30          # each PR's newest review since then, and older ones that wait on you
+whooper reviews --since 2031-07-30          # each PR's newest review since then, and older ones that wait on you; removed counts the rest
+whooper reviews --since 2031-07-30 --past --query 'widgets#12'   # a page of the reviews you removed (next_cursor, total)
 whooper show <run-id>                       # one run: findings, drafts, overview, fixes, captures, failure
 whooper show <run-id> --versions            # every review of its PR, newest first
 whooper show <run-id> --diff 0-3            # parts of a diff over 256 KiB, which show lists in diff_files
