@@ -59,6 +59,12 @@ in `wooper run` and its provider; its git runs without the logins and the key, s
 checkout's config, which the agent writes, can run commands. The host's socket, in a folder only the
 user can open, takes the same requests an ask's command line does.
 
+`ask-choose`, which the Ask panel's model picker sends, is not marked either: it changes only an
+ask's model, effort, and context budget (`src/ask_chat.rs` `choose`, applied with eevee-chat's
+`choice::apply`), and for a new conversation its AI, which runs in that AI's ask mode above; never
+its level, which stays what the ask's place gives it. Keep it that way: a
+choice that could change a level would need the confirmation `ask` does without.
+
 ## Why `answer-approval` has confirmation
 
 A review at `[agents.<cli>] review_level = "ask"`, a Devin review at `"auto"` (smart mode, run as an

@@ -391,6 +391,14 @@ impl ReviewLevel {
         ("full", ReviewLevel::Full),
     ];
 
+    /// Its name in the config, as eevee names the level too: auto, ask, or full.
+    pub fn name(self) -> &'static str {
+        ReviewLevel::NAMES
+            .iter()
+            .find(|(_, level)| *level == self)
+            .map_or("auto", |(name, _)| name)
+    }
+
     fn from_name(name: &str) -> Option<ReviewLevel> {
         ReviewLevel::NAMES
             .iter()
@@ -1426,7 +1434,7 @@ fn ai(values: &Object) -> String {
 }
 
 /// The AI job runs on (Wooper::agent): the one [jobs] names for it, else `ai`'s.
-fn job_agent(values: &Object, job: &str) -> String {
+pub fn job_agent(values: &Object, job: &str) -> String {
     match table(values, "jobs").get(job).and_then(Value::as_str) {
         Some(agent) => agent.to_string(),
         // A swarm's agents are asks, so without a [jobs] swarm they run on the ask's AI.

@@ -371,6 +371,27 @@ enum Command {
         #[arg(allow_hyphen_values = true, num_args = 0..)]
         args: Vec<String>,
     },
+    /// Prints as JSON the models and efforts an AI (claude, codex, or devin) offers an Ask
+    /// conversation, as eevee-chat lists them from its CLI, kept in $XDG_CACHE_HOME/wooper/model-choices
+    /// for an hour; with --refresh, read from the CLI now (src/ask_chat.rs).
+    #[command(name = "ask-choices")]
+    AskChoices {
+        #[arg(long)]
+        refresh: bool,
+        ai: String,
+    },
+    /// Chooses the model, effort, and context budget, as JSON such as {"ai": "devin", "model": "m"},
+    /// that the Ask conversation --chat names runs from its next message, printing it as show --asks
+    /// does; without --chat, the choice the review's new Ask conversations start with. Refused for a
+    /// swarm agent's, a capture's, or the fix agent's chat, another AI than the chat's, a model or
+    /// effort the AI doesn't list, and a budget it doesn't take (src/ask_chat.rs).
+    #[command(name = "ask-choose")]
+    AskChoose {
+        run_id: String,
+        #[arg(long)]
+        chat: Option<String>,
+        choice: String,
+    },
     /// Reviews work in one of your checkouts before it is a pull request, with the review a PR gets:
     /// [path] [--repo owner/repo] [--base REF] [--committed] [--ai AI] [--model M] [--sessions N]
     /// [--skills a,b] [--timeout MIN] [--skip steps] [--swarm N] [--swarm-ai AI] [--swarm-model M]
@@ -846,6 +867,23 @@ fn run(cli: Cli) -> Result<()> {
         Command::Round { user } => return round::round(user),
         Command::Ask { args } => return ask::ask(&args),
         Command::ChatHost => return ask_chat::chat_host(),
+        Command::AskChoices { refresh, ai } => {
+            println!(
+                "{}",
+                fsx::pretty(&serde_json::json!(ask_chat::choices(&ai, refresh)?))
+            );
+            return Ok(());
+        }
+        Command::AskChoose {
+            run_id,
+            chat,
+            choice,
+        } => {
+            let state = config::Wooper::load()?.state;
+            let chosen = ask_chat::choose(&state, &run_id, chat.as_deref(), &choice)?;
+            println!("{}", fsx::pretty(&chosen));
+            return Ok(());
+        }
         Command::Swarm { args } => return swarm::swarm(&args),
         Command::Capture { args } => return capture::capture(&args),
         Command::Fixes { args } => return fixes::fixes(&args),
@@ -1034,7 +1072,9 @@ fn run(cli: Cli) -> Result<()> {
                         after: None,
                         limit: limit.map_or(eevee_chat::store::WINDOW_DEFAULT, |n| n as usize),
                     };
-                    let shown = status::show_asks(&state, &run_id, &window, chat.as_deref())?;
+                    let ask_agent = config::job_agent(&config.values, "ask");
+                    let shown =
+                        status::show_asks(&state, &run_id, &window, chat.as_deref(), &ask_agent)?;
                     println!("{}", fsx::pretty(&shown));
                 }
                 Command::Show {

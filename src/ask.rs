@@ -80,19 +80,24 @@ pub fn ask(args: &[String]) -> Result<()> {
             )));
         }
     };
-    let agent = wooper.agent("ask");
-    if Agent::from_name(&agent).is_none() {
+    // The review's next conversation starts with what the user chose for it (ask-choose without
+    // --chat), else on [jobs] ask's AI at its ask_model.
+    let ask_agent = wooper.agent("ask");
+    let Some(choice) = crate::ask_chat::next_choice(&run, &ask_agent)
+        .filter(|choice| Agent::from_name(choice.ai.name()).is_some())
+    else {
         return Err(die(format!(
-            "{} ran on {agent}, which Wooper cannot run",
+            "{} ran on {ask_agent}, which Wooper cannot run",
             run.display()
         )));
-    }
+    };
+    let agent = choice.ai.name();
     let context = crate::prompt::AskContext {
         finding: finding.as_deref(),
         quote: quote.as_deref(),
         from: from.as_deref(),
     };
-    crate::prompt::ask(&wooper, &agent, &run, &question, &context)?;
+    crate::prompt::ask(&wooper, agent, &run, &question, &context)?;
     // A conversation idle past ask_workspace::IDLE lets its checkout folder go, so its services
     // stop even while no host runs.
     crate::ask_workspace::free_idle(&wooper);
@@ -100,7 +105,7 @@ pub fn ask(args: &[String]) -> Result<()> {
         state,
         &run,
         &run_id,
-        &agent,
+        &choice,
         &question,
         quote.as_deref(),
         from.as_deref(),

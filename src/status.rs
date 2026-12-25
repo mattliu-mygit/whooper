@@ -3747,7 +3747,15 @@ pub fn show_lines(
 /// The chats of one review run, as wooper show --asks lists them, for the page to read many times a
 /// second while an answer streams in, without the rest of the review, which takes a second to read:
 /// each chat's `window` of items, and with `only`, that chat alone, which must be one of the run's.
-pub fn show_asks(state: &Path, run_id: &str, window: &Window, only: Option<&str>) -> Result<Value> {
+/// With `next_choice`, what a new Ask conversation about it starts with, ask_agent ([jobs] ask) at
+/// its ask_model until the user chose for the review (ask_chat::next_choice).
+pub fn show_asks(
+    state: &Path,
+    run_id: &str,
+    window: &Window,
+    only: Option<&str>,
+    ask_agent: &str,
+) -> Result<Value> {
     let run = state.join("runs").join(run_id);
     if !is_run_id(run_id) || !run.is_dir() {
         fail!(
@@ -3761,9 +3769,11 @@ pub fn show_asks(state: &Path, run_id: &str, window: &Window, only: Option<&str>
     {
         fail!("wooper-show: run {run_id} has no chat {id}")
     }
+    // What a new Ask conversation about the review starts with (ask-choose without --chat).
     Ok(json!({
         "run_id": run_id,
         "chats": chats,
+        "next_choice": crate::ask_chat::next_choice(&run, ask_agent),
     }))
 }
 

@@ -333,9 +333,16 @@ fn a_follow_up_reuses_the_live_environment() {
 #[test]
 fn asks_on_a_provider_run_devin_in_bypass_mode() {
     let a = Asking::new();
-    a.ask("Devin, at full?");
+    let (id, _) = a.ask("Devin, at full?");
     let modes = fs::read_to_string(a.p.w.fakes.join("devin-modes")).unwrap();
     assert_eq!(modes, "bypass\n");
+    // show-review --asks says so.
+    let chat = a.chat(&id);
+    assert_eq!(
+        (&chat["level"], &chat["place"], &chat["choice"]),
+        (&json!("full"), &json!("provider"), &json!({"ai": "devin"})),
+        "{chat}"
+    );
 }
 
 #[test]
@@ -616,6 +623,11 @@ fn a_conversation_whose_provider_is_gone_is_a_chat_on_this_mac_saying_why() {
     );
     assert_eq!(a.p.sent("create").len(), creates);
     assert_eq!(a.chat(&id)["provider"], "fake");
+    // It ran here, in Devin's smart mode, as show-review --asks says.
+    assert_eq!(
+        (&a.chat(&id)["level"], &a.chat(&id)["place"]),
+        (&json!("auto"), &json!("mac"))
+    );
 }
 
 // The review's snapshot stays for its asks until the review is removed or cleaned.

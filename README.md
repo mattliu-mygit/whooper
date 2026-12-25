@@ -1557,7 +1557,21 @@ bin/wooper ask <run-id> --chat <id> --stop                 # ends the turn; the 
 bin/wooper ask <run-id> --chat <id> --steer '<text>' | --steer-queued <qid>
 bin/wooper ask <run-id> --chat <id> --queue-edit <qid> '<text>' | --queue-remove <qid> | --queue-resume
 bin/wooper show <run-id> --asks                            # "chats": each in eevee-chat's format 1, its newest 80 items
+bin/wooper ask-choices [--refresh] <claude|codex|devin>    # the models and efforts the AI offers
+bin/wooper ask-choose <run-id> --chat <id> '<choice-json>' # its model, effort, and budget from its next message
+bin/wooper ask-choose <run-id> '<choice-json>'             # what the review's new conversations start with
 ```
+
+`wooper show --asks` gives each chat its `choice` (`{"ai", "model", "effort", "context_budget"}`,
+the AI's own default for what it leaves out), its `level` as eevee names it (`auto` on this Mac,
+`full` on a provider, a job's own level), and its `place` (`mac` or `provider`); and the review's
+`next_choice`, what a new conversation starts with. A choice such as
+`{"ai": "claude", "model": "sonnet", "effort": "high", "context_budget": 300000}` changes only the
+model, effort, and context budget (the size in tokens at which the agent compacts the
+conversation), never the level, and `ask-choose` refuses another AI than the chat's, which takes a
+new conversation, a model or effort the AI doesn't list, a budget it doesn't take, and a swarm
+agent's, a capture's, or the fix agent's chat, which keeps the model its job started with. The AIs'
+lists are kept for an hour in `~/.cache/wooper/model-choices/`.
 
 `--wait` prints the answer once the turn ends, and fails when the turn failed, was stopped, or waits
 on your answer.

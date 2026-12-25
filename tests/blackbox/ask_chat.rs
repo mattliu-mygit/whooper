@@ -748,3 +748,178 @@ fn a_stopped_turn_runs_the_folders_teardown_and_a_timed_out_one_doesnt() {
     assert_eq!(fs::read_to_string(&log).unwrap_or_default(), "teardown\n");
     assert_eq!(read_json(&record)["setup"], json!({"env": {}}));
 }
+
+/// A stand-in devin that answers --version and lists one family of models, as `devin models list
+/// --format json` does.
+fn devin_listing(w: &Wooper) {
+    let listed = json!({"families": [{"slug": "claude-opus-5.5", "family_label": "Claude Opus 5.5",
+        "aliases": [], "variants": [
+            {"model_uid": "claude-opus-5-5-medium", "label": "Claude Opus 5.5 Medium"},
+            {"model_uid": "claude-opus-5-5-medium-fast", "label": "Claude Opus 5.5 Medium Fast",
+             "max_context_tokens": 1_000_000}]}]});
+    let file = w.root().join("models.json");
+    fs::write(&file, listed.to_string()).unwrap();
+    w.fake(
+        "devin",
+        &format!(
+            "[ \"$*\" = 'models list --format json' ] || exit 2\ncat '{}'\n",
+            file.display()
+        ),
+    );
+}
+
+/// What the command printed on its error output, which must fail.
+fn refused(w: &Wooper, args: &[&str]) -> String {
+    let out = w.run(args);
+    assert!(
+        !out.status.success(),
+        "{args:?}: {}",
+        String::from_utf8_lossy(&out.stdout)
+    );
+    String::from_utf8_lossy(&out.stderr).into_owned()
+}
+
+#[test]
+fn ask_choices_lists_the_ais_models() {
+    let w = Wooper::new();
+    devin_listing(&w);
+    let listed: Value = serde_json::from_str(&w.ok(&["ask-choices", "devin"])).unwrap();
+    assert_eq!(listed["ai"], "devin");
+    assert_eq!(listed["stale"], false);
+    assert_eq!(
+        listed["families"][0]["options"][1],
+        json!({"model": "claude-opus-5-5-medium-fast", "effort": "medium", "fast": true,
+               "label": "Claude Opus 5.5 Medium Fast", "window": 1_000_000})
+    );
+    // Kept in Wooper's cache, and read again with --refresh.
+    assert!(
+        w.root()
+            .join("cache/wooper/model-choices/devin.json")
+            .is_file()
+    );
+    let again: Value = serde_json::from_str(&w.ok(&["ask-choices", "--refresh", "devin"])).unwrap();
+    assert_eq!(again["families"], listed["families"]);
+    // Claude Code lists no models: eevee's own list needs no CLI.
+    let claude: Value = serde_json::from_str(&w.ok(&["ask-choices", "claude"])).unwrap();
+    assert!(
+        !claude["families"].as_array().unwrap().is_empty(),
+        "{claude}"
+    );
+    assert!(refused(&w, &["ask-choices", "gemini"]).contains("gemini"));
+}
+
+#[test]
+fn ask_choose_sets_the_next_messages_model() {
+    let c = Chat::new();
+    c.ok(&["hi there", "--wait"]);
+    let id = c.chats()[0]["id"].as_str().unwrap().to_string();
+    let first = c.starts()[0].clone();
+    assert_ne!(after(&first, "--model").as_deref(), Some("sonnet"));
+
+    let chosen =
+        json!({"ai": "claude", "model": "sonnet", "effort": "low", "context_budget": 300_000});
+    let shown: Value =
+        serde_json::from_str(&c.w.ok(&["ask-choose", RUN_ID, "--chat", &id, &chosen.to_string()]))
+            .unwrap();
+    assert_eq!(shown["id"], id.as_str());
+    assert_eq!(shown["choice"], chosen);
+    assert_eq!(c.chat(&id)["choice"], chosen);
+
+    // The next message runs on it, resuming the same session.
+    c.ok(&["--chat", &id, "and then?", "--wait"]);
+    let log = c.agent_log();
+    let started = log.iter().rfind(|e| e["event"] == "started").unwrap();
+    let argv: Vec<String> = started["argv"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|a| a.as_str().unwrap().to_string())
+        .collect();
+    assert_eq!(
+        after(&argv, "--model").as_deref(),
+        Some("sonnet"),
+        "{argv:?}"
+    );
+    assert_eq!(
+        after(&argv, "--resume"),
+        after(&first, "--session-id"),
+        "{argv:?}"
+    );
+    assert_eq!(started["env"]["CLAUDE_CODE_EFFORT_LEVEL"], "low");
+    assert!(started.to_string().contains("300000"), "{started}");
+    // Its level stays the ask's.
+    assert_eq!(after(&argv, "--permission-mode").as_deref(), Some("auto"));
+
+    // Without --chat, the choice is the one the review's new conversations start with.
+    let next = json!({"ai": "claude", "model": "haiku"});
+    let remembered: Value =
+        serde_json::from_str(&c.w.ok(&["ask-choose", RUN_ID, &next.to_string()])).unwrap();
+    assert_eq!(remembered["next_choice"], next);
+    let shown: Value = serde_json::from_str(&c.w.ok(&["show", RUN_ID, "--asks"])).unwrap();
+    assert_eq!(shown["next_choice"], next);
+    // The chat it didn't name keeps its own.
+    assert_eq!(c.chat(&id)["choice"], chosen);
+    let new = c.start(&["a new one"]);
+    c.until(&new, "idle");
+    assert_eq!(c.chat(&new)["choice"], next);
+    assert_eq!(c.chat(&new)["agent"], "claude");
+}
+
+#[test]
+fn ask_choose_refuses_another_ai() {
+    let c = Chat::new();
+    c.ok(&["hi there", "--wait"]);
+    let id = c.chats()[0]["id"].as_str().unwrap().to_string();
+    let choose = |choice: Value| {
+        refused(
+            &c.w,
+            &["ask-choose", RUN_ID, "--chat", &id, &choice.to_string()],
+        )
+    };
+    assert!(choose(json!({"ai": "devin"})).contains("new chat"));
+    // A model or effort Claude doesn't offer, and a budget it doesn't take.
+    assert!(choose(json!({"ai": "claude", "model": "gpt-0"})).contains("gpt-0"));
+    assert!(choose(json!({"ai": "claude", "effort": "huge"})).contains("huge"));
+    assert!(choose(json!({"ai": "claude", "context_budget": 1_000})).contains("context_budget"));
+    assert_eq!(c.chat(&id)["choice"], json!({"ai": "claude"}));
+    // Without --chat another AI is fine, as a new conversation may run any; the rest is refused.
+    let devin = json!({"ai": "devin"}).to_string();
+    c.w.ok(&["ask-choose", RUN_ID, &devin]);
+    let effort = json!({"ai": "devin", "effort": "high"}).to_string();
+    assert!(refused(&c.w, &["ask-choose", RUN_ID, &effort]).contains("effort"));
+    let budget = json!({"ai": "claude", "context_budget": 1_000}).to_string();
+    assert!(refused(&c.w, &["ask-choose", RUN_ID, &budget]).contains("context_budget"));
+    // A chat of another review, and a choice that isn't one.
+    let other = json!({"ai": "claude"}).to_string();
+    assert!(
+        refused(
+            &c.w,
+            &["ask-choose", RUN_ID, "--chat", &"0".repeat(32), &other]
+        )
+        .contains("no chat")
+    );
+    assert!(
+        !c.w.run(&["ask-choose", RUN_ID, "--chat", &id, "{}"])
+            .status
+            .success()
+    );
+}
+
+#[test]
+fn show_review_asks_carries_choice_level_and_place() {
+    let c = Chat::new();
+    c.ok(&["hi there", "--wait"]);
+    let chat = &c.chats()[0];
+    // A Claude conversation on this Mac, in auto mode, on the AI's default model.
+    assert_eq!(chat["choice"], json!({"ai": "claude"}));
+    assert_eq!(chat["level"], "auto");
+    assert_eq!(chat["place"], "mac");
+    // The review's show carries the same.
+    let review: Value = serde_json::from_str(&c.w.ok(&["show", RUN_ID])).unwrap();
+    for key in ["choice", "level", "place"] {
+        assert_eq!(review["chats"][0][key], chat[key], "{key}");
+    }
+    // A new conversation starts on [jobs] ask's AI until one is chosen.
+    let shown: Value = serde_json::from_str(&c.w.ok(&["show", RUN_ID, "--asks"])).unwrap();
+    assert_eq!(shown["next_choice"], json!({"ai": "claude"}));
+}

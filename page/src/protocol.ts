@@ -82,6 +82,13 @@
 //   --queue-edit <qid> <text> | --queue-remove <qid> | --queue-resume)
 //                              bin/wooper-ask: what AgentChat does to an Ask conversation on
 //                              eevee-chat: a message runs now or queues behind the running turn
+//   ask-choices [--refresh] <ai>
+//                              bin/wooper ask-choices: the models and efforts an AI offers an
+//                              Ask conversation, eevee-chat's Choices, for its picker
+//   ask-choose <run-id> [--chat <id>] <choice-json>
+//                              bin/wooper ask-choose: an Ask conversation's model, effort, and
+//                              context budget from its next message, printed as an AskChat; without
+//                              --chat, the review's next_choice, printed as {run_id, next_choice}
 //   answer-approval <run-id> <request> <option> --chat <id> [--guide <text>] [--answer <text>]...
 //                              bin/wooper approval, after Prompting Time's confirmation: answers
 //                              what an Ask conversation's agent asks
@@ -1094,6 +1101,34 @@ export interface AskChat {
   kind?: "ask" | "swarm" | "capture" | "fixes";
   angle?: string;
   capture?: number;
+  /** The AI, model, effort, and context budget the conversation runs on (eevee-chat's choice),
+   * which ask-choose changes from its next message on a plain Ask conversation; a job keeps the
+   * model it started with. Left out: the AI's own default. */
+  choice: AskChoice;
+  /** The level its agent runs at, as eevee names it: "auto" (Claude's auto mode, Devin's smart mode,
+   * or Codex's workspace-write sandbox) for a question on this Mac, "full" for one on the provider
+   * its review ran on, and a job's level, such as the fix agent's fixes_level. No action changes it. */
+  level: string;
+  /** Where it runs: on this Mac, or in an environment on the provider its review ran on. */
+  place: "mac" | "provider";
+}
+
+/** An AI, model, effort, and context budget (the size in tokens at which the agent compacts the
+ * conversation), as ask-choose takes it and eevee-chat's Choice holds it. */
+export interface AskChoice {
+  ai: string;
+  model?: string;
+  effort?: string;
+  context_budget?: number;
+}
+
+/** What show-review <run-id> --asks prints. */
+export interface AsksShown {
+  run_id: string;
+  chats: AskChat[];
+  /** What a new Ask conversation about the review starts with: the choice ask-choose made without
+   * --chat, else [jobs] ask's AI at its ask_model; null when that names no AI eevee-chat knows. */
+  next_choice: AskChoice | null;
 }
 
 /** What eevee-chat's ChatWindow adds to a chat: where its items sit among the chat's. */
