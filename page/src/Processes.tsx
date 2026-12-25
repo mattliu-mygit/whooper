@@ -262,7 +262,7 @@ function Running(props: { store: PageStore; item: RunningItem; now: Date }) {
   return (
     <li class="w-row w-process-row" data-row={props.item.id}>
       <div class="w-row-open w-process">
-        <span class="w-row-title">{props.item.title}</span>
+        <span class="w-row-title" title={props.item.title}>{props.item.title}</span>
         <Details
           class="w-row-detail"
           mark={props.item.place ? providerName(props.item.place) : null}
@@ -369,7 +369,7 @@ function Left(props: { item: LeftItem }) {
   return (
     <li class="w-row" data-row={props.item.id}>
       <div class="w-row-open w-process">
-        <span class="w-row-title">{props.item.title}</span>
+        <span class="w-row-title" title={props.item.title}>{props.item.title}</span>
         <Details class="w-row-detail" parts={[LEFT_WORDS[props.item.kind], props.item.bytes === undefined ? null : size(props.item.bytes)]} />
       </div>
     </li>

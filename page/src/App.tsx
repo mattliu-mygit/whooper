@@ -15,6 +15,7 @@ import { createReviewViews } from "./review/views";
 import { createNarrowFold } from "solid-ditto";
 import { SettingsTab } from "./Settings";
 import { createStackPanel, StackPanel } from "./StackPanel";
+import { RailSlots } from "./rails";
 import { Sidebar, type Tab } from "./Sidebar";
 import type { Review } from "./protocol";
 import type { PageStore } from "./store";
@@ -86,16 +87,28 @@ export function App(props: { store: PageStore }) {
     if (place?.kind === "review") return store.listOf(place.runId);
     return "reviews";
   };
+  // In a narrow page, the walkthrough navigator's and the Ask panel's rails join the tabs' (RailSlots).
+  const [walkSlot, setWalkSlot] = createSignal<HTMLElement>();
+  const [askSlot, setAskSlot] = createSignal<HTMLElement>();
+  const merged = () => fit.narrow() && railed();
+  const slots: RailSlots = { walk: () => (merged() ? walkSlot() : undefined), ask: () => (merged() ? askSlot() : undefined) };
   return (
     <Show when={store.place()}>
+      <RailSlots value={slots}>
       <div class="w-app" data-railed={railed() ? "" : undefined} ref={(element: HTMLDivElement) => fit.observe(element)}>
         <Show
           when={!railed()}
           fallback={
-            <button type="button" class="w-rail" aria-expanded="false" title="Show the tabs" onClick={() => setUnfolded(true)}>
-              <span aria-hidden="true">»</span>
-              <span class="w-rail-label">{railWords()}</span>
-            </button>
+            <div class="w-rails">
+              <button type="button" class="w-rail" aria-expanded="false" title="Show the tabs" onClick={() => setUnfolded(true)}>
+                <span aria-hidden="true">»</span>
+                <span class="w-rail-label">{railWords()}</span>
+              </button>
+              <Show when={fit.narrow()}>
+                <div class="w-rail-slot" ref={setWalkSlot} />
+                <div class="w-rail-slot" ref={setAskSlot} />
+              </Show>
+            </div>
           }
         >
           <Sidebar store={store} tab={tab()} onFold={railable() ? () => setUnfolded(false) : undefined} />
@@ -244,6 +257,7 @@ export function App(props: { store: PageStore }) {
           )}
         </Show>
       </div>
+      </RailSlots>
     </Show>
   );
 }

@@ -137,7 +137,7 @@ export function RequestReview(props: { store: PageStore }) {
                         />
                         <span class="w-request-place">{placeOf(pr)}</span>
                         <span class="w-request-text">
-                          <span class="w-row-title">{pr.title}</span>
+                          <span class="w-row-title" title={pr.title}>{pr.title}</span>
                           <span class="w-row-detail">{detailOf(pr)}</span>
                         </span>
                       </li>

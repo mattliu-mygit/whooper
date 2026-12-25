@@ -21,7 +21,9 @@
 // Decide button, and the Diff is unified, and that at 440 and 320 pixels each details line, a row's
 // and a review header's, keeps to one line, dropping whole what doesn't fit, and the header's PR link
 // shows its whole focus ring there, and that at 320 pixels an Ask conversation's composer keeps its
-// level chip, context ring, model picker, and Send side by side. Run
+// level chip, context ring, model picker, and Send side by side, and that at 440 and 360 pixels the
+// find bar stays inside the pane, the review's header folds its actions into a ⋯ menu, the side
+// columns' rails join the tabs' one rail, and a stack's panel covers the review. Run
 // `npx playwright install webkit` once, then `npm run check:webkit`.
 import { cpSync, mkdtempSync, readdirSync, readFileSync, rmSync, statSync } from "node:fs";
 import { createServer } from "node:http";
@@ -729,6 +731,38 @@ async function main() {
       await pane.tab.close();
       console.log("ok: in a 480-pixel pane the list's buttons stay inside it, the Ask panel covers the review without its hint to select text in it, the walkthrough ends above the Decide button, and the Diff is unified");
     }
+
+    // In Prompting Time's plugin pane at 440 and 360 pixels: ⌘F's find bar stays inside the pane; the
+    // review's header keeps to a few rows, with Park and Remove in its ⋯ menu; the walkthrough
+    // navigator's and the Ask panel's rails join the tabs' one rail; and a stack's panel covers the
+    // review rather than squeezing it to a strip.
+    for (const width of [440, 360]) {
+      const pane = await open({ width, height: 800 });
+      await pane.tab.goto(`${origin}/host/index.html?reviews=stack&review=${WALKTHROUGH_RUN}`);
+      await pane.frame.getByRole("region", { name: "Verdict" }).waitFor();
+      await pane.frame.getByRole("button", { name: "More actions for this review" }).waitFor();
+      const chrome = await pane.pageFrame().evaluate(() => ({
+        header: document.querySelector(".w-review-header").getBoundingClientRect().height,
+        rails: [...document.querySelectorAll(".w-rails > button, .w-rails .walk-rail, .w-rails .ask-rail")].length,
+        strays: document.querySelectorAll(".walkthrough > .walk-nav .walk-rail, .w-page-body > .ask-rail").length,
+      }));
+      if (chrome.header > 170) throw new Error(`At ${width} pixels the review's header is ${chrome.header} pixels tall, over 170.`);
+      if (chrome.rails !== 3 || chrome.strays !== 0)
+        throw new Error(`At ${width} pixels the page's rail holds ${chrome.rails} of the tabs', the walkthrough's, and the Ask panel's rails, and ${chrome.strays} stay beside the review.`);
+      await pane.frame.getByRole("region", { name: "Verdict" }).click();
+      await pane.tab.keyboard.press("Meta+f");
+      await pane.frame.getByRole("textbox", { name: "Find in this review" }).waitFor();
+      await pane.tab.keyboard.type("policy");
+      const bar = await pane.frame.getByRole("search", { name: "Find in this review" }).boundingBox();
+      if (bar.x < 0 || bar.x + bar.width > width + 0.5) throw new Error(`At ${width} pixels the find bar spans ${bar.x}–${bar.x + bar.width}, outside the pane.`);
+      await pane.tab.keyboard.press("Escape");
+      await pane.frame.getByRole("button", { name: /^Stack ·/ }).click();
+      const [panel, main] = await Promise.all([pane.frame.locator(".stack-panel").boundingBox(), pane.frame.locator(".w-main").boundingBox()]);
+      if (Math.abs(panel.x - main.x) > 1 || Math.abs(panel.width - main.width) > 1)
+        throw new Error(`At ${width} pixels the stack's panel spans ${panel.x}–${panel.x + panel.width} of the review's ${main.x}–${main.x + main.width}, not all of it.`);
+      await pane.tab.close();
+    }
+    console.log("ok: at 440 and 360 pixels the find bar stays inside the pane, the review's header keeps to a few rows with a ⋯ menu, the side columns' rails join the tabs' rail, and a stack's panel covers the review");
 
     // At the Ask panel's narrowest, 320 pixels, an Ask conversation's composer row keeps its level
     // chip, its longest "Full, in the review's sandbox", the context ring, the model picker, and Send

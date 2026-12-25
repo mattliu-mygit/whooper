@@ -1,5 +1,5 @@
 import { createMemo, createSignal, For, onCleanup, Show } from "solid-js";
-import { ArrowLeftIcon, Button, Menu, type MenuItem, createFeedback, FeedbackLine, type FeedbackResult } from "solid-ditto";
+import { ArrowLeftIcon, Button, EllipsisIcon, IconButton, Menu, type MenuItem, createFeedback, createNarrowFold, FeedbackLine, type FeedbackResult } from "solid-ditto";
 import { Details, providerName } from "./Details";
 import { readPatch } from "./patch";
 import { CallError } from "solid-ditto/plugin-page";
@@ -9,6 +9,10 @@ import { REVIEW_VIEWS, viewHasData, viewListed, type ReviewViews } from "./revie
 import type { PageStore } from "./store";
 import { SinceImpactLine } from "./SinceImpact";
 import { aiLabel, homePath, PROGRESS_TICK_MS, progressWords, recoveryWords, scopeWords, shortDate, shortSha, sizeWords, startedText, startOf } from "./text";
+
+/** The header's width, in rem, below which Park, Rerun review, and Remove fold into its ⋯ menu, so a
+ * narrow pane's header keeps to a few rows: 32rem, about the bar's buttons on two rows. */
+const NARROW_HEADER_REM = 32;
 
 /** "Review 2 · dc0c0bf · 3:12 PM": the version, the commit it reviewed, and when it ended or started. */
 export function versionLabel(review: StatusReview, number: number): string {
@@ -230,6 +234,7 @@ export function ReviewHeader(props: {
     void opening.run("Opening the pull request on GitHub…", async () => (await store.openUrl(url), {}));
   };
   const busy = () => store.held() || feedback.pending();
+  const fit = createNarrowFold(NARROW_HEADER_REM);
   // A running review's progress counts on by the second while the review stays open.
   const [clock, setClock] = createSignal(Date.now());
   const ticking = setInterval(() => setClock(Date.now()), PROGRESS_TICK_MS);
@@ -241,18 +246,28 @@ export function ReviewHeader(props: {
     void feedback.run(pending, async () => said(await task()));
   }
 
+  // In a narrow header, the arrow alone.
   const back = () => (
-    <Button class="w-back" onClick={() => props.back()}>
-      <ArrowLeftIcon />
-      Back to the list
-    </Button>
+    <Show
+      when={!fit.narrow()}
+      fallback={
+        <IconButton class="w-back" label="Back to the list" onClick={() => props.back()}>
+          <ArrowLeftIcon />
+        </IconButton>
+      }
+    >
+      <Button class="w-back" onClick={() => props.back()}>
+        <ArrowLeftIcon />
+        Back to the list
+      </Button>
+    </Show>
   );
 
   return (
     <Show
       when={store.entry()}
       fallback={
-        <header class="w-review-header">
+        <header class="w-review-header" ref={fit.observe} data-narrow={fit.narrow() ? "" : undefined}>
           <div class="w-review-header-bar">{back()}</div>
           <TitleRow store={store} entry={null} onOpen={openPullRequest} />
           <FeedbackLine line={opening.line()} held={false} />
@@ -329,8 +344,29 @@ export function ReviewHeader(props: {
           run("Recording that you posted it…", () => store.markPosted(review().run_id), () => ({ text: "Recorded that you posted the review on GitHub." }));
         // The re-review or follow-up queued for the PR, such as one a sync queued after new commits.
         const next = () => (earlier() ? null : review().next_review);
+        const park = (undo: boolean) =>
+          undo
+            ? run("Unparking…", () => store.park(true), () => ({ text: "This pull request is no longer parked." }))
+            : run("Parking this pull request…", () => store.park(), () => ({ text: "Parked this pull request." }));
+        const remove = () => run("Removing this review from the list…", () => store.remove(), () => ({ text: "Removed this review from the list." }));
+        // Rerun review stays a button in a narrow header when it is what to do next: after a failure or new commits.
+        const rerunFirst = () => problem() || newCommits();
+        const showRerun = () => canRerun() && !stalled();
+        // In a narrow header, the review's other actions, as its ⋯ menu lists them.
+        const folded = (): MenuItem[] => [
+          ...(canPark() ? [review().hold === "parked" ? { value: "unpark", label: "Undo parking" } : { value: "park", label: "Park" }] : []),
+          ...(showRerun() && !rerunFirst() ? [{ value: "rerun", label: "Rerun review" }] : []),
+          ...(canFollowUp() ? [{ value: "follow-up", label: "Review again as a follow-up" }] : []),
+          ...(canRemove() ? [{ value: "remove", label: "Remove" }] : []),
+        ].map((item) => ({ ...item, disabled: busy() }));
+        const onFolded = (value: string) => {
+          if (value === "park" || value === "unpark") park(value === "unpark");
+          else if (value === "rerun") rerun();
+          else if (value === "follow-up") followUp();
+          else if (value === "remove") remove();
+        };
         return (
-          <header class="w-review-header">
+          <header class="w-review-header" ref={fit.observe} data-narrow={fit.narrow() ? "" : undefined}>
             <div class="w-review-header-bar">
               {back()}
               <Show when={versions().length > 1} fallback={<span class="w-hint">{versionLabel(review(), Math.max(number(), 1))}</span>}>
@@ -376,45 +412,58 @@ export function ReviewHeader(props: {
                   {review().progress ? progressWords(review().progress!, clock()) : `Reviewing… started ${shortDate(review().started_at)}`}
                 </span>
               </Show>
-              <Show when={canPark()}>
-                <Show when={review().hold === "parked"} fallback={
-                    <Button disabled={busy()} onClick={() => run("Parking this pull request…", () => store.park(), () => ({ text: "Parked this pull request." }))}>
-                      Park
-                    </Button>
-                  }
-                >
-                  <span class="w-hint">Parked</span>
-                  <Button
-                    disabled={busy()}
-                    onClick={() => run("Unparking…", () => store.park(true), () => ({ text: "This pull request is no longer parked." }))}
+              <Show
+                when={!fit.narrow()}
+                fallback={
+                  <>
+                    <Show when={canPark() && review().hold === "parked"}>
+                      <span class="w-hint">Parked</span>
+                    </Show>
+                    <Show when={showRerun() && rerunFirst()}>
+                      <Button variant="primary" disabled={busy()} onClick={rerun}>
+                        Rerun review
+                      </Button>
+                    </Show>
+                    <Show when={folded().length > 0}>
+                      <Menu label="More actions for this review" icon={<EllipsisIcon />} items={folded()} onSelect={onFolded} />
+                    </Show>
+                  </>
+                }
+              >
+                <Show when={canPark()}>
+                  <Show when={review().hold === "parked"} fallback={
+                      <Button disabled={busy()} onClick={() => park(false)}>
+                        Park
+                      </Button>
+                    }
                   >
-                    Undo
+                    <span class="w-hint">Parked</span>
+                    <Button disabled={busy()} onClick={() => park(true)}>
+                      Undo
+                    </Button>
+                  </Show>
+                </Show>
+                <Show when={showRerun()}>
+                  <Button variant={rerunFirst() ? "primary" : "plain"} disabled={busy()} onClick={rerun}>
+                    Rerun review
                   </Button>
                 </Show>
-              </Show>
-              <Show when={canRerun() && !stalled()}>
-                <Button variant={problem() || newCommits() ? "primary" : "plain"} disabled={busy()} onClick={rerun}>
-                  Rerun review
-                </Button>
-              </Show>
-              <Show when={canFollowUp()}>
-                <Button disabled={busy()} onClick={followUp}>
-                  Review again as a follow-up
-                </Button>
-              </Show>
-              <Show when={canRemove()}>
-                <Button
-                  disabled={busy()}
-                  onClick={() => run("Removing this review from the list…", () => store.remove(), () => ({ text: "Removed this review from the list." }))}
-                >
-                  Remove
-                </Button>
+                <Show when={canFollowUp()}>
+                  <Button disabled={busy()} onClick={followUp}>
+                    Review again as a follow-up
+                  </Button>
+                </Show>
+                <Show when={canRemove()}>
+                  <Button disabled={busy()} onClick={remove}>
+                    Remove
+                  </Button>
+                </Show>
               </Show>
               <Show when={props.modes}>
                 {(modes) => {
                   const off = () => viewItems(modes().views).filter((item) => !item.checked).length;
                   return (
-                    <>
+                    <div class="w-review-modes">
                       <div class="w-segmented review-modes" role="group" aria-label="Show the review as">
                         <Button aria-pressed={modes().mode === "diff" || modes().mode === "steps" ? "false" : "true"} onClick={() => modes().onMode("walkthrough")}>
                           Walkthrough
@@ -436,7 +485,7 @@ export function ReviewHeader(props: {
                           if (view) modes().views.setOn(view.id, !modes().views.isOn(view.id));
                         }}
                       />
-                    </>
+                    </div>
                   );
                 }}
               </Show>

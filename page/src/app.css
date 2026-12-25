@@ -497,6 +497,22 @@ ul {
   gap: var(--s-space-8);
 }
 
+/* Walkthrough | Diff | Steps and Views keep together; in a narrow header, on a row of their own. */
+.w-review-modes {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--s-space-8);
+}
+
+.w-review-header[data-narrow] .w-review-modes {
+  flex-basis: 100%;
+}
+
+.w-review-header[data-narrow] .review-modes button {
+  padding-inline: var(--s-space-8);
+}
+
 .w-spacer {
   flex: 1;
 }
@@ -751,6 +767,7 @@ ul {
    behind a border, and its words sit one step dimmer than the content's. */
 /* The tabs or their rail, the list or the review, and a stack's panel when one shows. */
 .w-app {
+  container: w-app / inline-size;
   display: grid;
   grid-template-columns: 13.5rem minmax(0, 1fr) minmax(0, max-content);
   block-size: 100%;
@@ -1045,6 +1062,17 @@ ul {
 
 .w-row-title {
   font-weight: var(--s-weight-medium);
+}
+
+/* In a narrow page a title takes two lines before "…", so PRs whose titles start alike, such as
+   "refactor(evals): move …", stay told apart. */
+@container w-app (max-width: 48rem) {
+  .w-row-title {
+    display: -webkit-box;
+    -webkit-box-orient: vertical;
+    -webkit-line-clamp: 2;
+    white-space: normal;
+  }
 }
 
 .w-row-detail {
@@ -1568,24 +1596,50 @@ ul {
   grid-template-columns: 2rem minmax(0, 1fr) minmax(0, max-content);
 }
 
-.w-rail {
+/* The tabs' rail, and in a narrow page under it the walkthrough navigator's and the Ask panel's
+   (RailSlots), so the review keeps all but this one strip of the pane. */
+.w-rails {
   display: flex;
+  flex-direction: column;
+  min-block-size: 0;
+  overflow: hidden;
+  border-inline-end: var(--s-border-thin) var(--s-border-style) var(--s-border);
+}
+
+.w-rail,
+.w-rails .walk-rail,
+.w-rails .ask-rail {
+  display: flex;
+  flex: none;
   flex-direction: column;
   align-items: center;
   gap: var(--s-space-8);
+  inline-size: 100%;
   min-block-size: 0;
   padding: var(--s-space-12) 0;
   overflow: hidden;
   border: 0;
-  border-inline-end: var(--s-border-thin) var(--s-border-style) var(--s-border);
   background: none;
   color: var(--s-text-muted);
+  font: inherit;
   font-size: var(--s-size-xs);
   cursor: pointer;
 }
 
-.w-rail:hover {
+.w-rails .walk-rail,
+.w-rails .ask-rail {
+  border-block-start: var(--s-border-thin) var(--s-border-style) var(--s-border);
+}
+
+.w-rail:hover,
+.w-rails .walk-rail:hover,
+.w-rails .ask-rail:hover {
   color: var(--s-text);
+}
+
+/* The walkthrough navigator's label reads bottom to top, as the others' do. */
+.w-rails .walk-rail-label {
+  transform: rotate(180deg);
 }
 
 .w-rail-label {
@@ -1715,6 +1769,28 @@ ul {
   min-block-size: 0;
   border-inline-start: var(--s-border-thin) var(--s-border-style) var(--s-border);
   font-size: var(--s-size-sm);
+}
+
+/* In a page too narrow for the panel beside a readable review, as Prompting Time's plugin pane
+   often is, the panel covers the review, as the Ask panel does, instead of squeezing it to a strip a
+   word wide; its » closes it back to the review. 46rem is the panel's narrowest, 320 pixels, beside
+   a 24rem review and the tabs' rail. */
+@container w-app (max-width: 46rem) {
+  .w-main {
+    grid-area: 1 / 2;
+  }
+
+  .stack-panel {
+    z-index: 10;
+    grid-area: 1 / 2;
+    inline-size: auto;
+    border-inline-start: 0;
+    background: var(--s-background);
+  }
+
+  .stack-panel > .ask-resize {
+    display: none;
+  }
 }
 
 .stack-panel-head {

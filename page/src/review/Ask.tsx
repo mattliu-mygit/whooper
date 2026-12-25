@@ -1,4 +1,6 @@
-import { createEffect, createSignal, For, onSettled, Show, untrack } from "solid-js";
+import { createEffect, createSignal, For, onSettled, Show, untrack, useContext } from "solid-js";
+import { Portal } from "@solidjs/web";
+import { RailSlots } from "../rails";
 import { Button, ChevronsLeftIcon, ChevronsRightIcon, IconButton, Markdown, ShieldIcon, createFeedback, FeedbackLine } from "solid-ditto";
 import { AgentChat, AgentPicker, Composer, ComposerChip, CONTEXT_BUDGETS, EmptyState, ErrorNotice, Message, Quote, Thread, type AgentChoices, type Ai } from "solid-ditto/chat";
 import { overlayOpen, typing } from "../keys";
@@ -851,14 +853,39 @@ export function AskPanel(props: { ask: AskState; width?: AskWidth }) {
     </Show>
   );
 
+  // Esc and » fold the panel and give the focus to its rail, which opens it again, rather than
+  // leaving it on the page's body, where the panel was.
+  let refocus = false;
+  const fold = () => {
+    refocus = true;
+    props.ask.close();
+  };
+  const rail = () => (
+    <button
+      type="button"
+      class="ask-rail"
+      aria-expanded="false"
+      title="Open the Ask panel (A opens its Ask tab)"
+      onClick={() => props.ask.unfold()}
+      ref={(button: HTMLButtonElement) => {
+        if (!refocus) return;
+        refocus = false;
+        queueMicrotask(() => button.focus());
+      }}
+    >
+      <ChevronsLeftIcon />
+      <span class="ask-rail-label">Ask · PR · A</span>
+    </button>
+  );
+  // In a narrow page the rail sits in the page's own rail (RailSlots).
+  const railSlots = useContext(RailSlots);
   return (
     <Show
       when={props.ask.open()}
       fallback={
-        <button type="button" class="ask-rail" aria-expanded="false" title="Open the Ask panel (A opens its Ask tab)" onClick={() => props.ask.unfold()}>
-          <ChevronsLeftIcon />
-          <span class="ask-rail-label">Ask · PR · A</span>
-        </button>
+        <Show when={railSlots.ask()} keyed fallback={rail()}>
+          {(slot: HTMLElement) => <Portal mount={slot}>{rail()}</Portal>}
+        </Show>
       }
     >
       <aside
@@ -871,7 +898,7 @@ export function AskPanel(props: { ask: AskState; width?: AskWidth }) {
           event.preventDefault();
           // The selection bar, the Comment box, the find bar, and a conversation's Stop take their Esc
           // before it gets here.
-          props.ask.close();
+          fold();
         }}
       >
         <ResizeHandle width={width} shown={shownWidth} max={maxWidth} label="Resize the Ask panel" controls="ask-panel" />
@@ -890,7 +917,7 @@ export function AskPanel(props: { ask: AskState; width?: AskWidth }) {
               Swarm
             </Button>
           </Show>
-          <IconButton label="Fold the Ask panel" onClick={() => props.ask.close()}>
+          <IconButton label="Fold the Ask panel" onClick={fold}>
             <ChevronsRightIcon />
           </IconButton>
         </header>

@@ -1573,7 +1573,9 @@ function RowList(props: {
         onClick={(e) => check(p.row, e.currentTarget.checked, e.shiftKey)}
       />
       <button type="button" class="w-row-open" onFocus={() => view.setSelected(p.row.id)} onClick={() => openRow(p.row)}>
-        <span class="w-row-title">{p.row.title}</span>
+        <span class="w-row-title" title={p.row.title}>
+          {p.row.title}
+        </span>
         <Show
           when={refused()?.id === p.row.id && refused()}
           fallback={<Details class="w-row-detail" mark={p.row.provider ? providerName(p.row.provider) : null} parts={[p.place, ...detailOf(p.row, p.byline)]} />}

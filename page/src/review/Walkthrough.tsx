@@ -1,6 +1,7 @@
-import { createEffect, createMemo, createSignal, For, onSettled, Show, snapshot, untrack } from "solid-js";
+import { createEffect, createMemo, createSignal, For, onSettled, Show, snapshot, untrack, useContext } from "solid-js";
 import { Button, CheckIcon, ChevronsLeftIcon, ChevronsRightIcon, CloseIcon, Diff, excerptFile, IconButton, Markdown, parsePatchFiles, type DiffLineAnnotation, type DiffMark, type DiffTarget, type FileDiffMetadata, type LineRange, createFeedback, FeedbackLine, createNarrowFold } from "solid-ditto";
-import type { JSX } from "@solidjs/web";
+import { Portal, type JSX } from "@solidjs/web";
+import { RailSlots } from "../rails";
 import type { LineRange as CodeRange, Finding, Overview, Review } from "../protocol";
 import { draftFindings, leftOutByWooper, type PageStore } from "../store";
 import { DraftThread } from "../DraftThread";
@@ -990,21 +991,28 @@ function WalkthroughView(props: Props) {
     );
   }
 
+  // The navigator's rail: beside the walkthrough, or in a narrow page in the page's own rail (RailSlots).
+  const railSlots = useContext(RailSlots);
+  const rail = () => (
+    <button type="button" class="walk-rail" aria-expanded="false" title="Open the walkthrough's navigator" onClick={unfoldNav}>
+      <ChevronsRightIcon />
+      <span class="walk-rail-label">Walkthrough</span>
+      <span class="walk-ticks" aria-hidden="true">
+        <For each={layers()}>{(entry) => <span class="walk-tick" data-read={isRead(entry.layer.id) ? "" : undefined} />}</For>
+        <span class="walk-ticks-gap" />
+        <For each={places()}>{(entry) => <span class="walk-tick" data-kind="place" data-current={current() === entry.number - 1 ? "" : undefined} />}</For>
+      </span>
+    </button>
+  );
   return (
-    <div class="walkthrough" ref={fit.observe} hidden={!props.active} data-rail={railed() ? "" : undefined} data-narrow={fit.narrow() ? "" : undefined}>
+    <div class="walkthrough" ref={fit.observe} hidden={!props.active} data-rail={railed() ? "" : undefined} data-rail-moved={railed() && props.active && railSlots.walk() ? "" : undefined} data-narrow={fit.narrow() ? "" : undefined}>
       <nav class="walk-nav" aria-label="Walkthrough">
         <Show
           when={!railed()}
           fallback={
-            <button type="button" class="walk-rail" aria-expanded="false" title="Open the walkthrough's navigator" onClick={unfoldNav}>
-              <ChevronsRightIcon />
-              <span class="walk-rail-label">Walkthrough</span>
-              <span class="walk-ticks" aria-hidden="true">
-                <For each={layers()}>{(entry) => <span class="walk-tick" data-read={isRead(entry.layer.id) ? "" : undefined} />}</For>
-                <span class="walk-ticks-gap" />
-                <For each={places()}>{(entry) => <span class="walk-tick" data-kind="place" data-current={current() === entry.number - 1 ? "" : undefined} />}</For>
-              </span>
-            </button>
+            <Show when={props.active ? railSlots.walk() : undefined} keyed fallback={rail()}>
+              {(slot: HTMLElement) => <Portal mount={slot}>{rail()}</Portal>}
+            </Show>
           }
         >
           <p class="walk-nav-heading">

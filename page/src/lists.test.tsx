@@ -247,6 +247,8 @@ describe("the sections, one per status", () => {
     // A row says no status of its own: its section's header does, with the status's dot.
     expect(section("ready").querySelector(".w-row")).toHaveTextContent(/^Change number 9widgets#9 · @alex · 1 finding$/);
     expect(section("ready").querySelector(".w-section-head .pt-status-dot")).toHaveAttribute("data-status", "success");
+    // A title a narrow pane cuts short shows whole as the row's tooltip.
+    expect(section("ready").querySelector(".w-row-title")).toHaveAttribute("title", "Change number 9");
 
     const fold = screen.getByRole("button", { name: "Needs a look · 3" });
     expect(fold).toHaveAttribute("aria-expanded", "true");
