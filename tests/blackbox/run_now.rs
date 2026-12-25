@@ -1,7 +1,7 @@
-//! Black-box tests of the reviews the user queues starting now: whooper rerun asks whooper run to start
+//! Black-box tests of the reviews the user queues starting now: wooper rerun asks wooper run to start
 //! them at once, outside the [schedule] hours too, in a round of their own while no round runs, and in a
 //! free slot of the round that runs, ahead of the reviews that wait there; a pause holds them until
-//! whooper resume, and a restart in place keeps that.
+//! wooper resume, and a restart in place keeps that.
 
 use std::fs;
 use std::time::Duration;
@@ -10,9 +10,9 @@ use crate::common::*;
 use crate::parallel::{counted, fake_prs, gated, lines, started_reviews};
 use serde_json::{Value, json};
 
-/// Sets [schedule] days to every day but today and tomorrow, so whooper run starts no scheduled
+/// Sets [schedule] days to every day but today and tomorrow, so wooper run starts no scheduled
 /// round, whatever the time of day: a test that runs past midnight is still a day from the next one.
-pub(crate) fn outside_hours(w: &Whooper) {
+pub(crate) fn outside_hours(w: &Wooper) {
     let today = jiff::Zoned::now().weekday().to_monday_one_offset() as usize - 1;
     let days: Vec<String> = ["mon", "tue", "wed", "thu", "fri", "sat", "sun"]
         .iter()
@@ -28,7 +28,7 @@ pub(crate) fn outside_hours(w: &Whooper) {
 
 /// A finished review of sample-org/plain-repo's PR pr from an hour ago, at an older head, to rerun;
 /// returns its run ID.
-pub(crate) fn earlier_review(w: &Whooper, pr: i64) -> String {
+pub(crate) fn earlier_review(w: &Wooper, pr: i64) -> String {
     let ago = jiff::Timestamp::now() - jiff::SignedDuration::from_hours(1);
     let id = format!("{}-{pr}", ago.strftime("%Y%m%dT%H%M%SZ"));
     w.finished_run(
@@ -40,8 +40,8 @@ pub(crate) fn earlier_review(w: &Whooper, pr: i64) -> String {
     id
 }
 
-/// The detail line of the row of run id in whooper status.
-pub(crate) fn detail(w: &Whooper, id: &str) -> String {
+/// The detail line of the row of run id in wooper status.
+pub(crate) fn detail(w: &Wooper, id: &str) -> String {
     let status = w.status();
     status["items"]
         .as_array()
@@ -52,7 +52,7 @@ pub(crate) fn detail(w: &Whooper, id: &str) -> String {
         .unwrap_or_else(|| panic!("no row for {id}: {status}"))
 }
 
-pub(crate) fn history(w: &Whooper) -> Vec<Value> {
+pub(crate) fn history(w: &Wooper) -> Vec<Value> {
     lines(&w.state.join("rounds.jsonl"))
         .iter()
         .map(|l| serde_json::from_str(l).unwrap())
@@ -61,7 +61,7 @@ pub(crate) fn history(w: &Whooper) -> Vec<Value> {
 
 #[test]
 fn a_rerun_outside_the_hours_starts_its_review_at_once_in_a_round_of_the_users_reviews_alone() {
-    let w = Whooper::new();
+    let w = Wooper::new();
     let agents = w.root().join("agents");
     // PR 13 is a GitHub review request that a scheduled round would review.
     let head = fake_prs(&w, &[12, 13], 2, &counted(&agents, 0.2));
@@ -69,13 +69,13 @@ fn a_rerun_outside_the_hours_starts_its_review_at_once_in_a_round_of_the_users_r
     let id = earlier_review(&w, 12);
     let log = w.root().join("log");
     let _run = w.start(&["run"], &log);
-    wait_for("whooper run to wait for the next round", || {
+    wait_for("wooper run to wait for the next round", || {
         fs::read_to_string(&log)
             .unwrap()
             .contains("outside the [schedule] hours")
     });
     let said = w.ok(&["rerun", &id]);
-    // whooper rerun waits 3 s for the review to start, which a loaded Mac can stretch past; outside
+    // wooper rerun waits 3 s for the review to start, which a loaded Mac can stretch past; outside
     // the hours, only the rerun starts the round below.
     let what = format!(
         "another review of sample-org/plain-repo#12 at {}",
@@ -114,7 +114,7 @@ fn a_rerun_outside_the_hours_starts_its_review_at_once_in_a_round_of_the_users_r
 
 #[test]
 fn a_rerun_during_a_round_starts_in_its_free_slot_at_once() {
-    let w = Whooper::new();
+    let w = Wooper::new();
     let agents = w.root().join("agents");
     let gate = w.root().join("gate");
     fake_prs(&w, &[12, 13], 2, &gated(&agents, &gate));
@@ -131,7 +131,7 @@ fn a_rerun_during_a_round_starts_in_its_free_slot_at_once() {
         lines(&agents.join("order")).len() == 1
     });
     let said = w.ok(&["rerun", &id]);
-    // whooper rerun waits 3 s for the round to take it, which a loaded Mac can stretch past.
+    // wooper rerun waits 3 s for the round to take it, which a loaded Mac can stretch past.
     assert!(
         said.starts_with("started another review of sample-org/plain-repo#12 at ")
             || said.ends_with("; it starts as a slot frees\n"),
@@ -154,7 +154,7 @@ fn a_rerun_during_a_round_starts_in_its_free_slot_at_once() {
 
 #[test]
 fn a_rerun_of_a_review_that_still_cleans_up_waits_for_its_cleanup_then_runs() {
-    let w = Whooper::new();
+    let w = Wooper::new();
     fake_prs(&w, &[12], 2, "true");
     let (tearing, gate) = (w.root().join("tearing"), w.root().join("gate"));
     // The first review's teardown runs until the test opens the gate.
@@ -215,7 +215,7 @@ fn a_rerun_of_a_review_that_still_cleans_up_waits_for_its_cleanup_then_runs() {
 
 #[test]
 fn stop_ends_a_teardown_that_hangs_after_the_review_wrote_its_findings() {
-    let w = Whooper::new();
+    let w = Wooper::new();
     fake_prs(&w, &[12], 1, "true");
     let tearing = w.root().join("tearing");
     w.set_config(
@@ -251,7 +251,7 @@ fn stop_ends_a_teardown_that_hangs_after_the_review_wrote_its_findings() {
 
 #[test]
 fn a_rerun_while_every_slot_is_busy_starts_next_ahead_of_the_reviews_that_wait() {
-    let w = Whooper::new();
+    let w = Wooper::new();
     let agents = w.root().join("agents");
     // The reviews run until the test opens the gate, so both slots stay busy while it queues the rerun.
     let gate = w.root().join("gate");
@@ -304,14 +304,14 @@ fn a_rerun_while_every_slot_is_busy_starts_next_ahead_of_the_reviews_that_wait()
 
 #[test]
 fn a_pause_holds_a_rerun_through_a_restart_in_place_until_resume_starts_it() {
-    let w = Whooper::new();
+    let w = Wooper::new();
     let agents = w.root().join("agents");
     let head = fake_prs(&w, &[12], 2, &counted(&agents, 0.2));
     outside_hours(&w);
     let id = earlier_review(&w, 12);
     let log = w.root().join("log");
     let run = w.start(&["run"], &log);
-    wait_for("whooper run to wait for the next round", || {
+    wait_for("wooper run to wait for the next round", || {
         fs::read_to_string(&log)
             .unwrap()
             .contains("outside the [schedule] hours")
@@ -321,13 +321,13 @@ fn a_pause_holds_a_rerun_through_a_restart_in_place_until_resume_starts_it() {
     assert_eq!(
         said,
         format!(
-            "queued another review of sample-org/plain-repo#12 at {}; Whooper is paused, and whooper resume starts it\n",
+            "queued another review of sample-org/plain-repo#12 at {}; Wooper is paused, and wooper resume starts it\n",
             &head[..12]
         )
     );
     assert_eq!(
         detail(&w, &id),
-        "plain-repo#12 · Rerun queued · Whooper is paused"
+        "plain-repo#12 · Rerun queued · Wooper is paused"
     );
     let said = w.ok(&["restart"]);
     assert!(said.contains("restarted"), "{said}");
@@ -346,8 +346,8 @@ fn a_pause_holds_a_rerun_through_a_restart_in_place_until_resume_starts_it() {
     );
     assert!(w.state.join("paused").exists());
     w.ok(&["resume"]);
-    // whooper run starts the round; outside the hours nothing else would start it.
-    wait_for("whooper run to start the reviews you queued", || {
+    // wooper run starts the round; outside the hours nothing else would start it.
+    wait_for("wooper run to start the reviews you queued", || {
         fs::read_to_string(&log)
             .unwrap()
             .contains("starting the reviews you queued")
@@ -359,7 +359,7 @@ fn a_pause_holds_a_rerun_through_a_restart_in_place_until_resume_starts_it() {
     assert_eq!(pid_of_run(&w), run.0.id() as i32);
 }
 
-fn pid_of_run(w: &Whooper) -> i32 {
+fn pid_of_run(w: &Wooper) -> i32 {
     fs::read_to_string(w.state.join("run.lock/pid"))
         .unwrap()
         .trim()

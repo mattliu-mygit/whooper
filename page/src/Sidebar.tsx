@@ -7,7 +7,7 @@ import { TITLE } from "./text";
 /** The page's tabs, each at its route. */
 export type Tab = "reviews" | "past" | "causes" | "processes" | "settings";
 
-/** Whooper's row as whooper-status words it, which names a pause that a cause outranks there too. */
+/** Wooper's row as wooper-status words it, which names a pause that a cause outranks there too. */
 export function agentWords(store: PageStore): string {
   const status = store.state.status;
   if (!status) return "";
@@ -15,7 +15,7 @@ export function agentWords(store: PageStore): string {
 }
 
 /**
- * The page's own sidebar, which stands in for Prompting Time's while it folds to a rail: Whooper's name
+ * The page's own sidebar, which stands in for Prompting Time's while it folds to a rail: Wooper's name
  * and status, then its tabs, Reviews with how many of its reviews wait on you, Past reviews, Causes
  * with how many stop every review, Processes with how much is stuck there, and Settings. Each opens its route; the open one is marked, also while one of its reviews or
  * causes shows. While a review shows, « at its top folds it back to the rail.

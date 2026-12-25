@@ -1,7 +1,7 @@
-//! Black-box tests of the queued reviews a sync the user runs starts: whooper sync, as the page's Sync
+//! Black-box tests of the queued reviews a sync the user runs starts: wooper sync, as the page's Sync
 //! runs it, starts the recheck list's items a round would start, such as a re-review new commits
 //! queued, at once and outside the [schedule] hours too, keeping the list's holds and a pause, while
-//! whooper run's own syncs leave them to a round within the hours. whooper start starts one PR's, and
+//! wooper run's own syncs leave them to a round within the hours. wooper start starts one PR's, and
 //! Poll now's round reviews them as any round does. Status rows say when a queued re-review starts.
 
 use std::fs;
@@ -21,7 +21,7 @@ const MARK: &str = "start-now/sample-org-plain-repo-12.json";
 /// the round's look that finds it at the queued head.
 /// Reviews take 0.2 seconds, and each adds its run ID to <root>/agents/order. Returns the run ID and
 /// the PR's head.
-pub(crate) fn queued_rereview(w: &Whooper) -> (String, String) {
+pub(crate) fn queued_rereview(w: &Wooper) -> (String, String) {
     let agents = w.root().join("agents");
     let head = fake_prs(w, &[12], 2, &counted(&agents, 0.2));
     // No poll lists PR 12, so only the recheck list brings it in.
@@ -43,9 +43,9 @@ pub(crate) fn queued_rereview(w: &Whooper) -> (String, String) {
     (id, head)
 }
 
-/// Starts whooper run outside the [schedule] hours with its own syncs off, and waits until it waits
+/// Starts wooper run outside the [schedule] hours with its own syncs off, and waits until it waits
 /// for the next round; returns it and its log.
-pub(crate) fn waiting_run(w: &Whooper) -> (Started, std::path::PathBuf) {
+pub(crate) fn waiting_run(w: &Wooper) -> (Started, std::path::PathBuf) {
     outside_hours(w);
     w.set_config(
         "[schedule]\n",
@@ -53,7 +53,7 @@ pub(crate) fn waiting_run(w: &Whooper) -> (Started, std::path::PathBuf) {
     );
     let log = w.root().join("log");
     let run = w.start(&["run"], &log);
-    wait_for("whooper run to wait for the next round", || {
+    wait_for("wooper run to wait for the next round", || {
         fs::read_to_string(&log)
             .unwrap()
             .contains("outside the [schedule] hours")
@@ -61,11 +61,11 @@ pub(crate) fn waiting_run(w: &Whooper) -> (Started, std::path::PathBuf) {
     (run, log)
 }
 
-fn sync(w: &Whooper) -> Value {
+fn sync(w: &Wooper) -> Value {
     serde_json::from_str(&w.ok(&["sync"])).unwrap()
 }
 
-/// What a sync says of the one re-review it asked whooper run to start, by start_now's word for it:
+/// What a sync says of the one re-review it asked wooper run to start, by start_now's word for it:
 /// "started" once the round started it, or "pending" when the round had not started it within the 3
 /// seconds start_now waits, as a loaded Mac can take longer. Any other word fails the test.
 pub(crate) fn start_words(start: &Value) -> &'static str {
@@ -76,8 +76,8 @@ pub(crate) fn start_words(start: &Value) -> &'static str {
     }
 }
 
-/// Checks what whooper start said of PR 12's re-review at head: that it started it, or, when the round
-/// had not started it within the 3 seconds start_now waits, that it starts soon. log is whooper run's.
+/// Checks what wooper start said of PR 12's re-review at head: that it started it, or, when the round
+/// had not started it within the 3 seconds start_now waits, that it starts soon. log is wooper run's.
 pub(crate) fn started_or_soon(said: &str, head: &str, log: &std::path::Path) {
     let what = format!(
         "the re-review of sample-org/plain-repo#12 at {}",
@@ -92,7 +92,7 @@ pub(crate) fn started_or_soon(said: &str, head: &str, log: &std::path::Path) {
 }
 
 /// The status item of run id.
-fn item(w: &Whooper, id: &str) -> Value {
+fn item(w: &Wooper, id: &str) -> Value {
     w.status()["items"]
         .as_array()
         .unwrap()
@@ -104,7 +104,7 @@ fn item(w: &Whooper, id: &str) -> Value {
 
 #[test]
 fn a_sync_the_user_runs_starts_a_queued_re_review_at_once_outside_the_hours() {
-    let w = Whooper::new();
+    let w = Wooper::new();
     let (id, head) = queued_rereview(&w);
     let (_run, log) = waiting_run(&w);
     let row = item(&w, &id);
@@ -162,15 +162,15 @@ fn a_sync_the_user_runs_starts_a_queued_re_review_at_once_outside_the_hours() {
 }
 
 #[test]
-fn whooper_runs_own_sync_and_the_check_as_a_review_opens_start_nothing() {
-    let w = Whooper::new();
+fn wooper_runs_own_sync_and_the_check_as_a_review_opens_start_nothing() {
+    let w = Wooper::new();
     let agents = w.root().join("agents");
     let (id, _) = queued_rereview(&w);
     outside_hours(&w);
-    // [sync] interval_minutes is 5 by default, so whooper run syncs as it starts.
+    // [sync] interval_minutes is 5 by default, so wooper run syncs as it starts.
     let log = w.root().join("log");
     let _run = w.start(&["run"], &log);
-    wait_for("whooper run's sync", || {
+    wait_for("wooper run's sync", || {
         fs::read_to_string(&log).unwrap().contains(" sync: ")
     });
     let checked: Value = serde_json::from_str(&w.ok(&["sync", "--run", &id])).unwrap();
@@ -190,19 +190,19 @@ fn whooper_runs_own_sync_and_the_check_as_a_review_opens_start_nothing() {
 
 #[test]
 fn a_pause_holds_the_reviews_a_sync_starts_until_resume() {
-    let w = Whooper::new();
+    let w = Wooper::new();
     let agents = w.root().join("agents");
     let (id, _) = queued_rereview(&w);
     let (_run, log) = waiting_run(&w);
     w.ok(&["pause"]);
     assert_eq!(
         detail(&w, &id),
-        "plain-repo#12 · no findings · re-review queued · Whooper is paused"
+        "plain-repo#12 · no findings · re-review queued · Wooper is paused"
     );
     let synced = sync(&w);
     assert_eq!(
         synced["start"]["words"],
-        "1 re-review queued (Whooper is paused)"
+        "1 re-review queued (Wooper is paused)"
     );
     std::thread::sleep(Duration::from_millis(600));
     assert!(
@@ -218,8 +218,8 @@ fn a_pause_holds_the_reviews_a_sync_starts_until_resume() {
             .contains(&json!("start-now"))
     );
     w.ok(&["resume"]);
-    // whooper run starts the round; outside the hours nothing else would start it.
-    wait_for("whooper run to start the reviews you queued", || {
+    // wooper run starts the round; outside the hours nothing else would start it.
+    wait_for("wooper run to start the reviews you queued", || {
         fs::read_to_string(&log)
             .unwrap()
             .contains("starting the reviews you queued")
@@ -231,7 +231,7 @@ fn a_pause_holds_the_reviews_a_sync_starts_until_resume() {
 #[test]
 fn a_sync_starts_no_queued_review_that_a_park_holds() {
     // The user parked the PR: select holds every item of it.
-    let w = Whooper::new();
+    let w = Wooper::new();
     let (id, _) = queued_rereview(&w);
     let (_run, _log) = waiting_run(&w);
     w.ok(&["park", &id]);
@@ -243,7 +243,7 @@ fn a_sync_starts_no_queued_review_that_a_park_holds() {
 
 #[test]
 fn no_daily_limit_holds_a_queued_review_however_many_reviews_its_pr_had_today() {
-    let w = Whooper::new();
+    let w = Wooper::new();
     let agents = w.root().join("agents");
     let (id, head) = queued_rereview(&w);
     let (_run, log) = waiting_run(&w);
@@ -281,7 +281,7 @@ fn fsx_now() -> String {
 
 #[test]
 fn start_now_starts_one_prs_queued_re_review_at_once_outside_the_hours() {
-    let w = Whooper::new();
+    let w = Wooper::new();
     let agents = w.root().join("agents");
     let (id, head) = queued_rereview(&w);
     let (_run, log) = waiting_run(&w);
@@ -293,13 +293,13 @@ fn start_now_starts_one_prs_queued_re_review_at_once_outside_the_hours() {
     let refused = w.run(&["start", &other]);
     assert_eq!(
         String::from_utf8_lossy(&refused.stderr),
-        format!("whooper-start: no review of {other}'s PR waits to start\n")
+        format!("wooper-start: no review of {other}'s PR waits to start\n")
     );
 }
 
 #[test]
 fn poll_now_reviews_a_queued_re_review_outside_the_hours() {
-    let w = Whooper::new();
+    let w = Wooper::new();
     let (_, head) = queued_rereview(&w);
     outside_hours(&w);
     let log = w.root().join("log");
@@ -318,11 +318,11 @@ fn poll_now_reviews_a_queued_re_review_outside_the_hours() {
 }
 
 #[test]
-fn whooper_runs_own_sync_within_the_hours_starts_the_re_review_a_sync_queued_without_a_poll() {
-    let w = Whooper::new();
+fn wooper_runs_own_sync_within_the_hours_starts_the_re_review_a_sync_queued_without_a_poll() {
+    let w = Wooper::new();
     let agents = w.root().join("agents");
     let (_, head) = queued_rereview(&w);
-    // whooper run waits outside the hours, its first sync at once, which starts nothing.
+    // wooper run waits outside the hours, its first sync at once, which starts nothing.
     outside_hours(&w);
     w.set_config(
         "[schedule]\n",
@@ -330,7 +330,7 @@ fn whooper_runs_own_sync_within_the_hours_starts_the_re_review_a_sync_queued_wit
     );
     let log = w.root().join("log");
     let _run = w.start(&["run"], &log);
-    wait_for("whooper run's first sync", || {
+    wait_for("wooper run's first sync", || {
         fs::read_to_string(&log).unwrap().contains(" sync: ")
     });
     assert!(!agents.join("order").exists());

@@ -95,10 +95,10 @@ fn look(state: &Path, remove: bool) -> (usize, usize) {
     (asking, stale)
 }
 
-/// Whether review pid still holds its slot, given what ps listed: it runs whooper-review, or ps
+/// Whether review pid still holds its slot, given what ps listed: it runs wooper-review, or ps
 /// didn't list it though it lives.
 fn holds(seen: &crate::lock::Processes, pid: i64) -> bool {
-    seen.runs(pid, "whooper-review") || (!seen.listed(pid) && alive(pid))
+    seen.runs(pid, "wooper-review") || (!seen.listed(pid) && alive(pid))
 }
 
 /// Whether a process pid exists, by kill's check, which needs no other program.
@@ -171,7 +171,7 @@ mod tests {
         // ps that listed it as something else, a reused process ID, frees the slot.
         let other = crate::lock::Processes::listing(&[(me, "/bin/zsh")]);
         assert!(!holds(&other, me));
-        let review = crate::lock::Processes::listing(&[(me, "/x/whooper review item.json")]);
+        let review = crate::lock::Processes::listing(&[(me, "/x/wooper review item.json")]);
         assert!(holds(&review, me));
     }
 
@@ -192,7 +192,7 @@ mod tests {
         .unwrap();
         // A review about to start its fix agent, and one that ended before it did.
         let reviewer = std::process::Command::new("sh")
-            .args(["-c", "sleep 30; :", "whooper", "review"])
+            .args(["-c", "sleep 30; :", "wooper", "review"])
             .spawn_locked()
             .unwrap();
         for (run_id, pid) in [("held", reviewer.id()), ("gone", 999_999_999)] {

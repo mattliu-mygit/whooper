@@ -8,9 +8,9 @@ import { disputeText, foundByText, sessionEntry } from "./sessions";
 import { FixUnder } from "./review/Fixes";
 
 /** The event a draft card opens its editor on, which the Comment box sends to a card on its line. */
-export const EDIT_DRAFT = "whooper-edit-draft";
+export const EDIT_DRAFT = "wooper-edit-draft";
 
-/** A left-out-by-Whooper comment longer than this many lines of text shows its first few, with Show all. */
+/** A left-out-by-Wooper comment longer than this many lines of text shows its first few, with Show all. */
 const LONG_LINES = 12;
 
 /** What the review found of a carried draft, as its meta says it after "from your previous review". */
@@ -24,18 +24,18 @@ const CARRIED_STATUS: Record<Carried["status"], string> = {
 };
 
 /**
- * One draft comment, Whooper's finding, a candidate the review left out, or one added, the user's own
+ * One draft comment, Wooper's finding, a candidate the review left out, or one added, the user's own
  * ("You") or an Ask answer ("From Ask"), wherever the review draws it: under its line in the walkthrough's code and in the Diff, or in
  * a card for a line the diff doesn't show. Its buttons, in its header beside the meta, are Leave out,
  * which folds it to one line with Include to bring it back; Edit, whose editor opens under
- * the meta and saves on ⌘↵ and cancels on Esc; and Discard, for added ones, which deletes it from the drafts (whooper draft remove), so the card goes and the Submit and decision bars say "Discarded.". A
- * candidate the review left out starts left out, says "left out by Whooper" where the user's own
+ * the meta and saves on ⌘↵ and cancels on Esc; and Discard, for added ones, which deletes it from the drafts (wooper draft remove), so the card goes and the Submit and decision bars say "Discarded.". A
+ * candidate the review left out starts left out, says "left out by Wooper" where the user's own
  * leaving out says "left out", and has Discard too. Until the user includes or leaves it out, it doesn't
- * fold: it shows its whole title, a quiet "Left out by Whooper: <reason>" line, and its comment as it
+ * fold: it shows its whole title, a quiet "Left out by Wooper: <reason>" line, and its comment as it
  * would post, so the user can read what the review left out without opening it. A comment longer than
  * 12 lines shows about its first 3, with Show all. Included, it is a draft like a finding, labeled by
  * its text. Each
- * change goes to the host as a whooper-draft request, the card's line says "Leaving out…" or
+ * change goes to the host as a wooper-draft request, the card's line says "Leaving out…" or
  * "Discarding…" until the host answers and then what it did or "Failed:" and why, and the drafts the
  * host answers with are what every card and the Submit count show. While the review takes no more
  * changes, the buttons that change it are disabled and the card says why. The editor keeps its text
@@ -44,15 +44,15 @@ const CARRIED_STATUS: Record<Carried["status"], string> = {
  * text. To ask about the comment, the user selects its text, which the Ask panel quotes with the
  * comment's line (selection.ts). A draft carried in from the PR's previous review is the user's, and
  * its meta says "from your previous review" and what the review found of it, such as "still applies"
- * or "not checked"; when the review said to check it, or Whooper moved it by line, a quiet line under
- * the meta says so, and one Whooper started left out, as fixed, not holding, or with its line gone,
- * shows whole with "Left out by Whooper:" and why, as a left-out candidate does. Every
- * left-out card, by the user or by Whooper, takes a lighter background than an included one beside its
+ * or "not checked"; when the review said to check it, or Wooper moved it by line, a quiet line under
+ * the meta says so, and one Wooper started left out, as fixed, not holding, or with its line gone,
+ * shows whole with "Left out by Wooper:" and why, as a left-out candidate does. Every
+ * left-out card, by the user or by Wooper, takes a lighter background than an included one beside its
  * "left out" word (app.css), so the drafts that won't post read apart from those that will.
  * In a review with several sessions of its agent, the meta says which found it ("found by both",
  * "found by 1 of 2"), and "disputed" when another session left it out at its place; an included
  * disputed comment says under the meta why that session left it out and what the check found.
- * Under a comment the fix agent handled (whooper fixes), FixUnder says what it did, and for a fix its
+ * Under a comment the fix agent handled (wooper fixes), FixUnder says what it did, and for a fix its
  * diff and Include fix box.
  * The card opens its editor on EDIT_DRAFT, as the Comment box's "Edit it
  * instead" sends it, and the box focuses a card it added through its data-draft-id and its Edit button's data-draft-edit.
@@ -155,14 +155,14 @@ export function DraftThread(props: { store: PageStore; findingId: string }) {
     const review = store.state.review;
     return review ? addedComment(review, props.findingId)?.carried : undefined;
   };
-  // Why Whooper started it left out, until the user includes or leaves it out.
+  // Why Wooper started it left out, until the user includes or leaves it out.
   const why = createMemo(() => {
     const review = store.state.review;
     return review ? whyLeftOut(review, props.findingId) : undefined;
   });
   /** Whether the comment goes out, and why one is left out that the user didn't leave out: the review
    * left it out or said a carried draft is fixed, a carried draft's line is gone, or GitHub takes no
-   * comment on its line, so Whooper starts it left out (submit::read_drafts). The user's own choice is
+   * comment on its line, so Wooper starts it left out (submit::read_drafts). The user's own choice is
    * "left out" and the drafts then name it. */
   const inclusion = () => {
     if (included()) return "included";
@@ -175,8 +175,8 @@ export function DraftThread(props: { store: PageStore; findingId: string }) {
   const describedBy = () => (locked() ? lockedId : undefined);
   // Whether the card is a candidate the review left out that the user hasn't included or left out:
   // it shows whole, not folded to one line, since the user hasn't read it yet.
-  const leftOutByWhooper = () => !included() && !editing() && why() !== undefined;
-  const folded = () => !included() && !editing() && !leftOutByWhooper();
+  const leftOutByWooper = () => !included() && !editing() && why() !== undefined;
+  const folded = () => !included() && !editing() && !leftOutByWooper();
   const bodyId = createUniqueId();
   const long = () => text().split("\n").length > LONG_LINES;
   const [all, setAll] = createSignal(false);
@@ -185,14 +185,14 @@ export function DraftThread(props: { store: PageStore; findingId: string }) {
     <Show when={finding()}>
       {(f) => {
         const own = () => f().kind === "comment";
-        // Who wrote it: Whooper, the user, or Whooper's agent in an Ask answer or a place's suggested
+        // Who wrote it: Wooper, the user, or Wooper's agent in an Ask answer or a place's suggested
         // comment the user added.
         const added = () => addedComment(store.state.review!, props.findingId);
         const who = () => {
           const origin = added()?.origin;
           return origin === "ask" ? "From Ask" : origin === "place" ? `Suggested by ${TITLE}` : "You";
         };
-        // A comment carried from a finding of the previous review is Whooper's, labeled as it posts.
+        // A comment carried from a finding of the previous review is Wooper's, labeled as it posts.
         const fromFinding = () => added()?.origin === "finding";
         const label = () =>
           f().kind === "dropped" || fromFinding() ? (commentLabel(text()) ?? kindLabel(added()?.kind ?? "other")) : kindLabel(f().kind);
@@ -211,7 +211,7 @@ export function DraftThread(props: { store: PageStore; findingId: string }) {
           (own() && !fromFinding() ? `${who()} · draft comment` : `${TITLE}'s draft comment · ${label()}`) + found() + (carried() ? ` · from your previous review, ${CARRIED_STATUS[carried()!.status]}` : "");
         return (
           <section
-            class={folded() ? "w-thread w-thread-folded" : leftOutByWhooper() ? "w-thread w-thread-left-out" : "w-thread"}
+            class={folded() ? "w-thread w-thread-folded" : leftOutByWooper() ? "w-thread w-thread-left-out" : "w-thread"}
             aria-label={`Draft comment on ${place()}`}
             tabindex="-1"
             ref={(element: HTMLElement) => element.addEventListener(EDIT_DRAFT, () => !editing() && edit())}
@@ -258,7 +258,7 @@ export function DraftThread(props: { store: PageStore; findingId: string }) {
                 </div>
               </Show>
             </div>
-            <Show when={leftOutByWhooper()}>
+            <Show when={leftOutByWooper()}>
               <p class="w-thread-title">{f().title}</p>
             </Show>
             <Show when={why()}>
@@ -276,7 +276,7 @@ export function DraftThread(props: { store: PageStore; findingId: string }) {
             </Show>
             {/* The comment as it would post; a long one cut to about 3 lines, which the find bar opens
                 through its Show all, as it opens the PR's description. */}
-            <Show when={leftOutByWhooper()}>
+            <Show when={leftOutByWooper()}>
               <div class="w-thread-body" id={bodyId} data-clip={long() && !all() ? "" : undefined}>
                 <Markdown content={text()} />
               </div>
@@ -312,7 +312,7 @@ export function DraftThread(props: { store: PageStore; findingId: string }) {
                 <Markdown content={text()} />
               </div>
             </Show>
-            {/* The comment's fix (whooper fixes), with its diff and Include fix box. */}
+            {/* The comment's fix (wooper fixes), with its diff and Include fix box. */}
             <Show when={!folded() && !editing()}>
               <FixUnder store={store} findingId={props.findingId} />
             </Show>

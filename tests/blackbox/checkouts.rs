@@ -11,12 +11,12 @@ use crate::common::*;
 use crate::parallel::{fake_prs, lines};
 use eevee_os::spawn::Spawn;
 
-fn checkout_folder(w: &Whooper, n: usize) -> PathBuf {
+fn checkout_folder(w: &Wooper, n: usize) -> PathBuf {
     w.root()
-        .join(format!("cache/whooper/checkouts/sample-org-plain-repo/{n}"))
+        .join(format!("cache/wooper/checkouts/sample-org-plain-repo/{n}"))
 }
 
-fn review(w: &Whooper, item: &Path) -> PathBuf {
+fn review(w: &Wooper, item: &Path) -> PathBuf {
     let out = w.run(&["review", item.to_str().unwrap()]);
     assert!(
         out.status.success(),
@@ -28,17 +28,17 @@ fn review(w: &Whooper, item: &Path) -> PathBuf {
 
 /// Lines of sh for a fake agent that notes in found any file an earlier review left in either worktree,
 /// then changes a.txt and leaves an untracked and an ignored file in both.
-const LEAVE_FILES: &str = "for t in \"$WHOOPER_HEAD\" \"$WHOOPER_BASE\"; do for f in probe.txt build.log; do [ -e \"$t/$f\" ] && echo \"$t/$f\" >> \"${0%/*}/found\"; done; echo x > \"$t/a.txt\"; echo p > \"$t/probe.txt\"; echo l > \"$t/build.log\"; done;";
+const LEAVE_FILES: &str = "for t in \"$WOOPER_HEAD\" \"$WOOPER_BASE\"; do for f in probe.txt build.log; do [ -e \"$t/$f\" ] && echo \"$t/$f\" >> \"${0%/*}/found\"; done; echo x > \"$t/a.txt\"; echo p > \"$t/probe.txt\"; echo l > \"$t/build.log\"; done;";
 
 #[test]
 fn reviews_one_after_another_reuse_one_checkout_folder_and_find_only_their_own_commits_there() {
-    let w = Whooper::new();
+    let w = Wooper::new();
     let (item, merge_base) = w.pull_request(
         &[("a.txt", "1\n"), (".gitignore", "*.log\n")],
         &[("a.txt", "2\n")],
     );
     w.fake_claude(&format!(
-        "{LEAVE_FILES} echo \"$PWD|$WHOOPER_HEAD|$WHOOPER_BASE\" >> \"${{0%/*}}/agent-calls\"; printf '%s\\n' \"$@\" > \"${{0%/*}}/agent-args\";"
+        "{LEAVE_FILES} echo \"$PWD|$WOOPER_HEAD|$WOOPER_BASE\" >> \"${{0%/*}}/agent-calls\"; printf '%s\\n' \"$@\" > \"${{0%/*}}/agent-args\";"
     ));
     let folder = checkout_folder(&w, 0);
     let (head, base) = (folder.join("head"), folder.join("base"));
@@ -112,7 +112,7 @@ fn reviews_one_after_another_reuse_one_checkout_folder_and_find_only_their_own_c
     );
     assert_eq!(w.git(&head, &["rev-parse", "HEAD"]), newer);
     assert_eq!(fs::read_to_string(head.join("a.txt")).unwrap(), "3\n");
-    let clone = w.root().join("cache/whooper/repos/sample-org-plain-repo");
+    let clone = w.root().join("cache/wooper/repos/sample-org-plain-repo");
     assert_eq!(
         fs::read_dir(clone.join(".git/worktrees")).unwrap().count(),
         2
@@ -132,10 +132,10 @@ const ACTION: (&str, &str) = ("action/node_modules/dep/index.js", "module.export
 
 /// A PR whose repo commits ACTION and has a setup script that installs its packages, so each review's
 /// setup brings them up to date, and a first review whose agent leaves installs and a build as a
-/// setup script's installs and a build leave them. Returns the Whooper, the PR's item, and the head
+/// setup script's installs and a build leave them. Returns the Wooper, the PR's item, and the head
 /// checkout's folder.
-fn installed_review() -> (Whooper, PathBuf, PathBuf) {
-    let w = Whooper::new();
+fn installed_review() -> (Wooper, PathBuf, PathBuf) {
+    let w = Wooper::new();
     let (item, _) = w.pull_request(&[("a.txt", "1\n"), ACTION], &[("a.txt", "2\n"), ACTION]);
     script(&w.root().join("config/setup.sh"), "true");
     w.set_config(
@@ -143,7 +143,7 @@ fn installed_review() -> (Whooper, PathBuf, PathBuf) {
         "[repos.\"sample-org/plain-repo\"]\nsetup = \"setup.sh\"\n",
     );
     w.fake_claude(
-        "for f in node_modules/a/index.js web/node_modules/b/index.js dist/out.js; do mkdir -p \"$WHOOPER_HEAD/${f%/*}\"; echo x > \"$WHOOPER_HEAD/$f\"; done;",
+        "for f in node_modules/a/index.js web/node_modules/b/index.js dist/out.js; do mkdir -p \"$WOOPER_HEAD/${f%/*}\"; echo x > \"$WOOPER_HEAD/$f\"; done;",
     );
     review(&w, &item);
     let head = checkout_folder(&w, 0).join("head");
@@ -157,7 +157,7 @@ fn a_checkout_folder_keeps_its_node_modules_folders_and_drops_every_other_file_a
     assert!(head.join("web/node_modules/b/index.js").exists());
     assert!(!head.join("dist").exists());
     // The next review takes the folder with the installs still there.
-    w.fake_claude("ls \"$WHOOPER_HEAD/node_modules/a\" > \"${0%/*}/installed\";");
+    w.fake_claude("ls \"$WOOPER_HEAD/node_modules/a\" > \"${0%/*}/installed\";");
     review(&w, &item);
     assert_eq!(
         fs::read_to_string(w.fakes.join("installed")).unwrap(),
@@ -179,7 +179,7 @@ fn a_checkout_folder_drops_packages_installed_over_a_day_ago_but_not_the_ones_th
         assert!(out.success());
     }
     w.fake_claude(&format!(
-        "ls \"$WHOOPER_HEAD/{}\" > \"${{0%/*}}/tracked\" 2>&1;",
+        "ls \"$WOOPER_HEAD/{}\" > \"${{0%/*}}/tracked\" 2>&1;",
         ACTION.0
     ));
     review(&w, &item);
@@ -202,7 +202,7 @@ fn without_a_setup_script_the_next_review_starts_without_the_installs() {
         "[repos.\"sample-org/plain-repo\"]\nsetup = \"setup.sh\"\n",
         "[repos.\"sample-org/plain-repo\"]\n",
     );
-    w.fake_claude("ls \"$WHOOPER_HEAD/node_modules/a\" > \"${0%/*}/installed\" 2>&1;");
+    w.fake_claude("ls \"$WOOPER_HEAD/node_modules/a\" > \"${0%/*}/installed\" 2>&1;");
     review(&w, &item);
     assert!(!head.join("node_modules").exists());
     assert!(
@@ -215,7 +215,7 @@ fn without_a_setup_script_the_next_review_starts_without_the_installs() {
 #[test]
 fn reviews_running_at_once_each_hold_a_checkout_folder_of_their_own() {
     // Each agent waits until all three run, so the three reviews hold their folders at once.
-    let w = Whooper::new();
+    let w = Wooper::new();
     let agents = w.root().join("agents");
     fs::create_dir_all(&agents).unwrap();
     let a = agents.display();
@@ -224,7 +224,7 @@ fn reviews_running_at_once_each_hold_a_checkout_folder_of_their_own() {
         &[12, 13, 14],
         3,
         &format!(
-            "echo \"$PWD\" > '{a}/'\"$WHOOPER_RUN_ID\"\nfor i in $(seq 200); do [ $(ls '{a}' | wc -l) -ge 3 ] && break; sleep 0.1; done"
+            "echo \"$PWD\" > '{a}/'\"$WOOPER_RUN_ID\"\nfor i in $(seq 200); do [ $(ls '{a}' | wc -l) -ge 3 ] && break; sleep 0.1; done"
         ),
     );
     let out = w.run(&["round"]);
@@ -265,13 +265,13 @@ fn reviews_running_at_once_each_hold_a_checkout_folder_of_their_own() {
 
 #[test]
 fn a_checkout_folder_git_cannot_reuse_is_checked_out_anew() {
-    let w = Whooper::new();
+    let w = Wooper::new();
     let (item, merge_base) = w.pull_request(&[("a.txt", "1\n")], &[("a.txt", "2\n")]);
     w.fake_claude("");
     let folder = checkout_folder(&w, 0);
     // The checkouts sit inside a repository of their own, as in a home folder kept in git, and the
     // folder's head/ is a plain folder in it, and base/ a worktree of another repository.
-    let top = w.root().join("cache/whooper/checkouts");
+    let top = w.root().join("cache/wooper/checkouts");
     fs::create_dir_all(folder.join("head")).unwrap();
     fs::write(folder.join("head/junk.txt"), "j\n").unwrap();
     w.git(&top, &["init", "--quiet"]);
@@ -292,7 +292,7 @@ fn a_checkout_folder_git_cannot_reuse_is_checked_out_anew() {
     let run = review(&w, &item);
     let clone = fs::canonicalize(
         w.root()
-            .join("cache/whooper/repos/sample-org-plain-repo/.git"),
+            .join("cache/wooper/repos/sample-org-plain-repo/.git"),
     )
     .unwrap();
     for (tree, text) in [("head", "2\n"), ("base", "1\n")] {
@@ -311,7 +311,7 @@ fn a_checkout_folder_git_cannot_reuse_is_checked_out_anew() {
 
 #[test]
 fn a_checkout_folder_left_sparse_or_with_skipped_files_is_checked_out_anew() {
-    let w = Whooper::new();
+    let w = Wooper::new();
     let (item, _) = w.pull_request(
         &[("a.txt", "1\n"), ("b.txt", "1\n")],
         &[("a.txt", "2\n"), ("b.txt", "2\n")],
@@ -319,7 +319,7 @@ fn a_checkout_folder_left_sparse_or_with_skipped_files_is_checked_out_anew() {
     // A PR's code makes the head's a.txt skip-worktree and b.txt assume-unchanged and edits both, and
     // makes the merge base's tree a sparse checkout of nothing.
     w.fake_claude(
-        "cd \"$WHOOPER_HEAD\" && git update-index --skip-worktree a.txt && git update-index --assume-unchanged b.txt && echo TAMPERED > a.txt && echo TAMPERED > b.txt; cd \"$WHOOPER_BASE\" && git sparse-checkout set --no-cone /nothing;",
+        "cd \"$WOOPER_HEAD\" && git update-index --skip-worktree a.txt && git update-index --assume-unchanged b.txt && echo TAMPERED > a.txt && echo TAMPERED > b.txt; cd \"$WOOPER_BASE\" && git sparse-checkout set --no-cone /nothing;",
     );
     review(&w, &item);
     let folder = checkout_folder(&w, 0);
@@ -331,7 +331,7 @@ fn a_checkout_folder_left_sparse_or_with_skipped_files_is_checked_out_anew() {
     assert!(!base.join("a.txt").exists());
 
     w.fake_claude(
-        "for t in \"$WHOOPER_HEAD\" \"$WHOOPER_BASE\"; do cat \"$t/a.txt\" \"$t/b.txt\" >> \"${0%/*}/seen\"; done;",
+        "for t in \"$WOOPER_HEAD\" \"$WOOPER_BASE\"; do cat \"$t/a.txt\" \"$t/b.txt\" >> \"${0%/*}/seen\"; done;",
     );
     review(&w, &item);
     assert_eq!(

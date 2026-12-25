@@ -5,7 +5,7 @@ import type { SavedImage } from "../protocol";
 import { clampPan, fitScale, fitView, STEP, zoomAt, type Size, type View } from "./imageZoom";
 
 /** One image the viewer steps through: its place among the description's saved images, its alt text,
- * and the type Whooper saved it as, such as image/png. */
+ * and the type Wooper saved it as, such as image/png. */
 export interface ViewerImage {
   index: number;
   alt: string;

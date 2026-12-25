@@ -4,7 +4,7 @@
 //! from the review's snapshot (src/review/env_place.rs), as on this Mac they run in the review's
 //! checkouts.
 //!
-//! The review starts `whooper step <name>` on this Mac, as for a review here, with VAR holding the
+//! The review starts `wooper step <name>` on this Mac, as for a review here, with VAR holding the
 //! StepPlace and TMPDIR a scratch folder of the step's own. The step reads the run directory and the
 //! checkouts' committed files on this Mac, which hold what the environment's checkouts hold, and runs
 //! every command it would run in a checkout (go, gremlins, a package's test runner) in the
@@ -45,9 +45,9 @@ use super::env_place::{self, BASE_AT, HEAD_AT};
 use crate::fsx::Result;
 
 /// The variable that holds a step's StepPlace.
-pub const VAR: &str = "WHOOPER_STEP_PLACE";
+pub const VAR: &str = "WOOPER_STEP_PLACE";
 /// Where the step's scratch folder is in its environment.
-const SCRATCH_AT: &str = "/tmp/whooper-scratch";
+const SCRATCH_AT: &str = "/tmp/wooper-scratch";
 /// How long a step's environment may live: the longest step's limit (the most [review]
 /// test_gaps_minutes may be, past mutation's 15 minutes), the time creating it may take, and the
 /// margin.
@@ -58,7 +58,7 @@ const _: () = assert!(crate::gaps::MUTATION_SECONDS <= LONGEST_STEP_MINUTES * 60
 /// How long a question asked of the environment, such as where a program is, may take.
 pub(crate) const ASK_LIMIT: Duration = Duration::from_secs(60);
 /// Where a step in the review's sandbox gets its own copies of the checkouts, in /workspace.
-pub(crate) const STEPS_IN: &str = ".whooper-steps";
+pub(crate) const STEPS_IN: &str = ".wooper-steps";
 /// The first uid and gid a step's commands run as in the review's sandbox, which holds the agent's
 /// login: each step's a user of its own (step_user), neither root, as whom the agent and eevee's
 /// steps run there and whose processes' variables hold the login, nor eevee's agent user (10001),
@@ -69,7 +69,7 @@ pub const STEP_USER: u32 = 10002;
 /// The steps that run in the review's sandbox, whose users are STEP_USER up, in this order; any
 /// other takes the uid after them.
 const STEPS: [&str; 4] = ["connections", "test-gaps", "mutation", "examples"];
-/// The user `whooper sandbox run`'s commands run as in a sandbox kept for follow-ups
+/// The user `wooper sandbox run`'s commands run as in a sandbox kept for follow-ups
 /// (src/sandbox_check.rs), after the steps' users and the uid any other step takes; its copies are
 /// at CHECK_COPY in STEPS_IN.
 pub const CHECK_USER: u32 = STEP_USER + STEPS.len() as u32 + 1;
@@ -119,7 +119,7 @@ pub(crate) fn step_home(user: u32, sandbox: &str) -> String {
         .filter(|c| c.is_ascii_alphanumeric() || *c == '-')
         .take(40)
         .collect();
-    format!("/tmp/whooper-step-{user}-{sandbox}")
+    format!("/tmp/wooper-step-{user}-{sandbox}")
 }
 
 /// The variables a step's commands in the review's sandbox get unless the step sets them: the
@@ -181,8 +181,8 @@ COPYFILE_DISABLE=1 tar --format=ustar -cf - ."#;
 pub(crate) const STEP_COPY: &str = r#"set -e
 to=$1 user=$2 home=$3 scratch=$4
 chmod go-w .
-find . -maxdepth 3 -xdev -type d -perm -0002 ! -path ./.whooper-steps ! -path './.whooper-steps/*' -exec chmod o-w {} + 2>/dev/null || true
-left=$(find . -maxdepth 3 -xdev \( -perm -0002 -type d -o -user "${user%%:*}" \) ! -path ./.whooper-steps ! -path './.whooper-steps/*' -print 2>/dev/null | head -n 3)
+find . -maxdepth 3 -xdev -type d -perm -0002 ! -path ./.wooper-steps ! -path './.wooper-steps/*' -exec chmod o-w {} + 2>/dev/null || true
+left=$(find . -maxdepth 3 -xdev \( -perm -0002 -type d -o -user "${user%%:*}" \) ! -path ./.wooper-steps ! -path './.wooper-steps/*' -print 2>/dev/null | head -n 3)
 if [ -n "$left" ]; then
   echo "these stay the step user's to change in /workspace, where root's processes run: $left" >&2
   exit 1
@@ -196,7 +196,7 @@ mkdir -p "$to"
 for c in head base; do
   [ -d "$c" ] || continue
   git -C "$c" worktree add -q -f --detach "$PWD/$to/$c" HEAD
-  list="$PWD/.whooper-steps/untracked-$c"
+  list="$PWD/.wooper-steps/untracked-$c"
   { if [ -f "$list" ]; then cat "$list"; else git -C "$c" -c core.quotePath=false ls-files -o -i --exclude-standard --directory; fi; } | while IFS= read -r p; do
     p=${p%/}
     case "$p" in ''|.git|.git/*) continue ;; esac
@@ -236,7 +236,7 @@ for c in head base; do
         echo "couldn't copy $c/$p into the step's copy" >&2
     fi
   done
-  changed="$PWD/.whooper-steps/changed-$c"
+  changed="$PWD/.wooper-steps/changed-$c"
   if [ -s "$changed" ]; then git -C "$to/$c" apply --binary "$changed"; fi
   git -C "$c" -c core.quotePath=false ls-files -s | awk '$1 == "160000" {print $4}' | while IFS= read -r p; do
     [ -n "$(ls -A "$c/$p" 2>/dev/null)" ] || continue
@@ -265,12 +265,12 @@ chown -h "$user" "$home/tmp" "$home""#;
 /// Notes, in /workspace, where it runs, what git doesn't track in each checkout as the review's
 /// sandbox opens, before the agent or a step changed anything, which STEP_COPY links, and what the
 /// setup changed in tracked files, which STEP_COPY applies.
-pub const NOTE_UNTRACKED: &str = r#"mkdir -p .whooper-steps || exit 1
+pub const NOTE_UNTRACKED: &str = r#"mkdir -p .wooper-steps || exit 1
 notes=
 for c in head base; do
   [ -d "$c" ] || continue
-  { git -C "$c" -c core.quotePath=false ls-files -o --directory > ".whooper-steps/untracked-$c" &&
-    git -C "$c" diff --binary HEAD > ".whooper-steps/changed-$c"; } &
+  { git -C "$c" -c core.quotePath=false ls-files -o --directory > ".wooper-steps/untracked-$c" &&
+    git -C "$c" diff --binary HEAD > ".wooper-steps/changed-$c"; } &
   notes="$notes $!"
 done
 for n in $notes; do wait "$n" || exit 1; done"#;
@@ -351,7 +351,7 @@ impl StepPlace {
         Some(StepPlace {
             provider: text("provider")?,
             image: text("image")?,
-            // A review an older Whooper started writes no resources: its steps take the default.
+            // A review an older Wooper started writes no resources: its steps take the default.
             resources: match &v["resources"] {
                 Value::Null => crate::environment_file::default_resources(),
                 r => serde_json::from_value(r.clone()).ok()?,
@@ -421,7 +421,7 @@ pub fn init(phase: &str) -> Result<()> {
         return Ok(());
     };
     let Some(place) = StepPlace::from_json(&text) else {
-        crate::fail!("whooper: {VAR} isn't a step's place: {text}")
+        crate::fail!("wooper: {VAR} isn't a step's place: {text}")
     };
     let scratch = std::env::temp_dir();
     fs::create_dir_all(&scratch)?;
@@ -440,7 +440,7 @@ pub fn init(phase: &str) -> Result<()> {
 
 /// The variable naming the file the test-gaps step beside the agent writes once it holds the
 /// review's sandbox's Go lock, or won't, which the review waits for before it starts the agent.
-pub const GO_LOCK_SAID: &str = "WHOOPER_GO_LOCK_SAID";
+pub const GO_LOCK_SAID: &str = "WOOPER_GO_LOCK_SAID";
 
 /// Writes the file GO_LOCK_SAID names, if any: the step holds the Go lock, or won't.
 pub fn said_go_lock() {
@@ -451,7 +451,7 @@ pub fn said_go_lock() {
 
 /// In the review's sandbox, holds its Go lock (go_lock::hold) for the step's Go part, which may
 /// take seconds, from before its environment's copies are made, so the agent's heavy go commands,
-/// started beside it, wait for the step's, whose go commands then don't (WHOOPER_GO_HELD); the
+/// started beside it, wait for the step's, whose go commands then don't (WOOPER_GO_HELD); the
 /// lock goes at release_go, or as the step ends. Then says so (said_go_lock).
 pub fn hold_go(seconds: f64) {
     if let Some(remote) = remote() {
@@ -567,7 +567,7 @@ impl Remote {
             // Said once, as a command that asks which program is there reads none as missing.
             if let Err(why) = &making {
                 eprintln!(
-                    "whooper-step: the {} step has no environment: {why}",
+                    "wooper-step: the {} step has no environment: {why}",
                     self.phase
                 );
             }
@@ -647,7 +647,7 @@ impl Remote {
             return match ran {
                 Ok(0) => {
                     eprintln!(
-                        "whooper-step: the {} step runs as uid {user} in the review's sandbox",
+                        "wooper-step: the {} step runs as uid {user} in the review's sandbox",
                         self.phase
                     );
                     Ok((provider, id))
@@ -750,7 +750,7 @@ impl Remote {
         let running = match provider.start_within(id, &request, ASK_LIMIT, &signals::stopping) {
             Ok(running) => Arc::new(running),
             Err(e) => {
-                eprintln!("whooper-step: couldn't take the sandbox's go lock: {e}");
+                eprintln!("wooper-step: couldn't take the sandbox's go lock: {e}");
                 return;
             }
         };
@@ -771,7 +771,7 @@ impl Remote {
         match heard.recv_timeout(ASK_LIMIT).as_deref() {
             Ok("held") => {
                 eprintln!(
-                    "whooper-step: the {} step holds the sandbox's go lock, so its go test runs before the agent's go builds",
+                    "wooper-step: the {} step holds the sandbox's go lock, so its go test runs before the agent's go builds",
                     self.phase
                 );
                 *self.go_held.lock().unwrap_or_else(|e| e.into_inner()) = Some(running);
@@ -779,7 +779,7 @@ impl Remote {
             Ok(_) => {}
             Err(_) => {
                 eprintln!(
-                    "whooper-step: the sandbox's go lock stayed busy, so the {} step's go commands wait for it in turn",
+                    "wooper-step: the sandbox's go lock stayed busy, so the {} step's go commands wait for it in turn",
                     self.phase
                 );
                 let _ = running.cancel();
@@ -951,7 +951,7 @@ impl Remote {
             file.with_file_name(env_place::LOST_FILE),
             format!("{}\n{}\n{e}\n", id.0, self.phase),
         );
-        eprintln!("whooper-step: {words}");
+        eprintln!("wooper-step: {words}");
         env_place::STOPPED.to_string()
     }
 
@@ -991,7 +991,7 @@ impl Remote {
             .collect();
         // Its go commands run under the lock the step holds, without waiting for it.
         if self.holds_go() {
-            env.insert("WHOOPER_GO_HELD".into(), "1".into());
+            env.insert("WOOPER_GO_HELD".into(), "1".into());
         }
         let (mut out, mut err) = (Vec::new(), Vec::new());
         let ran = self.exec_in(
@@ -1317,7 +1317,7 @@ impl Remote {
                     env_place::remove_environment(&self.place.record, &self.place.provider, &id.0);
             }
             Err(e) => eprintln!(
-                "whooper-step: provider {} couldn't delete environment {}, which run.json keeps for whooper clean: {e}",
+                "wooper-step: provider {} couldn't delete environment {}, which run.json keeps for wooper clean: {e}",
                 self.place.provider, id.0
             ),
         }
@@ -1342,15 +1342,15 @@ impl Remote {
                 &mut |_, _| {},
             ) {
                 Ok(0) => eprintln!(
-                    "whooper-step: stopped every process the {} step's user (uid {user}) left running",
+                    "wooper-step: stopped every process the {} step's user (uid {user}) left running",
                     self.phase
                 ),
                 Ok(code) => eprintln!(
-                    "whooper-step: stopping what the {} step's user (uid {user}) left running exited {code} in the review's sandbox",
+                    "wooper-step: stopping what the {} step's user (uid {user}) left running exited {code} in the review's sandbox",
                     self.phase
                 ),
                 Err(e) => eprintln!(
-                    "whooper-step: stopping what the {} step's user (uid {user}) left running didn't end in the review's sandbox: {e}",
+                    "wooper-step: stopping what the {} step's user (uid {user}) left running didn't end in the review's sandbox: {e}",
                     self.phase
                 ),
             }
@@ -1389,11 +1389,11 @@ impl Remote {
             ) {
                 Ok(0) => {}
                 Ok(code) => eprintln!(
-                    "whooper-step: the repo's teardown command exited {code} in environment {}",
+                    "wooper-step: the repo's teardown command exited {code} in environment {}",
                     id.0
                 ),
                 Err(e) => eprintln!(
-                    "whooper-step: the repo's teardown command didn't end in environment {}: {e}",
+                    "wooper-step: the repo's teardown command didn't end in environment {}: {e}",
                     id.0
                 ),
             }
@@ -1402,7 +1402,7 @@ impl Remote {
     }
 }
 
-/// What a step's runner (eevee-env's Runner) tells Whooper: run.json's record of the step's
+/// What a step's runner (eevee-env's Runner) tells Wooper: run.json's record of the step's
 /// environment, its labels, and the stop.
 struct StepRecords {
     place: StepPlace,
@@ -1431,14 +1431,14 @@ impl Hooks for StepRecords {
                 let _ = env_place::remove_environment(&place.record, &place.provider, &id.0);
             }
             Err(e) => eprintln!(
-                "whooper-step: provider {} couldn't delete environment {}, which run.json keeps for whooper clean: {e}",
+                "wooper-step: provider {} couldn't delete environment {}, which run.json keeps for wooper clean: {e}",
                 place.provider, id.0
             ),
         }
     }
 
     fn say(&self, line: &str) {
-        eprintln!("whooper-step: {line}");
+        eprintln!("wooper-step: {line}");
     }
 }
 
@@ -1571,14 +1571,14 @@ mod tests {
         sh(
             STEP_COPY,
             &[
-                ".whooper-steps/x",
+                ".wooper-steps/x",
                 "10002:10002",
                 "step-home",
-                ".whooper-steps/x.scratch",
+                ".wooper-steps/x.scratch",
             ],
         );
         // The step's scratch folder, empty, the step user's alone.
-        let scratch = fs::metadata(dir.path().join(".whooper-steps/x.scratch")).unwrap();
+        let scratch = fs::metadata(dir.path().join(".wooper-steps/x.scratch")).unwrap();
         assert_eq!(scratch.permissions().mode() & 0o777, 0o700);
         // A later try's copy makes the home afresh, so what was left there goes, and gives the step
         // user only the home's folders it just made, and each folder of its copy after what is in
@@ -1596,10 +1596,10 @@ mod tests {
         sh(
             STEP_COPY,
             &[
-                ".whooper-steps/y",
+                ".wooper-steps/y",
                 "10002:10002",
                 "step-home",
-                ".whooper-steps/y.scratch",
+                ".wooper-steps/y.scratch",
             ],
         );
         let chowned = fs::read_to_string(&log).unwrap();
@@ -1612,16 +1612,16 @@ mod tests {
             .collect();
         assert_eq!(homes, ["step-home/tmp", "step-home"], "{chowned}");
         let at = |path: &str| lines.iter().position(|l| *l == path).unwrap();
-        assert!(at(".whooper-steps/y/head/packages/lib") < at(".whooper-steps/y/head/packages"));
-        assert!(at(".whooper-steps/y/head/packages") < at(".whooper-steps/y/head"));
-        assert!(!lines.contains(&".whooper-steps/y"), "{chowned}");
+        assert!(at(".wooper-steps/y/head/packages/lib") < at(".wooper-steps/y/head/packages"));
+        assert!(at(".wooper-steps/y/head/packages") < at(".wooper-steps/y/head"));
+        assert!(!lines.contains(&".wooper-steps/y"), "{chowned}");
         let open = fs::metadata(dir.path().join("head/open")).unwrap();
         assert_eq!(open.permissions().mode() & 0o777, 0o775);
         // The step user's home, its temporary folder in it, is its own alone.
         let home = fs::metadata(dir.path().join("step-home")).unwrap();
         assert_eq!(home.permissions().mode() & 0o777, 0o700);
         assert!(dir.path().join("step-home/tmp").is_dir());
-        let copy = dir.path().join(".whooper-steps/x/head");
+        let copy = dir.path().join(".wooper-steps/x/head");
         let modules = copy.join("node_modules");
         assert!(!fs::symlink_metadata(&modules).unwrap().is_symlink());
         // The workspace package leads to the copy's own package.
@@ -1637,9 +1637,9 @@ mod tests {
         // A test runner's cache, the checkout's, which the step user couldn't write, isn't.
         assert!(fs::symlink_metadata(modules.join(".vite")).is_err());
         // Removing the copies takes git's own folders of them, which git then forgets.
-        sh(STEP_UNCOPY, &[".whooper-steps/x", ""]);
-        sh(STEP_UNCOPY, &[".whooper-steps/y", "step-home"]);
-        assert!(!dir.path().join(".whooper-steps/x").exists());
+        sh(STEP_UNCOPY, &[".wooper-steps/x", ""]);
+        sh(STEP_UNCOPY, &[".wooper-steps/y", "step-home"]);
+        assert!(!dir.path().join(".wooper-steps/x").exists());
         assert!(!dir.path().join("step-home").exists());
         let worktrees = dir.path().join("head/.git/worktrees");
         assert_eq!(fs::read_dir(&worktrees).map(|d| d.count()).unwrap_or(0), 0);
@@ -1680,17 +1680,17 @@ mod tests {
                 String::from_utf8_lossy(&out.stderr)
             );
         };
-        ok(run("mkdir -p .whooper-steps", &[]));
+        ok(run("mkdir -p .wooper-steps", &[]));
         for i in 0..20 {
             let copy = |step: &str| {
                 let user = step_user(step);
                 run(
                     STEP_COPY,
                     &[
-                        &format!(".whooper-steps/{step}-{i}"),
+                        &format!(".wooper-steps/{step}-{i}"),
                         &format!("{user}:{user}"),
                         &format!("home-{user}-{i}"),
-                        &format!(".whooper-steps/{step}-{i}.scratch"),
+                        &format!(".wooper-steps/{step}-{i}.scratch"),
                     ],
                 )
             };
@@ -1709,7 +1709,7 @@ mod tests {
         let users: Vec<u32> = STEPS.iter().map(|s| step_user(s)).collect();
         assert_eq!(users, [10002, 10003, 10004, 10005]);
         assert_eq!(step_user("something-new"), 10006);
-        // Every step `whooper step` runs has a user of its own here, so none falls back to the
+        // Every step `wooper step` runs has a user of its own here, so none falls back to the
         // shared uid after them, and GIVE_BACK hands each its copies back.
         let mut steps: Vec<&str> = crate::review::steps().into_keys().collect();
         let mut ours = STEPS.to_vec();
@@ -1725,12 +1725,12 @@ mod tests {
         // Each sandbox's home is its own, a name with nothing but the sandbox's plain characters.
         assert_eq!(
             step_home(10003, "ab/../c d-1"),
-            "/tmp/whooper-step-10003-abcd-1"
+            "/tmp/wooper-step-10003-abcd-1"
         );
     }
 
     #[test]
-    fn a_place_without_resources_from_an_older_whooper_takes_the_default() {
+    fn a_place_without_resources_from_an_older_wooper_takes_the_default() {
         let place = StepPlace {
             provider: "p".into(),
             image: "i".into(),

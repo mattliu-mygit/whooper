@@ -9,8 +9,8 @@
 //! its config. At auto Devin's smart mode still runs on its own what it judges safe. An ask, the fix
 //! agent's too, is a chat's session, which eevee-chat's host runs (src/ask_chat.rs).
 //!
-//! Each approval the agent asks for waits in Whooper's state, <state>/approvals/<run-id>/, as
-//! eevee_chat::approvals keeps a job's (src/answer.rs), which whooper status shows on the review's
+//! Each approval the agent asks for waits in Wooper's state, <state>/approvals/<run-id>/, as
+//! eevee_chat::approvals keeps a job's (src/answer.rs), which wooper status shows on the review's
 //! page and in the queue, until the user answers it there and Prompting Time confirms the answer. The
 //! session's Job keeps each request in memory and sends an answer through Turn::respond only when its
 //! fingerprint is that of the text made from that request with the answer, guidance included, so an
@@ -44,7 +44,7 @@
 //! for the session; root takes it back once the session ends (env_place::GIVE_BACK), so the steps
 //! after the agent, which root readies there, run as they did when the agent ran as root, and the
 //! steps' copies go back to each step's own user as the session starts, before its prompt, for the
-//! connections and test-gaps steps, which run beside the agent, and the run directory, in Whooper's
+//! connections and test-gaps steps, which run beside the agent, and the run directory, in Wooper's
 //! mount, which eevee leaves root's, goes to the agent's user then, so it can write its findings
 //! there. A session that can't start there, as when Devin's
 //! ACP server offers no bypass mode, leaves the review to run once, saying so. Claude's and Codex's
@@ -222,7 +222,7 @@ pub(super) fn run(
             prompt = guidance;
         }
     }
-    // A review's agent that finished without findings where Whooper reads them (recover.rs).
+    // A review's agent that finished without findings where Wooper reads them (recover.rs).
     let mut from_message = None;
     if let Some((run, head)) = review
         && ran.ended == Ended::Exited(0)
@@ -240,7 +240,7 @@ pub(super) fn run(
         Some(_) => match session.finish() {
             Ok(finished) => Some(finished),
             Err(e) => {
-                eprintln!("whooper: could not run {name}: {e}");
+                eprintln!("wooper: could not run {name}: {e}");
                 if ran.ended == Ended::Exited(0) {
                     ran.ended = Ended::Exited(1);
                 }
@@ -331,7 +331,7 @@ fn recover(
             return place.map(|_| findings);
         } else if let Some(at) = elsewhere() {
             eprintln!(
-                "{command}: the {name} agent wrote its findings in {at} rather than its run directory, so Whooper took them from there"
+                "{command}: the {name} agent wrote its findings in {at} rather than its run directory, so Wooper took them from there"
             );
             written = true;
         }
@@ -340,7 +340,7 @@ fn recover(
             None => run.display().to_string(),
         };
         let prompt = if written {
-            // Findings Whooper can't read or check stay for the review's own check, as before.
+            // Findings Wooper can't read or check stay for the review's own check, as before.
             let text = match place {
                 Some(step) => step.read_findings(),
                 None => std::fs::read_to_string(run.join("findings.json")).ok(),
@@ -371,7 +371,7 @@ fn recover(
             fix_asked = true;
             last = Some(Asked::Fix);
             eprintln!(
-                "{command}: the {name} agent's findings.json doesn't fit the schema, so Whooper asks it once to fix it: {said}"
+                "{command}: the {name} agent's findings.json doesn't fit the schema, so Wooper asks it once to fix it: {said}"
             );
             recover::fix_up(&at, &problems)
         } else {
@@ -382,7 +382,7 @@ fn recover(
             asked = true;
             last = Some(Asked::Write);
             eprintln!(
-                "{command}: the {name} agent ended without findings in {at}, so Whooper asks it once to write them"
+                "{command}: the {name} agent ended without findings in {at}, so Wooper asks it once to write them"
             );
             recover::follow_up(&at)
         };
@@ -414,7 +414,7 @@ enum Asked {
 }
 
 /// The approvals of one session, held as its agent asked them (eevee_chat::approvals::Job), whose
-/// folder in Whooper's state is made as the agent first asks, so a session asked nothing leaves none.
+/// folder in Wooper's state is made as the agent first asks, so a session asked nothing leaves none.
 struct Approvals<'a> {
     place: &'a crate::answer::Place,
     job: Option<Job>,
@@ -645,11 +645,11 @@ fn ended_by(name: &str, e: &Error, cancel: &AtomicBool) -> Ended {
         _ if signals::stopping() => Ended::Stopped,
         Kind::Cancelled if cancel.load(Ordering::SeqCst) => Ended::Exited(128 + libc::SIGTERM),
         Kind::CliMissing => {
-            eprintln!("whooper: could not start {name}: {}", e.message);
+            eprintln!("wooper: could not start {name}: {}", e.message);
             Ended::Exited(127)
         }
         _ => {
-            eprintln!("whooper: could not run {name}: {e}");
+            eprintln!("wooper: could not run {name}: {e}");
             Ended::Exited(1)
         }
     }

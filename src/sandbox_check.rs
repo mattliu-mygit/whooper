@@ -1,6 +1,6 @@
-//! `whooper sandbox run [--fresh] [--pr <n>] [--repo <owner/name>] -- <command>`: runs a build or
+//! `wooper sandbox run [--fresh] [--pr <n>] [--repo <owner/name>] -- <command>`: runs a build or
 //! test command of a checkout in a sandbox on the provider eevee's config names for reviews, from the
-//! repo's dependency store, rather than on this Mac, and `whooper sandbox delete` deletes the check
+//! repo's dependency store, rather than on this Mac, and `wooper sandbox delete` deletes the check
 //! sandbox the checkout used.
 //!
 //! From a checkout of a repo that has a store (src/stores.rs), it makes a commit of the checkout's
@@ -33,7 +33,7 @@ use eevee_env::runner::{self, Command as EnvCommand, Runner};
 use eevee_sandbox::types::{EnvironmentId, ExecRequest, SnapshotId, Stream};
 use serde_json::{Value, json};
 
-use crate::config::Whooper;
+use crate::config::Wooper;
 use crate::fsx::{self, Exit, Object, Result};
 use crate::kept::{self, Leased, Want};
 use crate::proc;
@@ -42,12 +42,12 @@ use crate::review::env_step::{self, CHECK_COPY, CHECK_USER, STEPS_IN};
 use eevee_os::signals;
 use eevee_os::spawn::Spawn;
 
-pub const USAGE: &str = "usage: whooper sandbox run [--fresh] [--pr <n>] [--repo <owner/name>] -- <command> [args...]\n       whooper sandbox delete [--repo <owner/name>]";
+pub const USAGE: &str = "usage: wooper sandbox run [--fresh] [--pr <n>] [--repo <owner/name>] -- <command> [args...]\n       wooper sandbox delete [--repo <owner/name>]";
 
 /// How long a check's command may run.
 pub const CHECK_LIMIT: Duration = Duration::from_secs(60 * 60);
 /// Where the pack goes in the sandbox, relative to /workspace.
-const PACK_AT: &str = ".whooper-check-pack";
+const PACK_AT: &str = ".wooper-check-pack";
 /// The most a check's pack may hold.
 const PACK_MOST: usize = 512 << 20;
 
@@ -157,8 +157,8 @@ fn parse(args: &[String]) -> Result<Args> {
     Ok(parsed)
 }
 
-/// Why `whooper check` refuses arguments: it only runs a round now, and the command or --done it was
-/// given belongs to whooper sandbox.
+/// Why `wooper check` refuses arguments: it only runs a round now, and the command or --done it was
+/// given belongs to wooper sandbox.
 pub fn not_check(args: &[String]) -> Exit {
     match args
         .iter()
@@ -167,22 +167,22 @@ pub fn not_check(args: &[String]) -> Exit {
     {
         true => Exit::new(
             2,
-            "whooper check runs a review round now and takes no --done; delete this checkout's check sandbox with whooper sandbox delete",
+            "wooper check runs a review round now and takes no --done; delete this checkout's check sandbox with wooper sandbox delete",
         ),
         false => Exit::new(
             2,
-            "whooper check runs a review round now and takes no command; run the command in a sandbox with whooper sandbox run -- <command>",
+            "wooper check runs a review round now and takes no command; run the command in a sandbox with wooper sandbox run -- <command>",
         ),
     }
 }
 
 fn say(line: &str) {
-    eprintln!("whooper sandbox: {line}");
+    eprintln!("wooper sandbox: {line}");
 }
 
 /// git in folder, with what it printed, or why it failed: without the logins and the Forge key
 /// agents never get, since the checkout's config, which an agent may write, can run commands, and
-/// whooper run runs this for agents (src/sandbox_host.rs).
+/// wooper run runs this for agents (src/sandbox_host.rs).
 fn git(
     folder: &Path,
     args: &[&str],
@@ -266,7 +266,7 @@ fn files_commit(top: &Path) -> Result<String> {
             &[],
             None,
         )
-        .map_err(|e| Exit::new(1, format!("whooper sandbox: {e}")))?,
+        .map_err(|e| Exit::new(1, format!("wooper sandbox: {e}")))?,
     );
     let scratch = tempfile::tempdir()?;
     let ours = scratch.path().join("index");
@@ -274,17 +274,17 @@ fn files_commit(top: &Path) -> Result<String> {
     let ours = ours.display().to_string();
     let env = [
         ("GIT_INDEX_FILE", ours.as_str()),
-        ("GIT_AUTHOR_NAME", "whooper check"),
-        ("GIT_AUTHOR_EMAIL", "check@whooper.invalid"),
+        ("GIT_AUTHOR_NAME", "wooper check"),
+        ("GIT_AUTHOR_EMAIL", "check@wooper.invalid"),
         ("GIT_AUTHOR_DATE", "1700000000 +0000"),
-        ("GIT_COMMITTER_NAME", "whooper check"),
-        ("GIT_COMMITTER_EMAIL", "check@whooper.invalid"),
+        ("GIT_COMMITTER_NAME", "wooper check"),
+        ("GIT_COMMITTER_EMAIL", "check@wooper.invalid"),
         ("GIT_COMMITTER_DATE", "1700000000 +0000"),
     ];
     let failed = |e: String| {
         Exit::new(
             1,
-            format!("whooper sandbox: couldn't record the checkout's files: {e}"),
+            format!("wooper sandbox: couldn't record the checkout's files: {e}"),
         )
     };
     git(top, &crate::local::ADD_FILES, &env, None).map_err(failed)?;
@@ -292,7 +292,7 @@ fn files_commit(top: &Path) -> Result<String> {
     Ok(text(
         git(
             top,
-            &["commit-tree", &tree, "-m", "whooper check"],
+            &["commit-tree", &tree, "-m", "wooper check"],
             &env,
             None,
         )
@@ -333,7 +333,7 @@ fn objects(folder: &Path, commit: &str) -> Option<std::collections::HashSet<Stri
 }
 
 /// The pack of the objects commit, in the checkout at top, holds that none of have does: each of
-/// have read from the checkout, else from Whooper's clone of repo. Fails when neither holds any.
+/// have read from the checkout, else from Wooper's clone of repo. Fails when neither holds any.
 fn pack(top: &Path, commit: &str, have: &[String], repo: &str) -> Result<Vec<u8>> {
     let clone = crate::config::repo_clone(repo);
     let mut held = std::collections::HashSet::new();
@@ -346,7 +346,7 @@ fn pack(top: &Path, commit: &str, have: &[String], repo: &str) -> Result<Vec<u8>
     }
     if !found {
         crate::fail!(
-            "whooper sandbox: neither this checkout nor Whooper's clone of {repo} has the sandbox's commit {}; fetch it (git fetch origin) and try again",
+            "wooper sandbox: neither this checkout nor Wooper's clone of {repo} has the sandbox's commit {}; fetch it (git fetch origin) and try again",
             have.first().map_or("", |c| &c[..c.len().min(12)])
         )
     }
@@ -368,12 +368,12 @@ fn pack(top: &Path, commit: &str, have: &[String], repo: &str) -> Result<Vec<u8>
     .map_err(|e| {
         Exit::new(
             1,
-            format!("whooper sandbox: couldn't pack the checkout's files: {e}"),
+            format!("wooper sandbox: couldn't pack the checkout's files: {e}"),
         )
     })?;
     if pack.len() > PACK_MOST {
         crate::fail!(
-            "whooper sandbox: the checkout's changes come to {}, over the {} a check sends; commit less, or add what is large to .gitignore",
+            "wooper sandbox: the checkout's changes come to {}, over the {} a check sends; commit less, or add what is large to .gitignore",
             eevee_env::stores::size(pack.len() as u64),
             eevee_env::stores::size(PACK_MOST as u64)
         )
@@ -381,7 +381,7 @@ fn pack(top: &Path, commit: &str, have: &[String], repo: &str) -> Result<Vec<u8>
     Ok(pack)
 }
 
-/// whooper sandbox's arguments, run.
+/// wooper sandbox's arguments, run.
 pub fn command(args: &[String]) -> Result<()> {
     let given = args;
     let args = parse(args)?;
@@ -389,17 +389,17 @@ pub fn command(args: &[String]) -> Result<()> {
     if crate::sandbox_host::relayed() {
         return crate::sandbox_host::relay(&crate::config::state_dir()?, given);
     }
-    let whooper = Whooper::load()?;
-    let state = whooper.state.clone();
+    let wooper = Wooper::load()?;
+    let state = wooper.state.clone();
     let cwd = std::env::current_dir()?;
     let top = PathBuf::from(text(
         git(&cwd, &["rev-parse", "--show-toplevel"], &[], None)
-            .map_err(|_| Exit::new(1, "whooper sandbox: run it from a git checkout"))?,
+            .map_err(|_| Exit::new(1, "wooper sandbox: run it from a git checkout"))?,
     ));
     let top = std::fs::canonicalize(&top).unwrap_or(top);
     let Some(repo) = args.repo.clone().or_else(|| repo_of(&top)) else {
         crate::fail!(
-            "whooper sandbox: this checkout's origin names no GitHub repository; say which with --repo <owner/name>"
+            "wooper sandbox: this checkout's origin names no GitHub repository; say which with --repo <owner/name>"
         )
     };
     if args.delete {
@@ -407,13 +407,13 @@ pub fn command(args: &[String]) -> Result<()> {
     }
     let Some(spec) = crate::config::provider_for("review")? else {
         crate::fail!(
-            "whooper sandbox: eevee's config names no provider for [whooper] review, where checks run"
+            "wooper sandbox: eevee's config names no provider for [wooper] review, where checks run"
         )
     };
     let path = crate::environment_file::path_of(&repo)?;
     if !path.is_file() {
         crate::fail!(
-            "whooper sandbox: {repo} has no environment file at {}, so Whooper has no dependency store for it; run the command here",
+            "wooper sandbox: {repo} has no environment file at {}, so Wooper has no dependency store for it; run the command here",
             path.display()
         )
     }
@@ -490,7 +490,7 @@ pub fn command(args: &[String]) -> Result<()> {
             lease
         }
         None => open(
-            &whooper,
+            &wooper,
             &spec.name,
             Arc::clone(&provider),
             &environment,
@@ -502,7 +502,7 @@ pub fn command(args: &[String]) -> Result<()> {
     let record = lease.record.clone();
     let mut file = environment.file.clone();
     if kept::str(&record, "kind") == kept::CHECK {
-        file.work_resources = whooper.limits.check_resources.clone();
+        file.work_resources = wooper.limits.check_resources.clone();
     }
     let runner = Runner::new(
         Arc::clone(&provider),
@@ -512,7 +512,7 @@ pub fn command(args: &[String]) -> Result<()> {
         Arc::new(kept::KeptHooks {
             labels: BTreeMap::new(),
             created: None,
-            command: "whooper sandbox",
+            command: "wooper sandbox",
         }),
     )
     .part_size(env_place::put_part())
@@ -562,7 +562,7 @@ fn wait_lease(
 /// Opens a check sandbox for the checkout at top from repo's newest store, with [check] resources,
 /// once a slot under [review] provider_parallel is free, and leases it.
 fn open(
-    whooper: &Whooper,
+    wooper: &Wooper,
     name: &str,
     provider: Arc<eevee_sandbox::client::Provider>,
     environment: &crate::environment_file::EnvironmentFile,
@@ -570,10 +570,10 @@ fn open(
     top: &Path,
     want: &Want,
 ) -> Result<kept::Lease> {
-    let state = &whooper.state;
+    let state = &wooper.state;
     let Some(store) = crate::stores::newest(name, repo, environment) else {
         crate::fail!(
-            "whooper sandbox: {repo} has no dependency store on provider {name} yet; `whooper store rebuild {repo}` builds one"
+            "wooper sandbox: {repo} has no dependency store on provider {name} yet; `wooper store rebuild {repo}` builds one"
         )
     };
     let key = crate::review::hex(
@@ -594,7 +594,7 @@ fn open(
         ("head", json!(store.commit)),
         (
             "keep_ms",
-            json!((whooper.limits.sandbox_keep.max(1.0) * 60_000.0) as i64),
+            json!((wooper.limits.sandbox_keep.max(1.0) * 60_000.0) as i64),
         ),
         ("follow_up", json!("")),
         (
@@ -607,19 +607,19 @@ fn open(
     let placeholder = kept::claim_slot(
         state,
         record,
-        whooper.limits.provider_parallel,
+        wooper.limits.provider_parallel,
         &|| crate::clean::live_runs(state).runs.len(),
         &say,
     )?;
     say(&format!(
         "opening a check sandbox from {repo}'s store at {} ({} CPUs, {})",
         store.short_commit(),
-        whooper.limits.check_resources.cpu,
-        whooper.limits.check_resources.memory
+        wooper.limits.check_resources.cpu,
+        wooper.limits.check_resources.memory
     ));
     let owner = env_place::owner(state);
     let mut file = environment.file.clone();
-    file.work_resources = whooper.limits.check_resources.clone();
+    file.work_resources = wooper.limits.check_resources.clone();
     let (state_c, from) = (state.to_path_buf(), placeholder.clone());
     let lifetime = kept::KEEP_LIFETIME;
     let runner = Arc::new(
@@ -638,7 +638,7 @@ fn open(
                         kept::now_ms() + lifetime.as_millis() as i64,
                     );
                 })),
-                command: "whooper sandbox",
+                command: "wooper sandbox",
             }),
         )
         .part_size(env_place::put_part())
@@ -661,7 +661,7 @@ fn open(
     let (puts, command) = env_place::store_ready(
         &checkout,
         Vec::new(),
-        Some(&whooper.limits.check_resources.memory),
+        Some(&wooper.limits.check_resources.memory),
     );
     let opening = runner.open(
         runner::Open {
@@ -695,7 +695,7 @@ fn open(
                     );
                 }
             }
-            crate::fail!("whooper sandbox: {why}")
+            crate::fail!("wooper sandbox: {why}")
         }
     };
     // The placeholder took the sandbox's id as it was created; this process uses it now.
@@ -719,11 +719,11 @@ fn open(
             lease.last_follow_up = want.follow_up.to_string();
             Ok(lease)
         }
-        _ => crate::fail!("whooper sandbox: the check sandbox {id} went as it opened"),
+        _ => crate::fail!("wooper sandbox: the check sandbox {id} went as it opened"),
     }
 }
 
-/// whooper sandbox delete: deletes the check sandbox the checkout at top used for repo.
+/// wooper sandbox delete: deletes the check sandbox the checkout at top used for repo.
 fn delete(state: &Path, repo: &str, top: &Path) -> Result<()> {
     let mine: Vec<Object> = kept::all(state)
         .into_iter()
@@ -741,7 +741,7 @@ fn delete(state: &Path, repo: &str, top: &Path) -> Result<()> {
     }
     for record in mine {
         let id = kept::str(&record, "id");
-        match kept::delete_now(state, id, "its checkout ran whooper sandbox delete") {
+        match kept::delete_now(state, id, "its checkout ran wooper sandbox delete") {
             true => say(&format!("deleted this checkout's check sandbox {id}")),
             false => say(&format!(
                 "the check sandbox {id} is in use; it goes once its check ends and [review] sandbox_keep_minutes pass"
@@ -778,7 +778,7 @@ fn run(
         follow_up,
         &[CHECK_USER],
         false,
-        "whooper sandbox",
+        "wooper sandbox",
     );
     // Where a login is, the check's user must not read it, nor the steps' or the agent's files.
     if !unset.is_empty() && record.get("apart") != Some(&Value::Bool(true)) {
@@ -796,14 +796,14 @@ fn run(
             Ok(code) => {
                 if let Some(why) = eevee::user::apart_refusal(CHECK_USER, code) {
                     crate::fail!(
-                        "whooper sandbox: the review's sandbox holds the agent's login, and the check's user isn't kept from it: {why}"
+                        "wooper sandbox: the review's sandbox holds the agent's login, and the check's user isn't kept from it: {why}"
                     )
                 }
                 kept::change(lease.state(), &id.0, |r| {
                     r.insert("apart".into(), json!(true));
                 });
             }
-            Err(e) => crate::fail!("whooper sandbox: {e}"),
+            Err(e) => crate::fail!("wooper sandbox: {e}"),
         }
     }
     let have: Vec<String> = record
@@ -814,7 +814,7 @@ fn run(
         .filter_map(|c| c.as_str().map(str::to_string))
         .collect();
     let pack = pack(top, commit, &have, repo)?;
-    let failed = |e: runner::Failure| Exit::new(1, format!("whooper sandbox: {e}"));
+    let failed = |e: runner::Failure| Exit::new(1, format!("wooper sandbox: {e}"));
     env.put_parts(
         &format!("{}/{PACK_AT}", eevee::spec::SNAPSHOT_FOLDER),
         &pack,
@@ -844,7 +844,7 @@ fn run(
         .map_err(failed)?;
     if code != 0 {
         crate::fail!(
-            "whooper sandbox: readying the check's copy exited {code}: {}",
+            "wooper sandbox: readying the check's copy exited {code}: {}",
             printed.trim()
         )
     }
@@ -893,9 +893,9 @@ fn run(
     match checked_out {
         Ok(0) => {}
         Ok(code) => {
-            crate::fail!("whooper sandbox: checking the checkout's files out exited {code}")
+            crate::fail!("wooper sandbox: checking the checkout's files out exited {code}")
         }
-        Err(e) => crate::fail!("whooper sandbox: {e}"),
+        Err(e) => crate::fail!("wooper sandbox: {e}"),
     }
     let rel = cwd.strip_prefix(top).unwrap_or(Path::new(""));
     let folder = match rel.as_os_str().is_empty() {
@@ -969,7 +969,7 @@ fn run(
             124
         }
         Err(_) if signals::stopping() => return Err(proc::stopped()),
-        Err(e) => crate::fail!("whooper sandbox: provider couldn't run the command: {e}"),
+        Err(e) => crate::fail!("wooper sandbox: provider couldn't run the command: {e}"),
     };
     say(&format!(
         "exited {code} after {}",
@@ -978,7 +978,7 @@ fn run(
     Ok(code)
 }
 
-/// What a fix agent's brief says of `whooper sandbox run`, for the review whose run directory is run:
+/// What a fix agent's brief says of `wooper sandbox run`, for the review whose run directory is run:
 /// when the review ran on a provider and its repo has an environment file, to run builds and tests
 /// there rather than on this Mac, but those that need this Mac.
 pub fn fix_note(run: &Path) -> Option<String> {
@@ -1051,14 +1051,14 @@ mod tests {
             let refused = not_check(&words(args));
             assert_eq!(refused.code, 2);
             assert!(
-                refused.message.contains("whooper sandbox run -- <command>"),
+                refused.message.contains("wooper sandbox run -- <command>"),
                 "{args}: {}",
                 refused.message
             );
         }
         let refused = not_check(&words("--repo o/n --done"));
         assert!(
-            refused.message.ends_with("with whooper sandbox delete"),
+            refused.message.ends_with("with wooper sandbox delete"),
             "{}",
             refused.message
         );

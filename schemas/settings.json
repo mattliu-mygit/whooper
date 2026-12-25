@@ -1,6 +1,6 @@
 {
-  "title": "Whooper settings",
-  "description": "The settings in Whooper's config.toml that a settings form may edit. bin/whooper settings get prints them and bin/whooper settings set saves them.",
+  "title": "Wooper settings",
+  "description": "The settings in Wooper's config.toml that a settings form may edit. bin/wooper settings get prints them and bin/wooper settings set saves them.",
   "type": "object",
   "additionalProperties": false,
   "properties": {
@@ -11,7 +11,7 @@
       "properties": {
         "github_login": {
           "title": "GitHub login",
-          "description": "Your GitHub username, whose review requests Whooper reads. Whooper polls only once it is set.",
+          "description": "Your GitHub username, whose review requests Wooper reads. Wooper polls only once it is set.",
           "type": "string",
           "pattern": "^[A-Za-z0-9-]{1,39}$"
         }
@@ -19,7 +19,7 @@
     },
     "ai": {
       "title": "AI",
-      "description": "The AI command-line tool Whooper runs for every job. Claude Code needs the claude command, signed in. Devin needs the devin command, signed in. Codex CLI needs OpenAI's codex command, signed in with codex login.",
+      "description": "The AI command-line tool Wooper runs for every job. Claude Code needs the claude command, signed in. Devin needs the devin command, signed in. Codex CLI needs OpenAI's codex command, signed in with codex login.",
       "type": "object",
       "additionalProperties": false,
       "properties": {
@@ -41,7 +41,7 @@
     },
     "schedule": {
       "title": "Polling",
-      "description": "When bin/whooper run polls: a round starts the interval after the last one ended, at or after the start and before the end, on the chosen days.",
+      "description": "When bin/wooper run polls: a round starts the interval after the last one ended, at or after the start and before the end, on the chosen days.",
       "type": "object",
       "additionalProperties": false,
       "properties": {
@@ -69,7 +69,7 @@
         },
         "notify": {
           "title": "Notification script",
-          "description": "A script whooper-round runs as <script> <title> <message> when a review finishes or fails, such as one that shows a macOS notification. Relative to the config file's folder.",
+          "description": "A script wooper-round runs as <script> <title> <message> when a review finishes or fails, such as one that shows a macOS notification. Relative to the config file's folder.",
           "type": "string"
         }
       }
@@ -81,7 +81,7 @@
       "properties": {
         "timeout_minutes": {
           "title": "Stop a poll after (minutes)",
-          "description": "whooper-poll stops a poll run that runs longer, and the next poll reads the same posts again. At least 5: a poll takes 2 to 3 minutes.",
+          "description": "wooper-poll stops a poll run that runs longer, and the next poll reads the same posts again. At least 5: a poll takes 2 to 3 minutes.",
           "type": "integer",
           "minimum": 5
         }
@@ -105,7 +105,7 @@
             "poll_model": { "title": "Poll model", "type": "string" },
             "effort": { "title": "Thinking level", "description": "Claude Code's --effort for every run. Left out, medium.", "enum": ["low", "medium", "high", "xhigh", "max"] },
             "budget_usd": { "title": "Most one review may spend (USD)", "description": "Leave out for no limit.", "type": "number", "minimum": 1 },
-            "fixes_level": { "title": "What the fix agent may do", "description": "full (the default): bypassPermissions, which runs every call without asking, on this Mac, but what Whooper's deny list refuses. ask: Claude Code asks you before each command and edit its rules don't allow, in the fix agent's chat, and the fix agent waits for your answer within its time limit. auto: Claude's auto mode, as for every other question, where what its classifier won't run is refused, often installs, tests, and commits.", "enum": ["auto", "ask", "full"] }
+            "fixes_level": { "title": "What the fix agent may do", "description": "full (the default): bypassPermissions, which runs every call without asking, on this Mac, but what Wooper's deny list refuses. ask: Claude Code asks you before each command and edit its rules don't allow, in the fix agent's chat, and the fix agent waits for your answer within its time limit. auto: Claude's auto mode, as for every other question, where what its classifier won't run is refused, often installs, tests, and commits.", "enum": ["auto", "ask", "full"] }
           }
         },
         "devin": {
@@ -118,9 +118,9 @@
             "swarm_model": { "title": "Model for swarm agents (optional; defaults to the model for Ask)", "type": "string" },
             "fixes_model": { "title": "Model for the fix agent (optional; defaults to the model for swarm agents)", "description": "The model automatic fixes and Generate fixes run on, follow-ups in the fix conversation too.", "type": "string" },
             "poll_model": { "title": "Poll model", "type": "string" },
-            "review_level": { "title": "What a review may do", "description": "full (the default): Devin's dangerous mode, which runs every call without asking, on this Mac, but what Whooper's deny list refuses. auto: Devin's smart mode, where a fast model runs the calls it judges safe and the rest are refused. ask: Devin asks you before each call its rules don't allow, on the review's page, and the review waits for your answer within its time limit.", "enum": ["auto", "ask", "full"] },
-            "fixes_level": { "title": "What the fix agent may do", "description": "full (the default): Devin's dangerous mode, which runs every call without asking, on this Mac, but what Whooper's deny list refuses. ask: Devin asks you before each call its rules don't allow, in the fix agent's chat, and the fix agent waits for your answer within its time limit. auto: Devin's smart mode, as for every other question, where what the fast model won't run is refused, often installs, tests, and commits.", "enum": ["auto", "ask", "full"] },
-            "sessions": { "title": "Sessions", "description": "Where Whooper's Devin runs keep their sessions. separate (the default): in Whooper's own store, out of Devin Desktop's list. delete: in your store, each deleted once no run needs it. keep: in your store, never deleted.", "enum": ["separate", "delete", "keep"] }
+            "review_level": { "title": "What a review may do", "description": "full (the default): Devin's dangerous mode, which runs every call without asking, on this Mac, but what Wooper's deny list refuses. auto: Devin's smart mode, where a fast model runs the calls it judges safe and the rest are refused. ask: Devin asks you before each call its rules don't allow, on the review's page, and the review waits for your answer within its time limit.", "enum": ["auto", "ask", "full"] },
+            "fixes_level": { "title": "What the fix agent may do", "description": "full (the default): Devin's dangerous mode, which runs every call without asking, on this Mac, but what Wooper's deny list refuses. ask: Devin asks you before each call its rules don't allow, in the fix agent's chat, and the fix agent waits for your answer within its time limit. auto: Devin's smart mode, as for every other question, where what the fast model won't run is refused, often installs, tests, and commits.", "enum": ["auto", "ask", "full"] },
+            "sessions": { "title": "Sessions", "description": "Where Wooper's Devin runs keep their sessions. separate (the default): in Wooper's own store, out of Devin Desktop's list. delete: in your store, each deleted once no run needs it. keep: in your store, never deleted.", "enum": ["separate", "delete", "keep"] }
           }
         },
         "codex": {
@@ -148,14 +148,14 @@
       "properties": {
         "timeout_minutes": {
           "title": "Stop a review after (minutes)",
-          "description": "whooper-review stops a review that runs longer, and counts it as a failure. Up to 100000.",
+          "description": "wooper-review stops a review that runs longer, and counts it as a failure. Up to 100000.",
           "type": "integer",
           "minimum": 1,
           "maximum": 100000
         },
         "stall_minutes": {
           "title": "Call a review stalled after (minutes without progress)",
-          "description": "A review whose step shows no activity this long gets a warning on its row and one notification. When its agent waits on a dropped connection, Whooper starts the agent again, at most twice. Any number above 0; 10 when left out.",
+          "description": "A review whose step shows no activity this long gets a warning on its row and one notification. When its agent waits on a dropped connection, Wooper starts the agent again, at most twice. Any number above 0; 10 when left out.",
           "type": "number",
           "exclusiveMinimum": 0
         },
@@ -189,7 +189,7 @@
         },
         "sessions": {
           "title": "Agent sessions per review",
-          "description": "How many sessions of the review agent each review runs at the same time, on the same model, each in its own checkouts. Whooper merges their findings without another model: a comment more than one session found says so, and one a session left out is marked disputed and checked. A review with several sessions still counts as one of the reviews at once. From 1 to 4; 2 when left out.",
+          "description": "How many sessions of the review agent each review runs at the same time, on the same model, each in its own checkouts. Wooper merges their findings without another model: a comment more than one session found says so, and one a session left out is marked disputed and checked. A review with several sessions still counts as one of the reviews at once. From 1 to 4; 2 when left out.",
           "type": "integer",
           "minimum": 1,
           "maximum": 4
@@ -216,14 +216,14 @@
       "properties": {
         "timeout_minutes": {
           "title": "Stop an answer after (minutes)",
-          "description": "whooper-ask stops a run that takes longer to answer a question about a review, and saves no answer. Any number above 0, such as 2.5, up to 60. It also bounds each run that explains a changed function or finds the pull requests a request names.",
+          "description": "wooper-ask stops a run that takes longer to answer a question about a review, and saves no answer. Any number above 0, such as 2.5, up to 60. It also bounds each run that explains a changed function or finds the pull requests a request names.",
           "type": "number",
           "exclusiveMinimum": 0,
           "maximum": 60
         },
         "provider_snapshot_days": {
           "title": "Keep a provider review's snapshot for its asks (days)",
-          "description": "A review that ran on a provider keeps its setup snapshot there, so asks about it run there too, each conversation in an environment from the snapshot. whooper clean --yes deletes snapshots older than this, and Remove deletes a review's at once; an ask whose snapshot is gone runs on this Mac. A whole number of days, at least 1; 14 when left out.",
+          "description": "A review that ran on a provider keeps its setup snapshot there, so asks about it run there too, each conversation in an environment from the snapshot. wooper clean --yes deletes snapshots older than this, and Remove deletes a review's at once; an ask whose snapshot is gone runs on this Mac. A whole number of days, at least 1; 14 when left out.",
           "type": "integer",
           "minimum": 1
         },
@@ -238,7 +238,7 @@
     },
     "swarm": {
       "title": "Swarm",
-      "description": "Swarm starts agents that each try to break a review's PR from one angle, each in a checkout of its own. whooper swarm's options override these for one swarm.",
+      "description": "Swarm starts agents that each try to break a review's PR from one angle, each in a checkout of its own. wooper swarm's options override these for one swarm.",
       "type": "object",
       "additionalProperties": false,
       "properties": {
@@ -268,7 +268,7 @@
     },
     "local": {
       "title": "Local reviews",
-      "description": "whooper review-local-work reviews work in one of your checkouts before it is a pull request. Its options override these for one review.",
+      "description": "wooper review-local-work reviews work in one of your checkouts before it is a pull request. Its options override these for one review.",
       "type": "object",
       "additionalProperties": false,
       "properties": {
@@ -327,7 +327,7 @@
       "properties": {
         "interval_minutes": {
           "title": "Sync every (minutes)",
-          "description": "Minutes between syncs while Whooper runs, also outside the polling hours. Within the polling hours a sync starts the re-reviews and follow-ups it queued. 0 syncs only at the start of each round.",
+          "description": "Minutes between syncs while Wooper runs, also outside the polling hours. Within the polling hours a sync starts the re-reviews and follow-ups it queued. 0 syncs only at the start of each round.",
           "type": "integer",
           "minimum": 0
         },

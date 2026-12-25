@@ -1,9 +1,9 @@
-//! whooper check, the page's Check now: a whole round's checking steps now, whatever the [schedule]
-//! hours and a pause. It asks whooper run for them (crate::round::CHECK_NOW): while no round runs,
-//! whooper run starts a whole round, as a scheduled one, and Stop and Restart treat it the same; while
+//! wooper check, the page's Check now: a whole round's checking steps now, whatever the [schedule]
+//! hours and a pause. It asks wooper run for them (crate::round::CHECK_NOW): while no round runs,
+//! wooper run starts a whole round, as a scheduled one, and Stop and Restart treat it the same; while
 //! a round runs its reviews, that round takes the ask and syncs, fetches, polls, and selects beside
 //! them, then adds the new work to its own queue (crate::round::check_apart), so no second round starts
-//! and no PR gets a second review. whooper check follows the round's round.json as it goes, saying each
+//! and no PR gets a second review. wooper check follows the round's round.json as it goes, saying each
 //! step on its error output, and once the reviews that may start now started, prints what started,
 //! without waiting for the reviews to end. While a whole round syncs, fetches, polls, or selects, it
 //! asks for nothing and follows that round, and while a check beside a round's reviews runs, that check.
@@ -16,11 +16,11 @@ use serde_json::Value;
 use crate::fsx::{self, Result, plural};
 use crate::{lock, round};
 
-/// How long whooper check waits, while no round runs, for whooper run to start the round it asked for.
-/// whooper run looks every 200 ms, but an ask's teardown script can hold it a few seconds.
+/// How long wooper check waits, while no round runs, for wooper run to start the round it asked for.
+/// wooper run looks every 200 ms, but an ask's teardown script can hold it a few seconds.
 const TAKE_WAIT: Duration = Duration::from_secs(10);
 
-/// How often whooper check reads round.json.
+/// How often wooper check reads round.json.
 const LOOK_EVERY: Duration = Duration::from_millis(100);
 
 /// What the round that runs is doing now: None while no round runs, Some(None) while its round.json
@@ -36,13 +36,13 @@ fn last_round(state: &Path) -> Option<Value> {
     fsx::read_json(&state.join("last-round.json")).filter(Value::is_object)
 }
 
-/// What the check beside a round's reviews that whooper check asked for at asked found, once it
+/// What the check beside a round's reviews that wooper check asked for at asked found, once it
 /// started the reviews that may start (crate::round::LAST_CHECK).
 fn last_check(state: &Path, asked: i64) -> Option<Value> {
     fsx::read_json(&state.join(round::LAST_CHECK)).filter(|c| c["asked_at"].as_i64() == Some(asked))
 }
 
-/// The words the page and whooper check say for a round's step.
+/// The words the page and wooper check say for a round's step.
 pub(crate) fn step_words(step: &str) -> &'static str {
     match step {
         "sync" => "Checking GitHub…",
@@ -52,21 +52,21 @@ pub(crate) fn step_words(step: &str) -> &'static str {
     }
 }
 
-/// Which round's steps whooper check reports.
+/// Which round's steps wooper check reports.
 #[derive(Clone, Copy, PartialEq)]
 enum Followed {
-    /// The whole round whooper run started for the ask.
+    /// The whole round wooper run started for the ask.
     Asked,
-    /// A whole round that synced, fetched, polled, or selected already as whooper check started.
+    /// A whole round that synced, fetched, polled, or selected already as wooper check started.
     Already,
     /// The check a round ran beside its reviews.
     Beside,
 }
 
-/// whooper check.
+/// wooper check.
 pub fn check(state: &Path) -> Result<()> {
     let record = running(state).flatten();
-    // A check beside a round's reviews that runs now, which whooper check follows instead of asking.
+    // A check beside a round's reviews that runs now, which wooper check follows instead of asking.
     let beside = record
         .as_ref()
         .filter(|r| r["step"] != "reviews")
@@ -78,9 +78,9 @@ pub fn check(state: &Path) -> Result<()> {
             .is_some_and(|r| r["user"] != true && r["step"] != "reviews");
     let asked = beside.unwrap_or_else(|| jiff::Timestamp::now().as_second());
     if beside.is_none() && !already {
-        if lock::holder(state, &state.join("run.lock"), "whooper-run").is_none() {
+        if lock::holder(state, &state.join("run.lock"), "wooper-run").is_none() {
             crate::fail!(
-                "whooper-check: whooper run is not running, so no round starts; Start in Prompting Time, or bin/whooper run, starts it"
+                "wooper-check: wooper run is not running, so no round starts; Start in Prompting Time, or bin/wooper run, starts it"
             );
         }
         eevee_os::fs::write_atomic(
@@ -90,7 +90,7 @@ pub fn check(state: &Path) -> Result<()> {
         )?;
     }
     let mut deadline = Instant::now() + TAKE_WAIT;
-    // The whole round whooper check follows, as round.json last said it.
+    // The whole round wooper check follows, as round.json last said it.
     let mut followed: Option<Value> = None;
     // Whether the round that ran took the ask, to check beside its reviews.
     let mut taken = beside.is_some();
@@ -127,8 +127,8 @@ pub fn check(state: &Path) -> Result<()> {
                 }
                 followed = Some(record);
             }
-            // The round that ran as whooper check asked takes the ask once it runs its reviews, and
-            // whooper run, once that round ended, starts a whole round for it.
+            // The round that ran as wooper check asked takes the ask once it runs its reviews, and
+            // wooper run, once that round ended, starts a whole round for it.
             Some(Some(record)) => {
                 if record["check"]["asked_at"].as_i64() == Some(asked) {
                     taken = true;
@@ -159,18 +159,18 @@ pub fn check(state: &Path) -> Result<()> {
                 }
                 if already {
                     crate::fail!(
-                        "whooper-check: the round that ran ended as whooper check looked at it; Check now again checks now"
+                        "wooper-check: the round that ran ended as wooper check looked at it; Check now again checks now"
                     );
                 }
                 if taken {
                     crate::fail!(
-                        "whooper-check: the round was stopped before the check beside its reviews ended"
+                        "wooper-check: the round was stopped before the check beside its reviews ended"
                     );
                 }
                 if Instant::now() > deadline {
                     let _ = std::fs::remove_file(state.join(round::CHECK_NOW));
                     crate::fail!(
-                        "whooper-check: whooper run did not start the round within {} seconds; a whooper run from before whooper check does not look for its ask, so Restart in Prompting Time, or bin/whooper restart, updates it",
+                        "wooper-check: wooper run did not start the round within {} seconds; a wooper run from before wooper check does not look for its ask, so Restart in Prompting Time, or bin/wooper restart, updates it",
                         TAKE_WAIT.as_secs()
                     );
                 }
@@ -191,10 +191,10 @@ fn finish(state: &Path, record: &Value, how: Followed) -> Result<()> {
                 .map(str::to_string)
                 .or_else(|| round_reason(state, &record["started_at"]))
                 .unwrap_or_else(|| "a poll step failed".into());
-            crate::fail!("whooper-check: {why}; whooper run tries again next round");
+            crate::fail!("wooper-check: {why}; wooper run tries again next round");
         }
         Some("interrupted") if record["reviews"].as_array().is_none_or(Vec::is_empty) => {
-            crate::fail!("whooper-check: the round was stopped before it started any review");
+            crate::fail!("wooper-check: the round was stopped before it started any review");
         }
         _ => {}
     }

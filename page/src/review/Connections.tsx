@@ -37,7 +37,7 @@ function kindsOf(nodes: readonly ConnectionNode[]): string {
 /** "changed · 19 lines" under a node's name, or "unchanged". */
 const changeText = (node: ConnectionNode) => (node.change === "unchanged" ? "unchanged" : `${node.change} · ${plural(node.lines_changed, "line")}`);
 const location = (node: ConnectionNode) => `${node.path}:${node.line}`;
-/** A language tool as people write its name: TypeScript for connections.json's "typescript"; any other, such as gopls, as Whooper prints it. */
+/** A language tool as people write its name: TypeScript for connections.json's "typescript"; any other, such as gopls, as Wooper prints it. */
 const toolName = (foundBy: string) => (foundBy === "typescript" ? "TypeScript" : foundBy);
 /** The language tools that found links of the map, each named once, in the order they first appear: everything but name search. */
 const toolsOf = (edges: readonly ConnectionEdge[]) => [...new Set(edges.filter((edge) => edge.found_by !== "name_search").map((edge) => toolName(edge.found_by)))];

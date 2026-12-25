@@ -1,6 +1,6 @@
 import { createRoot, flush } from "solid-js";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import { createFakeWhooper, type FakeHostOptions } from "./fakeHost";
+import { createFakeWooper, type FakeHostOptions } from "./fakeHost";
 import { inMicrotasks } from "./test/connect";
 import { NAME_RUN } from "./fixtures";
 import { createPageStore, READ_RETRY_MS, READS_AT_ONCE } from "./store";
@@ -15,7 +15,7 @@ const SKIPPED = "20310727T010246Z-101";
 /** The store wired to the fake host, whose reads take as long as SLOW says, with messages going both
  * ways in a microtask, as postMessage delivers them. */
 function slowPage(options: FakeHostOptions = {}) {
-  const host = createFakeWhooper({
+  const host = createFakeWooper({
     wait: (action) => (SLOW[action] ? new Promise((done) => setTimeout(done, SLOW[action])) : undefined),
     ...options,
   });
@@ -25,7 +25,7 @@ function slowPage(options: FakeHostOptions = {}) {
 
 /** How many reads of the status, the lists, the open review, and its drafts the page sent, and last its
  * reads of the open review's versions (show-review --versions), which go with each read of the lists. */
-const reads = (host: ReturnType<typeof createFakeWhooper>) => [
+const reads = (host: ReturnType<typeof createFakeWooper>) => [
   host.calls("status").length,
   host.calls("reviews").length,
   host.reviewCalls().length,
@@ -37,7 +37,7 @@ describe("the page's reads", () => {
   beforeEach(() => vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout"] }));
   afterEach(() => vi.useRealTimers());
 
-  it("keep at most one read of each kind running through a burst of changes while three reviews run, and end with what Whooper printed after the last change", async () => {
+  it("keep at most one read of each kind running through a burst of changes while three reviews run, and end with what Wooper printed after the last change", async () => {
     const { host, store } = slowPage();
     store.open(`/reviews/${NAME_RUN}`);
     await vi.advanceTimersByTimeAsync(5000);
@@ -111,7 +111,7 @@ describe("the page's reads", () => {
 
   it("try a failed read again quietly, and say why only once READ_TRIES failed", async () => {
     let refusals = 2;
-    const { host, store } = slowPage({ refuse: (action) => (action === "status" && refusals-- > 0 ? "whooper status: a review rewrote run.json" : null) });
+    const { host, store } = slowPage({ refuse: (action) => (action === "status" && refusals-- > 0 ? "wooper status: a review rewrote run.json" : null) });
     store.open("/");
     await vi.advanceTimersByTimeAsync(SLOW.status);
     flush();
@@ -126,6 +126,6 @@ describe("the page's reads", () => {
     store.open("/past");
     await vi.advanceTimersByTimeAsync(3 * SLOW.status + 2 * READ_RETRY_MS);
     flush();
-    expect(store.state.loadError).toBe("whooper status: a review rewrote run.json");
+    expect(store.state.loadError).toBe("wooper status: a review rewrote run.json");
   });
 });

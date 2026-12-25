@@ -1,4 +1,4 @@
-//! whooper sync: reads, for the newest review of each PR in the lists, whether GitHub has merged or
+//! wooper sync: reads, for the newest review of each PR in the lists, whether GitHub has merged or
 //! closed the PR and whether it has new commits since the review, with a few batched GraphQL reads.
 //! The PR's state it saves puts the review of a merged or closed PR in Done
 //! (crate::decide::section); it marks nothing in the run's folder. It posts nothing. When the
@@ -9,8 +9,8 @@
 //! whose newest review the user removed is read only when they posted that review as a comment in
 //! the last REMOVED_COMMENT_DAYS days: removing a posted review means done for now, and the
 //! author's next code change still gets a follow-up. It saves what it found in
-//! <state>/sync/last.json, which whooper-status reads, with each PR's base and head branches, from
-//! which whooper-status finds the stacks among the lists' PRs. The same reads bring each PR's
+//! <state>/sync/last.json, which wooper-status reads, with each PR's base and head branches, from
+//! which wooper-status finds the stacks among the lists' PRs. The same reads bring each PR's
 //! details for the review page's PR tab, its description, labels, and reviewers, which it saves in
 //! the newest review's run folder (src/details.rs). The list of CI checks takes GitHub far longer
 //! to answer, so a second set of smaller reads asks for it only for the PRs whose head or checks'
@@ -25,7 +25,7 @@
 //! message, commented in the PR's conversation after it, since the PR's newest review
 //! (crate::follow_up::new_replies), with no code change too.
 //!
-//! A sync holds an exclusive flock on <state>/sync while it runs, and whooper-select holds it too, so
+//! A sync holds an exclusive flock on <state>/sync while it runs, and wooper-select holds it too, so
 //! no two syncs run at once and a sync never queues a review while a round selects its work.
 
 use std::collections::{HashMap, VecDeque};
@@ -91,14 +91,14 @@ pub fn lock(state: &Path) -> Result<crate::lock::Flock> {
     crate::lock::wait_exclusive(&dir)
 }
 
-/// The folder in which each whooper sync of state keeps a file named after its process ID while it
-/// runs (Marked), so whooper processes lists the syncs of this state, not another's.
+/// The folder in which each wooper sync of state keeps a file named after its process ID while it
+/// runs (Marked), so wooper processes lists the syncs of this state, not another's.
 fn pids(state: &Path) -> PathBuf {
     folder(state).join("pids")
 }
 
 /// This process's file in pids, which goes with the value; one a killed sync left names a process
-/// that no longer runs whooper sync, and the next sync removes it.
+/// that no longer runs wooper sync, and the next sync removes it.
 pub struct Marked(PathBuf);
 
 impl Drop for Marked {
@@ -114,7 +114,7 @@ pub fn mark(state: &Path) -> Marked {
     let _ = fs::create_dir_all(&dir);
     for file in fsx::entries(&dir) {
         let pid = fsx::name_of(&file).parse::<i64>().unwrap_or_default();
-        if !crate::lock::runs(pid, "whooper-sync") {
+        if !crate::lock::runs(pid, "wooper-sync") {
             let _ = fs::remove_file(&file);
         }
     }
@@ -172,7 +172,7 @@ fn targets(state: &Path) -> (Vec<Target>, std::collections::HashSet<String>) {
 }
 
 /// How targets_of reads a PR's hold and whether a sync reads a removed review's PR: from the files, as
-/// a sync does, or from what whooper status already read of them.
+/// a sync does, or from what wooper status already read of them.
 pub struct Holds<'a> {
     /// The hold of repo's PR pr at a head (crate::decide::hold_at).
     pub hold: &'a dyn Fn(&str, i64, &str) -> crate::decide::Hold,
@@ -181,7 +181,7 @@ pub struct Holds<'a> {
     pub may_follow: &'a dyn Fn(&Path) -> bool,
 }
 
-/// targets from the run folders, newest first, each with its run.json, as whooper status already read
+/// targets from the run folders, newest first, each with its run.json, as wooper status already read
 /// them.
 fn targets_of(
     state: &Path,
@@ -224,7 +224,7 @@ fn targets_of(
 }
 
 /// Whether a sync reads the PR of run, its newest review, which the user removed: they posted it
-/// with whooper submit as a comment, not an approval, REMOVED_COMMENT_DAYS days ago or less, and
+/// with wooper submit as a comment, not an approval, REMOVED_COMMENT_DAYS days ago or less, and
 /// did not park the PR. Removing a posted comment means done for now, not never again, so the
 /// author's next code change gets a follow-up (crate::follow_up::queue); a review the user removed
 /// without posting stays unread, which holds back its re-reviews.
@@ -498,7 +498,7 @@ impl Reads {
                 Read::Failed { why, failure } if failure == Failure::TooSlow && chunk.len() > 1 => {
                     let (first, second) = chunk.split_at(chunk.len().div_ceil(2));
                     eprintln!(
-                        "whooper-sync: couldn't read {what}{}: {why}; reading them again as {} and {}",
+                        "wooper-sync: couldn't read {what}{}: {why}; reading them again as {} and {}",
                         named(&chunk),
                         first.len(),
                         second.len()
@@ -507,7 +507,7 @@ impl Reads {
                     chunks.push_front(first.to_vec());
                 }
                 Read::Failed { why, failure } => {
-                    eprintln!("whooper-sync: couldn't read {what}{}: {why}", named(&chunk));
+                    eprintln!("wooper-sync: couldn't read {what}{}: {why}", named(&chunk));
                     self.errors.push(why.clone());
                     if failure == Failure::RateLimited {
                         self.stop = Some(format!("not read: {why}"));
@@ -518,7 +518,7 @@ impl Reads {
         }
         if let Some(why) = self.stop.as_ref().filter(|_| not_read > 0) {
             eprintln!(
-                "whooper-sync: didn't read {what}{}: {}",
+                "wooper-sync: didn't read {what}{}: {}",
                 fsx::plural(not_read, "PR", "PRs"),
                 why.strip_prefix("not read: ").unwrap_or(why)
             );
@@ -694,7 +694,7 @@ fn check_rebases(
             entry["code_change"] = json!(true);
             continue;
         }
-        // The review's work item at the new head, as whooper-select would review it: against the base
+        // The review's work item at the new head, as wooper-select would review it: against the base
         // branch the PR has now, since a request's parent head holds only at the head it was asked at.
         let mut item = ran;
         item.insert("head_sha".into(), json!(found.head));
@@ -730,7 +730,7 @@ const REREVIEW_REASON: &str = "New commits changed the code since this PR's last
 /// branch the PR has now. None when the user posted that review, as a follow-up (crate::follow_up)
 /// or nothing comes after a posted comment or approval; when they parked the PR (sync reads no PR
 /// whose newest review they removed without posting it); when it is a follow-up, which
-/// follow_up::queue covers; or when whooper request queued it without --rereview, as an agent asks
+/// follow_up::queue covers; or when wooper request queued it without --rereview, as an agent asks
 /// for one review of its own PR, and asks again when it wants another: its rereview is false
 /// (crate::request::REREVIEW). At most one per head: none once a record at the new head and kind
 /// exists, as after a review there, or when the list holds the PR at that head or for another kind
@@ -803,7 +803,7 @@ fn message(counts: &Object) -> String {
 }
 
 /// How many reads of GitHub a sync spends on the stacks of open PRs whose newest review saved none,
-/// such as reviews from before Whooper saved stacks: each read takes a GitHub read for each step of
+/// such as reviews from before Wooper saved stacks: each read takes a GitHub read for each step of
 /// the stack (21 s for a stack of 40), and the next syncs read the rest.
 const MISSING_STACK_READS: usize = 10;
 
@@ -840,7 +840,7 @@ fn save_stacks(open: &[&Target], branches: &Object) -> Result<()> {
         .collect();
     // The rereads come first and take at most one read each, so only the missing ones run out.
     for why in crate::stack::save_all(&targets, again.len() + MISSING_STACK_READS)? {
-        eprintln!("whooper-sync: couldn't read a stack for the page: {why}");
+        eprintln!("wooper-sync: couldn't read a stack for the page: {why}");
     }
     Ok(())
 }
@@ -900,7 +900,7 @@ fn save_details(reads: &mut Reads, read_prs: Vec<(&Target, Value)>) -> Result<()
         }
         if let Err(e) = crate::details::write(&target.run, &details) {
             eprintln!(
-                "whooper-sync: couldn't save {name}'s PR details: {}",
+                "wooper-sync: couldn't save {name}'s PR details: {}",
                 e.message
             );
         }
@@ -981,7 +981,7 @@ fn save_since(moved: &[(usize, &Target, Found)], prs: &[Value]) -> Result<()> {
     crate::since::refresh(&targets)
 }
 
-/// The read of one PR's head for whooper sync --run: what found takes, without the PR's details.
+/// The read of one PR's head for wooper sync --run: what found takes, without the PR's details.
 fn head_query(chunk: &[&Target]) -> String {
     query_of(
         chunk,
@@ -1040,7 +1040,7 @@ fn save_one(
     Ok(())
 }
 
-/// whooper sync --run <run-id>: reads run's PR's state and head now, with one small GraphQL read, and
+/// wooper sync --run <run-id>: reads run's PR's state and head now, with one small GraphQL read, and
 /// its review threads with another when its newest posted review is a comment, as
 /// the page does when it opens the review, and saves what it found in last.json the way a sync does
 /// for that PR: its entry and branches replace the PR's, and the review is marked, its rebase checked,
@@ -1051,7 +1051,7 @@ fn save_one(
 /// the user removed (unless follows_removed), a merged PR's, or one a sync holds the lock over; fails
 /// when GitHub's read fails.
 pub fn check_one(state: &Path, settings: &SyncSettings, run_id: &str) -> Result<Value> {
-    crate::status::run_dir(state, run_id, "whooper-sync")?;
+    crate::status::run_dir(state, run_id, "wooper-sync")?;
     let not_checked =
         |why: &str| Ok(json!({"run_id": run_id, "checked": false, "why": why, "entry": null}));
     let (all, _) = targets(state);
@@ -1062,7 +1062,7 @@ pub fn check_one(state: &Path, settings: &SyncSettings, run_id: &str) -> Result<
         return not_checked("the PR is merged");
     }
     if !VALID_REPO.is_match(&target.repo) {
-        crate::fail!("whooper-sync: the repo's name is not one GitHub allows");
+        crate::fail!("wooper-sync: the repo's name is not one GitHub allows");
     }
     let mut reads = Reads::new();
     // read_all answers each target it is given, so one here.
@@ -1070,7 +1070,7 @@ pub fn check_one(state: &Path, settings: &SyncSettings, run_id: &str) -> Result<
     let found = match answer.and_then(|pr| found(&pr)) {
         Ok(found) => found,
         Err(why) => crate::fail!(
-            "whooper-sync: couldn't read {}: {why}",
+            "wooper-sync: couldn't read {}: {why}",
             key(&target.repo, target.pr)
         ),
     };
@@ -1238,7 +1238,7 @@ pub fn look(
         && let Err(e) = save_closed(state, &closed)
     {
         eprintln!(
-            "whooper: couldn't save what GitHub said of the merged or closed PRs: {}",
+            "wooper: couldn't save what GitHub said of the merged or closed PRs: {}",
             e.message
         );
     }
@@ -1267,7 +1267,7 @@ fn save_closed(state: &Path, closed: &[(String, i64, Found)]) -> Result<()> {
     Ok(())
 }
 
-/// whooper sync: reads the PRs, queues their reviews, saves last.json, and returns what it saves.
+/// wooper sync: reads the PRs, queues their reviews, saves last.json, and returns what it saves.
 /// It fails, after saving, when every read failed.
 pub fn sync(state: &Path, settings: &SyncSettings) -> Result<Value> {
     let _held = lock(state)?;
@@ -1325,7 +1325,7 @@ pub fn sync(state: &Path, settings: &SyncSettings) -> Result<Value> {
             crate::description::Images::KeepForSameBody,
         ) {
             eprintln!(
-                "whooper-sync: couldn't save {}'s description: {}",
+                "wooper-sync: couldn't save {}'s description: {}",
                 key(&target.repo, target.pr),
                 e.message
             );
@@ -1429,47 +1429,47 @@ pub fn sync(state: &Path, settings: &SyncSettings) -> Result<Value> {
     Ok(saved)
 }
 
-/// whooper sync, the command: syncs with the config's [sync] and prints what it saved, failing with
+/// wooper sync, the command: syncs with the config's [sync] and prints what it saved, failing with
 /// its message when every read failed; with --run, checks only that review's PR (check_one). A sync
-/// the user runs, bin/whooper sync, then starts the recheck list's items a round would start, the
-/// re-reviews and follow-ups it queued among them, whatever the [schedule] hours (start_queued); whooper
+/// the user runs, bin/wooper sync, then starts the recheck list's items a round would start, the
+/// re-reviews and follow-ups it queued among them, whatever the [schedule] hours (start_queued); wooper
 /// run's own syncs start only the re-reviews and follow-ups syncs queued (Starts::Synced) within the
 /// hours and while not paused, and none (Starts::None) otherwise, leaving them to its rounds; a sync
 /// whose every read failed starts none, since their reviews would read GitHub too.
-pub fn command(whooper: &crate::config::Whooper, run: Option<&str>, starts: Starts) -> Result<()> {
-    let _marked = mark(&whooper.state);
-    let settings = crate::config::read_sync(&whooper.values)?;
+pub fn command(wooper: &crate::config::Wooper, run: Option<&str>, starts: Starts) -> Result<()> {
+    let _marked = mark(&wooper.state);
+    let settings = crate::config::read_sync(&wooper.values)?;
     if let Some(run_id) = run {
         println!(
             "{}",
-            fsx::pretty(&check_one(&whooper.state, &settings, run_id)?)
+            fsx::pretty(&check_one(&wooper.state, &settings, run_id)?)
         );
         return Ok(());
     }
-    let mut saved = sync(&whooper.state, &settings)?;
+    let mut saved = sync(&wooper.state, &settings)?;
     if starts != Starts::None && saved["result"] != "failed" {
-        saved["start"] = start_queued(whooper, starts)?;
+        saved["start"] = start_queued(wooper, starts)?;
     }
     println!("{}", fsx::pretty(&saved));
     if saved["result"] == "failed" {
         crate::fail!(
-            "whooper-sync: {}",
+            "wooper-sync: {}",
             saved["message"].as_str().unwrap_or_default()
         );
     }
     Ok(())
 }
 
-/// Which of the recheck list's items whooper sync starts once it synced.
+/// Which of the recheck list's items wooper sync starts once it synced.
 #[derive(Clone, Copy, PartialEq)]
 pub enum Starts {
     /// Every item a round would start now, as for a sync the user runs.
     All,
-    /// Only the re-reviews and follow-ups a sync queued (crate::settle::QUEUED_BY), as for whooper
+    /// Only the re-reviews and follow-ups a sync queued (crate::settle::QUEUED_BY), as for wooper
     /// run's own syncs within the [schedule] hours, which leave failed reviews' retries and the reviews
     /// a cause held back to the rounds.
     Synced,
-    /// None, as for whooper run's own syncs outside the hours or while paused.
+    /// None, as for wooper run's own syncs outside the hours or while paused.
     None,
 }
 
@@ -1477,13 +1477,13 @@ pub enum Starts {
 /// starts names, and says so as
 /// {reviews, words}: reviews, each started item's {repo, pr, kind, head_sha, start}, start one of
 /// started, waits, settles (it waits for its PR to settle, src/settle.rs), paused, stopped, or pending;
-/// words, what whooper sync's output adds, such as "started 2 re-reviews and 1 follow-up", "1 follow-up
-/// queued until activity on the PR settles", or "3 re-reviews queued (Whooper is paused)", or null for
+/// words, what wooper sync's output adds, such as "started 2 re-reviews and 1 follow-up", "1 follow-up
+/// queued until activity on the PR settles", or "3 re-reviews queued (Wooper is paused)", or null for
 /// none.
-fn start_queued(whooper: &crate::config::Whooper, starts: Starts) -> Result<Value> {
+fn start_queued(wooper: &crate::config::Wooper, starts: Starts) -> Result<Value> {
     use crate::round::Start;
     let asked = crate::round::start_listed(
-        whooper,
+        wooper,
         |item| {
             starts == Starts::All
                 || str_of(item, crate::settle::QUEUED_BY) == Some(crate::settle::SYNC)
@@ -1528,8 +1528,8 @@ fn start_queued(whooper: &crate::config::Whooper, starts: Starts) -> Result<Valu
         ("waits", "{} wait for a free slot"),
         ("pending", "{} start soon"),
         ("settles", "{} queued until activity on the PR settles"),
-        ("paused", "{} queued (Whooper is paused)"),
-        ("stopped", "{} queued (Whooper isn't running)"),
+        ("paused", "{} queued (Wooper is paused)"),
+        ("stopped", "{} queued (Wooper isn't running)"),
     ]
     .into_iter()
     .filter_map(|(of, words)| {
@@ -1543,7 +1543,7 @@ fn start_queued(whooper: &crate::config::Whooper, starts: Starts) -> Result<Valu
     }))
 }
 
-/// The line whooper-round and whooper-run log for a sync, such as "sync: 2 merged (1
+/// The line wooper-round and wooper-run log for a sync, such as "sync: 2 merged (1
 /// GitHub read)".
 pub fn log_line(saved: &Value) -> String {
     let message = saved["message"].as_str().unwrap_or_default();

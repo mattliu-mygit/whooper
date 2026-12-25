@@ -1,5 +1,5 @@
 //! A review's steps and what each did, as the page lists them while the review runs, like a CI job's
-//! log: <run>/activity.jsonl, one JSON object a line, which only Whooper writes and which stays after
+//! log: <run>/activity.jsonl, one JSON object a line, which only Wooper writes and which stays after
 //! the review. A step's event is `{"at": <Unix seconds>, "step": "<phase>", "event": "start" | "end"
 //! | "fail" | "skip", "summary": "<short result>"}`, by the watchdog's names of the steps
 //! (src/watch.rs), with a summary only where the result is already known; a detail line is `{"at":
@@ -8,7 +8,7 @@
 //! says so and the rest are left out; the step events are always written. A step may run more than
 //! once at a time, as the examples step of each session does, so it runs while any start has no end.
 //!
-//! whooper show folds the file into the steps (steps), each with its newest SHOWN_LINES lines, and
+//! wooper show folds the file into the steps (steps), each with its newest SHOWN_LINES lines, and
 //! gives the last SETUP_TAIL lines of setup.log beside them (setup_tail), which the setup step's
 //! detail is, so the file holds no copy of it.
 
@@ -32,10 +32,10 @@ const MAX_LINES: usize = 5000;
 /// The line written in place of those past MAX_LINES.
 const MORE: &str = "…more lines not shown";
 
-/// The most lines of a step whooper show gives, its newest.
+/// The most lines of a step wooper show gives, its newest.
 const SHOWN_LINES: usize = 300;
 
-/// The most lines of setup.log whooper show gives, its last.
+/// The most lines of setup.log wooper show gives, its last.
 const SETUP_TAIL: usize = 40;
 
 /// How often Follow looks for new lines in the agent's transcript.
@@ -143,7 +143,7 @@ impl Activity {
     }
 }
 
-/// What a step found, where Whooper already knows it from the file the step saved in folder: "12 of
+/// What a step found, where Wooper already knows it from the file the step saved in folder: "12 of
 /// 40 changed lines untested", "3 survived, 9 caught", "4 examples", or "5 findings".
 pub fn summary(step: &str, folder: &Path) -> Option<String> {
     let read = |name: &str| fsx::read_json(&folder.join(name));
@@ -180,7 +180,7 @@ pub fn summary(step: &str, folder: &Path) -> Option<String> {
     }
 }
 
-/// One step as whooper show gives it.
+/// One step as wooper show gives it.
 struct Step {
     step: String,
     started_at: Option<i64>,
@@ -195,7 +195,7 @@ struct Step {
 /// Where a review stands, which says what a step with a start and no end is.
 #[derive(Clone, Copy, PartialEq)]
 pub enum Run {
-    /// Its whooper-review runs, its teardown and cleanup included: the step runs.
+    /// Its wooper-review runs, its teardown and cleanup included: the step runs.
     Lives,
     /// It failed or stopped, or its process went before it ended: the step failed there.
     Failed,
@@ -497,7 +497,7 @@ mod tests {
         assert_eq!(details.len(), MAX_LINES + 1);
         assert_eq!(details.last().unwrap()["line"], MORE);
         assert_eq!(written.last().unwrap()["event"], "end");
-        // whooper show gives the newest SHOWN_LINES of them.
+        // wooper show gives the newest SHOWN_LINES of them.
         let step = &steps(run.path(), Run::Lives)[0];
         let shown = step["lines"].as_array().unwrap();
         assert_eq!(shown.len(), SHOWN_LINES);

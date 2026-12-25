@@ -2,27 +2,27 @@
 //! build cache.
 //!
 //! A review removes its tmp/, the other folders its agent made in the run folder (review_folders), and
-//! its refs/whooper/<run-id>/ refs in the repo's clone when it ends (src/review.rs), and puts its
+//! its refs/wooper/<run-id>/ refs in the repo's clone when it ends (src/review.rs), and puts its
 //! worktrees back as committed in its checkout folder, which later reviews reuse (src/checkouts.rs). A
 //! review killed before then, as by the SIGKILL of a stop, leaves them all; the next review to take its
 //! checkout folder cleans that. sweep removes the run folder's scratch folders for each run whose
-//! review no longer runs, and runs git worktree prune on each clone in the cache. whooper run sweeps when it
+//! review no longer runs, and runs git worktree prune on each clone in the cache. wooper run sweeps when it
 //! starts, a restart in place included, and each round sweeps before its sync. A run's review runs
-//! while one of the PR locks under <state>/locks names the run in run_id and its pid is a live whooper
+//! while one of the PR locks under <state>/locks names the run in run_id and its pid is a live wooper
 //! review, so a sweep never touches the files of a review that runs, whoever started it.
 //!
 //! A killed review also leaves the scratch folders of each of its sessions, sessions/<n>/tmp and the
 //! like, which sweep removes with its own while their transcripts stay; its PR's lock under
 //! <state>/locks, with the lock's work/ folder, which only that PR's next review would take over, so
 //! never a merged PR's; and the marker under <state>/fixing of a fix agent it started, once that ask's
-//! process is gone (src/fixing.rs). sweep removes each PR lock whose process no longer runs whooper
+//! process is gone (src/fixing.rs). sweep removes each PR lock whose process no longer runs wooper
 //! review, under the exclusive flock on <state>/locks that a command holds while it makes or takes
 //! over a lock, so it keeps a lock that has no pid yet, which a killed command left and the PR's next
 //! review takes over, and the lock of a run whose teardown script is still pending (src/cleanups.rs),
 //! which runs with the variables file in the lock's work/; and each marker whose ask no longer asks,
 //! also while reviews run on a provider, where a round does not count the fix agents' markers.
 //!
-//! Reviews build Go with GOCACHE set to [review] go_cache (Whooper::go_cache), apart from the user's
+//! Reviews build Go with GOCACHE set to [review] go_cache (Wooper::go_cache), apart from the user's
 //! own cache. go keys what it caches partly by the source files' folders; while each review built in a
 //! run folder of its own, each added entries no later review used (about 5 GB an hour with two
 //! example-org/widgets reviews at once on 2026-11-30), which checkout folders cut, and go deletes an entry only
@@ -40,8 +40,8 @@
 //! installs and Rust builds of the others unused for a day, and killed go builds' work folders in
 //! TMPDIR.
 //!
-//! whooper clean prints what a sweep would remove, with sizes, and the sizes of the caches and the run
-//! folders; whooper clean --yes removes it, trims the Go build cache and the checkouts' node_modules
+//! wooper clean prints what a sweep would remove, with sizes, and the sizes of the caches and the run
+//! folders; wooper clean --yes removes it, trims the Go build cache and the checkouts' node_modules
 //! when they hold more than their caps,
 //! drops the file contents a repo's clone fetched when it takes more than [cache] clone_gb
 //! (src/backfill.rs), and deletes the asks' checkouts not used in the last hour (src/ask_trees.rs). It deletes no run folder: those are the review history.
@@ -53,13 +53,13 @@ use std::path::{Path, PathBuf};
 use std::process::{Command, Stdio};
 use std::time::{Duration, SystemTime};
 
-use crate::config::{self, Whooper};
+use crate::config::{self, Wooper};
 use crate::fsx::{self, Result};
 use crate::{checkouts, lock};
 use eevee_os::signals;
 use eevee_os::spawn::Spawn;
 
-/// The folders of a run folder that stay once its review ended: whooper ask's saved asks, the PR's
+/// The folders of a run folder that stay once its review ended: wooper ask's saved asks, the PR's
 /// description with its images (src/description.rs), the captures of what the change does
 /// (src/capture.rs), the fix agent's generations with their patches, which submit --with-fixes pushes
 /// (src/fixes.rs), and the links to the review's skills, which the asks about it read
@@ -108,7 +108,7 @@ pub fn review_folders(run: &Path) -> Vec<PathBuf> {
     folders
 }
 
-/// How many days old a run folder is, at least, to count as old in whooper clean's report.
+/// How many days old a run folder is, at least, to count as old in wooper clean's report.
 const OLD_DAYS: u64 = 30;
 
 /// The run IDs whose reviews run now, by the PR locks under <state>/locks, and whether that is all of
@@ -139,7 +139,7 @@ pub(crate) fn live_runs(state: &Path) -> Live {
         complete: true,
     };
     for (pid, run) in locks {
-        if processes.runs(pid, "whooper-review") {
+        if processes.runs(pid, "wooper-review") {
             match run {
                 Some(run) => {
                     live.runs.insert(run);
@@ -184,7 +184,7 @@ pub struct Swept {
     /// Each folder of a run whose review no longer runs that only the review used (review_folders),
     /// with its size.
     pub folders: Vec<(PathBuf, u64)>,
-    /// The refs/whooper/<run-id>/ refs of such runs in the clones.
+    /// The refs/wooper/<run-id>/ refs of such runs in the clones.
     pub refs: usize,
     /// The clones' worktree entries whose folders are gone, which git worktree prune removes; for a dry
     /// run, not counting the entries of the folders it lists.
@@ -192,7 +192,7 @@ pub struct Swept {
     /// Whether the sweep left the run folders alone, as a review that runs had not yet written its
     /// run_id.
     pub runs_skipped: bool,
-    /// The PR lock folders under <state>/locks whose process no longer runs whooper review
+    /// The PR lock folders under <state>/locks whose process no longer runs wooper review
     /// (stale_locks), each with its work/, and its size.
     pub locks: Vec<(PathBuf, u64)>,
     /// The fix agents' markers under <state>/fixing whose ask no longer asks (fixing::stale).
@@ -202,7 +202,7 @@ pub struct Swept {
 }
 
 impl Swept {
-    /// What a sweep removed, as a line for whooper run's and whooper round's output, or None when it
+    /// What a sweep removed, as a line for wooper run's and wooper round's output, or None when it
     /// removed nothing.
     pub fn removed_line(&self) -> Option<String> {
         if self.folders.is_empty()
@@ -263,10 +263,10 @@ fn git(clone: &Path) -> Command {
 const LOCKS_WAIT: Duration = Duration::from_secs(10);
 
 /// Whether a PR lock whose pid file names pid is stale, given what ps listed: its process doesn't run
-/// whooper review, and ps listed it as another program or it is gone. A live process ps didn't list
+/// wooper review, and ps listed it as another program or it is gone. A live process ps didn't list
 /// means ps failed, as it can on a loaded Mac, and its lock stays until a look that can tell.
 fn stale_lock(seen: &lock::Processes, pid: i64) -> bool {
-    !seen.runs(pid, "whooper-review") && (seen.listed(pid) || !crate::fixing::alive(pid))
+    !seen.runs(pid, "wooper-review") && (seen.listed(pid) || !crate::fixing::alive(pid))
 }
 
 /// Removes, or with remove false only lists, the PR locks under <state>/locks whose review no longer
@@ -276,7 +276,7 @@ fn stale_lock(seen: &lock::Processes, pid: i64) -> bool {
 /// while it makes or takes over a lock, and keeps a lock with no pid yet, so it never removes one a command
 /// is still making; a dry run reads under the shared flock, as live_runs does. It also keeps the lock
 /// of a run whose teardown script is still pending (cleanups::pending_runs), which runs, after the
-/// killed review, with the variables file in the lock's work/ (WHOOPER_SETUP_ENV).
+/// killed review, with the variables file in the lock's work/ (WOOPER_SETUP_ENV).
 fn stale_locks(state: &Path, remove: bool, unremoved: &mut Vec<PathBuf>) -> Vec<(PathBuf, u64)> {
     let locks = state.join("locks");
     if !locks.is_dir() {
@@ -317,7 +317,7 @@ fn stale_locks(state: &Path, remove: bool, unremoved: &mut Vec<PathBuf>) -> Vec<
     stale
 }
 
-/// The part of sweep in Whooper's state, which takes no clone's flock and runs no git, so whooper
+/// The part of sweep in Wooper's state, which takes no clone's flock and runs no git, so wooper
 /// processes lists it while reviews hold their clones: the folders of runs that only their review used
 /// (review_folders), their PRs' stale locks (stale_locks), and the fix agents' markers whose asks
 /// ended (fixing::stale), removing them only with remove. Its refs and entries stay 0.
@@ -356,7 +356,7 @@ pub fn left_in_state(state: &Path, remove: bool) -> Swept {
 /// Removes, or with remove false only lists, what reviews that no longer run left: the folders of their
 /// runs that only the review used (review_folders), their PRs' locks (stale_locks), the markers of the
 /// fix agents they started whose asks ended (fixing::stale), and in each clone in the cache their refs
-/// under refs/whooper/ and the worktree entries whose folders are gone (git worktree prune). A stop
+/// under refs/wooper/ and the worktree entries whose folders are gone (git worktree prune). A stop
 /// ends a wait for a clone's flock and fails the sweep.
 pub fn sweep(state: &Path, remove: bool) -> Result<Swept> {
     let mut swept = left_in_state(state, remove);
@@ -367,7 +367,7 @@ pub fn sweep(state: &Path, remove: bool) -> Result<Swept> {
         let _flock = lock::clone_write(&clone.join(".git"))?;
         let live = live_runs(state);
         let refs = git(&clone)
-            .args(["for-each-ref", "--format=%(refname)", "refs/whooper/"])
+            .args(["for-each-ref", "--format=%(refname)", "refs/wooper/"])
             .stderr(Stdio::null())
             .stdin(std::process::Stdio::null())
             .stdout(std::process::Stdio::piped())
@@ -484,8 +484,8 @@ fn collect_files(folder: &Path, files: &mut Vec<(SystemTime, u64, PathBuf)>) {
 }
 
 /// [review] go_cache_gb in bytes.
-pub fn go_cache_cap(whooper: &Whooper) -> u64 {
-    (whooper.limits.go_cache_gb * 1024.0 * 1024.0 * 1024.0) as u64
+pub fn go_cache_cap(wooper: &Wooper) -> u64 {
+    (wooper.limits.go_cache_gb * 1024.0 * 1024.0 * 1024.0) as u64
 }
 
 /// Deletes the node_modules folders the checkout folders keep (checkouts::NODE_MODULES), the least
@@ -494,7 +494,7 @@ pub fn go_cache_cap(whooper: &Whooper) -> u64 {
 /// review holds keeps its packages, and the trim holds each folder's flock while it deletes, so no
 /// review takes the folder meanwhile; when the folders reviews hold are what is left above 3/4 of cap,
 /// held_back says so. It measures every install each time, seconds for a dozen folders of large
-/// installs, so it runs at a round's end and in whooper clean, not after each review; keep each
+/// installs, so it runs at a round's end and in wooper clean, not after each review; keep each
 /// install's size beside it should that grow slow. A stop ends the trim where it is.
 pub fn trim_node_modules(cap: u64, remove: bool) -> Trim {
     /// A checkout folder with installed packages: when a review last took it, and their size.
@@ -702,7 +702,7 @@ pub(crate) fn find_node_modules(folder: &Path, found: &mut Vec<PathBuf>) {
     }
 }
 
-/// What whooper clean says it trimmed, or with yes false would trim, of what holds more than cap.
+/// What wooper clean says it trimmed, or with yes false would trim, of what holds more than cap.
 fn trimmed(trim: &Trim, cap: u64, yes: bool) -> String {
     if trim.before <= cap {
         return String::new();
@@ -719,11 +719,11 @@ fn trimmed(trim: &Trim, cap: u64, yes: bool) -> String {
 }
 
 /// [review] node_modules_gb in bytes.
-pub fn node_modules_cap(whooper: &Whooper) -> u64 {
-    (whooper.limits.node_modules_gb * 1024.0 * 1024.0 * 1024.0) as u64
+pub fn node_modules_cap(wooper: &Wooper) -> u64 {
+    (wooper.limits.node_modules_gb * 1024.0 * 1024.0 * 1024.0) as u64
 }
 
-/// path with the home folder shown as ~, for whooper clean's report.
+/// path with the home folder shown as ~, for wooper clean's report.
 pub(crate) fn shown(path: &Path) -> String {
     let home = PathBuf::from(std::env::var_os("HOME").unwrap_or_default());
     match path.strip_prefix(&home) {
@@ -733,7 +733,7 @@ pub(crate) fn shown(path: &Path) -> String {
 }
 
 /// The environments that reviews, swarms, and asks which no longer run left on the providers eevee's
-/// config names for Whooper's reviews and swarms, and those a run.json's place names
+/// config names for Wooper's reviews and swarms, and those a run.json's place names
 /// (src/review/env_place.rs, src/swarm_place.rs, src/ask_place.rs), and the setup snapshots older
 /// than days, which reviews keep for their asks, each provider once. Fails once each provider was looked at, when one failed.
 fn provider_leftovers(state: &Path, days: i64, yes: bool) -> Result<()> {
@@ -765,9 +765,9 @@ fn provider_leftovers(state: &Path, days: i64, yes: bool) -> Result<()> {
 }
 
 /// What leftovers_on provider spec found: the environments run.json's place records, and those the
-/// provider lists with Whooper's owner and product labels, of runs no review runs and whose snapshot
+/// provider lists with Wooper's owner and product labels, of runs no review runs and whose snapshot
 /// no swarm agent or ask uses, and the snapshots of such runs made more than days ago, or at a time
-/// run.json doesn't record, as a review that was killed before Whooper kept snapshots left. With yes,
+/// run.json doesn't record, as a review that was killed before Wooper kept snapshots left. With yes,
 /// deletes them and drops from the records each whose delete succeeded. Says what it found, or why it
 /// found nothing, and how many snapshots it keeps.
 fn leftovers_on(
@@ -779,7 +779,7 @@ fn leftovers_on(
     let mut live = live_runs(state);
     if !live.complete {
         println!(
-            "Left provider {}'s environments alone: a review was starting; run whooper clean again in a moment.",
+            "Left provider {}'s environments alone: a review was starting; run wooper clean again in a moment.",
             spec.name
         );
         return Ok(());
@@ -825,13 +825,13 @@ fn leftovers_on(
     }
     let labels = std::collections::BTreeMap::from([
         ("owner".to_string(), crate::review::env_place::owner(state)),
-        ("product".to_string(), "whooper".to_string()),
+        ("product".to_string(), "wooper".to_string()),
     ]);
     let listed = provider.list(&labels).map_err(|e| {
         fsx::Exit::new(
             1,
             format!(
-                "whooper-clean: provider {} couldn't list Whooper's environments: {e}",
+                "wooper-clean: provider {} couldn't list Wooper's environments: {e}",
                 spec.name
             ),
         )
@@ -867,7 +867,7 @@ fn leftovers_on(
     }
     if !yes {
         println!(
-            "Would delete {} and {} on provider {} of reviews and swarms that no longer run, the snapshots older than {days} days: whooper clean --yes deletes them.",
+            "Would delete {} and {} on provider {} of reviews and swarms that no longer run, the snapshots older than {days} days: wooper clean --yes deletes them.",
             fsx::plural(environments.len(), "environment", "environments"),
             fsx::plural(snapshots.len(), "snapshot", "snapshots"),
             spec.name,
@@ -881,7 +881,7 @@ fn leftovers_on(
         // An environment its provider already ended is gone, as wanted.
         match provider.delete(&EnvironmentId(id.clone())) {
             Err(e) if e.kind != eevee_sandbox::error::ErrorKind::NotFound => {
-                eprintln!("whooper-clean: couldn't delete environment {id}: {e}");
+                eprintln!("wooper-clean: couldn't delete environment {id}: {e}");
                 failed += 1;
             }
             _ => {
@@ -895,7 +895,7 @@ fn leftovers_on(
     for (id, run) in snapshots {
         match provider.delete_snapshot(&SnapshotId(id.clone())) {
             Err(e) if e.kind != eevee_sandbox::error::ErrorKind::NotFound => {
-                eprintln!("whooper-clean: couldn't delete snapshot {id}: {e}");
+                eprintln!("wooper-clean: couldn't delete snapshot {id}: {e}");
                 failed += 1;
             }
             _ => {
@@ -912,20 +912,20 @@ fn leftovers_on(
         match failed {
             0 => String::new(),
             n => format!(
-                "; {n} deletes failed, which run.json keeps for the next whooper clean --yes"
+                "; {n} deletes failed, which run.json keeps for the next wooper clean --yes"
             ),
         }
     );
     if failed > 0 {
         crate::fail!(
-            "whooper-clean: provider {} couldn't delete {failed} of the reviews' environments and snapshots",
+            "wooper-clean: provider {} couldn't delete {failed} of the reviews' environments and snapshots",
             spec.name
         )
     }
     Ok(())
 }
 
-/// whooper clean --run <id> [--after <pid>], which a stop of the review run_id starts in a session of
+/// wooper clean --run <id> [--after <pid>], which a stop of the review run_id starts in a session of
 /// its own (env_place::spawn_reaper), as does Remove: deletes the environments of the run's its
 /// provider lists and the snapshot its run.json records, and the records of those it deleted, all
 /// within REAP_LIMIT; then, once the review, after, ended, or 10 seconds passed, does so again, for
@@ -972,19 +972,19 @@ pub fn reap(run_id: &str, after: Option<i32>, ask: Option<u64>, snapshot_only: b
                     deleting.push(std::thread::spawn(move || match provider.delete(&env.id) {
                         Err(e) if e.kind != eevee_sandbox::error::ErrorKind::NotFound => {
                             eprintln!(
-                                "whooper-clean: couldn't delete environment {}: {e}",
+                                "wooper-clean: couldn't delete environment {}: {e}",
                                 env.id.0
                             )
                         }
                         _ => {
                             let _ = env_place::remove_environment(&run, &name, &env.id.0);
-                            eprintln!("whooper-clean: deleted environment {}", env.id.0);
+                            eprintln!("wooper-clean: deleted environment {}", env.id.0);
                         }
                     }));
                 }
             }
             Err(e) => eprintln!(
-                "whooper-clean: provider {} couldn't list run {run_id}'s environments: {e}",
+                "wooper-clean: provider {} couldn't list run {run_id}'s environments: {e}",
                 spec.name
             ),
         }
@@ -997,11 +997,11 @@ pub fn reap(run_id: &str, after: Option<i32>, ask: Option<u64>, snapshot_only: b
             deleting.push(std::thread::spawn(move || {
                 match provider.delete_snapshot(&SnapshotId(id.clone())) {
                     Err(e) if e.kind != eevee_sandbox::error::ErrorKind::NotFound => {
-                        eprintln!("whooper-clean: couldn't delete snapshot {id}: {e}")
+                        eprintln!("wooper-clean: couldn't delete snapshot {id}: {e}")
                     }
                     _ => {
                         let _ = env_place::drop_snapshot(&run, &name);
-                        eprintln!("whooper-clean: deleted snapshot {id}");
+                        eprintln!("wooper-clean: deleted snapshot {id}");
                     }
                 }
             }));
@@ -1033,12 +1033,12 @@ pub fn reap(run_id: &str, after: Option<i32>, ask: Option<u64>, snapshot_only: b
 }
 
 pub fn clean(yes: bool) -> Result<()> {
-    let whooper = Whooper::load()?;
-    let state = &whooper.state;
+    let wooper = Wooper::load()?;
+    let state = &wooper.state;
     let swept = sweep(state, yes)?;
     // A provider's failure is reported once the rest of the summary is printed.
     let provider_failed =
-        provider_leftovers(state, whooper.limits.provider_snapshot_days, yes).err();
+        provider_leftovers(state, wooper.limits.provider_snapshot_days, yes).err();
     if let Some(e) = &provider_failed {
         eprintln!("{}", e.message);
     }
@@ -1060,7 +1060,7 @@ pub fn clean(yes: bool) -> Result<()> {
     }
     if swept.runs_skipped {
         println!(
-            "Left the run folders alone: a review was starting; run whooper clean again in a moment."
+            "Left the run folders alone: a review was starting; run wooper clean again in a moment."
         );
     }
     if swept.locks.is_empty() {
@@ -1086,7 +1086,7 @@ pub fn clean(yes: bool) -> Result<()> {
         );
     }
     println!(
-        "{} {} under refs/whooper/ and {} whose folders are gone in the repos' clones{}.",
+        "{} {} under refs/wooper/ and {} whose folders are gone in the repos' clones{}.",
         if yes { "Deleted" } else { "Would delete" },
         fsx::plural(swept.refs, "ref", "refs"),
         fsx::plural(swept.entries, "worktree entry", "worktree entries"),
@@ -1097,24 +1097,24 @@ pub fn clean(yes: bool) -> Result<()> {
     println!("\nCaches in {}:", shown(&cache));
     let derived = crate::cache::folder();
     println!(
-        "  {:>8}  {}, saved values; whooper cache clear deletes them",
+        "  {:>8}  {}, saved values; wooper cache clear deletes them",
         size(disk_usage(&derived)),
         shown(&derived)
     );
-    let clone_cap = crate::backfill::clone_cap(&whooper);
-    let history = match whooper.limits.history_days {
+    let clone_cap = crate::backfill::clone_cap(&wooper);
+    let history = match wooper.limits.history_days {
         0 => "no history, as [cache] history_days is 0".to_string(),
         days => format!("the last [cache] history_days = {days} days of its default branch"),
     };
     for clone in clones() {
         let before = disk_usage(&clone);
-        let overshot = crate::backfill::overshot(&clone, before, whooper.limits.history_days);
+        let overshot = crate::backfill::overshot(&clone, before, wooper.limits.history_days);
         let what = match (before > clone_cap, yes) {
             (false, _) => String::new(),
             (true, false) if overshot => {
                 "; its own backfill took it over, so raise [cache] clone_gb or lower [cache] history_days".into()
             }
-            (true, false) => "; whooper clean --yes drops the file contents it fetched".into(),
+            (true, false) => "; wooper clean --yes drops the file contents it fetched".into(),
             (true, true) if crate::backfill::drop_contents(&clone)? => format!(
                 "; dropped the file contents it fetched, down to {}",
                 size(disk_usage(&clone))
@@ -1125,10 +1125,10 @@ pub fn clean(yes: bool) -> Result<()> {
             ),
         };
         println!(
-            "  {:>8}  {}, the repo's clone, whose file contents whooper run fills in for {history}, and drops once it takes more than [cache] clone_gb = {}{what}",
+            "  {:>8}  {}, the repo's clone, whose file contents wooper run fills in for {history}, and drops once it takes more than [cache] clone_gb = {}{what}",
             size(before),
             shown(&clone),
-            fsx::number(whooper.limits.clone_gb)
+            fsx::number(wooper.limits.clone_gb)
         );
     }
     for repo in fsx::entries(&crate::checkouts::checkouts_dir()) {
@@ -1143,13 +1143,13 @@ pub fn clean(yes: bool) -> Result<()> {
             fsx::plural(folders, "checkout folder", "checkout folders")
         );
     }
-    let cap = node_modules_cap(&whooper);
+    let cap = node_modules_cap(&wooper);
     let trim = trim_node_modules(cap, yes);
     if trim.before > 0 {
         println!(
             "  {:>8}  the checkout folders' node_modules, which a round trims to 3/4 of [review] node_modules_gb = {} once above it{}",
             size(trim.before),
-            fsx::number(whooper.limits.node_modules_gb),
+            fsx::number(wooper.limits.node_modules_gb),
             trimmed(&trim, cap, yes)
         );
     }
@@ -1162,7 +1162,7 @@ pub fn clean(yes: bool) -> Result<()> {
             size(trimmed.before)
         )
     } else {
-        "; whooper clean --yes deletes those not used in the last hour".into()
+        "; wooper clean --yes deletes those not used in the last hour".into()
     };
     println!(
         "  {:>8}  {}, read-only checkouts of the commits asks read, which a new one trims to {}{what}",
@@ -1170,14 +1170,14 @@ pub fn clean(yes: bool) -> Result<()> {
         shown(&trees),
         size(crate::ask_trees::CAP)
     );
-    let go_cache = whooper.go_cache();
-    let cap = go_cache_cap(&whooper);
+    let go_cache = wooper.go_cache();
+    let cap = go_cache_cap(&wooper);
     let trim = trim_go_cache(state, &go_cache, cap, yes);
     println!(
         "  {:>8}  {}, the reviews' Go build cache, which a round trims to 3/4 of [review] go_cache_gb = {} once above it{}",
         size(trim.before),
         shown(&go_cache),
-        fsx::number(whooper.limits.go_cache_gb),
+        fsx::number(wooper.limits.go_cache_gb),
         trimmed(&trim, cap, yes)
     );
 
@@ -1201,7 +1201,7 @@ pub fn clean(yes: bool) -> Result<()> {
         .map(|(b, _, _)| *b)
         .collect();
     println!(
-        "\nRun folders in {}: {}, {}; {} last changed more than {OLD_DAYS} days ago, {}. They are the review history; whooper clean deletes none.",
+        "\nRun folders in {}: {}, {}; {} last changed more than {OLD_DAYS} days ago, {}. They are the review history; wooper clean deletes none.",
         shown(&runs),
         folders.len(),
         size(all),
@@ -1282,7 +1282,7 @@ mod tests {
         assert!(stale_lock(&failed, 999_999_999));
         let other = lock::Processes::listing(&[(me, "/bin/zsh")]);
         assert!(stale_lock(&other, me));
-        let review = lock::Processes::listing(&[(me, "/x/bin/whooper review item.json")]);
+        let review = lock::Processes::listing(&[(me, "/x/bin/wooper review item.json")]);
         assert!(!stale_lock(&review, me));
     }
 
@@ -1290,9 +1290,9 @@ mod tests {
     fn stale_locks_lists_the_locks_no_review_holds_and_removes_them_only_with_remove() {
         let state = tempfile::tempdir().unwrap();
         let locks = state.path().join("locks");
-        // A process whose command line names whooper-review, as a review's does.
+        // A process whose command line names wooper-review, as a review's does.
         let mut reviewer = std::process::Command::new("sh")
-            .args(["-c", "sleep 30; :", "whooper", "review"])
+            .args(["-c", "sleep 30; :", "wooper", "review"])
             .spawn_locked()
             .unwrap();
         let pr_lock = |name: &str, pid: Option<u32>| {

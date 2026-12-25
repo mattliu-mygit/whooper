@@ -1,4 +1,4 @@
-//! The user's config file, ~/.config/whooper/config.toml: where it is, what it holds, the checks every
+//! The user's config file, ~/.config/wooper/config.toml: where it is, what it holds, the checks every
 //! command runs on it, the schedule, and the settings a settings form reads and saves.
 
 use std::env;
@@ -15,28 +15,28 @@ use crate::fsx::{self, Object, Result};
 use eevee_os::settings::Settings;
 
 /// The jobs the config's [jobs] may run on an AI of their own, instead of the one `ai` names for every
-/// job (Whooper::agent). A request's resolution runs on the reviews' AI.
+/// job (Wooper::agent). A request's resolution runs on the reviews' AI.
 pub const JOBS: [&str; 5] = ["review", "ask", "poll", "rewrite_places", "swarm"];
 /// What the settings form shows for a job that [jobs] leaves to `ai`.
 const SAME_AI: &str = "Same as above";
 pub const DAYS: [&str; 7] = ["mon", "tue", "wed", "thu", "fri", "sat", "sun"];
-/// whooper-poll's time limit when the config's [poll] leaves out timeout_minutes.
+/// wooper-poll's time limit when the config's [poll] leaves out timeout_minutes.
 pub const POLL_TIMEOUT_MINUTES: i64 = 10;
-/// whooper-review's time limit when the config's [review] leaves out timeout_minutes.
+/// wooper-review's time limit when the config's [review] leaves out timeout_minutes.
 pub const REVIEW_TIMEOUT_MINUTES: i64 = 45;
 /// The least and most [review] timeout_minutes may be: 3 seconds, and far past any review, about 69
 /// days, which a deadline (an Instant) can still add.
 const MIN_REVIEW_MINUTES: f64 = 0.05;
 const MAX_REVIEW_MINUTES: f64 = 100_000.0;
 
-/// whooper-ask's time limit when the config's [ask] leaves out timeout_minutes.
+/// wooper-ask's time limit when the config's [ask] leaves out timeout_minutes.
 pub const ASK_TIMEOUT_MINUTES: i64 = 30;
 /// The most [ask] timeout_minutes may be. Prompting Time kills ask, explain-code, and request at
 /// their manifest timeout_seconds, 5400, with SIGKILL to their process group, which misses the agent
 /// each starts in a session of its own, so the agent would keep running. This limit keeps each one
 /// stopping its agent itself first, with 30 minutes left for its checkout, stack reads, and cleanup.
 pub const MAX_ASK_MINUTES: f64 = 60.0;
-/// How many days whooper clean leaves a review's setup snapshot on its provider, for the review's
+/// How many days wooper clean leaves a review's setup snapshot on its provider, for the review's
 /// asks there, when the config's [ask] leaves out provider_snapshot_days (src/clean.rs).
 pub const PROVIDER_SNAPSHOT_DAYS: i64 = 14;
 /// How long an ask conversation's session on a provider waits for its next message before eevee
@@ -48,11 +48,11 @@ pub const PROVIDER_IDLE_MINUTES: f64 = 15.0;
 pub const SANDBOX_KEEP_MINUTES: f64 = 10.0;
 /// The most [review] sandbox_keep_minutes may be: a kept sandbox lives kept::KEEP_LIFETIME at most.
 pub const MAX_SANDBOX_KEEP_MINUTES: f64 = 120.0;
-/// The CPUs and memory of a sandbox `whooper sandbox run` opens (src/sandbox_check.rs) when the
+/// The CPUs and memory of a sandbox `wooper sandbox run` opens (src/sandbox_check.rs) when the
 /// config's [check] leaves out resources.
 pub const CHECK_CPU: &str = "8";
 pub const CHECK_MEMORY: &str = "16Gi";
-/// A fix agent's time limit (whooper fixes) when the config's [fixes] leaves out timeout_minutes.
+/// A fix agent's time limit (wooper fixes) when the config's [fixes] leaves out timeout_minutes.
 pub const FIXES_TIMEOUT_MINUTES: f64 = 30.0;
 /// The test-gaps step's time limit (src/gaps.rs) when the config's [review] leaves out
 /// test_gaps_minutes: the Go tests rarely took past 77 s, but a large frontend PR's related tests did,
@@ -90,7 +90,7 @@ pub const MAX_REVIEW_SESSIONS: i64 = 4;
 /// a Mac running a few reviews and a language server usually shows, so the rule holds a round only on
 /// an unusually busy Mac; 1.5 held it most of the day.
 pub const BUSY_LOAD_PER_CPU: f64 = 2.5;
-/// How often whooper run syncs the reviews' PRs with GitHub when the config's [sync] leaves out
+/// How often wooper run syncs the reviews' PRs with GitHub when the config's [sync] leaves out
 /// interval_minutes: often, since a sync within the [schedule] hours starts the re-reviews it queues,
 /// and cheap, about 7 of GitHub's 5,000 GraphQL points an hour for 25 PRs, so 84 an hour.
 pub const SYNC_INTERVAL_MINUTES: i64 = 5;
@@ -106,14 +106,14 @@ pub const GO_CACHE_GB: f64 = 8.0;
 /// (src/clean.rs). One frontend install of a large repo takes about 3 GB, and a folder unused for a day
 /// loses its installs anyway (clean::trim_idle).
 pub const NODE_MODULES_GB: f64 = 8.0;
-/// How many days of each repo's default branch whooper backfill fills in the clone's file contents
+/// How many days of each repo's default branch wooper backfill fills in the clone's file contents
 /// for, when the config's [cache] leaves out history_days (src/backfill.rs).
 pub const HISTORY_DAYS: i64 = 365;
-/// The size in GB above which whooper backfill drops the file contents a repo's clone fetched, when
+/// The size in GB above which wooper backfill drops the file contents a repo's clone fetched, when
 /// the config's [cache] leaves out clone_gb (src/backfill.rs).
 pub const CLONE_GB: f64 = 2.0;
 
-/// Whooper's folder: the program's own folder's parent, which holds schemas/, prompts/, queries/,
+/// Wooper's folder: the program's own folder's parent, which holds schemas/, prompts/, queries/,
 /// examples/, and lib/.
 pub fn root() -> PathBuf {
     // Unit tests run from wherever Cargo puts test binaries, which newer Cargo nests deeper.
@@ -124,7 +124,7 @@ pub fn root() -> PathBuf {
         .ok()
         .and_then(|p| fs::canonicalize(p).ok())
         .unwrap_or_default();
-    // bin/whooper, or target/<profile>/whooper while developing.
+    // bin/wooper, or target/<profile>/wooper while developing.
     let bin = exe.parent().unwrap_or(Path::new("."));
     let up = bin.parent().unwrap_or(Path::new("."));
     if up.file_name().is_some_and(|n| n == "target")
@@ -143,13 +143,13 @@ pub fn root() -> PathBuf {
     up.to_path_buf()
 }
 
-/// $WHOOPER_CONFIG, else whooper/config.toml under $XDG_CONFIG_HOME (default ~/.config).
+/// $WOOPER_CONFIG, else wooper/config.toml under $XDG_CONFIG_HOME (default ~/.config).
 pub fn config_path() -> PathBuf {
-    if let Some(path) = env::var_os("WHOOPER_CONFIG").filter(|v| !v.is_empty()) {
+    if let Some(path) = env::var_os("WOOPER_CONFIG").filter(|v| !v.is_empty()) {
         return PathBuf::from(path);
     }
     base("XDG_CONFIG_HOME", ".config")
-        .join("whooper")
+        .join("wooper")
         .join("config.toml")
 }
 
@@ -161,19 +161,18 @@ pub fn base(variable: &str, default: &str) -> PathBuf {
         .unwrap_or_else(|| PathBuf::from(env::var_os("HOME").unwrap_or_default()).join(default))
 }
 
-/// Whooper's folder under an XDG base folder, such as $XDG_STATE_HOME/whooper.
+/// Wooper's folder under an XDG base folder, such as $XDG_STATE_HOME/wooper.
 pub fn xdg_dir(variable: &str, default: &str) -> PathBuf {
-    base(variable, default).join("whooper")
+    base(variable, default).join("wooper")
 }
 
-/// The state folder, $XDG_STATE_HOME/whooper (default ~/.local/state/whooper), as eevee-os finds a
+/// The state folder, $XDG_STATE_HOME/wooper (default ~/.local/state/wooper), as eevee-os finds a
 /// program's state folder for every product (eevee_os::dirs).
 pub fn state_dir() -> Result<PathBuf> {
-    eevee_os::dirs::state_dir("whooper", None)
-        .map_err(|e| fsx::Exit::new(1, format!("whooper: {e}")))
+    eevee_os::dirs::state_dir("wooper", None).map_err(|e| fsx::Exit::new(1, format!("wooper: {e}")))
 }
 
-/// The folder of the repos' clones, whooper/repos under $XDG_CACHE_HOME (default ~/.cache).
+/// The folder of the repos' clones, wooper/repos under $XDG_CACHE_HOME (default ~/.cache).
 pub fn repos_dir() -> PathBuf {
     xdg_dir("XDG_CACHE_HOME", ".cache").join("repos")
 }
@@ -231,20 +230,20 @@ fn value_json(value: &toml_edit::Value) -> Value {
 fn parse(text: &str, path: &Path) -> Result<Object> {
     let document: DocumentMut = text
         .parse()
-        .map_err(|e| fsx::Exit::new(1, format!("whooper: {} is not TOML: {e}", path.display())))?;
+        .map_err(|e| fsx::Exit::new(1, format!("wooper: {} is not TOML: {e}", path.display())))?;
     match to_json(document.as_item()) {
         Value::Object(map) => Ok(map),
         _ => Ok(Map::new()),
     }
 }
 
-/// The config file's text, or "" when there is none, so Whooper runs on its defaults until the first
+/// The config file's text, or "" when there is none, so Wooper runs on its defaults until the first
 /// settings set writes the file.
 fn read_config(path: &Path) -> Result<String> {
     match fs::read_to_string(path) {
         Ok(text) => Ok(text),
         Err(e) if e.kind() == std::io::ErrorKind::NotFound => Ok(String::new()),
-        Err(e) => fail!("whooper: can't read {}: {e}", path.display()),
+        Err(e) => fail!("wooper: can't read {}: {e}", path.display()),
     }
 }
 
@@ -259,10 +258,10 @@ pub fn load() -> Result<Config> {
 }
 
 /// The environment variable whose JSON object, when set, lies over the config's values for this
-/// command and every command it starts, such as {"review": {"sessions": 1}}: how whooper
-/// review-local-work and whooper swarm apply their options to the review and the asks they start.
+/// command and every command it starts, such as {"review": {"sessions": 1}}: how wooper
+/// review-local-work and wooper swarm apply their options to the review and the asks they start.
 /// Each table merges key by key; any other value replaces the config's.
-pub const OVERLAY: &str = "WHOOPER_SETTINGS";
+pub const OVERLAY: &str = "WOOPER_SETTINGS";
 
 /// Lays overlay over values, table by table.
 pub fn lay_over(values: &mut Object, overlay: &Object) {
@@ -282,7 +281,7 @@ pub fn load_checked() -> Result<(Config, Limits)> {
     let mut config = load()?;
     if let Ok(text) = std::env::var(OVERLAY) {
         let Ok(Value::Object(overlay)) = serde_json::from_str::<Value>(&text) else {
-            fail!("whooper: {OVERLAY} holds no JSON object: {text}")
+            fail!("wooper: {OVERLAY} holds no JSON object: {text}")
         };
         lay_over(&mut config.values, &overlay);
     }
@@ -299,7 +298,7 @@ pub fn table<'a>(values: &'a Object, key: &str) -> &'a Object {
         .unwrap_or_else(|| EMPTY.get_or_init(Map::new))
 }
 
-/// [user] github_login, the login Whooper reads and posts to GitHub as, or "" when the config has none.
+/// [user] github_login, the login Wooper reads and posts to GitHub as, or "" when the config has none.
 pub fn github_login(values: &Object) -> String {
     table(values, "user")
         .get("github_login")
@@ -321,7 +320,7 @@ pub fn required<'a>(values: &'a Object, section: &str, key: &str) -> Result<&'a 
     match table(values, section).get(key).and_then(Value::as_str) {
         Some(value) => Ok(value),
         None => fail!(
-            "whooper: the config's [{section}] has no {key}; see {}",
+            "wooper: the config's [{section}] has no {key}; see {}",
             config_path().display()
         ),
     }
@@ -337,7 +336,7 @@ pub struct Limits {
     pub test_gaps: f64,
     /// [review] stall_minutes.
     pub review_stall: f64,
-    /// [ask] provider_snapshot_days: how many days whooper clean leaves a review's setup snapshot on
+    /// [ask] provider_snapshot_days: how many days wooper clean leaves a review's setup snapshot on
     /// its provider for its asks.
     pub provider_snapshot_days: i64,
     /// [ask] provider_idle_minutes: how long an ask conversation's session on a provider waits for
@@ -352,16 +351,16 @@ pub struct Limits {
     /// [review] sandbox_keep_minutes: how long a review's sandbox on a provider stays for its
     /// follow-ups without one (src/kept.rs); 0 keeps none.
     pub sandbox_keep: f64,
-    /// [check] resources: the CPUs and memory of a sandbox `whooper sandbox run` opens.
+    /// [check] resources: the CPUs and memory of a sandbox `wooper sandbox run` opens.
     pub check_resources: eevee_sandbox::types::Resources,
-    /// [swarm] agents, angles, and timeout_minutes: how many agents whooper swarm starts, the angles
+    /// [swarm] agents, angles, and timeout_minutes: how many agents wooper swarm starts, the angles
     /// it gives them, in order, and each agent's time limit, else [ask] timeout_minutes.
     pub swarm_agents: usize,
     pub swarm_angles: Vec<String>,
     pub swarm_timeout: Option<f64>,
     /// [fixes] timeout_minutes: a fix agent's time limit (src/fixes.rs).
     pub fixes_timeout: f64,
-    /// [local]: what whooper review-local-work does unless its options say otherwise.
+    /// [local]: what wooper review-local-work does unless its options say otherwise.
     pub local: LocalSettings,
     /// [review] skip: the steps of STEPS a review of a PR leaves out.
     pub review_skip: Vec<String>,
@@ -375,7 +374,7 @@ pub struct Limits {
 /// How much a review's agent may do without asking, [agents.<agent>] review_level, and a fix
 /// agent's, fixes_level: auto, the CLI's own safe mode, which refuses what it doesn't allow since
 /// nobody answers; ask, where each approval the agent asks for waits on the review's page for the
-/// user's answer; or full, everything allowed but what Whooper's deny list names on this Mac (agent::deny), which
+/// user's answer; or full, everything allowed but what Wooper's deny list names on this Mac (agent::deny), which
 /// eevee runs on this Mac only because the setting, or its default, says so. Left out, each runs at
 /// the level that asks the user nothing (review_default, fixes_default).
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -421,7 +420,7 @@ impl ReviewLevel {
     }
 }
 
-/// Fails for a review_level or fixes_level an agent's table names that Whooper can't run
+/// Fails for a review_level or fixes_level an agent's table names that Wooper can't run
 /// (ReviewLevel).
 fn review_levels(values: &Object) -> Result<()> {
     for agent in Agent::ALL {
@@ -432,7 +431,7 @@ fn review_levels(values: &Object) -> Result<()> {
             let name = agent.name();
             let Some(level) = given.as_str().and_then(ReviewLevel::from_name) else {
                 fail!(
-                    "whooper: [agents.{name}] {key} is {}; it takes auto, ask, or full; see {}",
+                    "wooper: [agents.{name}] {key} is {}; it takes auto, ask, or full; see {}",
                     shown(given),
                     config_path().display()
                 )
@@ -442,7 +441,7 @@ fn review_levels(values: &Object) -> Result<()> {
             // in text, so it runs as a session at any level.
             if agent == Agent::Claude && key == "review_level" && level != ReviewLevel::Auto {
                 fail!(
-                    "whooper: [agents.claude] review_level is {}, but Claude Code reviews run only at auto on this Mac: a Claude review returns its findings as a structured answer, which only a one-shot run gives, and eevee runs a one-shot Claude only at auto here; see {}",
+                    "wooper: [agents.claude] review_level is {}, but Claude Code reviews run only at auto on this Mac: a Claude review returns its findings as a structured answer, which only a one-shot run gives, and eevee runs a one-shot Claude only at auto here; see {}",
                     given.as_str().unwrap_or_default(),
                     config_path().display()
                 )
@@ -453,7 +452,7 @@ fn review_levels(values: &Object) -> Result<()> {
 }
 
 /// The permission-rule lists an agent's table may hold, in its CLI's syntax, each with the flag that
-/// drops Whooper's defaults: Devin's rules a review at auto allows, and Devin's and Claude Code's
+/// drops Wooper's defaults: Devin's rules a review at auto allows, and Devin's and Claude Code's
 /// rules a review or fix agent is denied (agent::deny). Codex has no rules by name.
 const RULE_LISTS: [(&str, &str, &str); 4] = [
     ("devin", "review_allow", "Exec(docker compose ps)"),
@@ -475,7 +474,7 @@ fn rule_lists(values: &Object) -> Result<()> {
             })
         }) {
             fail!(
-                "whooper: [agents.{agent}] {key} is {}; it takes a list of {} permission rules, such as [\"{example}\"], none empty or with spaces around it; see {}",
+                "wooper: [agents.{agent}] {key} is {}; it takes a list of {} permission rules, such as [\"{example}\"], none empty or with spaces around it; see {}",
                 shown(rules),
                 Agent::from_name(agent).map_or(agent, Agent::label),
                 config_path().display()
@@ -484,7 +483,7 @@ fn rule_lists(values: &Object) -> Result<()> {
         let flag = format!("{key}_replace");
         if let Some(replace) = settings.get(&flag).filter(|v| !v.is_boolean()) {
             fail!(
-                "whooper: [agents.{agent}] {flag} is {}; it takes true or false; see {}",
+                "wooper: [agents.{agent}] {flag} is {}; it takes true or false; see {}",
                 shown(replace),
                 config_path().display()
             );
@@ -506,7 +505,7 @@ fn shown(value: &Value) -> String {
     }
 }
 
-/// A setting Whooper reads, as the known-keys check (known) walks the config.
+/// A setting Wooper reads, as the known-keys check (known) walks the config.
 enum Known {
     /// A value, whatever its type, which check's own checks judge.
     Value,
@@ -536,8 +535,8 @@ macro_rules! agent_keys {
     };
 }
 
-/// Every key the config may hold: each one some part of Whooper reads. Anything else, such as a key
-/// an older Whooper read, a typo, or a setting that moved to eevee's config, fails the check, naming
+/// Every key the config may hold: each one some part of Wooper reads. Anything else, such as a key
+/// an older Wooper read, a typo, or a setting that moved to eevee's config, fails the check, naming
 /// the key and the file, rather than reading as left out. schemas/settings.json, the settings form's
 /// part of it, holds none outside this (tests::the_settings_schema_names_only_known_keys).
 const KNOWN: &[(&str, Known)] = &[
@@ -682,7 +681,7 @@ fn known(values: &Object) -> Result<()> {
                     _ => format!("[{at}] {key}"),
                 };
                 fail!(
-                    "whooper: {} has {named}, which is no setting Whooper reads; delete it",
+                    "wooper: {} has {named}, which is no setting Wooper reads; delete it",
                     config_path().display()
                 )
             };
@@ -713,7 +712,7 @@ fn known(values: &Object) -> Result<()> {
 }
 
 /// Fails unless the config's `ai`, when it has one, and each AI its [jobs] names for one of JOBS, is
-/// one Whooper runs, and each of [poll],
+/// one Wooper runs, and each of [poll],
 /// [review], and [ask] timeout_minutes is a time limit its command can use, [review] local_parallel
 /// a whole number from 1 to
 /// MAX_REVIEW_PARALLEL, [review] provider_parallel one from 1 to MAX_PROVIDER_PARALLEL, [review]
@@ -722,15 +721,15 @@ fn known(values: &Object) -> Result<()> {
 /// [review] go_cache a folder's path, [review] go_cache_gb and node_modules_gb numbers above 0,
 /// [cache] history_days a
 /// whole number, 0 or more, [cache] clone_gb a number above 0, each [[review.skill_sets]] a
-/// rule Whooper can use (skills::check), and [skills] a source Whooper can use (skill_source::check);
-/// and that the config holds no key Whooper doesn't read (known). A whole-number setting typed as a float,
+/// rule Wooper can use (skills::check), and [skills] a source Wooper can use (skill_source::check);
+/// and that the config holds no key Wooper doesn't read (known). A whole-number setting typed as a float,
 /// such as 45.0, is refused: the page sends whole numbers, so only a hand edit writes one.
 pub fn check(values: &Object) -> Result<Limits> {
     known(values)?;
     let runs = |value: &Value| value.as_str().and_then(Agent::from_name).is_some();
     if let Some(ai) = values.get("ai").filter(|ai| !runs(ai)) {
         fail!(
-            "whooper: ai names {}, which Whooper cannot run; it takes {}; see {}",
+            "wooper: ai names {}, which Wooper cannot run; it takes {}; see {}",
             shown(ai),
             crate::agent::names(),
             config_path().display()
@@ -740,7 +739,7 @@ pub fn check(values: &Object) -> Result<Limits> {
     for job in JOBS {
         if let Some(agent) = jobs.get(job).filter(|agent| !runs(agent)) {
             fail!(
-                "whooper: [jobs] {job} names {}, which Whooper cannot run; it takes {}; see {}",
+                "wooper: [jobs] {job} names {}, which Wooper cannot run; it takes {}; see {}",
                 shown(agent),
                 crate::agent::names(),
                 config_path().display()
@@ -755,7 +754,7 @@ pub fn check(values: &Object) -> Result<Limits> {
         })
     {
         fail!(
-            "whooper: [agents.devin] sessions names {}; it takes {}; see {}",
+            "wooper: [agents.devin] sessions names {}; it takes {}; see {}",
             shown(sessions),
             fsx::joined(&crate::agent::DEVIN_SESSIONS, "or"),
             config_path().display()
@@ -768,7 +767,7 @@ pub fn check(values: &Object) -> Result<Limits> {
     };
     let Some(poll) = poll.filter(|&n| n >= 5) else {
         fail!(
-            "whooper: [poll] timeout_minutes takes a whole number of minutes, at least 5; see {}",
+            "wooper: [poll] timeout_minutes takes a whole number of minutes, at least 5; see {}",
             config_path().display()
         )
     };
@@ -780,7 +779,7 @@ pub fn check(values: &Object) -> Result<Limits> {
     let Some(review) = review.filter(|&n| (MIN_REVIEW_MINUTES..=MAX_REVIEW_MINUTES).contains(&n))
     else {
         fail!(
-            "whooper: [review] timeout_minutes takes a number of minutes from {MIN_REVIEW_MINUTES} to {MAX_REVIEW_MINUTES}; see {}",
+            "wooper: [review] timeout_minutes takes a number of minutes from {MIN_REVIEW_MINUTES} to {MAX_REVIEW_MINUTES}; see {}",
             config_path().display()
         )
     };
@@ -791,7 +790,7 @@ pub fn check(values: &Object) -> Result<Limits> {
     };
     let Some(ask) = ask.filter(|&n| n > 0.0 && n <= MAX_ASK_MINUTES) else {
         fail!(
-            "whooper: [ask] timeout_minutes takes a number of minutes above 0, at most {MAX_ASK_MINUTES}; see {}",
+            "wooper: [ask] timeout_minutes takes a number of minutes above 0, at most {MAX_ASK_MINUTES}; see {}",
             config_path().display()
         )
     };
@@ -801,7 +800,7 @@ pub fn check(values: &Object) -> Result<Limits> {
     };
     let Some(provider_snapshot_days) = provider_snapshot_days.filter(|&n| n >= 1) else {
         fail!(
-            "whooper: [ask] provider_snapshot_days takes a whole number of days, at least 1; see {}",
+            "wooper: [ask] provider_snapshot_days takes a whole number of days, at least 1; see {}",
             config_path().display()
         )
     };
@@ -812,7 +811,7 @@ pub fn check(values: &Object) -> Result<Limits> {
     };
     let Some(provider_idle) = provider_idle.filter(|&n| n > 0.0 && n <= 1440.0) else {
         fail!(
-            "whooper: [ask] provider_idle_minutes takes a number of minutes above 0, at most 1440 (a day); see {}",
+            "wooper: [ask] provider_idle_minutes takes a number of minutes above 0, at most 1440 (a day); see {}",
             config_path().display()
         )
     };
@@ -824,7 +823,7 @@ pub fn check(values: &Object) -> Result<Limits> {
     let Some(local_parallel) = local_parallel.filter(|n| (1..=MAX_REVIEW_PARALLEL).contains(n))
     else {
         fail!(
-            "whooper: [review] local_parallel takes a whole number of reviews from 1 to {MAX_REVIEW_PARALLEL}; see {}",
+            "wooper: [review] local_parallel takes a whole number of reviews from 1 to {MAX_REVIEW_PARALLEL}; see {}",
             config_path().display()
         )
     };
@@ -836,7 +835,7 @@ pub fn check(values: &Object) -> Result<Limits> {
         provider_parallel.filter(|n| (1..=MAX_PROVIDER_PARALLEL).contains(n))
     else {
         fail!(
-            "whooper: [review] provider_parallel takes a whole number of reviews from 1 to {MAX_PROVIDER_PARALLEL}; see {}",
+            "wooper: [review] provider_parallel takes a whole number of reviews from 1 to {MAX_PROVIDER_PARALLEL}; see {}",
             config_path().display()
         )
     };
@@ -846,7 +845,7 @@ pub fn check(values: &Object) -> Result<Limits> {
     };
     let Some(sessions) = sessions.filter(|n| (1..=MAX_REVIEW_SESSIONS).contains(n)) else {
         fail!(
-            "whooper: [review] sessions takes a whole number of sessions from 1 to {MAX_REVIEW_SESSIONS}; see {}",
+            "wooper: [review] sessions takes a whole number of sessions from 1 to {MAX_REVIEW_SESSIONS}; see {}",
             config_path().display()
         )
     };
@@ -859,7 +858,7 @@ pub fn check(values: &Object) -> Result<Limits> {
         sandbox_keep.filter(|&n| (0.0..=MAX_SANDBOX_KEEP_MINUTES).contains(&n))
     else {
         fail!(
-            "whooper: [review] sandbox_keep_minutes takes a number of minutes from 0 (keep none) to {MAX_SANDBOX_KEEP_MINUTES}; see {}",
+            "wooper: [review] sandbox_keep_minutes takes a number of minutes from 0 (keep none) to {MAX_SANDBOX_KEEP_MINUTES}; see {}",
             config_path().display()
         )
     };
@@ -871,7 +870,7 @@ pub fn check(values: &Object) -> Result<Limits> {
     };
     let Some(busy_load_per_cpu) = busy.filter(|&n| n >= 0.0) else {
         fail!(
-            "whooper: [review] busy_load_per_cpu takes a number, 0 or more; see {}",
+            "wooper: [review] busy_load_per_cpu takes a number, 0 or more; see {}",
             config_path().display()
         )
     };
@@ -880,7 +879,7 @@ pub fn check(values: &Object) -> Result<Limits> {
         .is_some_and(|v| !v.as_str().is_some_and(|s| !s.is_empty()))
     {
         fail!(
-            "whooper: [review] go_cache takes the path of a folder for the reviews' Go build cache; see {}",
+            "wooper: [review] go_cache takes the path of a folder for the reviews' Go build cache; see {}",
             config_path().display()
         )
     }
@@ -891,7 +890,7 @@ pub fn check(values: &Object) -> Result<Limits> {
     };
     let Some(go_cache_gb) = go_cache.filter(|&n| n > 0.0) else {
         fail!(
-            "whooper: [review] go_cache_gb takes a number of GB above 0; see {}",
+            "wooper: [review] go_cache_gb takes a number of GB above 0; see {}",
             config_path().display()
         )
     };
@@ -902,7 +901,7 @@ pub fn check(values: &Object) -> Result<Limits> {
     };
     let Some(node_modules_gb) = node_modules.filter(|&n| n > 0.0) else {
         fail!(
-            "whooper: [review] node_modules_gb takes a number of GB above 0; see {}",
+            "wooper: [review] node_modules_gb takes a number of GB above 0; see {}",
             config_path().display()
         )
     };
@@ -912,7 +911,7 @@ pub fn check(values: &Object) -> Result<Limits> {
     };
     let Some(history_days) = history_days.filter(|&n| n >= 0) else {
         fail!(
-            "whooper: [cache] history_days takes a whole number of days, 0 or more; see {}",
+            "wooper: [cache] history_days takes a whole number of days, 0 or more; see {}",
             config_path().display()
         )
     };
@@ -923,7 +922,7 @@ pub fn check(values: &Object) -> Result<Limits> {
     };
     let Some(clone_gb) = clone_gb.filter(|&n| n > 0.0) else {
         fail!(
-            "whooper: [cache] clone_gb takes a number of GB above 0; see {}",
+            "wooper: [cache] clone_gb takes a number of GB above 0; see {}",
             config_path().display()
         )
     };
@@ -934,7 +933,7 @@ pub fn check(values: &Object) -> Result<Limits> {
     };
     let Some(review_stall) = review_stall.filter(|&n| n > 0.0) else {
         fail!(
-            "whooper: [review] stall_minutes takes a number of minutes above 0; see {}",
+            "wooper: [review] stall_minutes takes a number of minutes above 0; see {}",
             config_path().display()
         )
     };
@@ -946,7 +945,7 @@ pub fn check(values: &Object) -> Result<Limits> {
     };
     let Some(test_gaps) = test_gaps.filter(|&n| n > 0.0 && n <= MAX_TEST_GAPS_MINUTES) else {
         fail!(
-            "whooper: [review] test_gaps_minutes takes a number of minutes above 0, at most {MAX_TEST_GAPS_MINUTES}; see {}",
+            "wooper: [review] test_gaps_minutes takes a number of minutes above 0, at most {MAX_TEST_GAPS_MINUTES}; see {}",
             config_path().display()
         )
     };
@@ -976,7 +975,7 @@ pub fn check(values: &Object) -> Result<Limits> {
         == swarm_angles.len();
     if swarm_angles.is_empty() || !swarm_angles.iter().all(known) || !unique {
         fail!(
-            "whooper: [swarm] angles takes a list of angles, each once, from {}; see {}",
+            "wooper: [swarm] angles takes a list of angles, each once, from {}; see {}",
             crate::swarm::ANGLES.map(|a| a.id).join(", "),
             config_path().display()
         )
@@ -990,7 +989,7 @@ pub fn check(values: &Object) -> Result<Limits> {
         swarm_agents.filter(|&n| n >= 1 && n as usize <= crate::swarm::ANGLES.len())
     else {
         fail!(
-            "whooper: [swarm] agents takes a whole number of agents from 1 to {}; see {}",
+            "wooper: [swarm] agents takes a whole number of agents from 1 to {}; see {}",
             crate::swarm::ANGLES.len(),
             config_path().display()
         )
@@ -1005,7 +1004,7 @@ pub fn check(values: &Object) -> Result<Limits> {
             None => Err(fsx::Exit::new(
                 1,
                 format!(
-                    "whooper: [{section}] timeout_minutes takes a number of minutes above 0, at most {MAX_ASK_MINUTES}; see {}",
+                    "wooper: [{section}] timeout_minutes takes a number of minutes above 0, at most {MAX_ASK_MINUTES}; see {}",
                     config_path().display()
                 ),
             )),
@@ -1021,7 +1020,7 @@ pub fn check(values: &Object) -> Result<Limits> {
         .is_some_and(|v| v.as_str().is_none_or(|s| s.trim().is_empty()))
     {
         fail!(
-            "whooper: [review] default_image takes a registry reference, the image the environment files Whooper writes name; see {}",
+            "wooper: [review] default_image takes a registry reference, the image the environment files Wooper writes name; see {}",
             config_path().display()
         )
     }
@@ -1030,7 +1029,7 @@ pub fn check(values: &Object) -> Result<Limits> {
         .is_some_and(|v| !matches!(v.as_str(), Some("asked" | "all")))
     {
         fail!(
-            "whooper: [review] auto_environment takes \"asked\", which sets up a repo without a table for the reviews you ask for, or \"all\", for every review request too; see {}",
+            "wooper: [review] auto_environment takes \"asked\", which sets up a repo without a table for the reviews you ask for, or \"all\", for every review request too; see {}",
             config_path().display()
         )
     }
@@ -1041,7 +1040,7 @@ pub fn check(values: &Object) -> Result<Limits> {
     ] {
         if agents > swarm_angles.len() {
             fail!(
-                "whooper: {table} starts {agents} agents, and [swarm] angles chooses only {}, while each agent takes an angle of its own; see {}",
+                "wooper: {table} starts {agents} agents, and [swarm] angles chooses only {}, while each agent takes an angle of its own; see {}",
                 swarm_angles.len(),
                 config_path().display()
             )
@@ -1083,7 +1082,7 @@ fn check_resources(given: &Object) -> Result<eevee_sandbox::types::Resources> {
             Some(Value::String(s)) if !s.trim().is_empty() => Ok(s.trim().to_string()),
             Some(Value::Number(n)) => Ok(n.to_string()),
             Some(_) => fail!(
-                "whooper: [check] resources' {key} takes a Kubernetes quantity, such as \"{default}\"; see {}",
+                "wooper: [check] resources' {key} takes a Kubernetes quantity, such as \"{default}\"; see {}",
                 config_path().display()
             ),
         }
@@ -1117,7 +1116,7 @@ fn steps(name: &str, value: Option<&Value>, default: &[&str]) -> Result<Vec<Stri
                 .collect())
         }
         Some(_) => fail!(
-            "whooper: [{name}] skip takes a list of steps from {}; see {}",
+            "wooper: [{name}] skip takes a list of steps from {}; see {}",
             STEPS.join(", "),
             config_path().display()
         ),
@@ -1131,14 +1130,14 @@ fn fixes_auto(values: &Object) -> Result<bool> {
         None => Ok(true),
         Some(Value::Bool(b)) => Ok(*b),
         Some(_) => fail!(
-            "whooper: [fixes] auto takes true or false; see {}",
+            "wooper: [fixes] auto takes true or false; see {}",
             config_path().display()
         ),
     }
 }
 
-/// [review] default_image: the image the environment files Whooper writes name (src/env_init.rs),
-/// or None, which leaves a placeholder in a file whooper env init writes and writes none on its own.
+/// [review] default_image: the image the environment files Wooper writes name (src/env_init.rs),
+/// or None, which leaves a placeholder in a file wooper env init writes and writes none on its own.
 pub fn default_image(values: &Object) -> Option<&str> {
     table(values, "review")
         .get("default_image")
@@ -1146,12 +1145,12 @@ pub fn default_image(values: &Object) -> Option<&str> {
         .filter(|s| !s.trim().is_empty())
 }
 
-/// [review] auto_environment: which PRs of a repo without a [repos] table Whooper takes while it
+/// [review] auto_environment: which PRs of a repo without a [repos] table Wooper takes while it
 /// writes environments (generates_environments), whose first review writes the repo's environment
 /// file and table (src/env_init.rs).
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum AutoEnvironment {
-    /// "asked", the default: only a review the user or a colleague asked for, a whooper request,
+    /// "asked", the default: only a review the user or a colleague asked for, a wooper request,
     /// a rerun, or a Slack ask (crate::select::asked_for), not a plain GitHub review request.
     Asked,
     /// "all": any, a GitHub review request too.
@@ -1170,7 +1169,7 @@ impl AutoEnvironment {
     }
 }
 
-/// The repos Whooper reviews: each one the config's [repos] names, and, while eevee's config runs
+/// The repos Wooper reviews: each one the config's [repos] names, and, while eevee's config runs
 /// reviews on a provider and [review] default_image names an image, any other for the reviews
 /// [review] auto_environment takes, whose first review writes its environment file and its [repos]
 /// table (src/env_init.rs).
@@ -1189,7 +1188,7 @@ impl Reviewed {
         }
     }
 
-    /// Whether Whooper reviews a PR of repo, asked says whether someone asked for its review.
+    /// Whether Wooper reviews a PR of repo, asked says whether someone asked for its review.
     pub fn includes(&self, repo: &str, asked: bool) -> bool {
         self.table.contains_key(repo)
             || match self.unlisted {
@@ -1207,7 +1206,7 @@ pub fn generates_environments(values: &Object) -> bool {
     default_image(values).is_some() && provider_for("review").is_ok_and(|p| p.is_some())
 }
 
-/// The config's [local]: what whooper review-local-work does unless its options say otherwise.
+/// The config's [local]: what wooper review-local-work does unless its options say otherwise.
 #[derive(Clone, Debug, Default)]
 pub struct LocalSettings {
     /// The branch or commit local work is compared to; None for the repo's default branch.
@@ -1225,7 +1224,7 @@ fn local_settings(values: &Object) -> Result<LocalSettings> {
     let local = table(values, "local");
     let bad = |key: &str, takes: &str| -> Result<LocalSettings> {
         fail!(
-            "whooper: [local] {key} takes {takes}; see {}",
+            "wooper: [local] {key} takes {takes}; see {}",
             config_path().display()
         )
     };
@@ -1261,7 +1260,7 @@ fn local_settings(values: &Object) -> Result<LocalSettings> {
     })
 }
 
-/// The config's [sync]: how often whooper run syncs, 0 for only at the start of each round.
+/// The config's [sync]: how often wooper run syncs, 0 for only at the start of each round.
 pub struct SyncSettings {
     pub interval_minutes: i64,
     /// How many minutes a PR stays quiet before a re-review or follow-up a sync queued starts; 0 starts
@@ -1273,7 +1272,7 @@ pub struct SyncSettings {
     pub login: String,
 }
 
-/// Reads [sync], with Whooper's defaults for what it leaves out, and fails on a value it cannot use.
+/// Reads [sync], with Wooper's defaults for what it leaves out, and fails on a value it cannot use.
 pub fn read_sync(values: &Object) -> Result<SyncSettings> {
     let sync = table(values, "sync");
     let interval = match sync.get("interval_minutes") {
@@ -1282,7 +1281,7 @@ pub fn read_sync(values: &Object) -> Result<SyncSettings> {
     };
     let Some(interval_minutes) = interval.filter(|&n| n >= 0) else {
         fail!(
-            "whooper: [sync] interval_minutes takes a whole number of minutes, 0 or more; see {}",
+            "wooper: [sync] interval_minutes takes a whole number of minutes, 0 or more; see {}",
             config_path().display()
         )
     };
@@ -1292,7 +1291,7 @@ pub fn read_sync(values: &Object) -> Result<SyncSettings> {
     };
     let Some(settle_minutes) = settle.filter(|&n| n >= 0) else {
         fail!(
-            "whooper: [sync] settle_minutes takes a whole number of minutes, 0 or more; see {}",
+            "wooper: [sync] settle_minutes takes a whole number of minutes, 0 or more; see {}",
             config_path().display()
         )
     };
@@ -1316,7 +1315,7 @@ pub fn review_bots(values: &Object) -> Vec<String> {
         .collect()
 }
 
-/// The config's [schedule], with Whooper's defaults for what it leaves out.
+/// The config's [schedule], with Wooper's defaults for what it leaves out.
 pub struct Schedule {
     pub interval_minutes: i64,
     pub start: Time,
@@ -1354,7 +1353,7 @@ pub fn read_schedule(values: &Object) -> Result<Schedule> {
     let (Some(start), Some(end)) = (clock_time(&merged["start"]), clock_time(&merged["end"]))
     else {
         fail!(
-            "whooper: [schedule] start and end take a 24-hour time such as \"18:00\"; see {}",
+            "wooper: [schedule] start and end take a 24-hour time such as \"18:00\"; see {}",
             path.display()
         )
     };
@@ -1373,20 +1372,20 @@ pub fn read_schedule(values: &Object) -> Result<Schedule> {
         .collect();
     if !unknown.is_empty() {
         fail!(
-            "whooper: [schedule] days takes names from {}, not [{}]",
+            "wooper: [schedule] days takes names from {}, not [{}]",
             DAYS.join(", "),
             unknown.join(", ")
         );
     }
     let Some(interval) = whole(merged.get("interval_minutes")).filter(|&n| n >= 1) else {
         fail!(
-            "whooper: [schedule] interval_minutes takes a whole number of minutes, at least 1; see {}",
+            "wooper: [schedule] interval_minutes takes a whole number of minutes, at least 1; see {}",
             path.display()
         )
     };
     if days.is_empty() || start >= end {
         fail!(
-            "whooper: [schedule] needs at least one day and an end after its start; see {}",
+            "wooper: [schedule] needs at least one day and an end after its start; see {}",
             path.display()
         );
     }
@@ -1398,7 +1397,7 @@ pub fn read_schedule(values: &Object) -> Result<Schedule> {
     })
 }
 
-/// The first local time at or after earliest when whooper-run may start a round: on one of the
+/// The first local time at or after earliest when wooper-run may start a round: on one of the
 /// schedule's days, at or after its start and before its end. A round that starts before the end may
 /// run past it. Times carry no zone, so after a daylight saving change rounds still start at the
 /// configured hour.
@@ -1426,7 +1425,7 @@ fn ai(values: &Object) -> String {
         .to_string()
 }
 
-/// The AI job runs on (Whooper::agent): the one [jobs] names for it, else `ai`'s.
+/// The AI job runs on (Wooper::agent): the one [jobs] names for it, else `ai`'s.
 fn job_agent(values: &Object, job: &str) -> String {
     match table(values, "jobs").get(job).and_then(Value::as_str) {
         Some(agent) => agent.to_string(),
@@ -1470,7 +1469,7 @@ fn save_ai(settings: &mut Settings, before: &Object, change: &Object) -> Result<
             .and_then(Agent::from_label)
             .map(|a| json!(a.name()))
     };
-    let refused = |e: String| fsx::Exit::new(1, format!("whooper-settings: {e}"));
+    let refused = |e: String| fsx::Exit::new(1, format!("wooper-settings: {e}"));
     if let Some(every) = change
         .get("use")
         .filter(|label| **label != shown["use"])
@@ -1498,7 +1497,7 @@ pub fn settings_schema() -> Result<Value> {
     Ok(serde_json::from_str(&fs::read_to_string(&path)?)?)
 }
 
-/// The config's values for the settings in the schema, with Whooper's defaults for what it leaves
+/// The config's values for the settings in the schema, with Wooper's defaults for what it leaves
 /// out, and the AI choices as the form shows them (ai_settings). A setting with neither is left out.
 /// runs_on, which is no setting, gives the CLI each of JOBS runs on, and programs, no setting either,
 /// the other programs the config's work runs.
@@ -1606,7 +1605,7 @@ pub fn read_settings(values: &Object) -> Result<Value> {
 /// Saves values, part of the settings in the schema such as {"schedule": {"interval_minutes": 30}},
 /// in the config file. Only the lines of the keys whose value or type changes are rewritten, keeping
 /// comments, and a table the file lacks is added; the first save makes the file. Nothing is written
-/// unless the values fit the schema and the config as it would be saved passes the checks Whooper
+/// unless the values fit the schema and the config as it would be saved passes the checks Wooper
 /// runs when it starts. Prompting Time's settings form and a terminal can each save at the same
 /// moment, so each save reads and rewrites the file under its folder's lock. A config that links
 /// into a dotfiles folder stays a link.
@@ -1622,11 +1621,11 @@ pub fn write_settings(values: &Value) -> Result<()> {
     }
     let values = &values;
     if let Err(e) = crate::schema::check(values, &schema, "settings") {
-        fail!("whooper-settings: {e}");
+        fail!("wooper-settings: {e}");
     }
     let path = fs::canonicalize(config_path()).unwrap_or_else(|_| config_path());
     // A missing file reads as empty settings, and the first save makes it with its folder.
-    let refused = |e: String| fsx::Exit::new(1, format!("whooper-settings: {e}"));
+    let refused = |e: String| fsx::Exit::new(1, format!("wooper-settings: {e}"));
     let mut settings = Settings::read(&path).map_err(|e| refused(e.to_string()))?;
     let before = match settings.json() {
         Value::Object(before) => before,
@@ -1641,7 +1640,7 @@ pub fn write_settings(values: &Value) -> Result<()> {
     if let Some(Value::Object(ai)) = ai {
         save_ai(&mut settings, &before, &ai)?;
     }
-    // The config as it would be saved must pass the checks Whooper runs when it starts, both as this
+    // The config as it would be saved must pass the checks Wooper runs when it starts, both as this
     // save makes it and as it is once another program's save meanwhile is merged in.
     let saved = settings.json().as_object().cloned().unwrap_or_default();
     read_schedule(&saved)?;
@@ -1658,7 +1657,7 @@ pub fn write_settings(values: &Value) -> Result<()> {
     Ok(())
 }
 
-/// Adds repo's [repos] table to the config, with a comment saying Whooper added it, keeping the
+/// Adds repo's [repos] table to the config, with a comment saying Wooper added it, keeping the
 /// rest of the file as it is, under the lock write_settings takes, unless there is one. Returns
 /// whether it added the table.
 pub fn add_repo_table(repo: &str) -> Result<bool> {
@@ -1667,7 +1666,7 @@ pub fn add_repo_table(repo: &str) -> Result<bool> {
     let before = fs::read_to_string(&path)?;
     let mut document: DocumentMut = before
         .parse()
-        .map_err(|e| fsx::Exit::new(1, format!("whooper: {} is not TOML: {e}", path.display())))?;
+        .map_err(|e| fsx::Exit::new(1, format!("wooper: {} is not TOML: {e}", path.display())))?;
     let repos = document
         .entry("repos")
         .or_insert_with(|| {
@@ -1679,7 +1678,7 @@ pub fn add_repo_table(repo: &str) -> Result<bool> {
         .ok_or_else(|| {
             fsx::Exit::new(
                 1,
-                format!("whooper: repos in {} is not a table", path.display()),
+                format!("wooper: repos in {} is not a table", path.display()),
             )
         })?;
     if repos.contains_key(repo) {
@@ -1687,7 +1686,7 @@ pub fn add_repo_table(repo: &str) -> Result<bool> {
     }
     let mut table = toml_edit::Table::new();
     table.decor_mut().set_prefix(format!(
-        "\n# Whooper added this table on {} for the repo's first review on a provider.\n",
+        "\n# Wooper added this table on {} for the repo's first review on a provider.\n",
         jiff::Zoned::now().date()
     ));
     repos.insert(repo, Item::Table(table));
@@ -1702,7 +1701,7 @@ pub fn add_repo_table(repo: &str) -> Result<bool> {
 pub const DEFAULT_EFFORT: &str = "medium";
 
 /// What the commands that poll, review, and ask read from the checked config.
-pub struct Whooper {
+pub struct Wooper {
     pub values: Object,
     pub dir: PathBuf,
     pub limits: Limits,
@@ -1725,27 +1724,27 @@ pub struct Repo {
 }
 
 /// Where a review runs when eevee's config (`~/.config/eevee/config.toml`, or `$EEVEE_CONFIG`)
-/// names a provider for `[whooper] review`: the provider, and the repo's environment file.
+/// names a provider for `[wooper] review`: the provider, and the repo's environment file.
 pub struct ReviewPlace {
     pub provider: eevee_sandbox::config::ProviderSpec,
     pub environment: crate::environment_file::EnvironmentFile,
 }
 
-/// The provider eevee's config names for Whooper's job (review, ask, or swarm), or None when the
+/// The provider eevee's config names for Wooper's job (review, ask, or swarm), or None when the
 /// job runs on this Mac.
 pub fn provider_for(job: &str) -> Result<Option<eevee_sandbox::config::ProviderSpec>> {
     let config = eevee_sandbox::config::Config::load()
-        .map_err(|e| fsx::Exit::new(1, format!("whooper: eevee's config: {}", e.message)))?;
+        .map_err(|e| fsx::Exit::new(1, format!("wooper: eevee's config: {}", e.message)))?;
     config
-        .provider_for("whooper", job)
-        .map_err(|e| fsx::Exit::new(1, format!("whooper: eevee's config: {}", e.message)))
+        .provider_for("wooper", job)
+        .map_err(|e| fsx::Exit::new(1, format!("wooper: eevee's config: {}", e.message)))
 }
 
 /// The provider named name in eevee's config, as a job on it runs it, or None when the config has no
 /// [providers.<name>] table, such as for a review that ran on a provider since removed.
 pub fn provider_named(name: &str) -> Result<Option<eevee_sandbox::config::ProviderSpec>> {
     let config = eevee_sandbox::config::Config::load()
-        .map_err(|e| fsx::Exit::new(1, format!("whooper: eevee's config: {}", e.message)))?;
+        .map_err(|e| fsx::Exit::new(1, format!("wooper: eevee's config: {}", e.message)))?;
     let read = || -> std::result::Result<_, eevee_sandbox::error::Error> {
         Ok(
             match (
@@ -1761,16 +1760,16 @@ pub fn provider_named(name: &str) -> Result<Option<eevee_sandbox::config::Provid
             },
         )
     };
-    read().map_err(|e| fsx::Exit::new(1, format!("whooper: eevee's config: {}", e.message)))
+    read().map_err(|e| fsx::Exit::new(1, format!("wooper: eevee's config: {}", e.message)))
 }
 
-/// Refuses a fix agent's ask when eevee's config names a provider for [whooper] ask: the fix
+/// Refuses a fix agent's ask when eevee's config names a provider for [wooper] ask: the fix
 /// conversation runs on this Mac only, since it pushes with the user's git login, which never goes
 /// into a provider's environment.
 pub fn fixes_local() -> Result<()> {
     if let Some(provider) = provider_for("ask")? {
         fail!(
-            "whooper: eevee's config runs whooper's asks on provider {}, but the fix conversation runs on this Mac only, since it pushes with your git login; set [whooper] ask = \"local\" in {}",
+            "wooper: eevee's config runs wooper's asks on provider {}, but the fix conversation runs on this Mac only, since it pushes with your git login; set [wooper] ask = \"local\" in {}",
             provider.name,
             eevee_config_path().display()
         )
@@ -1778,16 +1777,16 @@ pub fn fixes_local() -> Result<()> {
     Ok(())
 }
 
-/// The eevee config file Whooper reads, for messages.
+/// The eevee config file Wooper reads, for messages.
 fn eevee_config_path() -> PathBuf {
     eevee_sandbox::config::Config::load()
         .map(|c| c.path().to_path_buf())
         .unwrap_or_else(|_| PathBuf::from("~/.config/eevee/config.toml"))
 }
 
-impl Whooper {
+impl Wooper {
     /// Reads and checks the config.
-    pub fn load() -> Result<Whooper> {
+    pub fn load() -> Result<Wooper> {
         let (config, limits) = load_checked()?;
         let login = required(&config.values, "user", "github_login")?.to_string();
         let orgs = table(&config.values, "github")
@@ -1800,7 +1799,7 @@ impl Whooper {
             })
             .unwrap_or_default();
         let fixes_auto = fixes_auto(&config.values)?;
-        Ok(Whooper {
+        Ok(Wooper {
             values: config.values,
             dir: config.dir,
             limits,
@@ -1915,7 +1914,7 @@ impl Whooper {
         match self.agent_setting(agent, key) {
             Some(value) => Ok(value),
             None => fail!(
-                "whooper: the config's [agents.{agent}] has no {key}; see {}",
+                "wooper: the config's [agents.{agent}] has no {key}; see {}",
                 config_path().display()
             ),
         }
@@ -1931,7 +1930,7 @@ impl Whooper {
 
     /// The reviews' Go build cache, which every program a review runs gets as GOCACHE: [review]
     /// go_cache, with ~/ for the home folder and a relative path in the config's folder, else
-    /// whooper/go-build under $XDG_CACHE_HOME (default ~/.cache).
+    /// wooper/go-build under $XDG_CACHE_HOME (default ~/.cache).
     pub fn go_cache(&self) -> PathBuf {
         match table(&self.values, "review")
             .get("go_cache")
@@ -1952,7 +1951,7 @@ impl Whooper {
             .and_then(Value::as_object)
         else {
             fail!(
-                "whooper: {repo} has no [repos.\"{repo}\"] table in {}",
+                "wooper: {repo} has no [repos.\"{repo}\"] table in {}",
                 config_path().display()
             )
         };
@@ -1972,20 +1971,20 @@ impl Whooper {
     }
 
     /// Where a review of repo runs: None on this Mac, else the provider eevee's config names for
-    /// `[whooper] review`, with the repo's environment file, which a review on a provider needs.
+    /// `[wooper] review`, with the repo's environment file, which a review on a provider needs.
     pub fn review_place(&self, name: &str, repo: &Repo) -> Result<Option<ReviewPlace>> {
         self.place_for("review", name, repo)
     }
 
     /// Where job, a review or a swarm, of repo runs: None on this Mac, else the provider eevee's
-    /// config names for `[whooper] <job>`, with the repo's environment file, which it needs there.
+    /// config names for `[wooper] <job>`, with the repo's environment file, which it needs there.
     pub fn place_for(&self, job: &str, name: &str, repo: &Repo) -> Result<Option<ReviewPlace>> {
         let Some(provider) = provider_for(job)? else {
             return Ok(None);
         };
         let Some(path) = &repo.environment else {
             fail!(
-                "a {job} of {name} runs on provider {}, as [whooper] {job} says in {}, but {name} has no environment file at {}; `whooper env init {name}` writes one, and with [review] default_image set a review writes it itself; see README.md, Reviews on a provider",
+                "a {job} of {name} runs on provider {}, as [wooper] {job} says in {}, but {name} has no environment file at {}; `wooper env init {name}` writes one, and with [review] default_image set a review writes it itself; see README.md, Reviews on a provider",
                 provider.name,
                 eevee_config_path().display(),
                 crate::environment_file::path_of(name)?.display()
@@ -2071,7 +2070,7 @@ mod tests {
 
     #[test]
     fn the_next_round_starts_interval_minutes_after_the_last_one_ended() {
-        // whooper run waits interval_minutes after a round ends, then for the schedule's hours.
+        // wooper run waits interval_minutes after a round ends, then for the schedule's hours.
         let interval = jiff::Span::new().minutes(weekdays().interval_minutes);
         for (ended, want) in [
             (at("wed", "10:06"), at("wed", "10:21")),
@@ -2085,7 +2084,7 @@ mod tests {
     }
 
     #[test]
-    fn a_schedule_whooper_run_cannot_follow_fails() {
+    fn a_schedule_wooper_run_cannot_follow_fails() {
         for (name, schedule) in [
             ("an unknown day", json!({"days": ["mon", "tues"]})),
             ("no days", json!({"days": []})),
@@ -2167,7 +2166,7 @@ mod tests {
     }
 
     #[test]
-    fn ai_and_each_jobs_ai_must_be_one_whooper_runs() {
+    fn ai_and_each_jobs_ai_must_be_one_wooper_runs() {
         let base = || json!({"review": {"timeout_minutes": 45}});
         assert!(check(&values(base())).is_ok());
         let with = |key: &str, value: Value| {
@@ -2177,11 +2176,11 @@ mod tests {
         };
         assert!(with("ai", json!("codex")).is_ok());
         assert!(with("jobs", json!({"rewrite_places": "codex"})).is_ok());
-        // A job Whooper no longer runs is no key of [jobs], so it fails rather than reading as unset.
+        // A job Wooper no longer runs is no key of [jobs], so it fails rather than reading as unset.
         assert_eq!(
             with("jobs", json!({"summary": "gpt"})).unwrap_err(),
             format!(
-                "whooper: {} has [jobs] summary, which is no setting Whooper reads; delete it",
+                "wooper: {} has [jobs] summary, which is no setting Wooper reads; delete it",
                 config_path().display()
             )
         );
@@ -2189,13 +2188,13 @@ mod tests {
         assert_eq!(
             with("ai", json!("gpt")).unwrap_err(),
             format!(
-                "whooper: ai names 'gpt', which Whooper cannot run; it takes claude, devin, or codex{see}"
+                "wooper: ai names 'gpt', which Wooper cannot run; it takes claude, devin, or codex{see}"
             )
         );
         assert_eq!(
             with("jobs", json!({"rewrite_places": 3})).unwrap_err(),
             format!(
-                "whooper: [jobs] rewrite_places names 3, which Whooper cannot run; it takes claude, devin, or codex{see}"
+                "wooper: [jobs] rewrite_places names 3, which Wooper cannot run; it takes claude, devin, or codex{see}"
             )
         );
     }
@@ -2336,7 +2335,7 @@ mod tests {
             assert_eq!(
                 with(json!({"review_allow": bad})).unwrap_err(),
                 format!(
-                    "whooper: [agents.devin] review_allow is {}; it takes a list of Devin permission rules, such as [\"Exec(docker compose ps)\"], none empty or with spaces around it; see {}",
+                    "wooper: [agents.devin] review_allow is {}; it takes a list of Devin permission rules, such as [\"Exec(docker compose ps)\"], none empty or with spaces around it; see {}",
                     shown(&bad),
                     config_path().display()
                 )
@@ -2345,11 +2344,11 @@ mod tests {
         assert_eq!(
             with(json!({"review_allow_replace": "yes"})).unwrap_err(),
             format!(
-                "whooper: [agents.devin] review_allow_replace is 'yes'; it takes true or false; see {}",
+                "wooper: [agents.devin] review_allow_replace is 'yes'; it takes true or false; see {}",
                 config_path().display()
             )
         );
-        let w = Whooper {
+        let w = Wooper {
             values: values(
                 json!({"agents": {"devin": {"review_allow": ["Exec(make lint)"],
                                                        "review_allow_replace": true}}}),
@@ -2380,15 +2379,15 @@ mod tests {
         assert_eq!(
             with(json!("hidden")).unwrap_err(),
             format!(
-                "whooper: [agents.devin] sessions names 'hidden'; it takes separate, delete, or keep; see {}",
+                "wooper: [agents.devin] sessions names 'hidden'; it takes separate, delete, or keep; see {}",
                 config_path().display()
             )
         );
     }
 
-    /// A Whooper whose agents' tables are agents.
-    fn with_agents(agents: Value) -> Whooper {
-        Whooper {
+    /// A Wooper whose agents' tables are agents.
+    fn with_agents(agents: Value) -> Wooper {
+        Wooper {
             values: values(json!({"agents": agents})),
             dir: PathBuf::new(),
             limits: check(&values(json!({"review": {"timeout_minutes": 45}}))).unwrap(),
@@ -2411,7 +2410,7 @@ mod tests {
             assert_eq!(
                 with(agent, json!("always")).unwrap_err(),
                 format!(
-                    "whooper: [agents.{agent}] review_level is 'always'; it takes auto, ask, or full; see {}",
+                    "wooper: [agents.{agent}] review_level is 'always'; it takes auto, ask, or full; see {}",
                     config_path().display()
                 )
             );
@@ -2430,7 +2429,7 @@ mod tests {
             assert_eq!(
                 with("claude", json!(level)).unwrap_err(),
                 format!(
-                    "whooper: [agents.claude] review_level is {level}, but Claude Code reviews run only at auto on this Mac: a Claude review returns its findings as a structured answer, which only a one-shot run gives, and eevee runs a one-shot Claude only at auto here; see {}",
+                    "wooper: [agents.claude] review_level is {level}, but Claude Code reviews run only at auto on this Mac: a Claude review returns its findings as a structured answer, which only a one-shot run gives, and eevee runs a one-shot Claude only at auto here; see {}",
                     config_path().display()
                 )
             );
@@ -2458,7 +2457,7 @@ mod tests {
             assert_eq!(
                 with(agent, json!(true)).unwrap_err(),
                 format!(
-                    "whooper: [agents.{agent}] fixes_level is true; it takes auto, ask, or full; see {}",
+                    "wooper: [agents.{agent}] fixes_level is true; it takes auto, ask, or full; see {}",
                     config_path().display()
                 )
             );
@@ -2490,21 +2489,21 @@ mod tests {
         assert_eq!(
             with("devin", json!({"fixes_deny": [" Exec(make)"]})).unwrap_err(),
             format!(
-                "whooper: [agents.devin] fixes_deny is [\" Exec(make)\"]; it takes a list of Devin permission rules, such as [\"Exec(terraform apply)\"], none empty or with spaces around it; see {}",
+                "wooper: [agents.devin] fixes_deny is [\" Exec(make)\"]; it takes a list of Devin permission rules, such as [\"Exec(terraform apply)\"], none empty or with spaces around it; see {}",
                 config_path().display()
             )
         );
         assert_eq!(
             with("claude", json!({"fixes_deny": "Bash(make *)"})).unwrap_err(),
             format!(
-                "whooper: [agents.claude] fixes_deny is 'Bash(make *)'; it takes a list of Claude Code permission rules, such as [\"Bash(terraform apply *)\"], none empty or with spaces around it; see {}",
+                "wooper: [agents.claude] fixes_deny is 'Bash(make *)'; it takes a list of Claude Code permission rules, such as [\"Bash(terraform apply *)\"], none empty or with spaces around it; see {}",
                 config_path().display()
             )
         );
         assert_eq!(
             with("devin", json!({"review_deny_replace": 1})).unwrap_err(),
             format!(
-                "whooper: [agents.devin] review_deny_replace is 1; it takes true or false; see {}",
+                "wooper: [agents.devin] review_deny_replace is 1; it takes true or false; see {}",
                 config_path().display()
             )
         );
@@ -2801,7 +2800,7 @@ mod tests {
             );
         }
         assert!(with(json!({"go_cache": "~/go-build"})).is_ok());
-        // It moved to eevee's config, so it is no key of Whooper's.
+        // It moved to eevee's config, so it is no key of Wooper's.
         let e = with(json!({"store_budget_gb": 20})).err().expect("refused");
         assert!(
             e.message
@@ -2863,7 +2862,7 @@ mod tests {
 
     #[test]
     fn an_agent_thinks_at_medium_effort_unless_its_effort_says_otherwise() {
-        let whooper = Whooper {
+        let wooper = Wooper {
             values: values(
                 json!({"agents": {"claude": {"review_model": "m"}, "codex": {"effort": "high"}}}),
             ),
@@ -2901,8 +2900,8 @@ mod tests {
             orgs: Vec::new(),
             fixes_auto: true,
         };
-        assert_eq!(whooper.effort("claude"), "medium");
-        assert_eq!(whooper.effort("codex"), "high");
+        assert_eq!(wooper.effort("claude"), "medium");
+        assert_eq!(wooper.effort("codex"), "high");
     }
 
     #[test]
@@ -2920,7 +2919,7 @@ mod tests {
 
     #[test]
     fn an_agents_asks_run_on_its_ask_model_else_its_review_model() {
-        let whooper = Whooper {
+        let wooper = Wooper {
             values: values(json!({"agents": {
                 "claude": {"review_model": "claude-review", "ask_model": "claude-ask"},
                 "devin": {"review_model": "devin-review"},
@@ -2960,10 +2959,10 @@ mod tests {
             orgs: Vec::new(),
             fixes_auto: true,
         };
-        assert_eq!(whooper.ask_model("claude").unwrap(), "claude-ask");
-        assert_eq!(whooper.ask_model("devin").unwrap(), "devin-review");
+        assert_eq!(wooper.ask_model("claude").unwrap(), "claude-ask");
+        assert_eq!(wooper.ask_model("devin").unwrap(), "devin-review");
         // With neither, the error names review_model, which every config must give Claude and Devin.
-        let error = whooper.ask_model("codex").unwrap_err().message;
+        let error = wooper.ask_model("codex").unwrap_err().message;
         assert!(
             error.contains("[agents.codex] has no review_model"),
             "{error}"
@@ -2971,11 +2970,11 @@ mod tests {
     }
 
     #[test]
-    fn a_key_whooper_doesnt_read_fails_naming_it_and_the_file() {
+    fn a_key_wooper_doesnt_read_fails_naming_it_and_the_file() {
         let refused = |v: Value| check(&values(v)).map(|_| ()).unwrap_err().message;
         let says = |named: &str| {
             format!(
-                "whooper: {} has {named}, which is no setting Whooper reads; delete it",
+                "wooper: {} has {named}, which is no setting Wooper reads; delete it",
                 config_path().display()
             )
         };
@@ -3011,7 +3010,7 @@ mod tests {
         );
         // No config at all, as before the first settings set, has nothing to refuse.
         assert!(check(&Map::new()).is_ok());
-        // Every key the example config sets or shows commented out is one Whooper reads.
+        // Every key the example config sets or shows commented out is one Wooper reads.
         let example = fs::read_to_string(root().join("examples/config.example.toml")).unwrap();
         let uncommented: String = example
             .lines()

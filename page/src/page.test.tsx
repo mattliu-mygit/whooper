@@ -37,11 +37,11 @@ const enabled = (find: () => HTMLElement) =>
 const approved = (name: string) => screen.findByText(`Approved ${name}.`, {}, SLOW);
 
 const thread = (place: string) => screen.findByRole("region", { name: `Draft comment on ${place}` }, SLOW);
-// The changes the page asked whooper-draft for; a call with the run ID alone only reads the drafts.
+// The changes the page asked wooper-draft for; a call with the run ID alone only reads the drafts.
 const changes = (host: ReturnType<typeof renderWithFakeHost>) => host.calls("draft").filter((args) => args.length > 1);
 
-describe("Whooper's page with the fake host", () => {
-  it("shows the review Prompting Time opened, read with calls of Whooper's actions", async () => {
+describe("Wooper's page with the fake host", () => {
+  it("shows the review Prompting Time opened, read with calls of Wooper's actions", async () => {
     const host = renderWithFakeHost(OPEN);
     expect(await screen.findByRole("heading", { name: "refactor(cache): separate the cache configuration" })).toBeInTheDocument();
     // Prompting Time lists the reviews, so the page reads only the status and the review it opened.
@@ -60,7 +60,7 @@ describe("Whooper's page with the fake host", () => {
     await waitFor(() => expect(host.received.map((m) => m.type)).toEqual(["ready"]));
     await new Promise((resolve) => setTimeout(resolve, 0));
     flush();
-    expect(screen.queryByRole("main", { name: "Whooper's reviews" })).not.toBeInTheDocument();
+    expect(screen.queryByRole("main", { name: "Wooper's reviews" })).not.toBeInTheDocument();
     expect(screen.queryByRole("region", { name: "Needs you" })).not.toBeInTheDocument();
     expect(screen.queryByRole("button")).not.toBeInTheDocument();
   });
@@ -125,7 +125,7 @@ describe("Whooper's page with the fake host", () => {
     const toggle = within(nit).getByRole("button", { name: "Leave out" });
     fireEvent.click(toggle);
     expect(getStatus(nit)).toHaveTextContent("Leaving out…");
-    expect(nit).toHaveTextContent("Whooper's draft comment · nit · config_test.go:43 · left out");
+    expect(nit).toHaveTextContent("Wooper's draft comment · nit · config_test.go:43 · left out");
     expect(nit).toHaveClass("w-thread-folded");
     // What app.css shades a left-out card by, apart from the included ones.
     expect(nit).toHaveAttribute("data-included", "no");
@@ -171,18 +171,18 @@ describe("Whooper's page with the fake host", () => {
     expect(changes(host)).toEqual([[RUN, "text", "1", "**nit:** Use `t.Setenv` here."]]);
   }, 30_000);
 
-  it("says Failed: in red on the card when whooper-draft refuses a change, and shows the comment as it was", async () => {
-    renderWithFakeHost({ ...OPEN, refuse: (action, args) => (action === "draft" && args[1] === "leave-out" ? "whooper-draft: the drafts are busy" : null) });
+  it("says Failed: in red on the card when wooper-draft refuses a change, and shows the comment as it was", async () => {
+    renderWithFakeHost({ ...OPEN, refuse: (action, args) => (action === "draft" && args[1] === "leave-out" ? "wooper-draft: the drafts are busy" : null) });
     const nit = await thread("config_test.go:43");
     fireEvent.click(within(nit).getByRole("button", { name: "Leave out" }));
     const failed = await within(nit).findByRole("alert");
-    expect(failed).toHaveTextContent("Failed: whooper-draft: the drafts are busy");
+    expect(failed).toHaveTextContent("Failed: wooper-draft: the drafts are busy");
     expect(within(failed).getByText("Failed:").closest("[data-failed]")).not.toBeNull();
     await waitFor(() => expect(nit).toHaveTextContent("· included"));
     expect(within(screen.getByRole("region", { name: "Submit review" })).getByText("2 included · 0 left out")).toBeInTheDocument();
   }, 30_000);
 
-  it("discards the user's own comment with whooper draft remove: the card goes, the Submit count drops, and the bar says so", async () => {
+  it("discards the user's own comment with wooper draft remove: the card goes, the Submit count drops, and the bar says so", async () => {
     const host = renderWithFakeHost(OPEN);
     await thread("config_test.go:18");
     host.changeFromElsewhere(RUN, "add", "internal/cacheconfig/config_test.go", "RIGHT", "12", "Why a second bound?");
@@ -190,7 +190,7 @@ describe("Whooper's page with the fake host", () => {
     const bar = screen.getByRole("region", { name: "Submit review" });
     await waitFor(() => expect(within(bar).getByText("3 included · 0 left out")).toBeInTheDocument());
     expect(mine).toHaveTextContent("You · draft comment · config_test.go:12 · included");
-    // Whooper's findings have Leave out, not Discard.
+    // Wooper's findings have Leave out, not Discard.
     expect(within(await thread("config_test.go:18")).queryByRole("button", { name: "Discard" })).not.toBeInTheDocument();
 
     fireEvent.click(within(mine).getByRole("button", { name: "Discard" }));
@@ -202,16 +202,16 @@ describe("Whooper's page with the fake host", () => {
     expect(changes(host)).toEqual([[RUN, "remove", "you-1"]]);
   }, 30_000);
 
-  it("keeps the card and says Failed: in red when whooper draft remove refuses", async () => {
+  it("keeps the card and says Failed: in red when wooper draft remove refuses", async () => {
     const host = renderWithFakeHost({
       ...OPEN,
-      refuse: (action, args) => (action === "draft" && args[1] === "remove" ? "whooper-draft: the drafts are busy" : null),
+      refuse: (action, args) => (action === "draft" && args[1] === "remove" ? "wooper-draft: the drafts are busy" : null),
     });
     await thread("config_test.go:18");
     host.changeFromElsewhere(RUN, "add", "internal/cacheconfig/config_test.go", "RIGHT", "12", "Why a second bound?");
     const mine = await thread("config_test.go:12");
     fireEvent.click(within(mine).getByRole("button", { name: "Discard" }));
-    expect(await within(mine).findByRole("alert")).toHaveTextContent("Failed: whooper-draft: the drafts are busy");
+    expect(await within(mine).findByRole("alert")).toHaveTextContent("Failed: wooper-draft: the drafts are busy");
     expect(within(screen.getByRole("region", { name: "Submit review" })).getByText("3 included · 0 left out")).toBeInTheDocument();
     expect(mine).toHaveTextContent("You · draft comment · config_test.go:12 · included");
   }, 30_000);
@@ -250,14 +250,14 @@ describe("Whooper's page with the fake host", () => {
     expect(bodies.slice(-2)).toEqual(["Why a second bound?", "AI comment (vetted)\n\nIt caps retries at 3."]);
   }, 30_000);
 
-  it("shows whooper-draft's refusal in the thread and keeps the editor open", async () => {
+  it("shows wooper-draft's refusal in the thread and keeps the editor open", async () => {
     renderWithFakeHost(OPEN);
     const nit = await thread("config_test.go:18");
     fireEvent.click(within(nit).getByRole("button", { name: "Edit" }));
     fireEvent.input(within(nit).getByRole("textbox", { name: "Comment" }), { target: { value: "  " } });
     fireEvent.click(within(nit).getByRole("button", { name: "Save" }));
     expect(await within(nit).findByRole("alert")).toHaveTextContent(
-      "whooper-draft: the text is empty; to drop the comment, leave the finding out",
+      "wooper-draft: the text is empty; to drop the comment, leave the finding out",
     );
     expect(within(nit).getByRole("textbox", { name: "Comment" })).toHaveValue("  ");
   }, 30_000);
@@ -278,7 +278,7 @@ describe("Whooper's page with the fake host", () => {
     expect(await approved("example-org/widgets#101")).toBeInTheDocument();
     // The page passes the run ID alone; Prompting Time adds --print and --expect for its confirmation.
     expect(host.calls("submit")).toEqual([[RUN], [RUN]]);
-    // The confirmation showed whooper-submit's request: both nits, as one approval.
+    // The confirmation showed wooper-submit's request: both nits, as one approval.
     const shown = confirmSubmit.mock.calls[1][0] as string;
     const request = JSON.parse(shown.slice(shown.indexOf("{")));
     expect(request.event).toBe("APPROVE");
@@ -300,7 +300,7 @@ describe("Whooper's page with the fake host", () => {
     expect(within(locked).getByRole("button", { name: "Leave out" })).toHaveAccessibleDescription("The review was submitted, so its drafts no longer change.");
   }, 30_000);
 
-  it("names each @-mention whooper-submit refused, says backticks fix a handle that isn't a person, and posts once the user presses Post anyway", async () => {
+  it("names each @-mention wooper-submit refused, says backticks fix a handle that isn't a person, and posts once the user presses Post anyway", async () => {
     const confirmSubmit = vi.fn().mockResolvedValue(true);
     const host = renderWithFakeHost({ ...OPEN, confirmSubmit });
     const nit = await thread("config_test.go:18");
@@ -343,7 +343,7 @@ describe("Whooper's page with the fake host", () => {
     await waitFor(() => expect(changes(host)).toContainEqual([newest, "message", "Thanks @jordan"]));
 
     fireEvent.click(within(bar).getByRole("button", { name: "Submit review" }));
-    expect(await within(bar).findByText(/Whooper flagged /)).toBeInTheDocument();
+    expect(await within(bar).findByText(/Wooper flagged /)).toBeInTheDocument();
     // The buttons ask what to do, in place of Submit review and of a question line.
     expect(within(bar).queryByText(/Approve anyway, or post as a comment\?/)).not.toBeInTheDocument();
     expect(within(bar).queryByRole("button", { name: "Submit review" })).not.toBeInTheDocument();
@@ -362,19 +362,19 @@ describe("Whooper's page with the fake host", () => {
     fireEvent.click(within(bar).getByRole("radio", { name: "Approve" }));
     await waitFor(() => expect(within(bar).getByRole("radio", { name: "Approve" })).toBeChecked());
     fireEvent.click(await enabled(() => within(bar).getByRole("button", { name: "Submit review" })));
-    expect(await within(bar).findByText(/Whooper flagged /)).toBeInTheDocument();
+    expect(await within(bar).findByText(/Wooper flagged /)).toBeInTheDocument();
     expect(within(bar).queryByRole("button", { name: "Submit review" })).not.toBeInTheDocument();
 
     fireEvent.click(await enabled(() => within(bar).getByRole("radio", { name: "Comment" })));
     await waitFor(() => expect(within(bar).getByRole("radio", { name: "Comment" })).toBeChecked());
-    expect(within(bar).queryByText(/Whooper flagged /)).not.toBeInTheDocument();
+    expect(within(bar).queryByText(/Wooper flagged /)).not.toBeInTheDocument();
     expect(within(bar).queryByRole("button", { name: "Approve anyway" })).not.toBeInTheDocument();
     // Submit review comes back with the choice.
     await enabled(() => within(bar).getByRole("button", { name: "Submit review" }));
     expect(host.calls("submit")).toEqual([]);
   }, 30_000);
 
-  it("names the included comments outside the PR's change when whooper-submit refuses them, and submits once they're left out", async () => {
+  it("names the included comments outside the PR's change when wooper-submit refuses them, and submits once they're left out", async () => {
     const confirmSubmit = vi.fn().mockResolvedValue(true);
     // Finding 2 moved to line 30 of config_test.go, which the PR leaves alone, so the review run marked it outside the diff.
     const findings = reviewRecords().find((record) => record.run_id === RUN)!.findings!;
@@ -383,7 +383,7 @@ describe("Whooper's page with the fake host", () => {
     const outside = await thread("config_test.go:30");
     const bar = screen.getByRole("region", { name: "Submit review" });
     // The approval the safe run starts as leaves it out, since GitHub would refuse it, and its card says why.
-    expect(outside).toHaveTextContent("Whooper's draft comment · nit · config_test.go:30 · left out: line isn't in the PR's diff");
+    expect(outside).toHaveTextContent("Wooper's draft comment · nit · config_test.go:30 · left out: line isn't in the PR's diff");
     expect(within(bar).getByText("1 included · 1 left out")).toBeInTheDocument();
     // The user includes it anyway.
     fireEvent.click(within(outside).getByRole("button", { name: "Include" }));
@@ -434,7 +434,7 @@ describe("Whooper's page with the fake host", () => {
     fireEvent.click(await enabled(() => within(bar).getByRole("button", { name: "Submit review" })));
     // It goes back to the list, which says it posted.
     expect(await screen.findByText(/^Posted review for example-org\/widgets#\d+\.$/, {}, SLOW)).toBeInTheDocument();
-    // The confirmation showed whooper-submit's request: the message alone, as a comment review.
+    // The confirmation showed wooper-submit's request: the message alone, as a comment review.
     const shown = confirmSubmit.mock.calls[0][0] as string;
     const request = JSON.parse(shown.slice(shown.indexOf("{")));
     expect([request.event, request.body, request.comments]).toEqual(["COMMENT", "Thanks, nothing from me.", []]);
@@ -554,7 +554,7 @@ describe("Whooper's page with the fake host", () => {
     host.open("/reviews/20310727T005510Z-109");
     fireEvent.click(await screen.findByRole("link", { name: "gadgets#109" }));
     expect(await screen.findByRole("alert")).toHaveTextContent(
-      "Failed: Whooper's manifest does not list https://gist.github.com in page.open_urls, so Prompting Time did not open it.",
+      "Failed: Wooper's manifest does not list https://gist.github.com in page.open_urls, so Prompting Time did not open it.",
     );
     expect(host.opened).toEqual([]);
   });
@@ -579,7 +579,7 @@ describe("Whooper's page with the fake host", () => {
 
     fireEvent.click(await enabled(() => screen.getByRole("button", { name: "Rerun review" })));
     // The line says at once that the rerun is starting, then that it waits for a slot, with no Check
-    // now, since whooper run starts it without a round; the card says how it starts.
+    // now, since wooper run starts it without a round; the card says how it starts.
     expect(getStatus()).toHaveTextContent("Starting a rerun…");
     await waitFor(() => expect(getStatus()).toHaveTextContent(/^Queued a rerun; it starts as a slot frees\.$/));
     expect(screen.queryByRole("button", { name: "Check now" })).not.toBeInTheDocument();
@@ -608,12 +608,12 @@ describe("Whooper's page with the fake host", () => {
 
   it("shows where a review's whole error output is when it stopped at an unexpected error", async () => {
     const failed = "20310727T005510Z-109";
-    const log = "/state/runs/20310727T005510Z-109/whooper-review.log";
+    const log = "/state/runs/20310727T005510Z-109/wooper-review.log";
     renderWithFakeHost({
       openOnReady: `/reviews/${failed}`,
       shown: {
         [failed]: {
-          failure: `the review stopped at an unexpected error; see whooper-review's error output\n\nThe last lines of ${log}, which holds all it printed:\nfatal: unable to access 'https://github.com/sample-org/gadgets.git/'\n`,
+          failure: `the review stopped at an unexpected error; see wooper-review's error output\n\nThe last lines of ${log}, which holds all it printed:\nfatal: unable to access 'https://github.com/sample-org/gadgets.git/'\n`,
           failure_log: log,
           cause: { id: "unknown", summary: "The review stopped unexpectedly", scope: "pr" },
         },

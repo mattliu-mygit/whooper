@@ -31,7 +31,7 @@ For each ask, return in `asks`:
 - `pr_urls`: the pull requests and stacks the post asks the person, or the team in general, to
   review, each written as `https://github.com/<owner>/<repo>/pull/<number>` or
   `https://github.com/<owner>/<repo>/stack/<number>` with nothing after the number. Leave out Slack
-  message links: Whooper reads the message an ask links itself. An ask that links only a message
+  message links: Wooper reads the message an ask links itself. An ask that links only a message
   has an empty `pr_urls`.
   When the post gives different people different pull requests, return only the ones listed under
   the person's own mention. For example, a post that lists #1 and #2 under `<@OTHER_ID|Name>` and

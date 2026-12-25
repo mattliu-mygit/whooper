@@ -109,7 +109,7 @@ export function StepsView(props: { store: PageStore; shown: Shown }) {
     <section class="w-column" aria-label="How the review ran">
       <Show when={props.shown.activity} fallback={<p class="w-hint" role="status">Reading the steps…</p>}>
         {(steps) => (
-          <Show when={steps().length > 0} fallback={<p class="w-hint">This review ran before Whooper kept its steps.</p>}>
+          <Show when={steps().length > 0} fallback={<p class="w-hint">This review ran before Wooper kept its steps.</p>}>
             <ReviewSteps shown={props.shown} />
           </Show>
         )}

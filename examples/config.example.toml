@@ -1,12 +1,12 @@
-# Whooper's settings. Copy this file to ~/.config/whooper/config.toml (or set WHOOPER_CONFIG to its
+# Wooper's settings. Copy this file to ~/.config/wooper/config.toml (or set WOOPER_CONFIG to its
 # path) and replace every value. Everything that identifies you, your company, or your repos lives
 # here, not in the code. A line starting "# key =" shows an optional setting at its default; delete
-# the "# " to set it. Whooper refuses any key it doesn't read, naming it.
+# the "# " to set it. Wooper refuses any key it doesn't read, naming it.
 #
-# Whooper keeps no secret here or in the Keychain itself: it reads and posts on GitHub with gh's
+# Wooper keeps no secret here or in the Keychain itself: it reads and posts on GitHub with gh's
 # login (gh auth login), reads Slack with slackdump's (slackdump workspace new <name>), and each AI
 # with its own CLI's sign-in. Where reviews run on a provider, eevee's config names the provider
-# ([whooper] review, ask, and swarm), the provider's key, and each repo's environment file with its
+# ([wooper] review, ask, and swarm), the provider's key, and each repo's environment file with its
 # setup secrets: see eevee's scrubbed examples,
 # https://github.com/mattliu-mygit/rust-eevee/tree/main/examples.
 
@@ -34,7 +34,7 @@ slackdump_workspace = "example"    # the poll's slackdump login: slackdump works
 
 # Optional: run one job on another AI than the one ai names. The jobs are review, ask (answers your
 # questions about a review, with the AI's ask_model, else its review_model), poll (reads the Slack
-# ask channel), and rewrite_places (runs whooper explain-code). Claude and Codex show what they do as
+# ask channel), and rewrite_places (runs wooper explain-code). Claude and Codex show what they do as
 # they go; Devin shows its answer once done. Each left out runs on ai's AI.
 # [jobs]
 # review = "devin"
@@ -56,7 +56,7 @@ poll_model = "claude-haiku-5-5"
 # Claude review returns its findings as a structured answer, which only that run gives on this Mac.
 # review_level = "auto"
 # What the fix agent (Generate fixes) may do: "full" (the default on Claude and Devin; Codex's is
-# "auto", its sandbox) runs every command without asking, on this Mac, but what Whooper's deny list
+# "auto", its sandbox) runs every command without asking, on this Mac, but what Wooper's deny list
 # refuses (README.md, "What reviews and fixes may not do"); "ask" waits on your answer, in the fix
 # agent's chat, for each command its mode wouldn't run, such as installing, testing, or
 # committing; "auto" refuses those, as every other question's agent does. Each AI takes fixes_level.
@@ -67,17 +67,17 @@ poll_model = "claude-haiku-5-5"
 review_model = "claude-opus-5-5-high"
 # ask_model = "claude-opus-5-5-high-fast"
 poll_model = "claude-sonnet-5-5-low"
-# Where Whooper's Devin runs keep their sessions: "separate" (the default) in Whooper's own store,
+# Where Wooper's Devin runs keep their sessions: "separate" (the default) in Wooper's own store,
 # out of Devin Desktop's list; "delete" in yours, each deleted once no run needs it; "keep" in yours,
 # never deleted.
 # sessions = "separate"
 # fixes_level = "full"               # the fix agent's level, as for Claude above
-# Commands a review at review_level "auto" runs without asking you, added to Whooper's defaults
+# Commands a review at review_level "auto" runs without asking you, added to Wooper's defaults
 # (README.md, "What a Devin review runs without asking"); review_allow_replace = true replaces them.
 # review_allow = ["Exec(docker compose ps)"]
 # review_allow_replace = false
 # Reviews and the fix agent run at "full" by default: Devin's dangerous mode, asking nothing, with
-# Whooper's deny list. review_level = "auto" (smart mode) or "ask" asks you instead.
+# Wooper's deny list. review_level = "auto" (smart mode) or "ask" asks you instead.
 # review_level = "auto"
 # review_deny = ["Exec(terraform apply)"]   # added to the deny list; review_deny_replace replaces it
 # fixes_deny = ["Exec(terraform apply)"]
@@ -95,30 +95,30 @@ poll_model = "claude-sonnet-5-5-low"
 # fixes_level = "auto"             # Codex has no deny rules, so its fix agent never runs at "full"
 
 [poll]
-timeout_minutes = 10               # whooper-poll stops a poll run that runs longer, on any agent
+timeout_minutes = 10               # wooper-poll stops a poll run that runs longer, on any agent
 
 [review]
-timeout_minutes = 45               # whooper-review stops a review that runs longer, on any agent
+timeout_minutes = 45               # wooper-review stops a review that runs longer, on any agent
 local_parallel = 3                 # how many reviews a round runs at once on this Mac, 1 to 8
 # busy_load_per_cpu = 2.5          # above this 1-minute load per core, a round starts fewer at once
-provider_parallel = 5              # how many at once on the provider eevee's [whooper] review names, 1 to 32
+provider_parallel = 5              # how many at once on the provider eevee's [wooper] review names, 1 to 32
 # How long a review's sandbox on a provider stays after the review with no follow-up using it (the fix
-# agent's `whooper sandbox run`s, asks), 0 to 120 minutes; 0 keeps none. `whooper sandbox run`
+# agent's `wooper sandbox run`s, asks), 0 to 120 minutes; 0 keeps none. `wooper sandbox run`
 # sandboxes from a repo's store stay as long after their last check, at [check] resources (8 CPUs,
 # 16Gi by default).
 sandbox_keep_minutes = 10
 # How many sessions of the review agent each review runs at once, 1 to 4, each in its own checkouts
-# with its own setup script run. Whooper merges their findings by place without another model.
+# with its own setup script run. Wooper merges their findings by place without another model.
 sessions = 2
 # A review whose step shows no activity this long gets a warning on its row and one notification; when
-# its agent waits on a dropped connection, Whooper starts the agent again, at most twice.
+# its agent waits on a dropped connection, Wooper starts the agent again, at most twice.
 stall_minutes = 10
 # The untested-lines step's time limit, above 0 and at most 30 minutes. It runs beside the agent, so
 # what it takes comes out of neither timeout_minutes nor the agent's time.
 test_gaps_minutes = 10
-# Reviews build Go in their own GOCACHE, ~/.cache/whooper/go-build unless go_cache names another
+# Reviews build Go in their own GOCACHE, ~/.cache/wooper/go-build unless go_cache names another
 # folder, and a round trims it to 3/4 of go_cache_gb once it holds more, after each review.
-# go_cache = "~/.cache/whooper/go-build"
+# go_cache = "~/.cache/wooper/go-build"
 go_cache_gb = 8
 # Checkout folders keep the node_modules folders a setup script installs from one review to the next,
 # and a round deletes the least recently used ones once they hold more than node_modules_gb, and
@@ -133,7 +133,7 @@ skills = ["multi-angle-review", "code-shape-and-runtime-review"]
 # Without it, such a review fails, naming the setting, and a repo without a table isn't reviewed.
 # default_image = "registry.example.com/example-org/review-image:1"
 # Which reviews take a repo without a table while default_image is set: "asked", the default, only
-# those someone asked for (whooper request, a rerun, a Slack ask), so a plain GitHub review request
+# those someone asked for (wooper request, a rerun, a Slack ask), so a plain GitHub review request
 # of an unknown repo is dropped; "all", every review request too.
 # auto_environment = "asked"
 # Steps a review of a PR leaves out, from setup, gaps (untested lines), connections, examples, and
@@ -151,19 +151,19 @@ skip = ["gaps", "mutation"]
 # paths = ["frontends/**"]
 # skills = ["frontend-review"]
 
-# whooper sandbox run: the size of each sandbox it starts from a repo's dependency store, as
+# wooper sandbox run: the size of each sandbox it starts from a repo's dependency store, as
 # Kubernetes quantities.
 # [check.resources]
 # cpu = "8"
 # memory = "16Gi"
 
-# whooper backfill: how many days of each repo's default branch it fills in the clone's file
+# wooper backfill: how many days of each repo's default branch it fills in the clone's file
 # contents for, and the size in GB above which it drops the contents the clone fetched.
 # [cache]
 # history_days = 365
 # clone_gb = 2
 
-# Where skills come from. Whooper fetches repo at ref into ~/.cache/whooper/skills: a tag or commit
+# Where skills come from. Wooper fetches repo at ref into ~/.cache/wooper/skills: a tag or commit
 # once, a branch at each review. A skill in local_dir replaces the repository's skill of the same
 # name, and local_dir's other skills load too. repo = "" turns the repository off (needs local_dir).
 [skills]
@@ -172,22 +172,22 @@ ref = "v1"
 # local_dir = "~/.claude/skills"
 
 [ask]
-timeout_minutes = 30               # whooper-ask stops a run that takes longer to answer, on any agent;
+timeout_minutes = 30               # wooper-ask stops a run that takes longer to answer, on any agent;
                                    # at most 60, so it stops before Prompting Time's limit
-provider_snapshot_days = 14        # whooper clean --yes deletes a provider review's setup snapshot,
+provider_snapshot_days = 14        # wooper clean --yes deletes a provider review's setup snapshot,
                                    # which its asks run from there, once it is this many days old
 provider_idle_minutes = 15         # a conversation on a provider keeps its environment this long
                                    # after its last answer, then pauses: its edits and session are
                                    # saved, and the next message starts a new environment from them
 
-# Swarm: agents that each try to break a review's PR from one angle (whooper swarm's options override
+# Swarm: agents that each try to break a review's PR from one angle (wooper swarm's options override
 # these for one swarm). angles takes inputs, failures, concurrency, callers, trust, and tests.
 [swarm]
 agents = 4
 angles = ["inputs", "failures", "concurrency", "callers", "trust", "tests"]
 # timeout_minutes = 30             # each agent's limit; left out, [ask] timeout_minutes
 
-# whooper review-local-work: a review of work in one of your checkouts before it is a pull request
+# wooper review-local-work: a review of work in one of your checkouts before it is a pull request
 # (its options override these for one review). skip takes setup, gaps, connections, examples, mutation.
 [local]
 # base = "main"                    # what local work is compared to; left out, the default branch
@@ -200,20 +200,20 @@ swarm = 0                          # swarm agents to start once each local revie
 auto = true                        # start them after each review; false waits for Generate fixes
 timeout_minutes = 30               # each fix agent's limit, at most 60
 
-# When bin/whooper run polls: a round starts interval_minutes after the last one ended, at or after
+# When bin/wooper run polls: a round starts interval_minutes after the last one ended, at or after
 # start and before end (24-hour local times) on these days. These four are the defaults.
 [schedule]
 interval_minutes = 15
 start = "10:00"
 end = "18:00"                      # a round that starts before end may finish after it
 days = ["mon", "tue", "wed", "thu", "fri"]
-# Optional: a script whooper-round runs as <script> <title> <message> when a review finishes or
+# Optional: a script wooper-round runs as <script> <title> <message> when a review finishes or
 # fails, such as examples/notify.example.sh, which shows a macOS notification. Relative to this
 # file's directory.
 notify = "notify.sh"
 
 # A sync reads whether each listed review's pull request is open, merged, or closed, and whether it
-# has new commits; it only reads GitHub. Each round starts with one, and bin/whooper run syncs every
+# has new commits; it only reads GitHub. Each round starts with one, and bin/wooper run syncs every
 # interval_minutes besides, also outside the [schedule] hours; 0 syncs only at each round. The
 # review of a merged or closed pull request moves to Done. A re-review or
 # follow-up a sync queued starts once its pull request had no new commit, reply, conversation
@@ -223,7 +223,7 @@ notify = "notify.sh"
 interval_minutes = 15
 settle_minutes = 5
 
-# One table per repo Whooper reviews. Paths are relative to this file's directory. All three are
+# One table per repo Wooper reviews. Paths are relative to this file's directory. All three are
 # optional: setup and teardown run around each review (see examples/setup.example.sh), and notes
 # is Markdown added to the review prompt (see examples/repo-notes.example.md).
 [repos."example-org/example-repo"]

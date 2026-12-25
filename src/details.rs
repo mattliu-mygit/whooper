@@ -1,11 +1,11 @@
 //! A review's PR details, which the review page's PR tab shows: the PR's description, labels, base
 //! and head branches, reviewers and requested reviewers, and the CI checks on its head commit, saved
 //! as pr-details.json in the run folder, with the description as GitHub draws it in description/.
-//! whooper review saves them as it fetches the PR's conversation, whooper sync again for each newest
-//! review (src/sync.rs), and whooper details <run-id> when the page opens a review that has none or
+//! wooper review saves them as it fetches the PR's conversation, wooper sync again for each newest
+//! review (src/sync.rs), and wooper details <run-id> when the page opens a review that has none or
 //! the page's Refresh asks. Each reads GitHub with the user's gh login and posts nothing.
 //!
-//!   whooper details <run-id>
+//!   wooper details <run-id>
 
 use std::path::Path;
 use std::process::Command;
@@ -19,17 +19,17 @@ use crate::fsx::{self, Result, read_object, str_of};
 /// The file in a run folder that holds the PR's details.
 pub const FILE: &str = "pr-details.json";
 
-/// The fields of a GraphQL pullRequest that details_of reads beside CHECKS, which whooper sync asks
+/// The fields of a GraphQL pullRequest that details_of reads beside CHECKS, which wooper sync asks
 /// for beside its own. Each list is one page.
 pub const FIELDS: &str = "body bodyHTML labels(first: 50) { nodes { name } } baseRefName headRefName reviewRequests(first: 50) { nodes { requestedReviewer { __typename ... on User { login } ... on Bot { login } ... on Mannequin { login } ... on Team { combinedSlug } } } } latestReviews(first: 50) { nodes { author { login } state commit { oid } } }";
 
 /// The CI checks on the PR's head that details_of reads, as one page: a PR with more than 100 checks
 /// has a count of them but only the first 100, and the page links the rest on GitHub. GitHub takes
-/// about 0.4 seconds a PR to list 100 checks, far longer than the rest of FIELDS, so whooper sync
+/// about 0.4 seconds a PR to list 100 checks, far longer than the rest of FIELDS, so wooper sync
 /// asks for them in reads of their own, and only when CHECKS_STATE says they may have changed.
 pub const CHECKS: &str = "checksAt: commits(last: 1) { nodes { commit { oid statusCheckRollup { state contexts(first: 100) { totalCount nodes { __typename ... on CheckRun { name status conclusion detailsUrl title summary checkSuite { workflowRun { workflow { name } } } } ... on StatusContext { context state targetUrl description } } } } } } }";
 
-/// The head and the checks' overall state, which GitHub answers at once, for whooper sync to tell
+/// The head and the checks' overall state, which GitHub answers at once, for wooper sync to tell
 /// whether the checks it saved are still those on the PR's head.
 pub const CHECKS_STATE: &str =
     "checksAt: commits(last: 1) { nodes { commit { oid statusCheckRollup { state } } } }";
@@ -167,7 +167,7 @@ pub fn write(run: &Path, details: &Value) -> Result<()> {
     )?)
 }
 
-/// Whether the run folder holds the PR's details and its description, as a sync or whooper details
+/// Whether the run folder holds the PR's details and its description, as a sync or wooper details
 /// saves them.
 pub fn saved(run: &Path) -> bool {
     run.join(FILE).is_file() && crate::description::is_saved(run)
@@ -211,14 +211,14 @@ pub fn fetch(repo: &str, pr: i64) -> Result<std::result::Result<Value, String>> 
     }))
 }
 
-/// whooper details <run-id>: reads the details of the run's PR now, saves them in the run folder, and
+/// wooper details <run-id>: reads the details of the run's PR now, saves them in the run folder, and
 /// prints them; fails, keeping the details saved before, when the read fails.
 pub fn command(state: &Path, run_id: &str) -> Result<()> {
-    let run = crate::status::run_dir(state, run_id, "whooper-details")?;
+    let run = crate::status::run_dir(state, run_id, "wooper-details")?;
     let item = read_object(&run.join("run.json")).unwrap_or_default();
     let Some(repo) = str_of(&item, "repo") else {
         crate::fail!(
-            "whooper-details: run {run_id} names no repo, as it stopped before it wrote run.json"
+            "wooper-details: run {run_id} names no repo, as it stopped before it wrote run.json"
         );
     };
     let pr = item
@@ -232,7 +232,7 @@ pub fn command(state: &Path, run_id: &str) -> Result<()> {
             println!("{}", fsx::pretty(&details));
             Ok(())
         }
-        Err(why) => crate::fail!("whooper-details: couldn't read {repo}#{pr}: {why}"),
+        Err(why) => crate::fail!("wooper-details: couldn't read {repo}#{pr}: {why}"),
     }
 }
 

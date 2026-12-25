@@ -26,7 +26,7 @@ export function openReview(runId: string, shown: Partial<Shown> = {}, options: F
 }
 
 export const walkthrough = () => screen.findByRole("navigation", { name: "Walkthrough" }, SLOW);
-/** The Views menu's button, which shows once whooper-status lists the review. */
+/** The Views menu's button, which shows once wooper-status lists the review. */
 export const viewsButton = () => screen.findByRole("button", { name: /^Views/ }, SLOW);
 export const press = (key: string) => fireEvent.keyDown(document.body, { key });
 export const follows = (first: Node, second: Node) => Boolean(first.compareDocumentPosition(second) & Node.DOCUMENT_POSITION_FOLLOWING);

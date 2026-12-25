@@ -1,10 +1,10 @@
 //! Reviews on a provider (src/review/env_place.rs): eevee's config names a provider for
-//! `[whooper] review`, and the repo's environment file says how to make its environments. Whooper
+//! `[wooper] review`, and the repo's environment file says how to make its environments. Wooper
 //! prepares one setup environment (the checkouts and the repo's setup command, with the setup's
 //! secrets), snapshots /workspace, deletes it, and runs each agent step in an environment of its own
 //! from that snapshot, after the repo's start command, reading GitHub through a bridge to its broker.
 //!
-//! The provider is whooper-fake-provider, which runs each environment as a folder on this Mac, under
+//! The provider is wooper-fake-provider, which runs each environment as a folder on this Mac, under
 //! $FAKE_PROVIDER_ROOT, and records every message in provider.log. Its commands see this Mac's paths,
 //! so a stand-in finds the environment's /workspace at $FAKE_PROVIDER_ROOT/workspace. PATH holds only
 //! the stand-ins, /usr/bin:/bin, and /sbin, where macOS keeps the sha256sum eevee's session save
@@ -142,7 +142,7 @@ kill 'KILL', $child if $child;
 "#;
 
 /// Installs DEVIN_ACP as `devin`, with the stand-ins of the user switch (switch_stand_ins).
-pub(crate) fn devin_acp(w: &Whooper) {
+pub(crate) fn devin_acp(w: &Wooper) {
     fs::write(w.fakes.join("devin-acp.pl"), DEVIN_ACP).unwrap();
     w.fake("devin", "exec perl \"${0%/*}/devin-acp.pl\" \"$@\"");
     switch_stand_ins(w);
@@ -157,7 +157,7 @@ pub(crate) fn devin_acp(w: &Whooper) {
 /// nothing, but logs each folder it is given with its new owner (`10001:10001 /abs/folder`) to
 /// chown.log in the test's folder, which a stand-in agent reads to act as its user would there
 /// (agent_may_write).
-pub(crate) fn switch_stand_ins(w: &Whooper) {
+pub(crate) fn switch_stand_ins(w: &Wooper) {
     w.fake(
         "id",
         "case \"$1\" in -u|-g|-G) echo \"${STANDIN_UID:-0}\" ;; *) exit 1 ;; esac",
@@ -188,7 +188,7 @@ exit 0",
 /// A shell function for a stand-in agent, `agent_may_write <folder>`: true unless it runs as a
 /// user of its own (STANDIN_UID, which the stand-in `setpriv` sets) that `chown` never gave
 /// folder, as Linux refuses that user a folder root owns; it then says so as Linux would.
-pub(crate) fn agent_may_write(w: &Whooper) -> String {
+pub(crate) fn agent_may_write(w: &Wooper) -> String {
     format!(
         r#"agent_may_write() {{
   [ -z "$STANDIN_UID" ] && return 0
@@ -201,7 +201,7 @@ pub(crate) fn agent_may_write(w: &Whooper) -> String {
     )
 }
 
-/// Stops the hosts commands started for the chats of run's state, `whooper chat-host`, whose chats
+/// Stops the hosts commands started for the chats of run's state, `wooper chat-host`, whose chats
 /// on the provider save their sessions and delete their environments as it stops, and waits for
 /// them to end.
 pub(crate) fn stop_hosts(run: &Path) {
@@ -214,7 +214,7 @@ pub(crate) fn stop_hosts(run: &Path) {
     }
 }
 
-/// The processes of `whooper chat-host` that run for state.
+/// The processes of `wooper chat-host` that run for state.
 pub(crate) fn chat_hosts(state: &Path) -> Vec<i32> {
     fs::read_dir(state.join("chat-hosts"))
         .into_iter()
@@ -223,14 +223,14 @@ pub(crate) fn chat_hosts(state: &Path) -> Vec<i32> {
         .collect()
 }
 
-/// A Whooper whose reviews run on the fake provider, with PR 12 to review.
+/// A Wooper whose reviews run on the fake provider, with PR 12 to review.
 pub(crate) struct OnProvider {
-    pub(crate) w: Whooper,
+    pub(crate) w: Wooper,
     pub(crate) item: PathBuf,
 }
 
 impl OnProvider {
-    /// Whooper with eevee's config naming the fake provider for reviews and, unless environment is
+    /// Wooper with eevee's config naming the fake provider for reviews and, unless environment is
     /// None, the repo's environment file holding it.
     pub(crate) fn new(environment: Option<Value>) -> OnProvider {
         OnProvider::of(&[("a.txt", "1\n")], &[("a.txt", "2\n")], environment)
@@ -242,12 +242,12 @@ impl OnProvider {
         head: &[(&str, &str)],
         environment: Option<Value>,
     ) -> OnProvider {
-        OnProvider::on(Whooper::new(), base, head, environment)
+        OnProvider::on(Wooper::new(), base, head, environment)
     }
 
     /// of, with w, whose origin folder may already hold files for the base commit.
     pub(crate) fn on(
-        w: Whooper,
+        w: Wooper,
         base: &[(&str, &str)],
         head: &[(&str, &str)],
         environment: Option<Value>,
@@ -257,8 +257,8 @@ impl OnProvider {
         fs::write(
             w.root().join("eevee.toml"),
             format!(
-                "[providers.fake]\ncommand = [\"{}\"]\n\n[whooper]\nreview = \"fake\"\n\n[stores]\nbuild = \"fake\"\nremote = \"file://{}/origin\"\n",
-                env!("CARGO_BIN_EXE_whooper-fake-provider"),
+                "[providers.fake]\ncommand = [\"{}\"]\n\n[wooper]\nreview = \"fake\"\n\n[stores]\nbuild = \"fake\"\nremote = \"file://{}/origin\"\n",
+                env!("CARGO_BIN_EXE_wooper-fake-provider"),
                 w.root().display()
             ),
         )
@@ -302,7 +302,7 @@ impl OnProvider {
         self.command().output_locked().unwrap()
     }
 
-    /// Every message whooper sent the provider, or the provider sent back, as JSON.
+    /// Every message wooper sent the provider, or the provider sent back, as JSON.
     pub(crate) fn messages(&self) -> Vec<(char, Value)> {
         fs::read_to_string(self.w.root().join("provider.log"))
             .unwrap_or_default()
@@ -317,7 +317,7 @@ impl OnProvider {
             .collect()
     }
 
-    /// The params of each request whooper sent with method.
+    /// The params of each request wooper sent with method.
     pub(crate) fn sent(&self, method: &str) -> Vec<Value> {
         self.messages()
             .into_iter()
@@ -347,14 +347,14 @@ impl OnProvider {
 }
 
 /// Where eevee keeps the test repo's environment file: environments/ beside eevee.toml.
-pub(crate) fn environment_path(w: &Whooper) -> PathBuf {
+pub(crate) fn environment_path(w: &Wooper) -> PathBuf {
     let path = w.root().join("environments/sample-org/plain-repo.json");
     fs::create_dir_all(path.parent().unwrap()).unwrap();
     path
 }
 
 /// Writes environment as the test repo's environment file in eevee's folder.
-pub(crate) fn write_environment(w: &Whooper, environment: &Value) {
+pub(crate) fn write_environment(w: &Wooper, environment: &Value) {
     let path = environment_path(w);
     fs::create_dir_all(path.parent().unwrap()).unwrap();
     fs::write(path, environment.to_string()).unwrap();
@@ -364,7 +364,7 @@ pub(crate) fn write_environment(w: &Whooper, environment: &Value) {
 /// the Go module proxy, and whose review environments reach nothing more than the agent's service.
 pub(crate) fn environment(setup: &str, start: &str) -> Value {
     json!({
-        "image": "registry.example.com/whooper-review:1",
+        "image": "registry.example.com/wooper-review:1",
         "setup": setup,
         "setup_secrets": ["GITHUB_READ_TOKEN"],
         "setup_network": {"mode": "allow", "hosts": ["proxy.golang.org"]},
@@ -375,9 +375,9 @@ pub(crate) fn environment(setup: &str, start: &str) -> Value {
 
 /// Has claude answer the review run, after running review, a line of sh run in the environment;
 /// its overview and log go in the run directory there, as the prompt says.
-pub(crate) fn agent(w: &Whooper, review: &str) {
+pub(crate) fn agent(w: &Wooper, review: &str) {
     w.fake_claude(&format!(
-        "run=\"$FAKE_PROVIDER_ROOT$WHOOPER_RUN\"; cat > \"${{0%/*}}/prompt-seen\"; {review}\n    echo '# Log' > \"$run/log.md\";"
+        "run=\"$FAKE_PROVIDER_ROOT$WOOPER_RUN\"; cat > \"${{0%/*}}/prompt-seen\"; {review}\n    echo '# Log' > \"$run/log.md\";"
     ));
 }
 
@@ -400,7 +400,7 @@ fn a_review_on_a_provider_runs_setup_once_and_each_agent_step_from_its_snapshot(
     agent(
         &p.w,
         &format!(
-            "cat \"$FAKE_PROVIDER_ROOT/workspace/deps.txt\" \"$FAKE_PROVIDER_ROOT$WHOOPER_HEAD/a.txt\" \"$FAKE_PROVIDER_ROOT$WHOOPER_BASE/a.txt\" > '{fakes}/seen'; git -C \"$FAKE_PROVIDER_ROOT$WHOOPER_HEAD\" diff --stat HEAD \"$(git -C \"$FAKE_PROVIDER_ROOT$WHOOPER_BASE\" rev-parse HEAD)\" > '{fakes}/seen-diff'; cp \"$FAKE_PROVIDER_ROOT$WHOOPER_RUN/diff.patch\" '{fakes}/seen-patch';"
+            "cat \"$FAKE_PROVIDER_ROOT/workspace/deps.txt\" \"$FAKE_PROVIDER_ROOT$WOOPER_HEAD/a.txt\" \"$FAKE_PROVIDER_ROOT$WOOPER_BASE/a.txt\" > '{fakes}/seen'; git -C \"$FAKE_PROVIDER_ROOT$WOOPER_HEAD\" diff --stat HEAD \"$(git -C \"$FAKE_PROVIDER_ROOT$WOOPER_BASE\" rev-parse HEAD)\" > '{fakes}/seen-diff'; cp \"$FAKE_PROVIDER_ROOT$WOOPER_RUN/diff.patch\" '{fakes}/seen-patch';"
         ),
     );
     let out = p.review();
@@ -430,7 +430,7 @@ fn a_review_on_a_provider_runs_setup_once_and_each_agent_step_from_its_snapshot(
         prompt.contains("checked out in /workspace/base"),
         "{prompt}"
     );
-    assert!(prompt.contains("Run directory: /whooper/run."), "{prompt}");
+    assert!(prompt.contains("Run directory: /wooper/run."), "{prompt}");
     assert!(
         prompt.contains("The dependencies are in /workspace/deps.txt."),
         "{prompt}"
@@ -466,7 +466,7 @@ fn a_review_on_a_provider_runs_setup_once_and_each_agent_step_from_its_snapshot(
     assert_eq!(setup["definition"]["workdir"], "/workspace");
     assert_eq!(
         setup["definition"]["image"],
-        "registry.example.com/whooper-review:1"
+        "registry.example.com/wooper-review:1"
     );
     assert_eq!(
         setup["definition"]["network"],
@@ -505,7 +505,7 @@ fn a_review_on_a_provider_runs_setup_once_and_each_agent_step_from_its_snapshot(
     );
     for (created, phase) in [(setup, "setup"), (step, "sandbox")] {
         let labels = &created["labels"];
-        assert_eq!(labels["product"], "whooper", "{labels}");
+        assert_eq!(labels["product"], "wooper", "{labels}");
         assert_eq!(labels["run"], run_id, "{labels}");
         assert_eq!(labels["phase"], phase, "{labels}");
         assert_eq!(labels["job"], "review", "{labels}");
@@ -532,13 +532,13 @@ fn a_review_on_a_provider_runs_setup_once_and_each_agent_step_from_its_snapshot(
         json!({"checkouts": "provider", "setup": "provider", "agent": "provider",
                "connections": "this Mac", "examples": "provider"})
     );
-    // whooper status passes the provider on, which the page marks the review with.
+    // wooper status passes the provider on, which the page marks the review with.
     assert_eq!(p.w.status()["reviews"][0]["provider"], "fake");
 }
 
 #[test]
 fn the_setup_secret_reaches_only_the_setup_environment() {
-    let root_file = |name: &str| format!("'$WHOOPER_TEST_ROOT/{name}'");
+    let root_file = |name: &str| format!("'$WOOPER_TEST_ROOT/{name}'");
     let p = OnProvider::new(Some(environment(
         &format!(
             "printf %s \"$GITHUB_READ_TOKEN\" > {}",
@@ -551,12 +551,12 @@ fn the_setup_secret_reaches_only_the_setup_environment() {
     let env = environment_path(&p.w);
     let text = fs::read_to_string(&env)
         .unwrap()
-        .replace("$WHOOPER_TEST_ROOT", &root);
+        .replace("$WOOPER_TEST_ROOT", &root);
     fs::write(&env, text).unwrap();
     agent(
         &p.w,
         &format!(
-            "env > '{root}/agent-env'; grep -r -D skip '{SETUP_SECRET}' \"$FAKE_PROVIDER_ROOT/workspace\" \"$FAKE_PROVIDER_ROOT/whooper\" . > '{root}/agent-grep' 2>&1; echo \"grep $?\" >> '{root}/agent-grep';"
+            "env > '{root}/agent-env'; grep -r -D skip '{SETUP_SECRET}' \"$FAKE_PROVIDER_ROOT/workspace\" \"$FAKE_PROVIDER_ROOT/wooper\" . > '{root}/agent-grep' 2>&1; echo \"grep $?\" >> '{root}/agent-grep';"
         ),
     );
     let run = reviewed(&p.review());
@@ -608,7 +608,7 @@ fn the_agent_reads_github_through_the_bridge_and_the_allowlist() {
     agent(
         &p.w,
         &format!(
-            "gh=\"$FAKE_PROVIDER_ROOT/whooper/bin/gh\"; \"$gh\" pr view 12 -R {REPO} --json title > '{root}/read' 2>&1; echo \"read $?\" >> '{root}/read'; \"$gh\" pr comment 12 -R {REPO} --body hi > '{root}/write' 2>&1; echo \"write $?\" >> '{root}/write'; \"$FAKE_PROVIDER_ROOT/whooper/bin/ask-read\" pr {REPO} 12 > '{root}/pr' 2>&1; echo \"pr $?\" >> '{root}/pr';"
+            "gh=\"$FAKE_PROVIDER_ROOT/wooper/bin/gh\"; \"$gh\" pr view 12 -R {REPO} --json title > '{root}/read' 2>&1; echo \"read $?\" >> '{root}/read'; \"$gh\" pr comment 12 -R {REPO} --body hi > '{root}/write' 2>&1; echo \"write $?\" >> '{root}/write'; \"$FAKE_PROVIDER_ROOT/wooper/bin/ask-read\" pr {REPO} 12 > '{root}/pr' 2>&1; echo \"pr $?\" >> '{root}/pr';"
         ),
     );
     let run = reviewed(&p.review());
@@ -619,7 +619,7 @@ fn the_agent_reads_github_through_the_bridge_and_the_allowlist() {
     let write = fs::read_to_string(p.w.root().join("write")).unwrap();
     assert!(write.ends_with("write 2\n"), "{write}");
     assert!(
-        write.contains("gh pr comment is not a read Whooper makes for agents"),
+        write.contains("gh pr comment is not a read Wooper makes for agents"),
         "{write}"
     );
     // ask-read pr checks a PR out on this Mac, where the environment can't read it.
@@ -690,7 +690,7 @@ fn a_review_on_a_provider_records_its_sandboxs_peak_memory_at_teardown() {
     environment["work_resources"] = json!({"cpu": "4", "memory": "6Gi"});
     let p = OnProvider::new(Some(environment));
     agent(&p.w, "");
-    // The sandbox's cgroup, as cgroup v2 lays it out (WHOOPER_CGROUP stands for /sys/fs/cgroup).
+    // The sandbox's cgroup, as cgroup v2 lays it out (WOOPER_CGROUP stands for /sys/fs/cgroup).
     let cgroup = p.w.root().join("cgroup");
     fs::create_dir_all(&cgroup).unwrap();
     fs::write(cgroup.join("memory.peak"), "3543348019\n").unwrap();
@@ -701,7 +701,7 @@ fn a_review_on_a_provider_records_its_sandboxs_peak_memory_at_teardown() {
     .unwrap();
     let run = reviewed(
         &p.command()
-            .env("WHOOPER_CGROUP", &cgroup)
+            .env("WOOPER_CGROUP", &cgroup)
             .output_locked()
             .unwrap(),
     );
@@ -751,10 +751,10 @@ fn heavy_go_commands_in_the_reviews_sandbox_run_one_at_a_time_with_gomemlimit() 
         ),
     );
     reviewed(&p.review());
-    // The sandbox's go is Whooper's, which ran the agent's go test and go build one at a time,
+    // The sandbox's go is Wooper's, which ran the agent's go test and go build one at a time,
     // and go run after them, each with a quarter of the sandbox's 32 GiB.
     let go = fs::read_to_string(p.w.fakes.join("go")).unwrap();
-    assert!(go.contains("WHOOPER_GO_HELD"), "{go}");
+    assert!(go.contains("WOOPER_GO_HELD"), "{go}");
     let lines = fs::read_to_string(&log).unwrap();
     // The setup's `go env`, which checks where Go's caches are, ran before it, with neither.
     assert_eq!(
@@ -770,7 +770,7 @@ fn heavy_go_commands_in_the_reviews_sandbox_run_one_at_a_time_with_gomemlimit() 
     }
     assert_eq!(lines[4], "start run 8GiB");
     let waited = fs::read_to_string(p.w.fakes.join("waited")).unwrap_or_default();
-    assert!(waited.matches("whooper: waiting").count() <= 1, "{waited}");
+    assert!(waited.matches("wooper: waiting").count() <= 1, "{waited}");
     let run_waited = fs::read_to_string(p.w.fakes.join("run-waited")).unwrap();
     assert!(run_waited.is_empty(), "{run_waited}");
 }
@@ -809,14 +809,14 @@ fn what_start_leaves_running_in_the_background_is_still_running_when_the_agent_s
 #[test]
 fn stopping_during_setup_deletes_everything_within_30_seconds() {
     let p = OnProvider::new(Some(environment(
-        "echo $$ > \"$WHOOPER_TEST_ROOT/setup.pid\"; exec sleep 600",
+        "echo $$ > \"$WOOPER_TEST_ROOT/setup.pid\"; exec sleep 600",
         "true",
     )));
     let root = p.w.root();
     let env = environment_path(&p.w);
     let text = fs::read_to_string(&env)
         .unwrap()
-        .replace("$WHOOPER_TEST_ROOT", &root.display().to_string());
+        .replace("$WOOPER_TEST_ROOT", &root.display().to_string());
     fs::write(&env, text).unwrap();
     agent(&p.w, "");
     let log = fs::File::create(root.join("log")).unwrap();
@@ -843,12 +843,12 @@ fn stopping_during_setup_deletes_everything_within_30_seconds() {
     assert_eq!(ran["place"].get("snapshot"), None);
 }
 
-/// The review's progress, as whooper status gives it, once it lists the review.
+/// The review's progress, as wooper status gives it, once it lists the review.
 fn progress(p: &OnProvider) -> Value {
     p.w.status()["reviews"][0]["progress"].clone()
 }
 
-/// The words of the review's row in whooper status's items, while it runs.
+/// The words of the review's row in wooper status's items, while it runs.
 fn progress_words(p: &OnProvider) -> String {
     let status = p.w.status();
     status["items"]
@@ -865,8 +865,8 @@ fn progress_words(p: &OnProvider) -> String {
 fn the_setups_output_shows_in_the_reviews_progress_as_it_runs_with_its_secrets_replaced() {
     // The setup prints a line with its secret, then one on stderr, each time waiting for the test.
     let p = OnProvider::new(Some(environment(
-        "echo \"token $GITHUB_READ_TOKEN\"; until [ -e \"$WHOOPER_TEST_ROOT/go1\" ]; do sleep 0.1; done; \
-         echo 'Frontend: bun install' >&2; until [ -e \"$WHOOPER_TEST_ROOT/go2\" ]; do sleep 0.1; done; echo done",
+        "echo \"token $GITHUB_READ_TOKEN\"; until [ -e \"$WOOPER_TEST_ROOT/go1\" ]; do sleep 0.1; done; \
+         echo 'Frontend: bun install' >&2; until [ -e \"$WOOPER_TEST_ROOT/go2\" ]; do sleep 0.1; done; echo done",
         "true",
     )));
     rooted(&p);
@@ -917,7 +917,7 @@ fn a_setup_that_goes_quiet_shows_no_progress_with_its_last_line_if_it_printed_on
         // Online, whatever this Mac's connection, so the stall says no progress, not Offline.
         let mut review = Started::spawn(
             p.command()
-                .env("WHOOPER_NET_CHECK", "/usr/bin/true")
+                .env("WOOPER_NET_CHECK", "/usr/bin/true")
                 .stdout(log.try_clone().unwrap())
                 .stderr(log),
         );
@@ -1007,16 +1007,16 @@ fn a_review_of_a_repo_on_a_provider_without_an_environment_file_is_refused_namin
 }
 
 #[test]
-fn whooper_clean_deletes_what_a_killed_review_left_on_its_provider() {
+fn wooper_clean_deletes_what_a_killed_review_left_on_its_provider() {
     let p = OnProvider::new(Some(environment(
-        "echo $$ > \"$WHOOPER_TEST_ROOT/setup.pid\"; exec sleep 600",
+        "echo $$ > \"$WOOPER_TEST_ROOT/setup.pid\"; exec sleep 600",
         "true",
     )));
     let root = p.w.root();
     let env = environment_path(&p.w);
     let text = fs::read_to_string(&env)
         .unwrap()
-        .replace("$WHOOPER_TEST_ROOT", &root.display().to_string());
+        .replace("$WOOPER_TEST_ROOT", &root.display().to_string());
     fs::write(&env, text).unwrap();
     agent(&p.w, "");
     let mut review = Started::spawn(p.command().stdout(std::process::Stdio::null()));
@@ -1091,10 +1091,10 @@ while [ $# -gt 1 ]; do case "$1" in
   --config) cp "$FAKE_PROVIDER_ROOT$2" "${0%/*}/provider-config.json" ;;
   --prompt-file) cp "$FAKE_PROVIDER_ROOT$2" "${0%/*}/provider-prompt.txt" ;;
 esac; shift; done
-cp "${0%/*}/findings.json" "$FAKE_PROVIDER_ROOT$WHOOPER_RUN/findings.json"
+cp "${0%/*}/findings.json" "$FAKE_PROVIDER_ROOT$WOOPER_RUN/findings.json"
 echo '{"session_id": "s", "steps": []}' > "$FAKE_PROVIDER_ROOT$export""#,
     );
-    p.w.fake_codex(r#"cp "${0%/*}/findings.json" "$FAKE_PROVIDER_ROOT$WHOOPER_RUN/findings.json""#);
+    p.w.fake_codex(r#"cp "${0%/*}/findings.json" "$FAKE_PROVIDER_ROOT$WOOPER_RUN/findings.json""#);
     // Devin runs on a provider only at full: at auto it writes only where it starts.
     p.w.set_config(
         "[agents.devin]\n",
@@ -1146,7 +1146,7 @@ echo '{"session_id": "s", "steps": []}' > "$FAKE_PROVIDER_ROOT$export""#,
         // The next CLI's review leaves only its own.
         let id = run.file_name().unwrap().to_str().unwrap();
         assert!(
-            p.whooper(&["clean", "--run", id])
+            p.wooper(&["clean", "--run", id])
                 .status_locked()
                 .unwrap()
                 .success()
@@ -1154,12 +1154,12 @@ echo '{"session_id": "s", "steps": []}' > "$FAKE_PROVIDER_ROOT$export""#,
     }
 }
 
-/// The environment file at environment, with the test's folder for $WHOOPER_TEST_ROOT in its commands.
+/// The environment file at environment, with the test's folder for $WOOPER_TEST_ROOT in its commands.
 pub(crate) fn rooted(p: &OnProvider) {
     let env = environment_path(&p.w);
     let text = fs::read_to_string(&env)
         .unwrap()
-        .replace("$WHOOPER_TEST_ROOT", &p.w.root().display().to_string());
+        .replace("$WOOPER_TEST_ROOT", &p.w.root().display().to_string());
     fs::write(&env, text).unwrap();
 }
 
@@ -1177,8 +1177,8 @@ fn texts(folder: &Path) -> Vec<(PathBuf, String)> {
     found
 }
 
-/// Fails unless nothing on this Mac that Whooper wrote holds the setup's secret: the run directory,
-/// what Whooper printed, and every message to and from the provider.
+/// Fails unless nothing on this Mac that Wooper wrote holds the setup's secret: the run directory,
+/// what Wooper printed, and every message to and from the provider.
 fn secret_kept_out(p: &OnProvider, out: &Output) {
     let runs = p.w.state.join("runs");
     for (path, text) in texts(&runs) {
@@ -1202,11 +1202,11 @@ pub(crate) fn only_run(p: &OnProvider) -> PathBuf {
 
 #[test]
 fn a_repository_over_one_puts_64_mib_goes_in_parts_that_the_checkouts_join() {
-    // Parts of 1 MiB here (WHOOPER_PUT_PART_BYTES) stand for the 64 MiB one put may carry, which a
+    // Parts of 1 MiB here (WOOPER_PUT_PART_BYTES) stand for the 64 MiB one put may carry, which a
     // unit test holds a whole part's tar to (env_place::tests): 1.5 MiB of bytes git can't
     // compress, in the merge base and so the head, puts the shallow repository's tar over one part.
     const PART: usize = 1024 * 1024;
-    let w = Whooper::new();
+    let w = Wooper::new();
     let origin = w.root().join("origin");
     fs::create_dir_all(&origin).unwrap();
     let mut x: u64 = 0x9E37_79B9_7F4A_7C15;
@@ -1232,7 +1232,7 @@ fn a_repository_over_one_puts_64_mib_goes_in_parts_that_the_checkouts_join() {
     );
     let out = p
         .command()
-        .env("WHOOPER_PUT_PART_BYTES", PART.to_string())
+        .env("WOOPER_PUT_PART_BYTES", PART.to_string())
         .output_locked()
         .unwrap();
     let err = String::from_utf8_lossy(&out.stderr);
@@ -1243,13 +1243,13 @@ fn a_repository_over_one_puts_64_mib_goes_in_parts_that_the_checkouts_join() {
     let setup = fs::read_to_string(only_run(&p).join("setup.log")).unwrap();
     assert!(setup.contains(&big.len().to_string()), "{setup}");
     assert!(setup.contains("same\n"), "{setup}");
-    assert!(!setup.contains(".whooper-repo"), "{setup}");
+    assert!(!setup.contains(".wooper-repo"), "{setup}");
     // Two puts, each a part and its tar's wrapping.
     let puts: Vec<usize> = p
         .messages()
         .into_iter()
         .filter(|(way, m)| {
-            *way == '>' && m["method"] == "put" && m["params"]["path"] == "/workspace/.whooper-repo"
+            *way == '>' && m["method"] == "put" && m["params"]["path"] == "/workspace/.wooper-repo"
         })
         .map(|(_, m)| m["params"]["tar_base64"].as_str().unwrap().len() / 4 * 3)
         .collect();
@@ -1355,7 +1355,7 @@ fn a_setup_that_leaves_its_secret_in_the_workspace_fails_naming_the_file_but_not
 #[test]
 fn the_setup_secrets_reach_no_environment_when_no_setup_command_runs() {
     let p = OnProvider::new(Some(json!({
-        "image": "registry.example.com/whooper-review:1",
+        "image": "registry.example.com/wooper-review:1",
         "setup_secrets": ["GITHUB_READ_TOKEN"],
     })));
     agent(&p.w, "");
@@ -1387,8 +1387,8 @@ fn minting(p: &OnProvider, setup: &str, body: &str, fix: Option<&str>) {
     rooted(p);
 }
 
-/// Fails unless nothing on this Mac that Whooper wrote holds the minted secret as it is: the run
-/// directory, what Whooper printed, and every message to and from the provider but the setup
+/// Fails unless nothing on this Mac that Wooper wrote holds the minted secret as it is: the run
+/// directory, what Wooper printed, and every message to and from the provider but the setup
 /// command's input, which carries it base64-encoded.
 fn minted_kept_out(p: &OnProvider, out: &Output) {
     for (path, text) in texts(&p.w.state) {
@@ -1406,7 +1406,7 @@ fn a_minted_setup_secret_reaches_only_the_setup_command() {
     let p = OnProvider::new(Some(environment("true", "true")));
     minting(
         &p,
-        "printf %s \"$MINTED_TOKEN\" > '$WHOOPER_TEST_ROOT/setup-saw'; echo \"token $MINTED_TOKEN\"; echo \"err $MINTED_TOKEN\" >&2",
+        "printf %s \"$MINTED_TOKEN\" > '$WOOPER_TEST_ROOT/setup-saw'; echo \"token $MINTED_TOKEN\"; echo \"err $MINTED_TOKEN\" >&2",
         &format!("echo '  {MINTED_SECRET}  '"),
         None,
     );
@@ -1414,7 +1414,7 @@ fn a_minted_setup_secret_reaches_only_the_setup_command() {
     agent(
         &p.w,
         &format!(
-            "env > '{root}/agent-env'; grep -r -D skip '{MINTED_SECRET}' \"$FAKE_PROVIDER_ROOT/workspace\" \"$FAKE_PROVIDER_ROOT/whooper\" . > '{root}/agent-grep' 2>&1; echo \"grep $?\" >> '{root}/agent-grep';"
+            "env > '{root}/agent-env'; grep -r -D skip '{MINTED_SECRET}' \"$FAKE_PROVIDER_ROOT/workspace\" \"$FAKE_PROVIDER_ROOT/wooper\" . > '{root}/agent-grep' 2>&1; echo \"grep $?\" >> '{root}/agent-grep';"
         ),
     );
     let out = p.review();
@@ -1645,7 +1645,7 @@ fn a_review_on_a_provider_runs_at_its_review_level_in_the_head_checkout() {
     let mode = args.iter().position(|a| *a == "--permission-mode").unwrap();
     assert_eq!(args[mode + 1], "auto");
     let add = args.iter().position(|a| *a == "--add-dir").unwrap();
-    assert_eq!(args[add + 1], "/whooper/run", "{args:?}");
+    assert_eq!(args[add + 1], "/wooper/run", "{args:?}");
     let cwd = fs::read_to_string(p.w.root().join("claude-cwd")).unwrap();
     assert!(cwd.trim_end().ends_with("/root/workspace/head"), "{cwd}");
 }
@@ -1694,12 +1694,12 @@ fn a_devin_review_at_auto_on_a_provider_is_refused_at_start_saying_what_to_set()
 }
 
 /// The words a job on the fake provider fails with when the review image lacks Claude's CLI.
-pub(crate) const NO_CLAUDE: &str = "Claude Code isn't in the review image `registry.example.com/whooper-review:1` (no `claude` on its PATH)";
+pub(crate) const NO_CLAUDE: &str = "Claude Code isn't in the review image `registry.example.com/wooper-review:1` (no `claude` on its PATH)";
 
 #[test]
 fn a_review_whose_image_lacks_its_cli_is_refused_before_the_setup_runs() {
     let p = OnProvider::new(Some(environment(
-        "touch '$WHOOPER_TEST_ROOT/setup-ran'",
+        "touch '$WOOPER_TEST_ROOT/setup-ran'",
         "true",
     )));
     rooted(&p);
@@ -1725,7 +1725,7 @@ fn an_agent_step_whose_environment_lacks_its_cli_says_so() {
     // would for a review that starts from a snapshot with no setup of its own: the agent step's
     // own check says why, rather than its CLI exiting 127.
     let p = OnProvider::new(Some(environment(
-        "rm -f '$WHOOPER_TEST_ROOT/bin/claude'",
+        "rm -f '$WOOPER_TEST_ROOT/bin/claude'",
         "true",
     )));
     rooted(&p);
@@ -1753,7 +1753,7 @@ fn a_review_at_full_on_a_provider_warns_that_an_allowed_host_could_receive_the_m
         "[agents.codex]\nreview_model = \"m\"\nreview_level = \"full\"\n\n[review]\n",
     );
     p.w.fake_codex(
-        r#"echo '{"status": "reviewed", "skip_reason": "", "findings": [], "approval": {"verdict": "approve_once_ci_passes", "reason": "r"}}' > "$FAKE_PROVIDER_ROOT$WHOOPER_RUN/findings.json""#,
+        r#"echo '{"status": "reviewed", "skip_reason": "", "findings": [], "approval": {"verdict": "approve_once_ci_passes", "reason": "r"}}' > "$FAKE_PROVIDER_ROOT$WOOPER_RUN/findings.json""#,
     );
     let out = p
         .command()
@@ -1767,7 +1767,7 @@ fn a_review_at_full_on_a_provider_warns_that_an_allowed_host_could_receive_the_m
     let err = String::from_utf8_lossy(&out.stderr);
     assert_eq!(
         err.matches(
-            "whooper: warning: reviews run on provider fake at [agents.codex] review_level full"
+            "wooper: warning: reviews run on provider fake at [agents.codex] review_level full"
         )
         .count(),
         1,
@@ -1802,7 +1802,7 @@ pub(crate) const PRICES_PR: &str = "package prices\n\n// Clamp keeps n at or und
     ignore = "eevee's check of the steps' user reads /proc, where the fake provider's commands all run as this test's user"
 )]
 fn the_steps_and_teardown_run_in_the_reviews_sandbox_from_the_snapshot_at_its_resources() {
-    let w = Whooper::new();
+    let w = Wooper::new();
     let (item, _) = w.pull_request(
         &[("go.mod", GO_MOD), ("prices/prices.go", PRICES)],
         &[("go.mod", GO_MOD), ("prices/prices.go", PRICES_PR)],
@@ -1810,8 +1810,8 @@ fn the_steps_and_teardown_run_in_the_reviews_sandbox_from_the_snapshot_at_its_re
     fs::write(
         w.root().join("eevee.toml"),
         format!(
-            "[providers.fake]\ncommand = [\"{}\"]\n\n[whooper]\nreview = \"fake\"\n",
-            env!("CARGO_BIN_EXE_whooper-fake-provider")
+            "[providers.fake]\ncommand = [\"{}\"]\n\n[wooper]\nreview = \"fake\"\n",
+            env!("CARGO_BIN_EXE_wooper-fake-provider")
         ),
     )
     .unwrap();
@@ -1821,7 +1821,7 @@ fn the_steps_and_teardown_run_in_the_reviews_sandbox_from_the_snapshot_at_its_re
         "true",
     );
     environment["teardown"] = json!(
-        "pwd -P >> \"$WHOOPER_TEST_ROOT/torn\"; test -f deps.txt && echo deps >> \"$WHOOPER_TEST_ROOT/torn\"; echo \"login:${CLAUDE_CODE_OAUTH_TOKEN:+set}\" >> \"$WHOOPER_TEST_ROOT/torn-login\""
+        "pwd -P >> \"$WOOPER_TEST_ROOT/torn\"; test -f deps.txt && echo deps >> \"$WOOPER_TEST_ROOT/torn\"; echo \"login:${CLAUDE_CODE_OAUTH_TOKEN:+set}\" >> \"$WOOPER_TEST_ROOT/torn-login\""
     );
     environment["resources"] = json!({"cpu": "2", "memory": "3Gi"});
     environment["work_resources"] = json!({"cpu": "4", "memory": "6Gi"});
@@ -1836,14 +1836,14 @@ fn the_steps_and_teardown_run_in_the_reviews_sandbox_from_the_snapshot_at_its_re
         "inputs": [{"function": "Clamp", "input": "150"}]});
     fs::write(p.w.fakes.join("examples.json"), request.to_string()).unwrap();
     fs::write(
-        p.w.fakes.join("whooper_examples_test.go"),
+        p.w.fakes.join("wooper_examples_test.go"),
         "package prices\n",
     )
     .unwrap();
     // It also leaves a probe in the merge base's checkout, which the steps' copies don't get.
     agent(
         &p.w,
-        "cp \"${0%/*}/examples.json\" \"${0%/*}/whooper_examples_test.go\" \"$run/\"; echo package prices > \"$FAKE_PROVIDER_ROOT/workspace/base/prices/probe_test.go\";",
+        "cp \"${0%/*}/examples.json\" \"${0%/*}/wooper_examples_test.go\" \"$run/\"; echo package prices > \"$FAKE_PROVIDER_ROOT/workspace/base/prices/probe_test.go\";",
     );
     // go in the environment: it runs from the environment's checkouts, where the overlay it gets names
     // the environment's paths, and prints what Clamp returns there.
@@ -1862,10 +1862,10 @@ case "$*" in
 esac
 for a; do case "$a" in -overlay=*) overlay="${{a#-overlay=}}" ;; esac; done
 cat "$FAKE_PROVIDER_ROOT$overlay" >> '{root}/overlays'
-case "$(pwd -P)" in */workspace/.whooper-steps/examples/head/prices) r=100 ;; */workspace/.whooper-steps/examples/base/prices) r=150 ;; *) r=wrong ;; esac
-echo '{{"Action":"run","Test":"TestWhooperExamples","Package":"example.com/shop/prices"}}'
-printf '{{"Action":"output","Test":"TestWhooperExamples","Package":"example.com/shop/prices","Output":"{{\\"function\\":\\"Clamp\\",\\"input\\":\\"150\\",\\"result\\":%s}}\\n"}}\n' "$r"
-echo '{{"Action":"pass","Test":"TestWhooperExamples","Package":"example.com/shop/prices"}}'"#
+case "$(pwd -P)" in */workspace/.wooper-steps/examples/head/prices) r=100 ;; */workspace/.wooper-steps/examples/base/prices) r=150 ;; *) r=wrong ;; esac
+echo '{{"Action":"run","Test":"TestWooperExamples","Package":"example.com/shop/prices"}}'
+printf '{{"Action":"output","Test":"TestWooperExamples","Package":"example.com/shop/prices","Output":"{{\\"function\\":\\"Clamp\\",\\"input\\":\\"150\\",\\"result\\":%s}}\\n"}}\n' "$r"
+echo '{{"Action":"pass","Test":"TestWooperExamples","Package":"example.com/shop/prices"}}'"#
         ),
     );
     let run = reviewed(&p.review());
@@ -1924,11 +1924,11 @@ echo '{{"Action":"pass","Test":"TestWhooperExamples","Package":"example.com/shop
         .unwrap_or_else(|| panic!("{execs:?}"));
     let uncopy = execs
         .iter()
-        .rposition(|a| a.contains("worktree prune") && a.contains(".whooper-steps/examples"))
+        .rposition(|a| a.contains("worktree prune") && a.contains(".wooper-steps/examples"))
         .unwrap();
     assert!(stop < uncopy);
     assert!(
-        execs[uncopy].contains("/tmp/whooper-step-10005-"),
+        execs[uncopy].contains("/tmp/wooper-step-10005-"),
         "{}",
         execs[uncopy]
     );
@@ -1941,7 +1941,7 @@ echo '{{"Action":"pass","Test":"TestWhooperExamples","Package":"example.com/shop
     assert!(p.w.root().join("built-seen").exists());
     let edited = fs::read_to_string(p.w.root().join("setup-edit-seen")).unwrap();
     assert!(
-        edited.contains("/.whooper-steps/examples/head/prices"),
+        edited.contains("/.wooper-steps/examples/head/prices"),
         "{edited}"
     );
     assert_eq!(examples["rows"][0]["after"], "100", "{examples}");
@@ -1954,16 +1954,15 @@ echo '{{"Action":"pass","Test":"TestWhooperExamples","Package":"example.com/shop
     }
     let overlays = fs::read_to_string(p.w.root().join("overlays")).unwrap();
     assert!(
-        overlays.contains(
-            "\"/workspace/.whooper-steps/examples/head/prices/whooper_examples_test.go\""
-        ),
+        overlays
+            .contains("\"/workspace/.wooper-steps/examples/head/prices/wooper_examples_test.go\""),
         "{overlays}"
     );
     assert!(!overlays.contains(&root), "{overlays}");
 
     // It ran in the review's sandbox, from the setup's snapshot, which the agent and the
     // connections step, which looked for gopls there, used too, and which the teardown command ran
-    // in before Whooper deleted it, as in the setup's; the step's copies are gone.
+    // in before Wooper deleted it, as in the setup's; the step's copies are gone.
     let created = p.sent("create");
     let phases: Vec<&str> = created
         .iter()
@@ -1997,11 +1996,11 @@ echo '{{"Action":"pass","Test":"TestWhooperExamples","Package":"example.com/shop
 }
 
 #[test]
-fn whooper_clean_reports_a_provider_it_cant_reach_after_the_rest_of_its_summary() {
+fn wooper_clean_reports_a_provider_it_cant_reach_after_the_rest_of_its_summary() {
     let p = OnProvider::new(Some(environment("true", "true")));
     fs::write(
         p.w.root().join("eevee.toml"),
-        "[providers.fake]\ncommand = [\"/nonexistent/provider\"]\n\n[whooper]\nreview = \"fake\"\n",
+        "[providers.fake]\ncommand = [\"/nonexistent/provider\"]\n\n[wooper]\nreview = \"fake\"\n",
     )
     .unwrap();
     let out =
@@ -2086,7 +2085,7 @@ done"#
     let graph = connected_on_provider(&p, &run);
     // gopls ran in the step's copies of the checkouts in the review's sandbox, which it was asked
     // about by their paths there.
-    let copies = "/workspace/.whooper-steps/connections";
+    let copies = "/workspace/.wooper-steps/connections";
     let pwd = fs::read_to_string(p.w.root().join("gopls-pwd")).unwrap();
     let mut pwd: Vec<&str> = pwd
         .lines()
@@ -2105,7 +2104,7 @@ done"#
     );
     assert!(!requests.contains(&root), "{requests}");
     let limits = graph["limits"].to_string();
-    assert!(!limits.contains("Whooper found no gopls"), "{limits}");
+    assert!(!limits.contains("Wooper found no gopls"), "{limits}");
     assert!(!limits.contains("gopls did not start"), "{limits}");
 }
 
@@ -2127,7 +2126,7 @@ fn without_gopls_in_the_image_the_connections_step_links_go_by_name_search_and_s
         graph["limits"]
             .as_array()
             .unwrap()
-            .contains(&json!("Whooper found no gopls on PATH or where go install puts it, go env GOBIN or GOPATH/bin, so the Go links come from name search.")),
+            .contains(&json!("Wooper found no gopls on PATH or where go install puts it, go env GOBIN or GOPATH/bin, so the Go links come from name search.")),
         "{graph}"
     );
     assert!(
@@ -2208,7 +2207,7 @@ esac"#
     // It loaded the environment's typescript, by the environment's paths.
     let requests = fs::read_to_string(p.w.root().join("ts-requests")).unwrap();
     assert!(
-        requests.contains(r#""typescript":"/workspace/.whooper-steps/connections/head/shop/node_modules/typescript","root":"/workspace/.whooper-steps/connections/head""#),
+        requests.contains(r#""typescript":"/workspace/.wooper-steps/connections/head/shop/node_modules/typescript","root":"/workspace/.wooper-steps/connections/head""#),
         "{requests}"
     );
     assert!(!requests.contains(&root), "{requests}");
@@ -2241,7 +2240,7 @@ fn without_node_in_the_image_the_connections_step_links_typescript_by_name_searc
 /// runs review, lines of sh, in each review run), at most provider_parallel at once, with
 /// local_parallel 1 and busy_load_per_cpu 0, which hold a round on this Mac to 1 review at once and
 /// which a round on a provider uses neither of.
-fn provider_round(w: &Whooper, prs: &[i64], provider_parallel: usize, review: &str) {
+fn provider_round(w: &Wooper, prs: &[i64], provider_parallel: usize, review: &str) {
     crate::parallel::fake_prs(w, prs, 1, review);
     w.set_config(
         "busy_load_per_cpu = 1000\n",
@@ -2250,22 +2249,22 @@ fn provider_round(w: &Whooper, prs: &[i64], provider_parallel: usize, review: &s
     fs::write(
         w.root().join("eevee.toml"),
         format!(
-            "[providers.fake]\ncommand = [\"{}\"]\n\n[whooper]\nreview = \"fake\"\n",
-            env!("CARGO_BIN_EXE_whooper-fake-provider")
+            "[providers.fake]\ncommand = [\"{}\"]\n\n[wooper]\nreview = \"fake\"\n",
+            env!("CARGO_BIN_EXE_wooper-fake-provider")
         ),
     )
     .unwrap();
     fs::write(
         environment_path(w),
-        json!({"image": "registry.example.com/whooper-review:1", "work_network": {"mode": "off"}})
+        json!({"image": "registry.example.com/wooper-review:1", "work_network": {"mode": "off"}})
             .to_string(),
     )
     .unwrap();
 }
 
-/// whooper round for provider_round's Whooper, whose provider answers quota while <root>/quota
-/// exists (whooper-fake-provider's FAKE_PROVIDER_QUOTA).
-fn provider_round_command(w: &Whooper) -> std::process::Command {
+/// wooper round for provider_round's Wooper, whose provider answers quota while <root>/quota
+/// exists (wooper-fake-provider's FAKE_PROVIDER_QUOTA).
+fn provider_round_command(w: &Wooper) -> std::process::Command {
     let root = w.root();
     let mut command = w.command(&["round"]);
     command
@@ -2281,7 +2280,7 @@ fn provider_round_command(w: &Whooper) -> std::process::Command {
 }
 
 /// Each review in last-round.json as (PR number, outcome), sorted.
-fn round_outcomes(w: &Whooper) -> Vec<(i64, String)> {
+fn round_outcomes(w: &Wooper) -> Vec<(i64, String)> {
     let mut all: Vec<(i64, String)> = read_json(&w.state.join("last-round.json"))["reviews"]
         .as_array()
         .unwrap()
@@ -2297,12 +2296,12 @@ fn round_outcomes(w: &Whooper) -> Vec<(i64, String)> {
 
 #[test]
 fn a_round_on_a_provider_runs_provider_parallel_reviews_at_once_whatever_the_macs_load() {
-    let w = Whooper::new();
+    let w = Wooper::new();
     let agents = w.root().join("agents");
     let (d, gate) = (agents.display(), agents.join("gate"));
     let g = gate.display();
     // Each agent runs until the gate exists, so the test sees the three at once however slowly they
-    // start; its process ID names it, since the environment has no WHOOPER_RUN_ID.
+    // start; its process ID names it, since the environment has no WOOPER_RUN_ID.
     provider_round(
         &w,
         &[12, 13, 14],
@@ -2314,7 +2313,7 @@ fn a_round_on_a_provider_runs_provider_parallel_reviews_at_once_whatever_the_mac
     // A fix agent a review started on its own runs on this Mac, which takes none of the provider's
     // slots: a review about to start one holds its marker while its process runs.
     let mut reviewer = std::process::Command::new("sh")
-        .args(["-c", "sleep 120; :", "whooper", "review"])
+        .args(["-c", "sleep 120; :", "wooper", "review"])
         .spawn_locked()
         .unwrap();
     fs::create_dir_all(w.state.join("fixing")).unwrap();
@@ -2350,7 +2349,7 @@ fn a_round_on_a_provider_runs_provider_parallel_reviews_at_once_whatever_the_mac
 
 #[test]
 fn a_provider_with_no_room_holds_the_round_and_a_later_round_reviews_without_a_failure() {
-    let w = Whooper::new();
+    let w = Wooper::new();
     provider_round(&w, &[12, 13], 1, "true");
     let quota = w.root().join("quota");
     fs::write(&quota, "").unwrap();
@@ -2422,7 +2421,7 @@ fn a_provider_with_no_room_holds_the_round_and_a_later_round_reviews_without_a_f
 #[test]
 fn an_agent_step_the_provider_has_no_room_for_waits_instead_of_failing() {
     let p = OnProvider::new(Some(
-        json!({"image": "registry.example.com/whooper-review:1",
+        json!({"image": "registry.example.com/wooper-review:1",
                                          "work_network": {"mode": "off"}}),
     ));
     agent(&p.w, "");
@@ -2451,13 +2450,13 @@ fn an_agent_step_the_provider_has_no_room_for_waits_instead_of_failing() {
     );
 }
 
-// Swarms on a provider (src/swarm_place.rs): eevee's config names a provider for `[whooper] swarm`,
+// Swarms on a provider (src/swarm_place.rs): eevee's config names a provider for `[wooper] swarm`,
 // and each swarm agent runs in an environment of its own from a setup snapshot, the review's when
 // it handed one over, else one the swarm makes as a review does.
 
 impl OnProvider {
-    /// whooper with args and the provider's variables, as review has them.
-    pub(crate) fn whooper(&self, args: &[&str]) -> std::process::Command {
+    /// wooper with args and the provider's variables, as review has them.
+    pub(crate) fn wooper(&self, args: &[&str]) -> std::process::Command {
         let review = self.command();
         let mut command = self.w.command(args);
         command.envs(
@@ -2468,13 +2467,13 @@ impl OnProvider {
         command
     }
 
-    /// Writes eevee's config with the fake provider and whooper as its [whooper] table.
-    pub(crate) fn place(&self, whooper: &str) {
+    /// Writes eevee's config with the fake provider and wooper as its [wooper] table.
+    pub(crate) fn place(&self, wooper: &str) {
         fs::write(
             self.w.root().join("eevee.toml"),
             format!(
-                "[providers.fake]\ncommand = [\"{}\"]\n\n[whooper]\n{whooper}",
-                env!("CARGO_BIN_EXE_whooper-fake-provider")
+                "[providers.fake]\ncommand = [\"{}\"]\n\n[wooper]\n{wooper}",
+                env!("CARGO_BIN_EXE_wooper-fake-provider")
             ),
         )
         .unwrap();
@@ -2487,7 +2486,7 @@ impl OnProvider {
         let mut ended = Value::Null;
         wait_for(&format!("chat {id} to end its turn"), || {
             let out = self
-                .whooper(&["show", run_id, "--asks"])
+                .wooper(&["show", run_id, "--asks"])
                 .output_locked()
                 .unwrap();
             let shown: Value = serde_json::from_slice(&out.stdout).unwrap_or_default();
@@ -2531,15 +2530,15 @@ impl OnProvider {
 /// A claude that reviews as agent does, and Devin answering each swarm agent's ask "Nothing broke.",
 /// first running ask, a line of sh, and keeping where it ran, its prompt, and what /workspace held in
 /// <fakes>/swarm/<pid>/ (DEVIN_ACP).
-fn swarm_agent(w: &Whooper, ask: &str) {
-    w.fake_claude(r#"cat > /dev/null; echo '# Log' > "$FAKE_PROVIDER_ROOT$WHOOPER_RUN/log.md";"#);
+fn swarm_agent(w: &Wooper, ask: &str) {
+    w.fake_claude(r#"cat > /dev/null; echo '# Log' > "$FAKE_PROVIDER_ROOT$WOOPER_RUN/log.md";"#);
     devin_acp(w);
     fs::write(w.fakes.join("swarm-ask"), ask).unwrap();
     w.set_config("[jobs]\n", "[jobs]\nswarm = \"devin\"\n");
 }
 
 /// What each swarm agent kept: its working directory, prompt, and /workspace's files.
-fn swarm_seen(w: &Whooper) -> Vec<(String, String, String)> {
+fn swarm_seen(w: &Wooper) -> Vec<(String, String, String)> {
     fs::read_dir(w.fakes.join("swarm"))
         .map(|d| {
             d.map(|e| {
@@ -2552,7 +2551,7 @@ fn swarm_seen(w: &Whooper) -> Vec<(String, String, String)> {
         .unwrap_or_default()
 }
 
-/// The chats whooper swarm --json printed.
+/// The chats wooper swarm --json printed.
 fn swarm_asks(out: &Output) -> Vec<String> {
     assert!(
         out.status.success(),
@@ -2581,7 +2580,7 @@ fn a_swarm_on_a_provider_runs_each_agent_from_one_snapshot_that_stays_for_their_
     assert!(p.sent("create").is_empty());
     let run_id = run.file_name().unwrap().to_str().unwrap();
     let asks = swarm_asks(
-        &p.whooper(&["swarm", run_id, "--angles", "inputs,failures", "--json"])
+        &p.wooper(&["swarm", run_id, "--angles", "inputs,failures", "--json"])
             .output_locked()
             .unwrap(),
     );
@@ -2613,7 +2612,7 @@ fn a_swarm_on_a_provider_runs_each_agent_from_one_snapshot_that_stays_for_their_
     for step in &created[1..] {
         assert_eq!(step["from_snapshot"], snapshot);
         let labels = &step["labels"];
-        assert_eq!(labels["product"], "whooper", "{labels}");
+        assert_eq!(labels["product"], "wooper", "{labels}");
         assert_eq!(labels["job"], "swarm", "{labels}");
         assert_eq!(labels["run"], run_id, "{labels}");
         angles.push(labels["angle"].as_str().unwrap().to_string());
@@ -2636,7 +2635,7 @@ fn a_swarm_on_a_provider_runs_each_agent_from_one_snapshot_that_stays_for_their_
                 .unwrap();
         assert!(instructions.contains("/workspace/head"), "{instructions}");
         assert!(
-            instructions.contains("/whooper/run/findings.json"),
+            instructions.contains("/wooper/run/findings.json"),
             "{instructions}"
         );
         assert!(
@@ -2682,7 +2681,7 @@ fn a_swarm_starts_from_the_snapshot_a_local_review_on_its_provider_keeps() {
     fs::write(top.join("a.txt"), "3\n").unwrap();
     p.w.git(&top, &["commit", "--quiet", "-am", "Three"]);
     let out = p
-        .whooper(&[
+        .wooper(&[
             "review-local-work",
             top.to_str().unwrap(),
             "--committed",
@@ -2731,7 +2730,7 @@ fn a_swarm_starts_from_the_snapshot_a_local_review_on_its_provider_keeps() {
     let place = read_json(&run.join("run.json"))["place"].clone();
     assert_eq!(place["ran"]["swarm"], "provider", "{place}");
     assert_eq!(place["ran"]["agent"], "provider", "{place}");
-    // whooper reviews lists the local review with the provider it ran on, as a PR's review.
+    // wooper reviews lists the local review with the provider it ran on, as a PR's review.
     let listed: Value = serde_json::from_str(&p.w.ok(&["reviews"])).unwrap();
     assert_eq!(listed["reviews"][0]["provider"], "fake", "{listed}");
 }
@@ -2743,7 +2742,7 @@ fn a_swarm_of_a_repo_on_a_provider_without_an_environment_file_is_refused_at_onc
     swarm_agent(&p.w, "");
     let run = reviewed(&p.review());
     let out = p
-        .whooper(&["swarm", run.file_name().unwrap().to_str().unwrap()])
+        .wooper(&["swarm", run.file_name().unwrap().to_str().unwrap()])
         .output_locked()
         .unwrap();
     assert_eq!(out.status.code(), Some(1));
@@ -2766,7 +2765,7 @@ fn a_swarm_at_ask_on_a_provider_is_refused_and_devin_at_full_warns_of_the_model_
         "[agents.codex]\nreview_model = \"m\"\nreview_level = \"ask\"\n\n[review]\n",
     );
     let out = p
-        .whooper(&["swarm", run_id, "--ai", "codex"])
+        .wooper(&["swarm", run_id, "--ai", "codex"])
         .output_locked()
         .unwrap();
     assert_eq!(out.status.code(), Some(1));
@@ -2779,13 +2778,13 @@ fn a_swarm_at_ask_on_a_provider_is_refused_and_devin_at_full_warns_of_the_model_
     // Devin, the swarm's agent, at its default full: the page's status reads print nothing, and the
     // swarm warns as it starts.
     let warning =
-        "whooper: warning: swarms run on provider fake at [agents.devin] review_level full";
-    let out = p.whooper(&["status"]).output_locked().unwrap();
+        "wooper: warning: swarms run on provider fake at [agents.devin] review_level full";
+    let out = p.wooper(&["status"]).output_locked().unwrap();
     assert!(out.status.success());
     let err = String::from_utf8_lossy(&out.stderr);
     assert!(!err.contains("run on provider"), "{err}");
     let out = p
-        .whooper(&["swarm", run_id, "--angles", "trust", "--json"])
+        .wooper(&["swarm", run_id, "--angles", "trust", "--json"])
         .output_locked()
         .unwrap();
     let err = String::from_utf8_lossy(&out.stderr).into_owned();
@@ -2805,7 +2804,7 @@ fn stopping_a_swarm_agent_deletes_its_environment_within_30_seconds() {
     let run = reviewed(&p.review());
     let run_id = run.file_name().unwrap().to_str().unwrap();
     let asks = swarm_asks(
-        &p.whooper(&["swarm", run_id, "--angles", "trust", "--json"])
+        &p.wooper(&["swarm", run_id, "--angles", "trust", "--json"])
             .output_locked()
             .unwrap(),
     );
@@ -2815,7 +2814,7 @@ fn stopping_a_swarm_agent_deletes_its_environment_within_30_seconds() {
     assert_eq!(p.left().1.len(), 1);
     let stopped = Instant::now();
     let out = p
-        .whooper(&["ask", run_id, "--chat", &asks[0], "--stop"])
+        .wooper(&["ask", run_id, "--chat", &asks[0], "--stop"])
         .output_locked()
         .unwrap();
     assert!(
@@ -2833,23 +2832,23 @@ fn stopping_a_swarm_agent_deletes_its_environment_within_30_seconds() {
 }
 
 #[test]
-fn whooper_clean_leaves_a_running_swarm_alone_and_deletes_what_a_killed_one_left() {
+fn wooper_clean_leaves_a_running_swarm_alone_and_deletes_what_a_killed_one_left() {
     let p = OnProvider::new(Some(environment(
-        "echo $$ > \"$WHOOPER_TEST_ROOT/setup.pid\"; exec sleep 600",
+        "echo $$ > \"$WOOPER_TEST_ROOT/setup.pid\"; exec sleep 600",
         "true",
     )));
     let root = p.w.root();
     let env = environment_path(&p.w);
     let text = fs::read_to_string(&env)
         .unwrap()
-        .replace("$WHOOPER_TEST_ROOT", &root.display().to_string());
+        .replace("$WOOPER_TEST_ROOT", &root.display().to_string());
     fs::write(&env, text).unwrap();
     p.place("swarm = \"fake\"\n");
     swarm_agent(&p.w, "");
     let run = reviewed(&p.review());
     let run_id = run.file_name().unwrap().to_str().unwrap();
     let asks = swarm_asks(
-        &p.whooper(&["swarm", run_id, "--angles", "trust", "--json"])
+        &p.wooper(&["swarm", run_id, "--angles", "trust", "--json"])
             .output_locked()
             .unwrap(),
     );
@@ -2862,7 +2861,7 @@ fn whooper_clean_leaves_a_running_swarm_alone_and_deletes_what_a_killed_one_left
         if yes {
             args.push("--yes");
         }
-        let out = p.whooper(&args).output_locked().unwrap();
+        let out = p.wooper(&args).output_locked().unwrap();
         assert!(
             out.status.success(),
             "{}",
@@ -2920,7 +2919,7 @@ fn a_swarm_agents_that_waited_for_a_setup_that_failed_fail_with_its_error_withou
     let run = reviewed(&p.review());
     let run_id = run.file_name().unwrap().to_str().unwrap();
     let asks = swarm_asks(
-        &p.whooper(&["swarm", run_id, "--angles", "inputs,failures", "--json"])
+        &p.wooper(&["swarm", run_id, "--angles", "inputs,failures", "--json"])
             .output_locked()
             .unwrap(),
     );
@@ -2946,7 +2945,7 @@ fn a_swarm_agents_that_waited_for_a_setup_that_failed_fail_with_its_error_withou
     assert_eq!(p.left(), (vec![], vec![]));
     // A later swarm tries the setup again.
     let asks = swarm_asks(
-        &p.whooper(&["swarm", run_id, "--angles", "trust", "--json"])
+        &p.wooper(&["swarm", run_id, "--angles", "trust", "--json"])
             .output_locked()
             .unwrap(),
     );
@@ -2965,7 +2964,7 @@ fn a_snapshot_a_review_left_without_its_path_is_deleted_and_the_swarm_makes_its_
     let p = OnProvider::new(Some(environment("echo built > deps.txt", "true")));
     p.place("review = \"fake\"\nswarm = \"fake\"\n");
     swarm_agent(&p.w, "");
-    // An older Whooper's review kept a snapshot, which run.json records without the image's PATH,
+    // An older Wooper's review kept a snapshot, which run.json records without the image's PATH,
     // as a killed review's has none.
     let run = reviewed(&p.review());
     let left = "snap-0123456789abcdef".to_string();
@@ -2976,7 +2975,7 @@ fn a_snapshot_a_review_left_without_its_path_is_deleted_and_the_swarm_makes_its_
     fs::write(run.join("run.json"), ran.to_string()).unwrap();
     let run_id = run.file_name().unwrap().to_str().unwrap();
     let asks = swarm_asks(
-        &p.whooper(&["swarm", run_id, "--angles", "inputs", "--json"])
+        &p.wooper(&["swarm", run_id, "--angles", "inputs", "--json"])
             .output_locked()
             .unwrap(),
     );
@@ -3163,7 +3162,7 @@ fn on_a_provider_the_agent_starts_before_test_gaps_ends_and_gets_test_gaps_json_
     // to the agent, as the step runs in copies of its own.
     let prompt = fs::read_to_string(p.w.fakes.join("prompt-seen")).unwrap();
     assert!(
-        prompt.contains("\n- test_gaps.json: /whooper/run/test_gaps.json, the changed Go, JavaScript, and TypeScript lines no test ran. Whooper measures them while you review, within its 10-minute limit, and the file appears there once it is done. Read it before you write your final findings: if it isn't there yet, go on with the review and look again just before you finish; if it still isn't there, finish without it rather than wait for it.\n"),
+        prompt.contains("\n- test_gaps.json: /wooper/run/test_gaps.json, the changed Go, JavaScript, and TypeScript lines no test ran. Wooper measures them while you review, within its 10-minute limit, and the file appears there once it is done. Read it before you write your final findings: if it isn't there yet, go on with the review and look again just before you finish; if it still isn't there, finish without it rather than wait for it.\n"),
         "{prompt}"
     );
 }
@@ -3221,7 +3220,7 @@ esac"#,
     assert!(at("end test") < at("start build"), "{lines:?}");
     assert!(at("start build") < at("end build"), "{lines:?}");
     let waited = fs::read_to_string(p.w.fakes.join("waited")).unwrap();
-    assert!(waited.contains("whooper: waiting"), "{waited}");
+    assert!(waited.contains("wooper: waiting"), "{waited}");
     let gaps = read_json(&run.join("test_gaps.json"));
     assert_eq!(gaps["measured"], true, "{gaps}");
 }
@@ -3437,7 +3436,7 @@ fn a_step_whose_user_isnt_kept_from_the_agents_login_runs_nothing_in_the_sandbox
     let run = reviewed(&out);
     // go ran only in the setup's environment, which asks where its module cache is.
     let ran = fs::read_to_string(p.w.root().join("go-ran")).unwrap_or_default();
-    assert!(!ran.contains(".whooper-steps"), "{ran}");
+    assert!(!ran.contains(".wooper-steps"), "{ran}");
     let gaps = read_json(&run.join("test_gaps.json"));
     assert_ne!(gaps["measured"], true, "{gaps}");
     let said = texts(&run)
@@ -3466,13 +3465,13 @@ fn a_step_whose_user_isnt_kept_from_the_agents_login_runs_nothing_in_the_sandbox
 /// diff.patch, as an ACP tool call says, waits for <fakes>/go, then writes the findings in
 /// <fakes>/findings.json and a log in the environment's run directory, as Devin's agent_stopped
 /// ends its turn; as `devin -p`, the same files, its arguments in <fakes>/devin-once.
-fn devin_review(w: &Whooper, modes: &str) {
+fn devin_review(w: &Wooper, modes: &str) {
     devin_review_doing(w, modes, r#"until [ -e "$fakes/go" ]; do sleep 0.05; done"#);
 }
 
 /// devin_review, whose session's prompt runs act, a shell command with $fakes and $run, in place of
 /// its wait for <fakes>/go; act sets skip to write nothing in the run directory.
-fn devin_review_doing(w: &Whooper, modes: &str, act: &str) {
+fn devin_review_doing(w: &Wooper, modes: &str, act: &str) {
     let findings = json!({"status": "reviewed", "skip_reason": "", "findings": [],
         "approval": {"verdict": "approve_once_ci_passes", "reason": "Read the diff."}});
     fs::write(w.fakes.join("findings.json"), findings.to_string()).unwrap();
@@ -3481,7 +3480,7 @@ fn devin_review_doing(w: &Whooper, modes: &str, act: &str) {
             "rawInput": {"file_path": "RUN/diff.patch"},
             "_meta": {"cognition.ai/inferenceToolName": "read"}}}})
     .to_string()
-    .replace("RUN", "'\"$WHOOPER_RUN\"'");
+    .replace("RUN", "'\"$WOOPER_RUN\"'");
     let stopped = json!({"jsonrpc": "2.0", "method": "_cognition.ai/agent_stopped",
         "params": {"sessionId": "s1", "cause": "complete", "stats": {"acuCost": 1.25,
             "responseDimensions": [{"uid": "agent_messages", "kind": {"value": 3.0}}]}}})
@@ -3490,7 +3489,7 @@ fn devin_review_doing(w: &Whooper, modes: &str, act: &str) {
         "devin",
         &format!(
             r#"fakes="${{0%/*}}"
-run="$FAKE_PROVIDER_ROOT$WHOOPER_RUN"
+run="$FAKE_PROVIDER_ROOT$WOOPER_RUN"
 {may_write}
 write() {{ agent_may_write "$run" || return 0; cp "$fakes/findings.json" "$run/findings.json"; echo '# Log' > "$run/log.md"; }}
 case "$1" in rm) exit 0 ;; esac
@@ -3534,7 +3533,7 @@ done"#,
 }
 
 /// The lines of the review's activity in each run so far.
-fn activity_lines(w: &Whooper) -> Vec<String> {
+fn activity_lines(w: &Wooper) -> Vec<String> {
     fs::read_dir(w.state.join("runs"))
         .into_iter()
         .flatten()
@@ -3675,7 +3674,7 @@ fn a_claude_review_in_the_providers_sandbox_shows_its_tool_calls_as_it_runs() {
     let (run, printed) = live_review(&p, &mut p.command(), "Reading diff.patch");
     let prompt = fs::read_to_string(p.w.fakes.join("prompt-seen")).unwrap();
     assert!(
-        prompt.contains("write the findings to `findings.json` in the run directory, as JSON that fits the JSON Schema in `/whooper/schemas/findings.json`"),
+        prompt.contains("write the findings to `findings.json` in the run directory, as JSON that fits the JSON Schema in `/wooper/schemas/findings.json`"),
         "{prompt}"
     );
     assert!(!prompt.contains("structured output"), "{prompt}");
@@ -3683,7 +3682,7 @@ fn a_claude_review_in_the_providers_sandbox_shows_its_tool_calls_as_it_runs() {
     assert!(!args.contains("--json-schema"), "{args}");
     assert!(args.contains("auto"), "{args}");
     assert!(
-        printed.contains("whooper-review: $0 in 0 minutes, 1 turns"),
+        printed.contains("wooper-review: $0 in 0 minutes, 1 turns"),
         "{printed}"
     );
     assert!(
@@ -3701,7 +3700,7 @@ fn a_codex_review_in_the_providers_sandbox_shows_its_tool_calls_as_it_runs() {
     p.w.set_config("review = \"claude\"", "review = \"codex\"");
     p.w.fake_codex(
         r#"until [ -e "${0%/*}/go" ]; do sleep 0.05; done
-cp "${0%/*}/findings.json" "$FAKE_PROVIDER_ROOT$WHOOPER_RUN/findings.json""#,
+cp "${0%/*}/findings.json" "$FAKE_PROVIDER_ROOT$WOOPER_RUN/findings.json""#,
     );
     let findings = json!({"status": "reviewed", "skip_reason": "", "findings": [],
         "approval": {"verdict": "approve_once_ci_passes", "reason": "Read the diff."}});
@@ -3711,15 +3710,15 @@ cp "${0%/*}/findings.json" "$FAKE_PROVIDER_ROOT$WHOOPER_RUN/findings.json""#,
         "FAKE_PROVIDER_SECRET_CODEX_AUTH_JSON",
         "{\"OPENAI_API_KEY\": \"codex-5ecret-1\"}",
     );
-    let (_, printed) = live_review(&p, &mut command, "Running cat /whooper/run/diff.patch");
+    let (_, printed) = live_review(&p, &mut command, "Running cat /wooper/run/diff.patch");
     assert!(
-        printed.contains("whooper-review: 7 input and 3 output tokens in 0 minutes, 1 commands"),
+        printed.contains("wooper-review: 7 input and 3 output tokens in 0 minutes, 1 commands"),
         "{printed}"
     );
 }
 
 /// A Devin review's session on a provider runs its agent as eevee's agent user (uid 10001), which
-/// owns none of Whooper's mount, so the run directory there is given to it before its prompt: it
+/// owns none of Wooper's mount, so the run directory there is given to it before its prompt: it
 /// writes its findings there, and test gaps, which runs beside it, puts test_gaps.json there as
 /// root, which the agent reads.
 #[test]
@@ -3748,7 +3747,7 @@ fn a_devin_session_on_a_provider_writes_its_run_directory_with_test_gaps_beside_
     assert!(
         given
             .lines()
-            .any(|l| l.starts_with("10001:10001 ") && l.ends_with("/whooper/run")),
+            .any(|l| l.starts_with("10001:10001 ") && l.ends_with("/wooper/run")),
         "{given}"
     );
 }
@@ -3775,9 +3774,9 @@ fn prompts(p: &OnProvider) -> String {
 /// A Devin review on a provider whose agent wrote its findings in a folder of its own, not its run
 /// directory, takes them from there, saying so, without asking the agent again.
 #[test]
-fn a_provider_reviews_findings_written_in_the_heads_whooper_run_are_taken_from_there() {
+fn a_provider_reviews_findings_written_in_the_heads_wooper_run_are_taken_from_there() {
     let (p, out) = devin_review_recovering(
-        r#"mkdir -p "$FAKE_PROVIDER_ROOT/workspace/head/.whooper-run"; cp "$fakes/findings.json" "$FAKE_PROVIDER_ROOT/workspace/head/.whooper-run/findings.json"; skip=1"#,
+        r#"mkdir -p "$FAKE_PROVIDER_ROOT/workspace/head/.wooper-run"; cp "$fakes/findings.json" "$FAKE_PROVIDER_ROOT/workspace/head/.wooper-run/findings.json"; skip=1"#,
     );
     let err = String::from_utf8_lossy(&out.stderr);
     let run = reviewed(&out);
@@ -3786,7 +3785,7 @@ fn a_provider_reviews_findings_written_in_the_heads_whooper_run_are_taken_from_t
         "approve_once_ci_passes"
     );
     assert!(
-        err.contains("the devin agent wrote its findings in /workspace/head/.whooper-run/findings.json rather than its run directory, so Whooper took them from there"),
+        err.contains("the devin agent wrote its findings in /workspace/head/.wooper-run/findings.json rather than its run directory, so Wooper took them from there"),
         "{err}"
     );
     assert_eq!(prompts(&p), "1\n");
@@ -3797,7 +3796,7 @@ fn a_provider_reviews_findings_written_in_the_heads_whooper_run_are_taken_from_t
 #[test]
 fn a_provider_review_never_takes_findings_from_before_its_agent_started() {
     let (p, out) = devin_review_recovering(
-        r#"if [ "$n" -ge 2 ]; then cp "$fakes/findings.json" "$fakes/mine.json"; else mkdir -p "$FAKE_PROVIDER_ROOT/workspace/head/.whooper-run"; f="$FAKE_PROVIDER_ROOT/workspace/head/.whooper-run/findings.json"; sed 's/approve_once_ci_passes/look_first/' "$fakes/findings.json" > "$f"; touch -t 200001010000 "$f"; skip=1; fi"#,
+        r#"if [ "$n" -ge 2 ]; then cp "$fakes/findings.json" "$fakes/mine.json"; else mkdir -p "$FAKE_PROVIDER_ROOT/workspace/head/.wooper-run"; f="$FAKE_PROVIDER_ROOT/workspace/head/.wooper-run/findings.json"; sed 's/approve_once_ci_passes/look_first/' "$fakes/findings.json" > "$f"; touch -t 200001010000 "$f"; skip=1; fi"#,
     );
     let err = String::from_utf8_lossy(&out.stderr);
     let run = reviewed(&out);
@@ -3806,7 +3805,7 @@ fn a_provider_review_never_takes_findings_from_before_its_agent_started() {
         "approve_once_ci_passes",
         "{err}"
     );
-    assert!(!err.contains("so Whooper took them from there"), "{err}");
+    assert!(!err.contains("so Wooper took them from there"), "{err}");
     assert_eq!(prompts(&p), "2\n");
 }
 
@@ -3839,7 +3838,7 @@ fn a_provider_review_without_findings_asks_its_agent_once_to_write_them() {
         "approve_once_ci_passes"
     );
     assert!(
-        err.contains("so Whooper asks it once to write them"),
+        err.contains("so Wooper asks it once to write them"),
         "{err}"
     );
     assert!(
@@ -3901,9 +3900,9 @@ fn a_provider_reviews_unfit_findings_are_fixed_once_its_agent_is_asked() {
         asked.contains("findings.json.findings[1].line is below 1"),
         "{asked}"
     );
-    assert!(asked.contains("Fix /whooper/run/findings.json"), "{asked}");
+    assert!(asked.contains("Fix /wooper/run/findings.json"), "{asked}");
     assert!(
-        err.contains("the devin agent's findings.json doesn't fit the schema, so Whooper asks it once to fix it: findings.json.findings[0]; findings.json.findings[1].line"),
+        err.contains("the devin agent's findings.json doesn't fit the schema, so Wooper asks it once to fix it: findings.json.findings[0]; findings.json.findings[1].line"),
         "{err}"
     );
     assert!(
@@ -3999,7 +3998,7 @@ fn a_devin_review_whose_session_cant_start_on_a_provider_runs_once_saying_so() {
 fn a_devin_review_in_an_environment_of_its_own_on_a_provider_runs_once() {
     let p = OnProvider::new(Some(environment(
         "true",
-        "[ -e \"$WHOOPER_TEST_ROOT/started\" ] || { : > \"$WHOOPER_TEST_ROOT/started\"; exit 3; }",
+        "[ -e \"$WOOPER_TEST_ROOT/started\" ] || { : > \"$WOOPER_TEST_ROOT/started\"; exit 3; }",
     )));
     rooted(&p);
     devin_review(&p.w, r#""smart", "bypass""#);
@@ -4043,7 +4042,7 @@ fn sandbox_review_starting(go_test: &str, agent_runs: &str, start: &str) -> OnPr
         &over(&base, &[("prices/prices.go", PRICES_PR)]),
         Some(environment(
             "true",
-            &format!("pwd -P >> \"$WHOOPER_TEST_ROOT/starts\"\n{start}"),
+            &format!("pwd -P >> \"$WOOPER_TEST_ROOT/starts\"\n{start}"),
         )),
     );
     rooted(&p);
@@ -4087,7 +4086,7 @@ fn said(out: &Output, run: Option<&Path>) -> String {
 )]
 fn a_sandbox_stopped_as_it_opens_is_replaced_before_test_gaps_and_the_agent_use_it() {
     // The first sandbox's start command stops it, once, as it opens.
-    let stop = r#"[ -e "$WHOOPER_TEST_ROOT/stopped" ] || { touch "$WHOOPER_TEST_ROOT/stopped"; rm -f "$FAKE_PROVIDER_ROOT/../meta.json"; }"#;
+    let stop = r#"[ -e "$WOOPER_TEST_ROOT/stopped" ] || { touch "$WOOPER_TEST_ROOT/stopped"; rm -f "$FAKE_PROVIDER_ROOT/../meta.json"; }"#;
     let p = sandbox_review_starting("true", "", stop);
     let out = p.review();
     let run = reviewed(&out);

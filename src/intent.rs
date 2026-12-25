@@ -1,6 +1,6 @@
-//! What the user decided about a PR, which no fact Whooper reads can tell it: parked, held out of the
+//! What the user decided about a PR, which no fact Wooper reads can tell it: parked, held out of the
 //! reviews at every head until the user moves it out; done, or removed from the lists, at one head. It
-//! is one file per PR, intent.json in the PR's folder of records under prs/; whooper status and select
+//! is one file per PR, intent.json in the PR's folder of records under prs/; wooper status and select
 //! read it through crate::decide::hold.
 
 use std::fs;
@@ -17,12 +17,12 @@ pub const FILE: &str = "intent.json";
 /// or {"state": "done" or "removed", "head": <commit>, "at": <Unix seconds>}.
 #[derive(Clone, Debug, PartialEq)]
 pub enum Intent {
-    /// Held out of the reviews at every head since at, until whooper park --undo or a rerun.
+    /// Held out of the reviews at every head since at, until wooper park --undo or a rerun.
     Parked { at: i64 },
-    /// Finished with at head, without posting, since at (whooper done): no review at head, and new
+    /// Finished with at head, without posting, since at (wooper done): no review at head, and new
     /// commits bring a re-review as for any finished review.
     Done { head: String, at: i64 },
-    /// Off the user's lists at head since at (whooper remove): no review at head, while new commits
+    /// Off the user's lists at head since at (wooper remove): no review at head, while new commits
     /// or a new request bring the PR back.
     Removed { head: String, at: i64 },
 }

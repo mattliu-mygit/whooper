@@ -5,13 +5,13 @@ import type { Decision, DecisionChange, Submitted } from "./protocol";
 import type { PageStore } from "./store";
 import { shortSha, whenText } from "./text";
 
-/** whooper review-message edit's exit when GitHub's message changed since the page read it. */
+/** wooper review-message edit's exit when GitHub's message changed since the page read it. */
 const CHANGED = 13;
 
-/** The posted review's message as Whooper last set it: the newest edit's, else the one submit posted. */
+/** The posted review's message as Wooper last set it: the newest edit's, else the one submit posted. */
 export const messageNow = (submitted: Submitted) => submitted.message_edits?.at(-1)?.new ?? submitted.request?.body ?? "";
 
-/** Whether the posted review has a message the user can edit: whooper-submit posted a review, not only
+/** Whether the posted review has a message the user can edit: wooper-submit posted a review, not only
  * thread replies. */
 export const editable = (submitted: Submitted | null | undefined): submitted is Submitted =>
   submitted?.status === "posted" && submitted.response?.id != null;
@@ -28,8 +28,8 @@ export const COMMENT_NOTE = "GitHub can't add a message to a review submitted wi
 /** Why the message editor won't save an empty message. */
 export const EMPTY_NOTE = "A message can't be emptied: GitHub can't add one back to a review left without one.";
 
-/** The posted review's decision now: the newest change made from Whooper's, else the event submit
- * posted, as whooper's review_decision::decision reads it. */
+/** The posted review's decision now: the newest change made from Wooper's, else the event submit
+ * posted, as wooper's review_decision::decision reads it. */
 export const decisionNow = (submitted: Submitted): Decision => submitted.decision_changes?.at(-1)?.to ?? submitted.request?.event ?? "COMMENT";
 
 /** The head line's word for each decision. */
@@ -42,7 +42,7 @@ const DECISION_WORDS: Record<Decision, string> = {
 
 /** Why withdrawing can end in a review that requests changes, as the withdraw form says it. */
 export const WITHDRAW_NOTE =
-  "GitHub requires a message. Whooper dismisses your approval; if GitHub refuses, as it does on a protected branch for anyone who may not dismiss reviews, Whooper requests changes with this message instead, which replaces the approval.";
+  "GitHub requires a message. Wooper dismisses your approval; if GitHub refuses, as it does on a protected branch for anyone who may not dismiss reviews, Wooper requests changes with this message instead, which replaces the approval.";
 
 /** One change of the decision as the history lists it: "Approved at 3:12 PM on 1a2b3c4d5e6f", or how
  * an approval was withdrawn. */
@@ -50,14 +50,14 @@ function changeWords(change: DecisionChange): string {
   const when = whenText(change.at);
   if (change.method === "approve") return `Approved ${when}${change.commit_id ? ` on ${shortSha(change.commit_id)}` : ""}`;
   if (change.method === "dismiss") return `Withdrew the approval ${when}: dismissed it on GitHub`;
-  return `Withdrew the approval ${when}: GitHub refused to dismiss it${change.dismiss_refused ? ` (${change.dismiss_refused})` : ""}, so Whooper requested changes, which replaces it`;
+  return `Withdrew the approval ${when}: GitHub refused to dismiss it${change.dismiss_refused ? ` (${change.dismiss_refused})` : ""}, so Wooper requested changes, which replaces it`;
 }
 
 /** What the decision form changes: approve at head, the PR's head the page read, saying whether it is
  * the commit the review was on (reviewed) and why the form opened again (note); or withdraw. */
 type Deciding = { kind: "approve"; head: string; reviewed: string; note: string | null } | { kind: "withdraw" };
 
-/** whooper review-decision's exit when the PR's head moved since the page read it. */
+/** wooper review-decision's exit when the PR's head moved since the page read it. */
 const HEAD_MOVED = 13;
 
 /** What the editor writes: the review's message, starting from GitHub's (its SHA-256 for --was, a
@@ -66,9 +66,9 @@ type Editing = { kind: "message"; was: string; note: string | null; github: stri
 
 /**
  * The review the user submitted, as it stands on GitHub: Approved or Commented, "edited at 3:12 PM"
- * after an edit from Whooper, the message, each comment posted on the PR from here, and Edit message.
+ * after an edit from Wooper, the message, each comment posted on the PR from here, and Edit message.
  * Edit reads the message from GitHub first and edits GitHub's copy, saying when it changed there since
- * Whooper posted it. GitHub can't add a message to a review submitted without one, so such a review
+ * Wooper posted it. GitHub can't add a message to a review submitted without one, so such a review
  * offers Add a comment, which posts the text as a comment on the PR, and an edit that finds GitHub's
  * message gone turns into one. ⌘↵ or Save asks Prompting Time to save it, which confirms first; Esc
  * or Cancel closes the editor. A save GitHub's message changed under keeps the user's text and shows
@@ -121,7 +121,7 @@ export function PostedMessage(props: { store: PageStore; submitted: Submitted })
       }
       setText(now.body);
       setStart(now.body);
-      setEditing({ kind: "message", was: now.was, github: null, note: now.changed_on_github ? "Changed on GitHub since Whooper posted it. This is GitHub's version." : null });
+      setEditing({ kind: "message", was: now.was, github: null, note: now.changed_on_github ? "Changed on GitHub since Wooper posted it. This is GitHub's version." : null });
       return {};
     });
   }
@@ -203,7 +203,7 @@ export function PostedMessage(props: { store: PageStore; submitted: Submitted })
           throw e;
         }
         setForm(null);
-        // Whooper's line says which way it withdrew the approval; its link shows in the history.
+        // Wooper's line says which way it withdrew the approval; its link shows in the history.
         return { text: printed.replace(/: https:\/\/\S+$/, ".") };
       });
       return;

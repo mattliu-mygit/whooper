@@ -7,7 +7,7 @@ import { plural } from "../text";
 import { FixesLine } from "./Fixes";
 
 /**
- * The review's decision in the walkthrough: Comment or Approve, which whooper-draft saves at once, the
+ * The review's decision in the walkthrough: Comment or Approve, which wooper-draft saves at once, the
  * review's message, which it saves when the box loses focus, and Submit review, which Prompting Time
  * confirms first, as the diff's submit bar does; a refusal shows why, and one that a flag lets through
  * offers that flag's button. It waits as one button in the corner, "Decide" with the drafts' counts,

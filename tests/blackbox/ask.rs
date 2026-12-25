@@ -1,4 +1,4 @@
-//! Black-box tests of what whooper ask refuses before it starts an Ask conversation, about a finished
+//! Black-box tests of what wooper ask refuses before it starts an Ask conversation, about a finished
 //! Claude review of example-org/example-repo#12, and of the claude review run's arguments. The
 //! conversations themselves are tested in ask_chat.rs, and the swarm's and a capture's in jobs.rs.
 
@@ -19,13 +19,13 @@ fn finding_of(id: Value, title: &str) -> Value {
 }
 
 struct Ask {
-    w: Whooper,
+    w: Wooper,
     run: PathBuf,
 }
 
 impl Ask {
     fn new() -> Ask {
-        let w = Whooper::new();
+        let w = Wooper::new();
         fs::write(
             w.fakes.join("answer"),
             "They hide a change from the reader.",
@@ -97,7 +97,7 @@ fn ask_refuses_a_run_or_finding_it_cannot_ask_about() {
             vec!["20310101T000000Z-1", QUESTION],
             "no run 20310101T000000Z-1",
         ),
-        (vec![RUN_ID], "usage: whooper ask"),
+        (vec![RUN_ID], "usage: wooper ask"),
         (
             vec![RUN_ID, QUESTION, "--finding", "9"],
             "has no finding 9; its findings are 1, 2",
@@ -116,11 +116,11 @@ fn ask_refuses_a_finding_when_findings_json_holds_none_it_can_read_or_gives_ids_
     for (content, why) in [
         (
             "".to_string(),
-            "its findings.json holds no findings Whooper can read",
+            "its findings.json holds no findings Wooper can read",
         ),
         (
             "{}".to_string(),
-            "its findings.json holds no findings Whooper can read",
+            "its findings.json holds no findings Wooper can read",
         ),
         (json!({"findings": []}).to_string(), "its findings are none"),
         (
@@ -133,7 +133,7 @@ fn ask_refuses_a_finding_when_findings_json_holds_none_it_can_read_or_gives_ids_
         let (code, stdout, stderr) = text(&out);
         assert_eq!((code, stdout), (Some(1), String::new()));
         assert!(
-            stderr.contains(&format!("whooper-ask: the run has no finding 1; {why}\n")),
+            stderr.contains(&format!("wooper-ask: the run has no finding 1; {why}\n")),
             "{content}: {stderr}"
         );
     }
@@ -153,7 +153,7 @@ fn a_lock_whose_process_is_another_program_does_not_stop_an_ask_but_a_live_revie
     assert_eq!(a.ask(&[RUN_ID, QUESTION]).status.code(), Some(0));
     other.kill().unwrap();
     other.wait().unwrap();
-    let mut holder = a.w.holder("whooper-review");
+    let mut holder = a.w.holder("wooper-review");
     a.w.hold(&lock, holder.id());
     let out = a.ask(&[RUN_ID, QUESTION]);
     holder.kill().unwrap();
@@ -170,7 +170,7 @@ fn an_ask_finds_its_running_review_by_run_id_whatever_its_lock_is_named() {
     let a = Ask::new();
     // A lock under a name this version doesn't build, such as an earlier version's for local work.
     let lock = a.w.state.join("locks/example-org-example-repo-local-main");
-    let mut holder = a.w.holder("whooper-review");
+    let mut holder = a.w.holder("wooper-review");
     a.w.hold(&lock, holder.id());
     fs::write(lock.join("run_id"), format!("{RUN_ID}\n")).unwrap();
     let out = a.ask(&[RUN_ID, QUESTION]);
@@ -183,7 +183,7 @@ fn an_ask_finds_its_running_review_by_run_id_whatever_its_lock_is_named() {
 #[test]
 fn a_review_has_no_spending_limit_unless_the_config_sets_one() {
     for (budget, want) in [(true, Some("15")), (false, None)] {
-        let w = Whooper::new();
+        let w = Wooper::new();
         if !budget {
             w.set_config("budget_usd = 15\n", "");
         }
@@ -215,7 +215,7 @@ fn a_review_has_no_spending_limit_unless_the_config_sets_one() {
 #[test]
 fn a_review_runs_on_review_model_even_when_ask_model_names_another() {
     for agent in ["claude", "devin"] {
-        let w = Whooper::new();
+        let w = Wooper::new();
         w.set_config(
             &format!("[agents.{agent}]\n"),
             &format!("[agents.{agent}]\nask_model = \"ask-model\"\n"),
@@ -242,7 +242,7 @@ fn a_review_runs_on_review_model_even_when_ask_model_names_another() {
 if [ "$1" = rm ]; then exit 0; fi
 {record}
 while [ $# -gt 1 ]; do case "$1" in --export) export="$2" ;; esac; shift; done
-cp "$f/findings.json" "$WHOOPER_RUN/findings.json"
+cp "$f/findings.json" "$WOOPER_RUN/findings.json"
 echo '{{"session_id": "s", "steps": []}}' > "$export""#
                 ),
             );
@@ -272,7 +272,7 @@ fn a_review_stopped_before_it_wrote_run_json_is_asked_about_on_the_configs_ask_a
     let a = Ask::new();
     let stopped = a.run.parent().unwrap().join("20310727T020000Z-12");
     let name = stopped.file_name().unwrap().to_str().unwrap().to_string();
-    // While whooper review fetches, the run directory has neither run.json nor failure.txt.
+    // While wooper review fetches, the run directory has neither run.json nor failure.txt.
     fs::create_dir_all(&stopped).unwrap();
     let fetching = a.ask(&[&name, "Why did this review fail?"]);
     assert_eq!(fetching.status.code(), Some(1));
@@ -281,11 +281,11 @@ fn a_review_stopped_before_it_wrote_run_json_is_asked_about_on_the_configs_ask_a
         "{}",
         text(&fetching).2
     );
-    // The fetch failed, so whooper review saved why before it wrote run.json, and no agent ran. The
+    // The fetch failed, so wooper review saved why before it wrote run.json, and no agent ran. The
     // agent the config's [jobs] ask names answers: Devin, whose fake writes the answer.
     fs::write(
         stopped.join("failure.txt"),
-        "the review stopped at an unexpected error; see whooper review's error output\n",
+        "the review stopped at an unexpected error; see wooper review's error output\n",
     )
     .unwrap();
     let config = fs::read_to_string(&a.w.config).unwrap();

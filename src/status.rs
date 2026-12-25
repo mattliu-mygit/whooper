@@ -1,4 +1,4 @@
-//! What whooper-status, whooper-reviews, and whooper-show print: the round history, what blocks every
+//! What wooper-status, wooper-reviews, and wooper-show print: the round history, what blocks every
 //! review, and with --reviews the reviews of the last 30 days; each PR's newest review since a time
 //! and each older one that waits on the user; and one review in full, read from the state folder
 //! without calling GitHub, Slack, or a model.
@@ -24,14 +24,14 @@ use crate::request::{Branches, Ref, list_stacks};
 use crate::submit;
 use crate::work::MAX_FAILURES;
 
-/// whooper-status lists the review runs that started in the last 30 days.
+/// wooper-status lists the review runs that started in the last 30 days.
 const REVIEW_DAYS: i64 = 30;
-/// whooper-status counts the rounds that started on each of the last 15 local days, by result.
+/// wooper-status counts the rounds that started on each of the last 15 local days, by result.
 pub const ROUND_DAYS: i64 = 15;
 const ROUND_RESULTS: [&str; 4] = ["done", "poll_failed", "interrupted", "skipped"];
 /// Status format 2 lists at most this many items.
 const STATUS_ITEMS: usize = 50;
-/// The empty file whooper-stop leaves in the folder of a running review it stops, so the review says
+/// The empty file wooper-stop leaves in the folder of a running review it stops, so the review says
 /// the user stopped it; it fails as any review does, and later rounds retry it.
 pub const STOPPED_BY_USER: &str = "stopped-by-user";
 /// The empty file a review leaves in its lock folder once its findings and its PR's record are written,
@@ -41,10 +41,10 @@ pub const STOPPED_BY_USER: &str = "stopped-by-user";
 pub const FINISHING: &str = "finishing";
 /// The file a running review's watchdog keeps its progress in (src/watch.rs).
 pub const PROGRESS: &str = "progress.json";
-/// The empty file whooper-remove leaves in the folder of a local review the user removed from their
+/// The empty file wooper-remove leaves in the folder of a local review the user removed from their
 /// lists. Local work has no PR, so no intent (crate::intent), which a PR's review gets instead.
 pub const LOCAL_REMOVED: &str = "removed-by-user";
-/// The file whooper-review leaves in the folder of a review it stopped because GitHub merged or closed
+/// The file wooper-review leaves in the folder of a review it stopped because GitHub merged or closed
 /// the PR before the review got its commits: {"state": "merged" or "closed"}. Its outcome is
 /// not_reviewed.
 pub const NOT_REVIEWED: &str = "not-reviewed.json";
@@ -91,17 +91,17 @@ pub fn parse_run_id(run_id: &str) -> Option<(Timestamp, i64)> {
     Some((when, m[3].parse().ok()?))
 }
 
-/// The time a new run ID or local work item is named for: now, or the instant WHOOPER_RUN_CLOCK gives
+/// The time a new run ID or local work item is named for: now, or the instant WOOPER_RUN_CLOCK gives
 /// (such as 2031-07-27T01:02:46Z), which the black-box tests set so two runs started at once take
 /// the same second, as they can at any time.
 pub fn run_clock() -> Timestamp {
-    std::env::var("WHOOPER_RUN_CLOCK")
+    std::env::var("WOOPER_RUN_CLOCK")
         .ok()
         .and_then(|s| s.parse().ok())
         .unwrap_or_else(Timestamp::now)
 }
 
-/// The suffix of a local review's run ID, <stamp>-local (whooper review-local-work).
+/// The suffix of a local review's run ID, <stamp>-local (wooper review-local-work).
 pub const LOCAL_RUN: &str = "-local";
 
 /// When the local review run_id started, for a run ID of the form <stamp>-local, which parse_run_id
@@ -116,7 +116,7 @@ pub fn is_run_id(run_id: &str) -> bool {
     parse_run_id(run_id).is_some() || parse_local_run_id(run_id).is_some()
 }
 
-/// The folder of the review run run_id under the state folder, for command, such as whooper-park:
+/// The folder of the review run run_id under the state folder, for command, such as wooper-park:
 /// refuses a run ID that names no run folder, so a path such as ../x reads nothing outside runs/.
 pub fn run_dir(state: &Path, run_id: &str, command: &str) -> Result<PathBuf> {
     let run = state.join("runs").join(run_id);
@@ -129,8 +129,8 @@ pub fn run_dir(state: &Path, run_id: &str, command: &str) -> Result<PathBuf> {
     Ok(run)
 }
 
-/// The IDs of the review runs a live whooper-review still runs, each with the process ID its lock
-/// names: the PR's lock names the run in run_id, and its process runs whooper-review. A lock whose
+/// The IDs of the review runs a live wooper-review still runs, each with the process ID its lock
+/// names: the PR's lock names the run in run_id, and its process runs wooper-review. A lock whose
 /// process is gone, or now runs another program, is stale, and a review that wrote its findings and
 /// only cleans up (FINISHING) has ended.
 pub fn running_runs(state: &Path) -> HashMap<String, i64> {
@@ -139,14 +139,14 @@ pub fn running_runs(state: &Path) -> HashMap<String, i64> {
     running_of(held, &live)
 }
 
-/// Whether run_id's whooper-review still runs, its teardown and cleanup after its findings included.
+/// Whether run_id's wooper-review still runs, its teardown and cleanup after its findings included.
 fn review_lives(state: &Path, run_id: &str) -> bool {
     fsx::entries(&state.join("locks")).iter().any(|lock| {
         let named = fs::read_to_string(lock.join("run_id")).is_ok_and(|r| r.trim() == run_id);
         named
             && eevee_os::run_lock::pid_in(lock)
                 .map(i64::from)
-                .is_some_and(|pid| lock::Processes::of([pid]).runs(pid, "whooper-review"))
+                .is_some_and(|pid| lock::Processes::of([pid]).runs(pid, "wooper-review"))
     })
 }
 
@@ -165,10 +165,10 @@ fn held_locks(state: &Path) -> Vec<(i64, String)> {
         .collect()
 }
 
-/// The runs of the held locks whose process live says runs whooper-review, by run ID.
+/// The runs of the held locks whose process live says runs wooper-review, by run ID.
 fn running_of(held: Vec<(i64, String)>, live: &lock::Processes) -> HashMap<String, i64> {
     held.into_iter()
-        .filter(|(pid, _)| live.runs(*pid, "whooper-review"))
+        .filter(|(pid, _)| live.runs(*pid, "wooper-review"))
         .map(|(pid, run_id)| (run_id.trim().to_string(), pid))
         .collect()
 }
@@ -176,7 +176,7 @@ fn running_of(held: Vec<(i64, String)>, live: &lock::Processes) -> HashMap<Strin
 /// What stops a review, by the cause's ID: a summary, and whether it stops every review ("all") or
 /// only its PR's ("pr"). provider_full is no failure: a review on a provider with no room for it
 /// waits for a later round, as does the rest of its round's queue (src/round.rs). no_github_login
-/// stops no review that ran: whooper run polls only once the config has [user] github_login.
+/// stops no review that ran: wooper run polls only once the config has [user] github_login.
 const CAUSES: [(&str, &str, &str); 12] = [
     ("docker_unavailable", "Docker isn't running", "all"),
     ("setup_failed", "The repo's setup script failed", "all"),
@@ -193,7 +193,7 @@ const CAUSES: [(&str, &str, &str); 12] = [
     ),
     (
         "repo_not_configured",
-        "Whooper isn't set up for this repo",
+        "Wooper isn't set up for this repo",
         "pr",
     ),
     (
@@ -239,7 +239,7 @@ fn cause(id: &str) -> Value {
 /// has no room", as a held queue's rows say why the round holds them.
 pub const NO_ROOM: &str = "the provider has no room";
 
-/// What stopped a review, as {id, summary, scope}, from the step of whooper-review it stopped at and
+/// What stopped a review, as {id, summary, scope}, from the step of wooper-review it stopped at and
 /// that step's error output: the setup script's failure is docker_unavailable when it could not reach
 /// Docker and setup_failed otherwise, and the fetch's is gh_signed_out when GitHub refused it for want
 /// of a login, base_branch_gone when GitHub has no such branch as the base the review fetches by name,
@@ -273,7 +273,7 @@ pub fn failure_cause(step: &str, output: &str) -> Value {
     cause(id)
 }
 
-/// The cause whooper-review saved in failure.json as it stopped a failed review, or the one in
+/// The cause wooper-review saved in failure.json as it stopped a failed review, or the one in
 /// waiting.json for a review that waits; unknown without one, as after a kill -9; None for any other
 /// outcome.
 fn read_cause(run: &Path, outcome: &str) -> Value {
@@ -332,7 +332,7 @@ fn checked_part(value: &Value) -> Value {
     value
 }
 
-/// How the review in run went, as whooper-status and whooper-show report it.
+/// How the review in run went, as wooper-status and wooper-show report it.
 pub struct Review {
     pub item: Option<Object>,
     pub outcome: &'static str,
@@ -342,11 +342,11 @@ pub struct Review {
     pub safe: bool,
 }
 
-/// Reads the review in the run folder: running while a live whooper-review runs it (running holds
-/// those runs, running_runs); waiting for one whooper-round did not start; not_reviewed for one
-/// whooper-review stopped because GitHub merged or closed the PR (NOT_REVIEWED); reviewed once it ended with
+/// Reads the review in the run folder: running while a live wooper-review runs it (running holds
+/// those runs, running_runs); waiting for one wooper-round did not start; not_reviewed for one
+/// wooper-review stopped because GitHub merged or closed the PR (NOT_REVIEWED); reviewed once it ended with
 /// findings that fit the schema and without failure.txt; and failed otherwise. A file that is missing,
-/// cut short, or does not fit reads as None, so a run folder Whooper cannot read gives a failed review
+/// cut short, or does not fit reads as None, so a run folder Wooper cannot read gives a failed review
 /// rather than an error. The posted review is submit.json once it says posted. It is safe to approve
 /// once reviewed with nothing run_concerns argues against approving.
 pub fn read_review(run: &Path, running: &HashMap<String, i64>, schema: &Value) -> Review {
@@ -464,7 +464,7 @@ fn listed_item(mut item: Object) -> Object {
     item
 }
 
-/// What whooper status and whooper reviews read from a run folder's files, SUMMARY_FILES, for its
+/// What wooper status and wooper reviews read from a run folder's files, SUMMARY_FILES, for its
 /// review: read_review's review as it reads with no review running, and the PR's title, author, and
 /// size, with times in Unix seconds, so the saved summary holds nothing that depends on the time zone
 /// or on what else runs. Its item is run.json as listed_item keeps it. Reader::record works out the
@@ -511,7 +511,7 @@ fn follow_up_counts(run: &Path) -> Value {
 }
 
 /// Why the review's verdict is what it is, as the review page's verdict banner says it: the reason in
-/// the overview Whooper keeps (read_overview), else findings.json's approval reason; null without
+/// the overview Wooper keeps (read_overview), else findings.json's approval reason; null without
 /// findings.
 fn verdict_reason(run: &Path, findings: Option<&Value>) -> Value {
     let Some(findings) = findings else {
@@ -612,7 +612,7 @@ fn requested_heads(state: &Path) -> Requested {
     }
 }
 
-/// The head of each PR that Whooper's latest poll saw, in poll/github.json (requested) and the newest
+/// The head of each PR that Wooper's latest poll saw, in poll/github.json (requested) and the newest
 /// poll's items, or the recheck list holds, each dated by when its file was written, and of two for one
 /// PR the newer.
 fn polled_heads(state: &Path, requested: &Requested) -> Heads {
@@ -674,7 +674,7 @@ fn synced_entries(last: Option<&Object>) -> impl Iterator<Item = &Object> {
 }
 
 /// Adds to heads each PR's head as the last sync, or a later check of that one PR, read it: one more
-/// head Whooper knows, dated by when the check read it (the entry's checked_at), else when the sync
+/// head Wooper knows, dated by when the check read it (the entry's checked_at), else when the sync
 /// ended.
 fn note_synced(heads: &mut Heads, last: Option<&Object>) {
     let time = |text: Option<&str>| text.and_then(fsx::parse_time).map(|t| t.as_second() as f64);
@@ -702,8 +702,8 @@ pub fn newest_poll(poll: &Path) -> Option<PathBuf> {
         .rfind(|p| POLL.is_match(&fsx::name_of(p)))
 }
 
-/// The newest head Whooper knows of repo's PR: of its polled head and the heads its records under
-/// prs/ name (recorded_heads), the one Whooper learned last.
+/// The newest head Wooper knows of repo's PR: of its polled head and the heads its records under
+/// prs/ name (recorded_heads), the one Wooper learned last.
 fn pr_head(polled: &Heads, recorded: &Value, repo: &str, pr: i64) -> Value {
     let mut known: Vec<(f64, String)> = polled
         .get(&(repo.to_string(), pr))
@@ -722,7 +722,7 @@ fn pr_head(polled: &Heads, recorded: &Value, repo: &str, pr: i64) -> Value {
         .unwrap_or(Value::Null)
 }
 
-/// The newest head Whooper knows of repo's PR pr, as whooper status gives it in pr_head_sha.
+/// The newest head Wooper knows of repo's PR pr, as wooper status gives it in pr_head_sha.
 pub fn known_head(state: &Path, repo: &str, pr: i64) -> Option<String> {
     let mut heads = polled_heads(state, &requested_heads(state));
     note_synced(&mut heads, crate::sync::last(state).as_ref());
@@ -809,7 +809,7 @@ pub fn branches_of(repo: &str, pr: i64, entry: &Value) -> Option<Branches> {
     })
 }
 
-/// The run files only whooper reviews reads, for the stacks and the user's GitHub reviews
+/// The run files only wooper reviews reads, for the stacks and the user's GitHub reviews
 /// (list_files): reading them from every listed run took a third of a list's time.
 const LIST_FILES: &[&str] = &["submit.json", crate::details::FILE, crate::stack::FILE];
 
@@ -817,7 +817,7 @@ const LIST_FILES: &[&str] = &["submit.json", crate::details::FILE, crate::stack:
 /// bump it as SUMMARY_VERSION. tests::a_summary_is_what_summary_version_names pins one.
 const LIST_FILES_VERSION: u32 = 1;
 
-/// What whooper reviews reads of a run's LIST_FILES: {posted, the review submit.json says it posted,
+/// What wooper reviews reads of a run's LIST_FILES: {posted, the review submit.json says it posted,
 /// with its response's submitted_at, state, and commit_id and its decision's changes, or null;
 /// details, pr-details.json's reviewers, head_sha, and fetched_at, or null; stack, stack.json with
 /// each PR's pr, state, fork, branches, title, draft, head_sha, and reviews, or null}.
@@ -867,7 +867,7 @@ fn list_files_index(state: &Path) -> cache::Index {
     )
 }
 
-/// The open PRs of the stacks Whooper saved for some runs (stack.json, src/stack.rs), each once, as
+/// The open PRs of the stacks Wooper saved for some runs (stack.json, src/stack.rs), each once, as
 /// the newest read of them has it: branches, which link them as set_stacks does the listed PRs; info,
 /// each one's saved entry, for its title, draft, head, and reviews, with the read's fetched_at; and
 /// cut, those of a read that stopped at 40 PRs.
@@ -1105,7 +1105,7 @@ fn pr_of(run: &RunFolder) -> (Option<String>, i64) {
 }
 
 /// What reading the reviews of run folders needs besides the folders and their summaries: the runs a
-/// live whooper-review still runs, the locks' other holders, and the heads Whooper polled.
+/// live wooper-review still runs, the locks' other holders, and the heads Wooper polled.
 struct Reader<'a> {
     state: &'a Path,
     running: HashMap<String, i64>,
@@ -1118,12 +1118,12 @@ struct Reader<'a> {
     /// The round that runs now: None while none runs, Some(None) until its select chose its work,
     /// then the work items it chose, as items/selected.jsonl lists them.
     round_work: Option<Option<Vec<Object>>>,
-    /// The process of whooper-run while it runs.
+    /// The process of wooper-run while it runs.
     looping: Option<i64>,
-    /// When whooper-run starts its next round, in Unix seconds, while it waits for it: it writes
+    /// When wooper-run starts its next round, in Unix seconds, while it waits for it: it writes
     /// next-round before each wait and deletes it when the round is due.
     next_round: Option<i64>,
-    /// The process of whooper-round while a round runs, and its round.json, None when unreadable.
+    /// The process of wooper-round while a round runs, and its round.json, None when unreadable.
     round_holder: Option<i64>,
     round: Option<Value>,
     /// The URLs of the PRs the fetch found merged or closed (closed_on_github).
@@ -1142,7 +1142,7 @@ struct Reader<'a> {
 
 /// A review that starts soon, as Reader::queue finds it: its work item, what its row calls it
 /// (Reader::kind_word), how it starts (Reader::starts), and its PR's newest run's ID, title, and
-/// author, when Whooper reviewed the PR before.
+/// author, when Wooper reviewed the PR before.
 struct Queued {
     item: Object,
     /// Which round starts it: this-round, the running round's queue holds it; or next-round.
@@ -1164,11 +1164,11 @@ impl Queued {
         self.item["repo"] == repo && self.item["pr"] == pr
     }
 
-    /// What whooper status and whooper reviews give of it in queued: {repo, pr, kind, head_sha,
+    /// What wooper status and wooper reviews give of it in queued: {repo, pr, kind, head_sha,
     /// title, author, url, reason, run_id, when, start, ahead, starts_at, words, can_start}. words is
     /// its row's line after the PR, "follow-up · 2 ahead" or
-    /// "re-review · starts at 10:00"; can_start says whooper start <run_id> can start it now; when says
-    /// which round starts it, which whooper queue move changes only to pull a later round's review into
+    /// "re-review · starts at 10:00"; can_start says wooper start <run_id> can start it now; when says
+    /// which round starts it, which wooper queue move changes only to pull a later round's review into
     /// the running round (crate::queue_order::move_pr).
     fn to_json(&self) -> Value {
         let (repo, pr) = (&self.item["repo"], &self.item["pr"]);
@@ -1193,7 +1193,7 @@ impl Queued {
 }
 
 impl<'a> Reader<'a> {
-    /// whooper-review takes the PR's lock before it makes the run folder, so the locks, read here after
+    /// wooper-review takes the PR's lock before it makes the run folder, so the locks, read here after
     /// run_folders listed the runs, name every listed run whose review still runs.
     fn new(state: &'a Path) -> Result<Reader<'a>> {
         let last = crate::sync::last(state);
@@ -1246,7 +1246,7 @@ impl<'a> Reader<'a> {
                 .chain(round_pid)
                 .chain(looping),
         );
-        let round_pid = round_pid.filter(|&p| live.runs(p, "whooper-round"));
+        let round_pid = round_pid.filter(|&p| live.runs(p, "wooper-round"));
         let round_work = round_work.filter(|_| round_pid.is_some());
         // The running round's queue in the order the user set (crate::queue_order), which the round
         // takes up within 200 ms of a move, so a status read right after the move agrees with it.
@@ -1268,7 +1268,7 @@ impl<'a> Reader<'a> {
             let names = crate::queue_order::arrange(&order, names, |n| (n.clone(), asked(n)));
             record["queued"] = json!(names);
         }
-        let looping = looping.filter(|&p| live.runs(p, "whooper-run"));
+        let looping = looping.filter(|&p| live.runs(p, "wooper-run"));
         let next_round = looping
             .and_then(|_| fsx::read_text(&state.join("next-round")))
             .and_then(|t| t.trim().parse::<i64>().ok());
@@ -1316,7 +1316,7 @@ impl<'a> Reader<'a> {
             .clone()
     }
 
-    /// The newest head Whooper knows of repo's PR pr (see pr_head), read once a PR.
+    /// The newest head Wooper knows of repo's PR pr (see pr_head), read once a PR.
     fn pr_head(&self, repo: &str, pr: i64) -> Value {
         self.pr_heads
             .borrow_mut()
@@ -1341,8 +1341,8 @@ impl<'a> Reader<'a> {
     }
 
     /// Sets each listed PR's "stack" to its place in its stack, as request::list_stacks finds it among
-    /// the PRs listed with it and the PRs of the stacks Whooper saved (saved), or null outside one. A
-    /// listed PR's branches are those the last sync saved, else those whooper request read: the stack
+    /// the PRs listed with it and the PRs of the stacks Wooper saved (saved), or null outside one. A
+    /// listed PR's branches are those the last sync saved, else those wooper request read: the stack
     /// in run.json of the PR's run beside it, or in the recheck list's item a request queued. A saved
     /// PR's are the last sync's too when it has a run, else its stack.json's. So a stack that
     /// stack.json knows whole keeps its positions and size from GitHub, though the list leaves some of
@@ -1441,11 +1441,11 @@ impl<'a> Reader<'a> {
         stacks
     }
 
-    /// When whooper-rerun queued another review of the run's PR, in Unix seconds, while that review
+    /// When wooper-rerun queued another review of the run's PR, in Unix seconds, while that review
     /// has not started: the recheck list holds the PR, the record at the listed head still says
-    /// retry, which whooper-rerun alone writes and a review's start replaces, and the list's file was
+    /// retry, which wooper-rerun alone writes and a review's start replaces, and the list's file was
     /// written after the run started and after a round last left it waiting. A recheck-list item that
-    /// whooper-review, whooper-submit, or a round wrote on its own leaves no retry record, so it is no
+    /// wooper-review, wooper-submit, or a round wrote on its own leaves no retry record, so it is no
     /// rerun.
     fn rerun_queued(&self, run: &RunFolder, repo: &str, outcome: &str) -> Option<f64> {
         if outcome == "running" {
@@ -1476,8 +1476,8 @@ impl<'a> Reader<'a> {
     }
 
     /// How the review the user queued for repo's PR pr starts (crate::round::start_now): waits, with
-    /// ahead, how many PRs come before it in the queue of the round that runs; paused while Whooper is
-    /// paused; stopped while whooper run is not running; else starting, since whooper run, or the round
+    /// ahead, how many PRs come before it in the queue of the round that runs; paused while Wooper is
+    /// paused; stopped while wooper run is not running; else starting, since wooper run, or the round
     /// it runs, starts it within moments.
     fn user_start(&self, repo: &str, pr: i64) -> (&'static str, usize) {
         match self.round_place(repo, pr) {
@@ -1509,8 +1509,8 @@ impl<'a> Reader<'a> {
     /// once the user
     /// asked it to start now (crate::select::start_waits), the running round's queue holds it, or the
     /// running round has yet to select its work, which takes the recheck list's items; else paused,
-    /// stopped while whooper run isn't running, or scheduled, at the next round's time when known.
-    /// Returns that, how many wait ahead of it, the time, and whether whooper start can start it now:
+    /// stopped while wooper run isn't running, or scheduled, at the next round's time when known.
+    /// Returns that, how many wait ahead of it, the time, and whether wooper start can start it now:
     /// not once asked, nor while the round that runs starts it anyway.
     fn starts(&self, item: &Object) -> (&'static str, usize, Option<i64>, bool) {
         let (repo, pr) = (
@@ -1539,9 +1539,9 @@ impl<'a> Reader<'a> {
     }
 
     /// What a queued review's row calls it: a rerun, full review, or requested review while its record
-    /// says retry, as whooper rerun, Review anyway, and whooper request write it; else a follow-up; a
+    /// says retry, as wooper rerun, Review anyway, and wooper request write it; else a follow-up; a
     /// retry of the PR's newest run, at its head and kind, as after a review failed or waited; a
-    /// re-review of a PR Whooper reviewed before; or a first review.
+    /// re-review of a PR Wooper reviewed before; or a first review.
     fn kind_word(&self, item: &Object, newest: Option<&RunFolder>) -> &'static str {
         let record = read_object(&crate::work::record_path(self.state, item));
         if record.as_ref().and_then(|r| str_of(r, "status")) == Some("retry") {
@@ -1628,7 +1628,7 @@ impl<'a> Reader<'a> {
                 continue;
             }
             let (start, ahead, starts_at, can_start) = self.starts(&item);
-            // A request for a PR Whooper never reviewed names it in the stack it read.
+            // A request for a PR Wooper never reviewed names it in the stack it read.
             let me = item
                 .get("stack")
                 .and_then(|s| s["prs"].as_array())
@@ -1662,7 +1662,7 @@ impl<'a> Reader<'a> {
     /// written after run started and its record does not say retry, which a rerun's own line shows
     /// (rerun_queued). The value is {kind, re-review or follow-up, head_sha, start, ahead, starts_at,
     /// words, can_start}, from the entry (Reader::starts); words say so in the row's line, "re-review
-    /// queued · starts at 10:00"; can_start says whooper start can start it now.
+    /// queued · starts at 10:00"; can_start says wooper start can start it now.
     fn next_review(
         &self,
         run: &RunFolder,
@@ -1708,12 +1708,12 @@ impl<'a> Reader<'a> {
         }))
     }
 
-    /// The reviews whooper request queued whose PR's lists show no review to carry them: a PR Whooper
+    /// The reviews wooper request queued whose PR's lists show no review to carry them: a PR Wooper
     /// never reviewed, or whose newest review the user removed, and which the user did not take off
     /// the list or mark done or removed at the request's head. Each is the recheck list's item while
     /// its record still says retry, which a review's start replaces, as {repo, pr, title, author,
     /// additions, deletions, changed_files, url, head_sha, queued_at, runs_now, start, ahead, words,
-    /// stack, stack_words, group, actions}, the PR's size as GitHub gave it when whooper request read
+    /// stack, stack_words, group, actions}, the PR's size as GitHub gave it when wooper request read
     /// it, None for a request queued before; start and ahead say how it starts (user_start), and words
     /// say so as its row does, "Review starting…". group is reviewing, or parked while the user parked
     /// the PR, which no other row then shows: a parked one offers retry, and park --undo unparks it; one
@@ -1828,7 +1828,7 @@ impl<'a> Reader<'a> {
         }))
     }
 
-    /// The review in run as whooper-status lists it; superseded says a newer run of its PR started,
+    /// The review in run as wooper-status lists it; superseded says a newer run of its PR started,
     /// after which it no longer needs the user.
     fn record(&self, run: &RunFolder, superseded: bool) -> Object {
         let summary = &run.summary;
@@ -1856,8 +1856,8 @@ impl<'a> Reader<'a> {
         // Local work has no PR, so no intent: its removal is a mark in its run folder.
         let local = item.is_some_and(|i| i.get("local").is_some_and(|l| !l.is_null()));
         // A run that stopped before it wrote run.json names no head, so its hold is the one at the
-        // PR's newest known head, where whooper remove and done mark it (crate::work::ended_head),
-        // or at "" when Whooper knows none.
+        // PR's newest known head, where wooper remove and done mark it (crate::work::ended_head),
+        // or at "" when Wooper knows none.
         let hold = match &run.repo {
             Some(repo) if !local => {
                 let at = match head.as_str() {
@@ -1896,7 +1896,7 @@ impl<'a> Reader<'a> {
             .as_ref()
             .filter(|_| rerun_at.is_some())
             .map(|r| self.user_start(r, pr));
-        // The recheck list's item of a queued rerun: whether whooper request queued it, and where the PR
+        // The recheck list's item of a queued rerun: whether wooper request queued it, and where the PR
         // sits in its stack, and whether Review anyway asked for a full review.
         let request = repo.as_ref().filter(|_| rerun_at.is_some()).and_then(|r| {
             let mut key = Object::new();
@@ -2017,7 +2017,7 @@ impl<'a> Reader<'a> {
             .and_then(|p| p["provider"].as_str())
             .map_or(Value::Null, Value::from);
         // Whether a submit pushed the review's fixes and then failed to post it (unposted), which
-        // waits on the user to post it with whooper submit --post-only, or to record with
+        // waits on the user to post it with wooper submit --post-only, or to record with
         // --posted-by-hand that they posted it.
         record["unposted"] = json!(ended_review("unposted") == true);
         record.as_object().cloned().unwrap()
@@ -2070,26 +2070,26 @@ fn read_runs<'a>(
     })
 }
 
-/// When the last REVIEW_DAYS started, which whooper status's reviews go back to.
+/// When the last REVIEW_DAYS started, which wooper status's reviews go back to.
 fn review_days_ago() -> Timestamp {
     fsx::now().timestamp() - jiff::SignedDuration::from_hours(24 * REVIEW_DAYS)
 }
 
-/// The runs whooper status reads: those that started in the last REVIEW_DAYS, local work's newest of
+/// The runs wooper status reads: those that started in the last REVIEW_DAYS, local work's newest of
 /// each checkout's branch alone.
 fn recent(since: Timestamp) -> impl Fn(&Listed) -> bool {
     move |run| run.started >= since && (run.newest || !run.local)
 }
 
-/// The reviews of the runs that started in the last REVIEW_DAYS, as whooper status reads them
-/// (status_reviews), for whooper processes, which finds the stuck ones in them.
+/// The reviews of the runs that started in the last REVIEW_DAYS, as wooper status reads them
+/// (status_reviews), for wooper processes, which finds the stuck ones in them.
 pub(crate) fn recent_reviews(state: &Path, repos: &crate::config::Reviewed) -> Result<Vec<Object>> {
     let since = review_days_ago();
     let runs = read_runs(state, repos, recent(since))?;
     Ok(status_reviews(&runs, since))
 }
 
-/// The reviews that wait to start, in the order they start: whooper status's queued, which whooper
+/// The reviews that wait to start, in the order they start: wooper status's queued, which wooper
 /// queue move rearranges.
 pub fn queued(
     state: &Path,
@@ -2108,9 +2108,9 @@ pub fn queued(
         .collect())
 }
 
-/// The reviews whooper status works out its blocked cause, stuck count, and format 2 items from, of
+/// The reviews wooper status works out its blocked cause, stuck count, and format 2 items from, of
 /// the runs that started at or after since, newest first, then local work's: each PR's newest run,
-/// and of its older runs those whooper processes may call stuck, one that still runs or whose fixes
+/// and of its older runs those wooper processes may call stuck, one that still runs or whose fixes
 /// pushed while its post failed (processes::stuck), and those read_blocked reads, the newest runs
 /// that ended, while they stopped at the cause the newest stopped at, and the one after them. A
 /// record takes time for each run, and these are all that the status says anything of; an older
@@ -2153,7 +2153,7 @@ fn status_reviews(runs: &Runs, since: Timestamp) -> Vec<Object> {
 
 /// The reviews of the runs that started at or after since, newest first, with each PR's newest run's
 /// place in a stack among the other PRs' newest runs, those the user removed apart from the rest; an
-/// older run's stack is null: what whooper status --reviews prints in reviews.
+/// older run's stack is null: what wooper status --reviews prints in reviews.
 fn reviews_since(runs: &[RunFolder], reader: &Reader, since: Timestamp) -> Vec<Object> {
     let runs: Vec<&RunFolder> = runs.iter().filter(|run| run.started >= since).collect();
     let mut newer = HashSet::new();
@@ -2186,13 +2186,13 @@ fn reviews_since(runs: &[RunFolder], reader: &Reader, since: Timestamp) -> Vec<O
     reviews.into_iter().map(|(r, _)| r).collect()
 }
 
-/// whooper show <run-id> --versions: every review of the run's PR, or for local work of its
-/// checkout's branch, newest first, each as whooper status --reviews gives it, with its stack null:
+/// wooper show <run-id> --versions: every review of the run's PR, or for local work of its
+/// checkout's branch, newest first, each as wooper status --reviews gives it, with its stack null:
 /// the review page numbers a PR's reviews by them and reads the open review's hold, PR head, and
-/// queued review from them, which change outside its run folder. A run of no PR or checkout Whooper
+/// queued review from them, which change outside its run folder. A run of no PR or checkout Wooper
 /// can tell is its own only version.
 pub fn show_versions(state: &Path, repos: &crate::config::Reviewed, run_id: &str) -> Result<Value> {
-    let run = run_dir(state, run_id, "whooper-show")?;
+    let run = run_dir(state, run_id, "wooper-show")?;
     let ran = read_object(&run.join("run.json")).unwrap_or_default();
     let (pr, local) = match parse_run_id(run_id) {
         Some((_, pr)) => (pr, false),
@@ -2228,7 +2228,7 @@ pub fn show_versions(state: &Path, repos: &crate::config::Reviewed, run_id: &str
 /// marks needs_you, which tests/blackbox/commands.rs pins.
 const NEEDS_YOU: [&str; 3] = ["ready", "look", "failed"];
 
-/// The time whooper-reviews' --since names: an ISO 8601 time with its offset or Z, or a date alone,
+/// The time wooper-reviews' --since names: an ISO 8601 time with its offset or Z, or a date alone,
 /// which starts at midnight in the system's zone.
 pub fn since_time(text: &str) -> Result<Timestamp> {
     if let Some(when) = fsx::parse_time(text) {
@@ -2244,12 +2244,12 @@ pub fn since_time(text: &str) -> Result<Timestamp> {
     {
         Some(midnight) => Ok(midnight.timestamp()),
         None => fail!(
-            "whooper-reviews: --since takes a time with its offset, such as 2031-07-30T00:00:00-07:00, or a date, such as 2031-07-30, not {text}"
+            "wooper-reviews: --since takes a time with its offset, such as 2031-07-30T00:00:00-07:00, or a date, such as 2031-07-30, not {text}"
         ),
     }
 }
 
-/// Which of the page's lists whooper reviews prints (list_reviews).
+/// Which of the page's lists wooper reviews prints (list_reviews).
 pub enum Wanted<'a> {
     /// The Reviews tab's: every review it shows.
     Reviews,
@@ -2265,7 +2265,7 @@ pub enum Wanted<'a> {
 /// How many rows a page of Past reviews holds when the page names none; --limit takes up to 500.
 pub const PAST_LIMIT: usize = 50;
 
-/// The list of the page's that holds a review for the span, which whooper reviews decides so the page
+/// The list of the page's that holds a review for the span, which wooper reviews decides so the page
 /// needs no review it doesn't show: Reviews, for a PR's newest review that started since the span's
 /// start, or before it and still waits on the user; Past, for one the user removed that started
 /// since; none for any other, as one before since that waits on no one.
@@ -2293,7 +2293,7 @@ impl List {
     }
 }
 
-/// A PR's newest run, with its review as whooper reviews prints it and the list that holds it.
+/// A PR's newest run, with its review as wooper reviews prints it and the list that holds it.
 struct Newest<'a> {
     review: Object,
     run: &'a RunFolder,
@@ -2327,16 +2327,16 @@ fn matches_query(review: &Object, branch: Option<&str>, query: &str) -> bool {
         .all(|word| haystack.contains(word))
 }
 
-/// What whooper-reviews prints for Whooper's page, the reviews one of its lists shows (List): one
+/// What wooper-reviews prints for Wooper's page, the reviews one of its lists shows (List): one
 /// review per PR, its newest run, or per local checkout and branch, newest first. A PR's older runs
-/// are left out: they are earlier attempts, which the review's page reaches from whooper show
+/// are left out: they are earlier attempts, which the review's page reaches from wooper show
 /// --versions, and a run that failed before a newer one succeeded no longer needs the user. Each has
-/// the fields whooper status --reviews gives its reviews and item, its status format 2 item, or null
+/// the fields wooper status --reviews gives its reviews and item, its status format 2 item, or null
 /// once the user removed it.
 ///
 /// For Reviews, every review the Reviews tab holds (since is the span's start, or none for all time),
 /// with removed, how many reviews of the span the user removed, which Past reviews holds; beside them
-/// the queued requests and the reviews that start soon (queued, as whooper-status gives them). About
+/// the queued requests and the reviews that start soon (queued, as wooper-status gives them). About
 /// 1 KB a review, so Prompting Time's 8 MiB output limit holds about 8,000; page them if a span nears
 /// that, as Past does.
 ///
@@ -2361,7 +2361,7 @@ pub fn list_reviews(
     } = wanted
         && !is_run_id(cursor)
     {
-        fail!("whooper-reviews: --cursor takes the next_cursor a page printed, not {cursor}")
+        fail!("wooper-reviews: --cursor takes the next_cursor a page printed, not {cursor}")
     }
     let Runs {
         prs: runs,
@@ -2564,14 +2564,14 @@ pub fn list_reviews(
 /// The states of the user's own GitHub review that the stack panel names; a dismissed review is none.
 const REVIEW_STATES: [&str; 3] = ["approved", "commented", "changes_requested"];
 
-/// The user's own review of a PR on GitHub, as Whooper last read it, which the stack panel shows:
+/// The user's own review of a PR on GitHub, as Wooper last read it, which the stack panel shows:
 /// {state, commit, head_moved, new_commits}. state is approved, commented, or changes_requested;
 /// commit, the head the review read, null when unknown; head_moved, whether the PR's head has moved
 /// past that commit since; new_commits, how many commits came after it by the last sync, null when
-/// unknown. Null when, as far as Whooper knows, the user has no such review of the PR.
+/// unknown. Null when, as far as Wooper knows, the user has no such review of the PR.
 ///
-/// Whooper learns of the review three ways, and the newest wins: each review the user posted with
-/// whooper submit (submit.json's response, at GitHub's time); the reviewers in the pr-details.json of
+/// Wooper learns of the review three ways, and the newest wins: each review the user posted with
+/// wooper submit (submit.json's response, at GitHub's time); the reviewers in the pr-details.json of
 /// the PR's newest run that has one, which the review and each sync read (src/details.rs); and the
 /// reviews in the newest stack.json read of the PR (info), which every stack read gives
 /// (request::reviews_of). A read without a review of the user's counts too, as after their review
@@ -2665,7 +2665,7 @@ fn github_review(
         return Value::Null;
     }
     // A read from before reads saved each review's commit takes it from the newest older one of the
-    // same state, such as the approval whooper submit posted.
+    // same state, such as the approval wooper submit posted.
     if commit.is_null() {
         commit = reviews
             .iter()
@@ -2785,8 +2785,8 @@ pub fn short_time(iso: &str, now: &Zoned) -> String {
 }
 
 /// How a row words a review the user queued, from how it starts (Reader::user_start): "Rerun
-/// starting…", "Rerun queued · 2 ahead", "Rerun queued · Whooper is paused", or "Rerun queued ·
-/// Whooper isn't running", with word in place of Rerun; held as waiting_words says.
+/// starting…", "Rerun queued · 2 ahead", "Rerun queued · Wooper is paused", or "Rerun queued ·
+/// Wooper isn't running", with word in place of Rerun; held as waiting_words says.
 pub fn start_words(word: &str, start: &str, ahead: usize, held: Option<&str>) -> String {
     waiting_words(word, true, start, ahead, None, held)
 }
@@ -2794,7 +2794,7 @@ pub fn start_words(word: &str, start: &str, ahead: usize, held: Option<&str>) ->
 /// How a row words a review that waits to start, named word, from how it starts (Reader::starts):
 /// "re-review starting…" while it starts within moments; else word, with queued "re-review queued",
 /// then how it starts, in few words so the row fits: "starts next" when it starts as the next running
-/// review finishes, "2 ahead" behind 2 others, "Whooper is paused", "Whooper isn't running", "PR
+/// review finishes, "2 ahead" behind 2 others, "Wooper is paused", "Wooper isn't running", "PR
 /// active · starts after 3:47 PM" while it waits for its PR to settle (src/settle.rs), or "starts at
 /// 10:00" for starts_at, or "starts next round" when that is unknown. A queued review's own row says "follow-up · starts at 10:00"; a review's row, for its PR's
 /// next review, "re-review queued · starts at 10:00". One that waits in the running round's queue
@@ -2811,8 +2811,8 @@ fn waiting_words(
     let how = match start {
         "waits" if ahead > 0 => format!("{ahead} ahead{held}"),
         "waits" => format!("starts next{held}"),
-        "paused" => "Whooper is paused".into(),
-        "stopped" => "Whooper isn't running".into(),
+        "paused" => "Wooper is paused".into(),
+        "stopped" => "Wooper isn't running".into(),
         "settles" => format!(
             "PR active · starts after {}",
             starts_at.map_or_else(String::new, |at| short_time(&local_time(at), &fsx::now()))
@@ -2826,7 +2826,7 @@ fn waiting_words(
     format!("{word}{} · {how}", if queued { " queued" } else { "" })
 }
 
-/// The URLs of the PRs whooper-fetch's look at the recheck list (poll/recheck-prs.json) found merged or
+/// The URLs of the PRs wooper-fetch's look at the recheck list (poll/recheck-prs.json) found merged or
 /// closed, which select drops from the list.
 fn closed_on_github(state: &Path) -> HashSet<String> {
     fsx::read_json(&state.join("poll").join("recheck-prs.json"))
@@ -2870,7 +2870,7 @@ fn review_item(review: &Object, group: &str, now: &Zoned) -> Value {
     };
     let outcome = review["outcome"].as_str().unwrap_or_default();
     // A queued rerun's line replaces what the run it reruns says, such as why it failed, which
-    // whooper-show still gives as the previous attempt.
+    // wooper-show still gives as the previous attempt.
     let rerun = group == "reviewing" && crate::decide::rerun_queued(review);
     let progress_words = (outcome == "running" && !rerun)
         .then(|| crate::watch::words(review.get("progress").unwrap_or(&Value::Null), now))
@@ -2880,7 +2880,7 @@ fn review_item(review: &Object, group: &str, now: &Zoned) -> Value {
         || review.get("rerun_start").is_none_or(Value::is_null)
             && review.get("rerun_runs_now") == Some(&json!(true));
     let standing = if rerun {
-        // How the queued review starts, and for one whooper request queued, where it sits in its stack.
+        // How the queued review starts, and for one wooper request queued, where it sits in its stack.
         let stack = review
             .get("stack_words")
             .and_then(Value::as_str)
@@ -2945,7 +2945,7 @@ fn review_item(review: &Object, group: &str, now: &Zoned) -> Value {
             None => why.to_string(),
         }
     } else if group == "not-reviewed" {
-        // One line: Whooper's reason, which the row cuts to fit.
+        // One line: Wooper's reason, which the row cuts to fit.
         review
             .get("not_reviewed_reason")
             .and_then(Value::as_str)
@@ -2996,7 +2996,7 @@ fn review_item(review: &Object, group: &str, now: &Zoned) -> Value {
     let running = outcome == "running";
     let mut actions = Vec::new();
     // Rerun review's action keeps its old name, retry: Prompting Time keeps the manifest it read
-    // when it started, and drops a row action that manifest does not declare. whooper-rerun reads the
+    // when it started, and drops a row action that manifest does not declare. wooper-rerun reads the
     // run's run.json, or for a run that stopped before writing it, another run of its PR's, which also
     // gave it its repo (run_folders).
     // Review anyway queues the full review a Not reviewed row lacks, in place of a plain rerun.
@@ -3028,7 +3028,7 @@ fn review_item(review: &Object, group: &str, now: &Zoned) -> Value {
     if !running {
         actions.push("remove");
     }
-    // whooper start starts the re-review or follow-up the recheck list holds for the PR now.
+    // wooper start starts the re-review or follow-up the recheck list holds for the PR now.
     let next_review = review.get("next_review").unwrap_or(&Value::Null);
     if next_review["can_start"] == true {
         actions.push("start-now");
@@ -3144,7 +3144,7 @@ pub fn drafts_apply(carried: usize) -> String {
 
 /// A local review's row in the group of local work: its branch, its repo and checkout, and how it went,
 /// with Remove once it ends, as a PR review's row has, and no other action, since the rest, such as
-/// Rerun review, act on a PR; whooper review-local-work reviews local work again.
+/// Rerun review, act on a PR; wooper review-local-work reviews local work again.
 fn local_item(review: &Object, now: &Zoned) -> Value {
     let outcome = review["outcome"].as_str().unwrap_or_default();
     let findings = review["findings"].as_u64().unwrap_or(0);
@@ -3229,7 +3229,7 @@ fn cause_reviews(reviews: &[Object]) -> Vec<Value> {
         .collect()
 }
 
-/// The fields of Prompting Time's status format 2: Whooper's agent row, the causes that stop every
+/// The fields of Prompting Time's status format 2: Wooper's agent row, the causes that stop every
 /// review as blockers, unset's first, and the newest review of each PR the user did not remove as
 /// items, at most 50, those still current before the finished ones and each part newest first.
 fn status_v2(status: &Object, reviews: &[Object], unset: &[Value], now: &Zoned) -> Object {
@@ -3342,12 +3342,12 @@ fn status_v2(status: &Object, reviews: &[Object], unset: &[Value], now: &Zoned) 
     .unwrap()
 }
 
-/// Whooper's status for whooper-status: whether whooper-run's round runs and what it reviews, whether
-/// Whooper is paused, when the next scheduled round starts, the reviews that start soon (queued, see
+/// Wooper's status for wooper-status: whether wooper-run's round runs and what it reviews, whether
+/// Wooper is paused, when the next scheduled round starts, the reviews that start soon (queued, see
 /// Reader::queue), how the last round ended, what blocks every review (unset first, the causes the
 /// settings give), the reviews a cause holds back (cause_reviews), the home folder, how many rounds
 /// started on each of the last 15 local days by result, and beside them the same status in Prompting
-/// Time's status format 2; with all_reviews, whooper status --reviews, the reviews of the last 30
+/// Time's status format 2; with all_reviews, wooper status --reviews, the reviews of the last 30
 /// days too.
 pub fn read_status(
     state: &Path,
@@ -3444,9 +3444,9 @@ pub fn read_status(
         },
         "blocked": read_blocked(&reviews, unset),
         // Teardown scripts that failed or ran over their limit (src/cleanups.rs), which the page's
-        // Processes tab lists with Clean up, from whooper processes.
+        // Processes tab lists with Clean up, from wooper processes.
         "cleanups": crate::cleanups::list(state),
-        // How many items the Processes tab lists as stuck (whooper processes), the sidebar's count.
+        // How many items the Processes tab lists as stuck (wooper processes), the sidebar's count.
         "stuck": stuck,
         // The reviews a cause holds back, which the Causes tab lists (cause_reviews).
         "cause_reviews": cause_reviews(&reviews),
@@ -3490,8 +3490,8 @@ fn reviewing_now(record: Option<&Value>) -> Value {
     }
 }
 
-/// Adds entry, a round that ended or one whooper-run skipped, to rounds.jsonl, the history
-/// whooper-status counts by day: one JSON object a line, oldest first, each round that started on one
+/// Adds entry, a round that ended or one wooper-run skipped, to rounds.jsonl, the history
+/// wooper-status counts by day: one JSON object a line, oldest first, each round that started on one
 /// of the last 15 local days. The file is rewritten through a rename under the state folder's lock,
 /// so of two rounds that end at once neither drops the other's line.
 pub fn add_round(state: &Path, entry: &Value) -> Result<()> {
@@ -3527,7 +3527,7 @@ pub fn add_round(state: &Path, entry: &Value) -> Result<()> {
     Ok(())
 }
 
-/// whooper-show's co_change: a file outside the PR counts when it changed in at least 60% of the
+/// wooper-show's co_change: a file outside the PR counts when it changed in at least 60% of the
 /// commits of one of the PR's files in the 90 days before the review started, and in at least 3 of
 /// them; at most 5 show.
 const CO_CHANGE_DAYS: i64 = 90;
@@ -3542,7 +3542,7 @@ fn failure_log(run: &Path) -> Option<String> {
     (fits && path.is_file()).then(|| path.display().to_string())
 }
 
-/// One review run for Prompting Time's review screen, as whooper-show prints it.
+/// One review run for Prompting Time's review screen, as wooper-show prints it.
 /// rebased.json with lines: where each finding, left-out candidate, and added comment sits at the head a no-op rebase
 /// carried the review to, by ID, {path, side, line}, or null for one whose line has no place there and
 /// needs a new look; null for a run that does not carry forward.
@@ -3576,7 +3576,7 @@ fn rebased_at_head(run: &Path, findings: Option<&Value>, drafts: Option<&Value>)
 /// The files that changed together with paths, the review's files, in the CO_CHANGE_DAYS before the
 /// review started, from repo's history at merge_base in its clone (diff::co_change). A commit's history
 /// is fixed once its full hash names it, so the answer is saved (cache::get) under the hash, the
-/// history's start, and paths, which reading 90 days of history again would take most of whooper
+/// history's start, and paths, which reading 90 days of history again would take most of wooper
 /// show's time for. A git that fails, as for a commit the clone lacks yet, gives no files and saves
 /// nothing, since a later fetch may bring the commit.
 fn co_change_at(
@@ -3623,11 +3623,11 @@ fn co_change_at(
     value
 }
 
-/// The most bytes of a file whooper show --file reads. The page asks for a screenful of lines at a
+/// The most bytes of a file wooper show --file reads. The page asks for a screenful of lines at a
 /// time, and git hands over the whole file, so a larger file, such as generated data, is refused.
 const MAX_SHOWN_FILE: usize = 4 << 20;
 
-/// whooper show <run-id> --file <path>: lines of a file the review's diff changes, at the PR's head
+/// wooper show <run-id> --file <path>: lines of a file the review's diff changes, at the PR's head
 /// commit, or with base at the merge base, for the page's Show more lines around a change. It reads
 /// them from the git objects of the repo's clone, which outlive the review's checkouts, so a review
 /// whose commits a later fetch or gc kept still shows them. path must be one of diff.patch's files,
@@ -3646,7 +3646,7 @@ pub fn show_lines(
     let run = state.join("runs").join(run_id);
     if !is_run_id(run_id) || !run.is_dir() {
         fail!(
-            "whooper-show: no run {run_id} in {}",
+            "wooper-show: no run {run_id} in {}",
             state.join("runs").display()
         )
     }
@@ -3657,7 +3657,7 @@ pub fn show_lines(
             .and_then(|(a, b)| Some((a.parse::<usize>().ok()?, b.parse::<usize>().ok()?)))
         {
             Some((a, b)) if a >= 1 && b >= a => (a, b),
-            _ => fail!("whooper-show: --lines takes <first>-<last>, such as 40-59, not {text}"),
+            _ => fail!("wooper-show: --lines takes <first>-<last>, such as 40-59, not {text}"),
         },
     };
     let side = if base { "base" } else { "head" };
@@ -3670,19 +3670,19 @@ pub fn show_lines(
         }
     });
     if !changed {
-        fail!("whooper-show: {path} is not a file the review's diff changes, at its {side}")
+        fail!("wooper-show: {path} is not a file the review's diff changes, at its {side}")
     }
     let item = read_object(&run.join("run.json")).unwrap_or_default();
     let repo = str_of(&item, "repo");
     let commit = str_of(&item, if base { "merge_base" } else { "head_sha" });
     let (Some(repo), Some(commit)) = (repo, commit) else {
-        fail!("whooper-show: can't load more lines: the review saved no {side} commit")
+        fail!("wooper-show: can't load more lines: the review saved no {side} commit")
     };
     let short = &commit[..commit.len().min(12)];
     if diff::read_clone_bytes(repo, &["cat-file", "-e", &format!("{commit}^{{commit}}")]).is_none()
     {
         fail!(
-            "whooper-show: can't load more lines: commit {short} is not in the local copy of {repo}"
+            "wooper-show: can't load more lines: commit {short} is not in the local copy of {repo}"
         )
     }
     // The blob's name comes from the commit's trees, which a blob-less clone has, so a path missing
@@ -3697,29 +3697,29 @@ pub fn show_lines(
         ],
     )
     .map(|out| String::from_utf8_lossy(&out).trim().to_string()) else {
-        fail!("whooper-show: {path} is not in commit {short}")
+        fail!("wooper-show: {path} is not in commit {short}")
     };
     let size = diff::read_clone_bytes(repo, &["cat-file", "-s", &blob])
         .and_then(|out| String::from_utf8_lossy(&out).trim().parse::<usize>().ok());
     match size {
         None => fail!(
-            "whooper-show: can't load more lines: {path} at {short} is not in the local copy of {repo}"
+            "wooper-show: can't load more lines: {path} at {short} is not in the local copy of {repo}"
         ),
         Some(size) if size > MAX_SHOWN_FILE => {
             fail!(
-                "whooper-show: {path} at {short} has {size} bytes, more than the {MAX_SHOWN_FILE} it shows"
+                "wooper-show: {path} at {short} has {size} bytes, more than the {MAX_SHOWN_FILE} it shows"
             )
         }
         Some(_) => {}
     }
     let Some(bytes) = diff::read_clone_bytes(repo, &["cat-file", "blob", &blob]) else {
         fail!(
-            "whooper-show: can't load more lines: {path} at {short} is not in the local copy of {repo}"
+            "wooper-show: can't load more lines: {path} at {short} is not in the local copy of {repo}"
         )
     };
     // git's own test for a binary file: a NUL byte in its first 8,000.
     if bytes[..bytes.len().min(8000)].contains(&0) {
-        fail!("whooper-show: {path} at {short} is a binary file")
+        fail!("wooper-show: {path} at {short} is a binary file")
     }
     let text = String::from_utf8_lossy(&bytes);
     let all: Vec<&str> = text
@@ -3746,14 +3746,14 @@ pub fn show_lines(
     }))
 }
 
-/// The chats of one review run, as whooper show --asks lists them, for the page to read many times a
+/// The chats of one review run, as wooper show --asks lists them, for the page to read many times a
 /// second while an answer streams in, without the rest of the review, which takes a second to read:
 /// each chat's `window` of items, and with `only`, that chat alone, which must be one of the run's.
 pub fn show_asks(state: &Path, run_id: &str, window: &Window, only: Option<&str>) -> Result<Value> {
     let run = state.join("runs").join(run_id);
     if !is_run_id(run_id) || !run.is_dir() {
         fail!(
-            "whooper-show: no run {run_id} in {}",
+            "wooper-show: no run {run_id} in {}",
             state.join("runs").display()
         )
     }
@@ -3761,7 +3761,7 @@ pub fn show_asks(state: &Path, run_id: &str, window: &Window, only: Option<&str>
     if let Some(id) = only
         && chats.is_empty()
     {
-        fail!("whooper-show: run {run_id} has no chat {id}")
+        fail!("wooper-show: run {run_id} has no chat {id}")
     }
     Ok(json!({
         "run_id": run_id,
@@ -3769,13 +3769,13 @@ pub fn show_asks(state: &Path, run_id: &str, window: &Window, only: Option<&str>
     }))
 }
 
-/// The size of diff.patch above which whooper show leaves it out and lists its files (diff_listing),
+/// The size of diff.patch above which wooper show leaves it out and lists its files (diff_listing),
 /// whose parts the page reads in calls of about this size (show_diff_parts): the biggest reviews'
 /// diffs were 2.1 MB of a 3.2 MB show, and Prompting Time drops a command's output over 8 MiB.
 pub const DIFF_INLINE_MAX: usize = 256 * 1024;
 
 /// The files of a patch too big to print whole, each by its part's index in the patch, as
-/// whooper show lists them: its path, its path at the merge base, its part's size in bytes, and the
+/// wooper show lists them: its path, its path at the merge base, its part's size in bytes, and the
 /// lines it adds and removes; null for a patch printed whole, one at most DIFF_INLINE_MAX or one that
 /// doesn't start with a file's diff --git line, which diff_parts couldn't split back together.
 fn diff_listing(patch: &str) -> Value {
@@ -3806,7 +3806,7 @@ fn diff_stamp(run: &Path) -> Value {
     fs::metadata(run.join("diff.patch")).map_or(Value::Null, |meta| cache::stamp(&meta))
 }
 
-/// whooper show <run-id> --diff <parts>: the parts of the run's diff.patch whose indices parts names,
+/// wooper show <run-id> --diff <parts>: the parts of the run's diff.patch whose indices parts names,
 /// such as 0-3,7, each file's from its diff --git line to the next one's, in the order of the patch,
 /// with the stamp of the diff.patch they come from (diff_stamp). Concatenated in order, all the parts
 /// are the patch. A file's part goes whole however big it is, so a single file's diff over 8 MiB,
@@ -3816,7 +3816,7 @@ pub fn show_diff_parts(state: &Path, run_id: &str, parts: &str) -> Result<Value>
     let run = state.join("runs").join(run_id);
     if !is_run_id(run_id) || !run.is_dir() {
         fail!(
-            "whooper-show: no run {run_id} in {}",
+            "wooper-show: no run {run_id} in {}",
             state.join("runs").display()
         )
     }
@@ -3826,7 +3826,7 @@ pub fn show_diff_parts(state: &Path, run_id: &str, parts: &str) -> Result<Value>
             fsx::Exit::new(
                 1,
                 format!(
-                    "whooper-show: --diff takes part numbers and ranges such as 0-3,7, not {piece}"
+                    "wooper-show: --diff takes part numbers and ranges such as 0-3,7, not {piece}"
                 ),
             )
         };
@@ -3846,7 +3846,7 @@ pub fn show_diff_parts(state: &Path, run_id: &str, parts: &str) -> Result<Value>
     let all = diff::file_parts(&patch);
     if let Some(&past) = wanted.iter().find(|&&n| n >= all.len()) {
         fail!(
-            "whooper-show: the diff of {run_id} has {} files, so no part {past}",
+            "wooper-show: the diff of {run_id} has {} files, so no part {past}",
             all.len()
         )
     }
@@ -3857,14 +3857,14 @@ pub fn show_diff_parts(state: &Path, run_id: &str, parts: &str) -> Result<Value>
     Ok(json!({"run_id": run_id, "diff_stamp": stamp, "parts": parts}))
 }
 
-/// The steps of one review run and setup.log's last lines, as whooper show lists them, for the page
+/// The steps of one review run and setup.log's last lines, as wooper show lists them, for the page
 /// to read each time activity.jsonl or setup.log changes while the review runs, and for its Steps
 /// view of a review that ended.
 pub fn show_activity(state: &Path, run_id: &str) -> Result<Value> {
     let run = state.join("runs").join(run_id);
     if !is_run_id(run_id) || !run.is_dir() {
         fail!(
-            "whooper-show: no run {run_id} in {}",
+            "wooper-show: no run {run_id} in {}",
             state.join("runs").display()
         )
     }
@@ -3886,7 +3886,7 @@ pub fn show_activity(state: &Path, run_id: &str) -> Result<Value> {
 }
 
 /// The review's draft comments that sit on a line, as since::impact reads them: findings.json's
-/// findings and the left-out candidates whooper show keeps but those the user discarded, then the
+/// findings and the left-out candidates wooper show keeps but those the user discarded, then the
 /// comments the user added, each with its ID, path, side, and line.
 pub fn line_drafts(findings: Option<&Value>, drafts: Option<&Value>) -> Vec<Value> {
     let discarded: Vec<&Value> = drafts
@@ -3913,7 +3913,7 @@ pub fn line_drafts(findings: Option<&Value>, drafts: Option<&Value>) -> Vec<Valu
 
 /// A submit that pushed its fixes and then failed to post the review, from submit.json, which stays
 /// saying posting so no second submit pushes them again: the pushed fixes, as submit.json's fixes, and
-/// GitHub's answer, error, null from a Whooper before it saved one. null for any other run.
+/// GitHub's answer, error, null from a Wooper before it saved one. null for any other run.
 pub(crate) fn unposted(run: &Path) -> Value {
     match read_object(&run.join("submit.json")) {
         Some(s)
@@ -3926,8 +3926,8 @@ pub(crate) fn unposted(run: &Path) -> Value {
     }
 }
 
-/// whooper-show: the review in run_id's folder, as the review page reads it. login, [user]
-/// github_login, is the login Whooper posts as, which own_pr compares with the PR's author.
+/// wooper-show: the review in run_id's folder, as the review page reads it. login, [user]
+/// github_login, is the login Wooper posts as, which own_pr compares with the PR's author.
 pub fn show_review(state: &Path, run_id: &str, login: &str) -> Result<Value> {
     let run = state.join("runs").join(run_id);
     let Some((started, pr)) = parse_run_id(run_id)
@@ -3935,7 +3935,7 @@ pub fn show_review(state: &Path, run_id: &str, login: &str) -> Result<Value> {
         .filter(|_| run.is_dir())
     else {
         fail!(
-            "whooper-show: no run {run_id} in {}",
+            "wooper-show: no run {run_id} in {}",
             state.join("runs").display()
         )
     };
@@ -3945,7 +3945,7 @@ pub fn show_review(state: &Path, run_id: &str, login: &str) -> Result<Value> {
     let text = |name: &str| fsx::read_text(&run.join(name));
     let patch = text("diff.patch");
     let ended = review.outcome != "running";
-    // The overview without the parts Whooper left out, and what it left out or trimmed; or why it
+    // The overview without the parts Wooper left out, and what it left out or trimmed; or why it
     // dropped all of it.
     let (overview, problems, dropped) =
         match ended.then(|| diff::read_overview(&run, patch.as_deref().unwrap_or(""))) {
@@ -3962,7 +3962,7 @@ pub fn show_review(state: &Path, run_id: &str, login: &str) -> Result<Value> {
         .as_ref()
         .and_then(|i| str_of(i, "head_sha"))
         .map(String::from);
-    // The PR's newest head as whooper-status gives it, the last sync's among the heads Whooper knows.
+    // The PR's newest head as wooper-status gives it, the last sync's among the heads Wooper knows.
     let newest = repo.as_ref().and_then(|r| known_head(state, r, pr));
     let since = match (&head, &newest, &repo) {
         (Some(h), Some(n), _) if h == n => json!([]),
@@ -3985,7 +3985,7 @@ pub fn show_review(state: &Path, run_id: &str, login: &str) -> Result<Value> {
         .map(String::from);
     // Each finding and left-out candidate says whether its line is in the diff, where GitHub takes an
     // inline comment, so the page can say why one it leaves out by default can't post. The dropped list
-    // holds only the candidates Whooper keeps, and dropped_problems says why it skipped each other.
+    // holds only the candidates Wooper keeps, and dropped_problems says why it skipped each other.
     let mut dropped_problems = Vec::new();
     let findings = review.findings.clone().map(|mut result| {
         for f in result["findings"].as_array_mut().into_iter().flatten() {
@@ -4006,7 +4006,7 @@ pub fn show_review(state: &Path, run_id: &str, login: &str) -> Result<Value> {
             result["thread_replies"] = Value::Array(kept);
             dropped_problems.extend(problems);
         }
-        // The entries of the run's carried that Whooper moved drafts by line instead of; carried.json
+        // The entries of the run's carried that Wooper moved drafts by line instead of; carried.json
         // holds why.
         dropped_problems.extend(crate::carried::problems(&run));
         result
@@ -4035,7 +4035,7 @@ pub fn show_review(state: &Path, run_id: &str, login: &str) -> Result<Value> {
         })
         .filter(Value::is_string)
         .unwrap_or(Value::Null);
-    // The same description as GitHub draws it, when Whooper saved that for this body.
+    // The same description as GitHub draws it, when Wooper saved that for this body.
     let (description_html, description_images) =
         crate::description::saved(&run, &description).unwrap_or((Value::Null, json!([])));
     let after = |name: &str| {
@@ -4051,7 +4051,7 @@ pub fn show_review(state: &Path, run_id: &str, login: &str) -> Result<Value> {
     let local = item
         .as_ref()
         .is_some_and(|i| i.get("local").is_some_and(|l| !l.is_null()));
-    // A run that stopped before it wrote run.json names no repo or head: as whooper status reads its
+    // A run that stopped before it wrote run.json names no repo or head: as wooper status reads its
     // hold, its repo is that of the PR's run nearest in time that names one (run_folders), and its
     // head the PR's newest known head, or "" (crate::work::ended_head).
     let hold = match repo.clone().or_else(|| nearest_repo(state, run_id, pr)) {
@@ -4104,7 +4104,7 @@ pub fn show_review(state: &Path, run_id: &str, login: &str) -> Result<Value> {
         // A review with several sessions: which found each comment, the disputes and their checks, and
         // each other session's overview, examples, and places for the page's switch (src/sessions.rs).
         "sessions": if ended { crate::sessions::read(&run) } else { Value::Null },
-        // The explanations of changed functions the page asked for (whooper explain-code), oldest first.
+        // The explanations of changed functions the page asked for (wooper explain-code), oldest first.
         "code_explains": crate::code_explain::records(&run),
         "description": description,
         "description_html": description_html,
@@ -4112,7 +4112,7 @@ pub fn show_review(state: &Path, run_id: &str, login: &str) -> Result<Value> {
         "pr_details": details,
     });
     // Past serde_json's json! limit of keys in one object: the agents' captures of what the change
-    // does, with Whooper's red boxes (src/capture.rs).
+    // does, with Wooper's red boxes (src/capture.rs).
     shown["captures"] = crate::capture::read_all(&run);
     // Whether the user wrote the PR, whose approval GitHub refuses, so the page offers only Comment.
     shown["own_pr"] = json!(submit::own_pr(&run, login));
@@ -4364,7 +4364,7 @@ mod tests {
         for output in [
             "",
             "make: *** [migrate] Error 1\n",
-            "docker: Error response from daemon: Conflict. The container name \"/whooper-postgres\" is already in use.\n",
+            "docker: Error response from daemon: Conflict. The container name \"/wooper-postgres\" is already in use.\n",
         ] {
             assert_eq!(failure_cause("setup", output), cause("setup_failed"));
         }
@@ -4442,7 +4442,7 @@ mod tests {
                 {"id": "gh_signed_out", "summary": "gh isn't signed in to GitHub", "scope": "all"},
                 {"id": "base_branch_gone", "summary": "The PR's base branch is gone from GitHub", "scope": "pr"},
                 {"id": "commit_gone", "summary": "A commit of the PR is gone from GitHub", "scope": "pr"},
-                {"id": "repo_not_configured", "summary": "Whooper isn't set up for this repo", "scope": "pr"},
+                {"id": "repo_not_configured", "summary": "Wooper isn't set up for this repo", "scope": "pr"},
                 {"id": "agent_no_findings", "summary": "The review agent left no usable findings", "scope": "pr"},
                 {"id": "time_limit", "summary": "The review ran past its time limit", "scope": "pr"},
                 {"id": "stopped_by_user", "summary": "You stopped the review", "scope": "pr"},
@@ -4455,7 +4455,7 @@ mod tests {
 
     fn skipped(started: i64) -> Value {
         json!({"started_at": started, "ended_at": null, "result": "skipped", "selected": 0,
-               "reason": "Whooper is paused"})
+               "reason": "Wooper is paused"})
     }
 
     fn history(state: &Path) -> Vec<Value> {
@@ -4495,7 +4495,7 @@ mod tests {
 
     #[test]
     fn rounds_that_end_at_once_all_stay_in_the_history() {
-        // whooper run adds a round it skips while a round run by hand ends.
+        // wooper run adds a round it skips while a round run by hand ends.
         let state = tempfile::tempdir().unwrap();
         let now = Timestamp::now().as_second();
         let writers: Vec<_> = (0..8)
@@ -4732,13 +4732,13 @@ mod tests {
                 with_fields(failed.clone(), starts("paused", 0)),
                 "reviewing",
                 "idle",
-                "example-repo#12 · @alice · Rerun queued · Whooper is paused",
+                "example-repo#12 · @alice · Rerun queued · Wooper is paused",
             ),
             (
                 with_fields(failed.clone(), starts("stopped", 0)),
                 "reviewing",
                 "idle",
-                "example-repo#12 · @alice · Rerun queued · Whooper isn't running",
+                "example-repo#12 · @alice · Rerun queued · Wooper isn't running",
             ),
             // The commits since the review need no word, since the rerun reviews them.
             (
@@ -4751,7 +4751,7 @@ mod tests {
                 ),
                 "reviewing",
                 "idle",
-                "example-repo#12 · @alice · Rerun queued · Whooper is paused",
+                "example-repo#12 · @alice · Rerun queued · Wooper is paused",
             ),
             // Without a queued rerun it waits with the others the setup script stopped.
             (
@@ -4932,7 +4932,7 @@ mod tests {
     }
 
     #[test]
-    fn the_agent_row_says_what_whooper_does_as_prompting_time_worded_it_before_format_2() {
+    fn the_agent_row_says_what_wooper_does_as_prompting_time_worded_it_before_format_2() {
         let (today, monday) = ("2031-07-30T15:45:00-07:00", "2031-07-28T10:00:00-07:00");
         let now = v2_now();
         assert_eq!(

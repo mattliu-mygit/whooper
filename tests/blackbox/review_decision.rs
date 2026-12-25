@@ -1,4 +1,4 @@
-//! Black-box tests of whooper review-decision, on a run of example-org/example-repo#12 whose submit
+//! Black-box tests of wooper review-decision, on a run of example-org/example-repo#12 whose submit
 //! posted review 7001 at commit h1. gh is a fake: it records each call in calls.log, answers a read of
 //! the PR's head with the file head, a read of review <id> with review-<id>.json or 404 without it,
 //! saves the input of each dismissal as dismiss-<n>.json and answers with the dismissed review, or
@@ -18,7 +18,7 @@ const RUN_ID: &str = "20310727T010246Z-12";
 const URL: &str = "https://github.com/example-org/example-repo/pull/12#pullrequestreview-7001";
 
 struct Decided {
-    w: Whooper,
+    w: Wooper,
     run: PathBuf,
 }
 
@@ -26,7 +26,7 @@ impl Decided {
     /// A run whose submit posted review 7001 at h1 with event, which GitHub holds in state; the PR's
     /// head on GitHub is head.
     fn new(event: &str, state: &str, head: &str) -> Decided {
-        let w = Whooper::new();
+        let w = Wooper::new();
         w.fake(
             "gh",
             r#"fakes="${0%/*}"
@@ -281,7 +281,7 @@ fn approve_refuses_the_users_own_pr_before_it_reads_github() {
         let o = d.decide("approve", args);
         assert_eq!(o.status.code(), Some(1), "{}", err(&o));
         assert!(
-            err(&o).contains("whooper review-decision approve: nothing posted: GitHub doesn't let you approve your own pull request, and sam-example wrote this one. Your review stays as posted."),
+            err(&o).contains("wooper review-decision approve: nothing posted: GitHub doesn't let you approve your own pull request, and sam-example wrote this one. Your review stays as posted."),
             "{}",
             err(&o)
         );
@@ -365,7 +365,7 @@ fn withdraw_requests_changes_instead_when_github_refuses_the_dismissal_with_403_
         assert_eq!(
             out(&o),
             format!(
-                "GitHub refused to dismiss your approval (HTTP {code}: Must have admin rights to Repository.), so Whooper requested changes instead, which replaces the approval: https://github.com/example-org/example-repo/pull/12#pullrequestreview-8000\n"
+                "GitHub refused to dismiss your approval (HTTP {code}: Must have admin rights to Repository.), so Wooper requested changes instead, which replaces the approval: https://github.com/example-org/example-repo/pull/12#pullrequestreview-8000\n"
             )
         );
         assert!(d.inputs("dismiss").is_empty());
@@ -398,7 +398,7 @@ fn withdraw_requests_changes_instead_when_github_refuses_the_dismissal_with_403_
 }
 
 #[test]
-fn withdraw_takes_back_an_approval_made_from_whooper_by_dismissing_that_review() {
+fn withdraw_takes_back_an_approval_made_from_wooper_by_dismissing_that_review() {
     let d = Decided::new("COMMENT", "COMMENTED", "h2");
     assert_eq!(d.decide("approve", &[]).status.code(), Some(0));
     d.review(8000, "APPROVED", "h2");

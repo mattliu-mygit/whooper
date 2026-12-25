@@ -1895,7 +1895,7 @@ body.ask-resizing {
   min-block-size: 0;
 }
 
-/* The PR tab: when Whooper read the PR, with Refresh; its branches, labels, and reviewers; its checks;
+/* The PR tab: when Wooper read the PR, with Refresh; its branches, labels, and reviewers; its checks;
    and its description. It scrolls on its own. */
 .pr-tab {
   display: flex;
@@ -2101,7 +2101,7 @@ body.ask-resizing {
 }
 
 /* An Ask conversation on eevee-chat: Other conversations and the quote above AgentChat, whose
-   conversation fills the tab above its own composer, then the answer's Add button and what Whooper
+   conversation fills the tab above its own composer, then the answer's Add button and what Wooper
    refused. */
 .ask-chat-view {
   display: flex;
@@ -2307,11 +2307,11 @@ body.ask-resizing {
   transform: rotate(180deg);
 }
 
-::highlight(whooper-find) {
+::highlight(wooper-find) {
   background-color: var(--w-find-match);
 }
 
-::highlight(whooper-find-current) {
+::highlight(wooper-find-current) {
   background-color: var(--w-find-current);
   color: var(--w-find-current-text);
 }
@@ -2326,7 +2326,7 @@ body.ask-resizing {
   color: var(--w-find-current-text);
 }
 
-/* What Whooper left out or trimmed of the overview: one muted line under the verdict, which opens to
+/* What Wooper left out or trimmed of the overview: one muted line under the verdict, which opens to
    each part and why. */
 .walk-problems {
   max-inline-size: 58rem;

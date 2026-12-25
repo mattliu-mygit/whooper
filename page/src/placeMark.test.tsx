@@ -34,8 +34,8 @@ function localOnCoreWeave(): Partial<StatusWithReviews> {
 
 /** The details line of the row of run in the list. */
 const rowLine = (run: string) => document.querySelector<HTMLElement>(`[data-row="${run}"] .w-row-detail`);
-/** The details line under the review's title, once the header reads the review as whooper-status
- * lists it, which gives it Remove; before, a header of its own shows what whooper-show printed. */
+/** The details line under the review's title, once the header reads the review as wooper-status
+ * lists it, which gives it Remove; before, a header of its own shows what wooper-show printed. */
 async function headerLine(title: string) {
   await screen.findAllByRole("button", { name: "Remove" }, SLOW);
   return screen.getByRole("heading", { level: 1, name: title }).nextElementSibling!;

@@ -1,31 +1,31 @@
 [package]
-name = "whooper"
+name = "wooper"
 version = "0.4.1"
 rust-version = "1.89"
 edition = "2024"
 publish = false
-description = "Whooper's command-line program: polls for review work, runs reviews, and serves Prompting Time's plugin actions"
+description = "Wooper's command-line program: polls for review work, runs reviews, and serves Prompting Time's plugin actions"
 
 [[bin]]
-name = "whooper"
+name = "wooper"
 path = "src/main.rs"
 
 # eevee-sandbox's fake provider, which the black-box tests name as a provider's command. It serves the
-# contract with each environment as a folder on the Mac; scripts/build-release ships only whooper.
+# contract with each environment as a folder on the Mac; scripts/build-release ships only wooper.
 [[bin]]
-name = "whooper-fake-provider"
-path = "src/bin/whooper-fake-provider.rs"
+name = "wooper-fake-provider"
+path = "src/bin/wooper-fake-provider.rs"
 
 [dependencies]
 clap = { version = "4", features = ["derive"] }
 # A git dependency pinned by rev; bump the rev to take a new eevee. Feature `fake` builds the fake
-# provider into the whooper-fake-provider test binary; bins can't use dev-dependencies.
+# provider into the wooper-fake-provider test binary; bins can't use dev-dependencies.
 eevee = { git = "https://github.com/mattliu-mygit/rust-eevee", rev = "bef9d0f5e6b265285725300b9cf3a87b71c9ea7d" }
 eevee-sandbox = { git = "https://github.com/mattliu-mygit/rust-eevee", rev = "bef9d0f5e6b265285725300b9cf3a87b71c9ea7d", features = ["fake"] }
 # Environment files, setup secrets and steps, dependency stores, and the scripts that prepare an
 # environment.
 eevee-env = { git = "https://github.com/mattliu-mygit/rust-eevee", rev = "bef9d0f5e6b265285725300b9cf3a87b71c9ea7d" }
-# The chat layer Ask conversations run on (src/ask_chat.rs): its host in whooper run, its file store
+# The chat layer Ask conversations run on (src/ask_chat.rs): its host in wooper run, its file store
 # in <state>/chats/, and the format the page reads.
 eevee-chat = { git = "https://github.com/mattliu-mygit/rust-eevee", rev = "bef9d0f5e6b265285725300b9cf3a87b71c9ea7d" }
 # The spawn lock every child process starts under, and the stop flag eevee-env's store sync reads.

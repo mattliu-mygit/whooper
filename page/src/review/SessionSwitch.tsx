@@ -3,7 +3,7 @@ import { Button } from "solid-ditto";
 import type { Review, SessionsRecord, SessionSummary } from "../protocol";
 import type { PageStore } from "../store";
 
-/** Why Whooper shows the session it picked: the one that said look first, or else the one with the most comments. */
+/** Why Wooper shows the session it picked: the one that said look first, or else the one with the most comments. */
 function pickedWhy(record: SessionsRecord): string {
   const picked = record.sessions.find((s) => s.n === record.shown);
   const split = record.sessions.some((s) => s.verdict === "look_first") && record.sessions.some((s) => s.verdict === "approve_once_ci_passes");
@@ -29,7 +29,7 @@ export function SessionSwitch(props: { store: PageStore; review: Review }) {
   const line = () =>
     current() === record().shown
       ? `Walkthrough and examples from session ${current()} of ${record().count}, picked as ${pickedWhy(record())}.`
-      : `Walkthrough and examples from session ${current()} of ${record().count}. Whooper picked session ${record().shown}.`;
+      : `Walkthrough and examples from session ${current()} of ${record().count}. Wooper picked session ${record().shown}.`;
   const failed = () => record().sessions.filter((s) => s.status === "failed");
   return (
     <section class="session-switch" aria-label="Sessions">

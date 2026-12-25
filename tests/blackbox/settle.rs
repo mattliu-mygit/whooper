@@ -1,7 +1,7 @@
 //! Black-box tests of the settle wait ([sync] settle_minutes, src/settle.rs): a re-review or follow-up a
 //! sync queued starts only once its PR had no activity from anyone but the user and bots for
 //! settle_minutes, by the look at GitHub right before its review would start; activity during the
-//! wait sets a later start, and whooper run starts the review once the PR stayed quiet, with one
+//! wait sets a later start, and wooper run starts the review once the PR stayed quiet, with one
 //! review for all of it. Poll now's round waits as well; Start now and Rerun start at once, and 0
 //! minutes never waits. The rows say how long it waits.
 
@@ -30,7 +30,7 @@ fn ago(seconds: i64) -> String {
 /// activity look waits while the file hold-<n> exists without go-<n>, and a comment the test wrote
 /// (comment) gets its time at the first look that reads it, so how long a loaded Mac takes between the
 /// test's steps moves no comment.
-fn fake_look(w: &Whooper) -> PathBuf {
+fn fake_look(w: &Wooper) -> PathBuf {
     fs::rename(w.fakes.join("gh"), w.fakes.join("gh-before")).unwrap();
     fs::write(w.fakes.join("comments"), "[]").unwrap();
     fs::write(w.fakes.join("committed-at"), ago(600)).unwrap();
@@ -64,13 +64,13 @@ esac"#,
 }
 
 /// Has the PR's conversation hold one comment by login, written seconds before the next look reads it.
-fn comment(w: &Whooper, login: &str, seconds: i64) {
+fn comment(w: &Wooper, login: &str, seconds: i64) {
     fs::write(w.fakes.join("comment"), format!("{login} {seconds}\n")).unwrap();
 }
 
 /// queued_rereview's re-review, as a sync queues it: with queued_by sync, so it waits for its PR to
 /// settle. Returns the run ID and the PR's head.
-fn sync_queued(w: &Whooper) -> (String, String) {
+fn sync_queued(w: &Wooper) -> (String, String) {
     let (id, head) = queued_rereview(w);
     let path = w.state.join(LIST);
     let mut item = read_json(&path);
@@ -79,11 +79,11 @@ fn sync_queued(w: &Whooper) -> (String, String) {
     (id, head)
 }
 
-fn sync(w: &Whooper) -> Value {
+fn sync(w: &Wooper) -> Value {
     serde_json::from_str(&w.ok(&["sync"])).unwrap()
 }
 
-fn settles_at(w: &Whooper) -> i64 {
+fn settles_at(w: &Wooper) -> i64 {
     read_json(&w.state.join(LIST))["settles_at"]
         .as_i64()
         .unwrap()
@@ -91,7 +91,7 @@ fn settles_at(w: &Whooper) -> i64 {
 
 #[test]
 fn a_sync_queued_review_starts_once_the_pr_stayed_quiet_and_activity_during_the_wait_restarts_it() {
-    let w = Whooper::new();
+    let w = Wooper::new();
     let agents = w.root().join("agents");
     let (id, head) = sync_queued(&w);
     let looks = fake_look(&w);
@@ -181,7 +181,7 @@ fn a_sync_queued_review_starts_once_the_pr_stayed_quiet_and_activity_during_the_
         "{first} {released} {second} {waited}"
     );
 
-    // Once the PR stayed quiet, whooper run starts the one review.
+    // Once the PR stayed quiet, wooper run starts the one review.
     wait_for("the review to start", || agents.join("order").exists());
     assert!(jiff::Timestamp::now().as_second() >= second);
     wait_for("the round to end", || !history(&w).is_empty());
@@ -200,7 +200,7 @@ fn a_sync_queued_review_starts_once_the_pr_stayed_quiet_and_activity_during_the_
 
 #[test]
 fn poll_nows_round_waits_for_the_pr_to_settle_and_settle_minutes_0_never_waits() {
-    let w = Whooper::new();
+    let w = Wooper::new();
     let (id, _) = sync_queued(&w);
     let looks = fake_look(&w);
     comment(&w, "alice", 60);
@@ -227,7 +227,7 @@ fn poll_nows_round_waits_for_the_pr_to_settle_and_settle_minutes_0_never_waits()
 
     // With [sync] settle_minutes = 0, a sync the user runs starts it at once, and the look reads no
     // activity.
-    let w = Whooper::new();
+    let w = Wooper::new();
     let agents = w.root().join("agents");
     sync_queued(&w);
     let looks = fake_look(&w);
@@ -249,7 +249,7 @@ fn poll_nows_round_waits_for_the_pr_to_settle_and_settle_minutes_0_never_waits()
 
 #[test]
 fn start_now_and_rerun_start_a_settling_review_at_once() {
-    let w = Whooper::new();
+    let w = Wooper::new();
     let agents = w.root().join("agents");
     let (id, head) = sync_queued(&w);
     fake_look(&w);
@@ -273,7 +273,7 @@ fn start_now_and_rerun_start_a_settling_review_at_once() {
     assert_eq!(text.matches("waits for activity").count(), 1, "{text}");
 
     // Rerun of a review a sync queued, whose run.json says so too.
-    let w = Whooper::new();
+    let w = Wooper::new();
     let agents = w.root().join("agents");
     let (id, _) = sync_queued(&w);
     let run_json = w.state.join("runs").join(&id).join("run.json");

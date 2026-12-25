@@ -32,7 +32,7 @@ function GripIcon() {
  * first, then by their order: the Reviews tab's sections, in that order. */
 export const GROUPS = [...manifest.status.groups].sort((a, b) => Number(b.needs_you) - Number(a.needs_you) || a.order - b.order);
 
-/** The dot beside a group's name in its section's header: the dot whooper-status gives most of the
+/** The dot beside a group's name in its section's header: the dot wooper-status gives most of the
  * group's reviews, green for Ready to approve, orange for Needs a look, red for Review failed, and the
  * dot of work under way, which has no color, for Reviewing; none for the others. */
 const GROUP_DOTS: Record<string, Dot> = { ready: "success", look: "attention", failed: "error", reviewing: "running" };
@@ -42,8 +42,8 @@ export function waitingOnYou(items: readonly StatusItem[]): number {
   return items.filter((item) => GROUPS.find((g) => g.id === item.group)?.needs_you).length;
 }
 
-/** How many reviews wait on the user: of whooper-reviews' list, which holds every one however old,
- * or until it arrives, of whooper-status's items, at most 50. */
+/** How many reviews wait on the user: of wooper-reviews' list, which holds every one however old,
+ * or until it arrives, of wooper-status's items, at most 50. */
 export function waitingCount(store: PageStore): number {
   const listed = store.state.listed;
   if (listed) return waitingOnYou(listed.reviews.flatMap((review) => (review.item ? [review.item] : [])));
@@ -157,7 +157,7 @@ interface Row {
   /** A running review's progress, and the words of its detail that the page replaces with what the
    * progress says now, "Agent · 12 min · last activity 20 s ago". */
   progress?: { words: string; value: Progress };
-  /** The PR on GitHub, which the row opens instead of a route: a review whooper request queued that
+  /** The PR on GitHub, which the row opens instead of a route: a review wooper request queued that
    * has no review of its own yet, or a queued review. */
   url?: string;
   /** The run its actions name, when that is not its id: a queued review's PR's newest review, or a
@@ -197,7 +197,7 @@ function countOf(section: Section): string {
  * size, how many PRs the whole stack has; rows, bottom first; others, how many of the stack's reviews
  * each other section holds, in the sections' order; elsewhere, how many the other list holds; gaps,
  * for each row after the first, the PRs nobody reviewed between it and the row before;
- * unreviewed, how many PRs of the whole stack neither Whooper nor the user on GitHub reviewed; and hidden, how many of the
+ * unreviewed, how many PRs of the whole stack neither Wooper nor the user on GitHub reviewed; and hidden, how many of the
  * list's PRs of the stack the search or the span leaves out. */
 interface StackGroup {
   id: string;
@@ -229,9 +229,9 @@ interface ShownSection extends Section {
  * fall in three sections shows as three groups, each of which says where the others are, so each
  * section shows, counts, and acts on its own status's reviews alone. A group of one review still
  * shows as a group, so the row keeps its place in the stack, "2 of 4"; a review whose stack's other
- * PRs the search or the span leaves out, and that Whooper has no other PR of, shows as a plain row.
- * whole gives each stack's PRs as whooper reviews gives them, those the list leaves out among them,
- * or null from an older Whooper.
+ * PRs the search or the span leaves out, and that Wooper has no other PR of, shows as a plain row.
+ * whole gives each stack's PRs as wooper reviews gives them, those the list leaves out among them,
+ * or null from an older Wooper.
  */
 function groupStacks(sections: Section[], whole: (id: string) => StackPr[] | null): ShownSection[] {
   // Each stack's reviews, by stack id, then by section id.
@@ -322,7 +322,7 @@ export const ACTIONS: Record<
     label: "Park",
     counted: (count) => `Park ${count}`,
     verb: "Park",
-    asks: "They move to Parked with nothing posted to GitHub, a review that still runs stops, and Whooper reviews their pull requests again only after Unpark or a Rerun, whatever new commits or requests come in.",
+    asks: "They move to Parked with nothing posted to GitHub, a review that still runs stops, and Wooper reviews their pull requests again only after Unpark or a Rerun, whatever new commits or requests come in.",
     command: "park",
     flags: [],
     done: (what) => `Parked ${what}.`,
@@ -334,20 +334,20 @@ export const ACTIONS: Record<
     label: "Unpark",
     counted: (count) => `Unpark ${count}`,
     verb: "Unpark",
-    asks: "They go back to the sections they were in before the park, and Whooper reviews their pull requests again when new commits or requests come in.",
+    asks: "They go back to the sections they were in before the park, and Wooper reviews their pull requests again when new commits or requests come in.",
     command: "park",
     flags: ["--undo"],
     done: (what, outcomes) => `${what} ${outcomes.length === 1 ? "is" : "are"} no longer parked.`,
     pending: (what) => `Unparking ${what}…`,
     row: "unparking…",
   },
-  // Mark done, for a review the user is finished with without posting it: whooper done holds its PR
+  // Mark done, for a review the user is finished with without posting it: wooper done holds its PR
   // at the head it reviewed, and new commits bring a re-review.
   done: {
     label: "Mark done",
     counted: (count) => `Mark ${count} done`,
     verb: "Mark done",
-    asks: "They move to Done with nothing posted to GitHub, and Whooper reviews their pull requests again only after new commits or a Rerun.",
+    asks: "They move to Done with nothing posted to GitHub, and Wooper reviews their pull requests again only after new commits or a Rerun.",
     command: "done",
     flags: [],
     done: (what) => `Marked ${what} done.`,
@@ -366,7 +366,7 @@ export const ACTIONS: Record<
     pending: (what) => `Unmarking ${what} as done…`,
     row: "unmarking done…",
   },
-  // Stop, for a review that stalled: whooper stop stops it, and the next round retries it, as any
+  // Stop, for a review that stalled: wooper stop stops it, and the next round retries it, as any
   // failed review.
   stop: {
     label: "Stop",
@@ -390,13 +390,13 @@ export const ACTIONS: Record<
     pending: (what) => `Restoring ${what} to the list…`,
     row: "restoring…",
   },
-  // whooper rerun queues each review and asks whooper run to start it now; its lines say which
+  // wooper rerun queues each review and asks wooper run to start it now; its lines say which
   // started and which wait for a free slot or a resume.
   rerun: {
     label: "Rerun",
     counted: (count) => `Rerun ${count}`,
     verb: "Rerun",
-    asks: "Whooper reviews each of their pull requests again now, at the head it has now, as many at once as it runs, and each new review replaces the one it reruns. A rerun has no Undo.",
+    asks: "Wooper reviews each of their pull requests again now, at the head it has now, as many at once as it runs, and each new review replaces the one it reruns. A rerun has no Undo.",
     command: "rerun",
     flags: [],
     done: (what, outcomes) => startedText(outcomes.map((outcome) => startOf(outcome.printed!)), "rerun", what),
@@ -408,7 +408,7 @@ export const ACTIONS: Record<
     label: "Review anyway",
     counted: (count) => `Review anyway ${count}`,
     verb: "Review anyway",
-    asks: "Whooper reviews each of their pull requests in full now, at the head it has now, though the review agent skipped them before, and each new review replaces the one it skipped. It has no Undo.",
+    asks: "Wooper reviews each of their pull requests in full now, at the head it has now, though the review agent skipped them before, and each new review replaces the one it skipped. It has no Undo.",
     command: "review-anyway",
     flags: [],
     done: (what, outcomes) => startedText(outcomes.map((outcome) => startOf(outcome.printed!)), "full review", what),
@@ -416,12 +416,12 @@ export const ACTIONS: Record<
     row: "starting full review…",
   },
   // Start now, for a review whose PR has a re-review or follow-up queued for the next scheduled round:
-  // whooper start asks whooper run to start it now, whatever the hours.
+  // wooper start asks wooper run to start it now, whatever the hours.
   start: {
     label: "Start now",
     counted: (count) => `Start ${count} now`,
     verb: "Start now",
-    asks: "Whooper starts the re-review or follow-up queued for each of their pull requests now, instead of in the next scheduled round.",
+    asks: "Wooper starts the re-review or follow-up queued for each of their pull requests now, instead of in the next scheduled round.",
     command: "start-now",
     flags: [],
     done: (what, outcomes) => startedText(outcomes.map((outcome) => startOf(outcome.printed!)), "queued review", what),
@@ -448,7 +448,7 @@ export const ACTIONS: Record<
     counted: (count) => `Remove ${count}`,
     question: (count) => `Remove ${count} from the list?`,
     verb: "Remove",
-    asks: "They move to Past reviews, where Restore puts them back, and Whooper reviews their pull requests again only after a new review request or a Rerun. Their files stay.",
+    asks: "They move to Past reviews, where Restore puts them back, and Wooper reviews their pull requests again only after a new review request or a Rerun. Their files stay.",
     asksLocal: "They move to Past reviews, where Restore puts them back. Their files stay.",
     command: "remove",
     flags: [],
@@ -512,10 +512,10 @@ export const whatOf = (rows: Named[]) => (rows.length === 1 ? quoted(rows[0].tit
 /** The day a review started, as a row shows it, when that was before today; null for today's. */
 const earlierDay = (iso: string) => (new Date(iso).toDateString() === new Date().toDateString() ? null : shortDate(iso));
 
-/** A review of whooper-reviews that has a status format 2 item: its PR's newest, not removed. */
+/** A review of wooper-reviews that has a status format 2 item: its PR's newest, not removed. */
 type Current = ListedReview & { item: StatusItem };
 
-/** Whether review started in the span whooper-reviews listed, rather than before it, as one that waits on the user. */
+/** Whether review started in the span wooper-reviews listed, rather than before it, as one that waits on the user. */
 function inSpan(store: PageStore, review: ListedReview): boolean {
   const since = store.state.listed?.since;
   return !since || Date.parse(review.started_at) >= Date.parse(since);
@@ -552,8 +552,8 @@ function Nothing(props: { store: PageStore; filters: ListFilters; filtered: bool
 }
 
 /**
- * The Reviews tab at /, which Prompting Time opens from Whooper's name: the newest review of each pull
- * request that whooper-reviews lists for the span, Today until the user picks Last 7 days, Last 30
+ * The Reviews tab at /, which Prompting Time opens from Wooper's name: the newest review of each pull
+ * request that wooper-reviews lists for the span, Today until the user picks Last 7 days, Last 30
  * days, or All time, in one section per group of status format 2, those that wait on the user first,
  * each newest first, with a search by title, repo, PR number, or author. The reviews from before the
  * span that still wait on the user fold to one line that counts them, which Show them opens into their
@@ -613,7 +613,7 @@ export function ReviewsTab(props: { store: PageStore; filters: ListFilters; stac
   // The reviews of the span, and the older ones that wait on the user, that the search finds.
   const recent = derive(() => found(current().filter((review) => inSpan(store, review))));
   const older = derive(() => found(current().filter((review) => !inSpan(store, review))));
-  // The reviews whooper request queued for PRs with no review yet, in Reviewing: "Review starting… ·
+  // The reviews wooper request queued for PRs with no review yet, in Reviewing: "Review starting… ·
   // 2 of 4 in stack", or in Parked once the user parks one, each opening its PR on GitHub; two or more
   // of one stack show as its group.
   const requestRow = (request: QueuedRequest): { at: number; pr: string; group: string; row: Row } => {
@@ -621,7 +621,7 @@ export function ReviewsTab(props: { store: PageStore; filters: ListFilters; stac
     const detail = [
       `${request.repo.split("/").pop()}#${request.pr}`,
       request.author ? `@${request.author}` : null,
-      // An older Whooper says only whether the round that runs reviews it.
+      // An older Wooper says only whether the round that runs reviews it.
       request.words ?? (request.runs_now ? startWords("Review", "starting") : "Queued · next round"),
       // Its place in the stack the request read, unless the list shows it in a stack, which says its
       // place there.
@@ -794,8 +794,8 @@ export function ReviewsTab(props: { store: PageStore; filters: ListFilters; stac
 
 /**
  * The Past reviews tab at /past: the reviews of the span the user removed, newest first, in one
- * section, which a row's ⋯ menu or the section's link restores. Whooper sends them a page at a time
- * (whooper reviews --past), the first as the tab opens, the next with Show more, and searches them
+ * section, which a row's ⋯ menu or the section's link restores. Wooper sends them a page at a time
+ * (wooper reviews --past), the first as the tab opens, the next with Show more, and searches them
  * itself by title, repo, PR number, author, or branch as the user types. Like Reviews it has one row
  * per pull request, its newest review: an earlier review of a pull request a newer one replaced is no
  * row, and opens from the newer review's version menu.
@@ -890,7 +890,7 @@ export function PastTab(props: { store: PageStore; filters: ListFilters; stackPa
   );
 }
 
-/** Its children once whooper-reviews answered, busy while the read of a span the user just picked
+/** Its children once wooper-reviews answered, busy while the read of a span the user just picked
  * runs, else that it reads, or why a read failed. */
 function Loaded(props: { store: PageStore; children: unknown }) {
   return (
@@ -1029,7 +1029,7 @@ export function leftWords(action: RowAction, left: Named[]): string {
  * its round, and a later round's up into the running round's: by a drag of its handle, by Alt+↑ and
  * Alt+↓, or by Move to top, up, and down in its ⋯ menu. The list shows the move at once
  * (PageStore.moveQueued); a move that fails puts the row back, and a line under the list's says
- * "Failed:" and why, or, when Whooper held a later round's review out of the running round, its row
+ * "Failed:" and why, or, when Wooper held a later round's review out of the running round, its row
  * says "Can't start this round:" and why. The reviews that run don't move in the queue.
  *
  * A row also drags to another section, by the same handle, which each row that can move has: Parked
@@ -1293,7 +1293,7 @@ function RowList(props: {
               )
             : [];
       } finally {
-        // Once the call returns, or throws, no row says it runs: each says what Whooper now lists,
+        // Once the call returns, or throws, no row says it runs: each says what Wooper now lists,
         // such as "Rerun starting…".
         setActing(null);
       }
@@ -1389,7 +1389,7 @@ function RowList(props: {
       return first && last ? [{ key: groupKey(entry.group), ...first, last: last.pr }] : [];
     });
   /**
-   * A place a move can put a row that waits, in the list's order: where it goes in Whooper's queue
+   * A place a move can put a row that waits, in the list's order: where it goes in Wooper's queue
    * (QueueTo), none for the two places beside the row, where it stays; the drop line a drag shows
    * there; and the entry and edge the line sits on, which a drag measures the pointer against.
    */
@@ -1398,7 +1398,7 @@ function RowList(props: {
    * Where row can go, and where it is (at, the spot just before it): before each entry of its round,
    * then after the round's last. A row of a later round can also go into the running round's queue,
    * which comes first: before each entry the running round holds, then after the last. A row of the
-   * running round has no spot in a later round: Whooper keeps it in the round that holds it.
+   * running round has no spot in a later round: Wooper keeps it in the round that holds it.
    */
   const spotsOf = (section: ShownSection, row: Row): { spots: Spot[]; at: number } => {
     const all = waitingIn(section);
@@ -1418,11 +1418,11 @@ function RowList(props: {
   };
   // Why the last move in the queue failed, under the list's line, until the next move.
   const [moveLine, setMoveLine] = createSignal<FeedbackState | null>(null);
-  // Why Whooper kept the row of a later round out of the running round, on that row, until the next move.
+  // Why Wooper kept the row of a later round out of the running round, on that row, until the next move.
   const [refused, setRefused] = createSignal<{ id: string; why: string } | null>(null);
   /** Moves row to spot: at once in the list, with the focus kept where it was and the row selected,
-   * then in Whooper's queue. A failure puts it back; when Whooper held a later round's review out of
-   * the running round, the row says why, "Can't start this round: Whooper is paused", and otherwise a
+   * then in Wooper's queue. A failure puts it back; when Wooper held a later round's review out of
+   * the running round, the row says why, "Can't start this round: Wooper is paused", and otherwise a
    * line under the list's does. */
   async function moveTo(row: Row, spot: Spot | undefined) {
     if (!spot?.to || !row.queue) return;

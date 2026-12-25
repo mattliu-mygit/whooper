@@ -1,4 +1,4 @@
-//! Black-box tests of the review steps whooper step runs on a run directory: connections, test-gaps,
+//! Black-box tests of the review steps wooper step runs on a run directory: connections, test-gaps,
 //! examples, and mutation, on a throwaway origin's PR with its head and base worktrees.
 
 use std::path::PathBuf;
@@ -6,11 +6,11 @@ use std::path::PathBuf;
 use crate::common::*;
 use serde_json::Value;
 
-fn run_dir(w: &Whooper, base: &[(&str, &str)], head: &[(&str, &str)]) -> PathBuf {
+fn run_dir(w: &Wooper, base: &[(&str, &str)], head: &[(&str, &str)]) -> PathBuf {
     w.run_dir(base, head)
 }
 
-fn step(w: &Whooper, name: &str, run: &std::path::Path, file: &str) -> Value {
+fn step(w: &Wooper, name: &str, run: &std::path::Path, file: &str) -> Value {
     w.step_file(name, run, file, None, &[]).unwrap()
 }
 
@@ -19,7 +19,7 @@ const CLI_BASE: &str =
 
 #[test]
 fn connections_link_python_files_by_name_search() {
-    let w = Whooper::new();
+    let w = Wooper::new();
     let run = run_dir(
         &w,
         &[
@@ -64,7 +64,7 @@ fn connections_link_python_files_by_name_search() {
 
 #[test]
 fn a_pr_that_changes_no_go_or_node_code_has_no_test_gaps_and_no_examples() {
-    let w = Whooper::new();
+    let w = Wooper::new();
     let run = run_dir(&w, &[("README.md", "old\n")], &[("README.md", "new\n")]);
     let out = w.run(&["step", "test-gaps", run.to_str().unwrap()]);
     assert!(
@@ -88,7 +88,7 @@ fn a_pr_that_changes_no_go_or_node_code_has_no_test_gaps_and_no_examples() {
 
 #[test]
 fn an_unknown_step_fails() {
-    let w = Whooper::new();
+    let w = Wooper::new();
     let out = w.run(&["step", "nothing", "/tmp"]);
     assert_eq!(out.status.code(), Some(1));
     assert!(String::from_utf8_lossy(&out.stderr).contains("no step nothing"));

@@ -1,4 +1,4 @@
-//! A swarm on a provider: where eevee's config names a provider for `[whooper] swarm`, each swarm
+//! A swarm on a provider: where eevee's config names a provider for `[wooper] swarm`, each swarm
 //! agent's chat (src/ask_chat.rs) runs its agent in an environment of its own on that provider,
 //! made from the repo's environment file as a review's agent step is (src/review/env_place.rs),
 //! while its record, its GitHub reads, and its answer stay on this Mac. Its conversation is one eevee session
@@ -22,12 +22,12 @@
 //! Each agent runs as a review's agent step does: from the snapshot, holding only its CLI's login
 //! secret, reaching only the environment file's work_network hosts, after the repo's start
 //! command, in /workspace/head, at its AI's review_level (env_place::check_level refuses what can't
-//! run there), with the review's record at /whooper/run and GitHub read through the broker's bridge.
+//! run there), with the review's record at /wooper/run and GitHub read through the broker's bridge.
 //! Its output streams back only through eevee's line redactor, and its edits to the checkouts through
 //! eevee's redaction at each save; nothing else of the environment comes back. Its environments carry
-//! the labels owner, product=whooper, run, job=swarm, angle, ask (the conversation's number), and
+//! the labels owner, product=wooper, run, job=swarm, angle, ask (the conversation's number), and
 //! phase (setup or swarm). A stop of its ask stops the conversation's host, whose session saves and
-//! deletes its environment, then starts whooper clean --run <id> --ask <n>, which deletes what is left
+//! deletes its environment, then starts wooper clean --run <id> --ask <n>, which deletes what is left
 //! (src/clean.rs).
 
 use eevee_os::signals;
@@ -38,7 +38,7 @@ use std::time::{Duration, Instant};
 use eevee_sandbox::types::SnapshotId;
 use serde_json::{Value, json};
 
-use crate::config::{ReviewPlace, Whooper};
+use crate::config::{ReviewPlace, Wooper};
 use crate::fsx::{self, Exit, Result};
 use crate::lock::{self, Flock};
 use crate::proc;
@@ -60,31 +60,31 @@ const RELEASE_WAIT: Duration = Duration::from_secs(30);
 pub const ENDED_REVIEWS: &str = "snapshot_review_ended";
 
 /// Where the swarm agents of run run: None on this Mac, else the provider eevee's config names for
-/// `[whooper] swarm` with the repo's environment file (for_repo).
-pub fn place(whooper: &Whooper, run: &Path, agent: &str) -> Result<Option<ReviewPlace>> {
+/// `[wooper] swarm` with the repo's environment file (for_repo).
+pub fn place(wooper: &Wooper, run: &Path, agent: &str) -> Result<Option<ReviewPlace>> {
     if crate::config::provider_for("swarm")?.is_none() {
         return Ok(None);
     }
     let ran = fsx::read_json(&run.join("run.json")).unwrap_or_default();
     let Some(repo) = ran["repo"].as_str() else {
         crate::fail!(
-            "whooper-swarm: {} names no repo, which a swarm on a provider needs for its environment file",
+            "wooper-swarm: {} names no repo, which a swarm on a provider needs for its environment file",
             run.join("run.json").display()
         )
     };
-    for_repo(whooper, repo, agent)
+    for_repo(wooper, repo, agent)
 }
 
 /// Where a swarm of repo on agent runs: None on this Mac, else the provider eevee's config names for
-/// `[whooper] swarm` with the repo's environment file, refusing a repo without one and an agent
+/// `[wooper] swarm` with the repo's environment file, refusing a repo without one and an agent
 /// eevee can't run there at its review_level (env_place::check_level).
-pub fn for_repo(whooper: &Whooper, repo: &str, agent: &str) -> Result<Option<ReviewPlace>> {
-    let Some(chosen) = whooper.place_for("swarm", repo, &whooper.repo(repo)?)? else {
+pub fn for_repo(wooper: &Wooper, repo: &str, agent: &str) -> Result<Option<ReviewPlace>> {
+    let Some(chosen) = wooper.place_for("swarm", repo, &wooper.repo(repo)?)? else {
         return Ok(None);
     };
     env_place::check_level(
         agent,
-        whooper.review_level(agent),
+        wooper.review_level(agent),
         &chosen.provider.name,
         "swarm",
     )?;
@@ -102,7 +102,7 @@ pub fn prompt_section(name: &str, start: bool, setup_log: &str, idle: f64) -> St
         false => "",
     };
     format!(
-        "\n## Your workspace\n\nYou run in an environment of your own on provider {name}, not on Whooper's Mac, so none of the user's settings, MCP servers, or sessions load. Your working directory, `{}`, is a checkout of the PR's head, and `{}` one of its merge base, after the repository's setup ran there: build, run the tests, add a test, break a line to see a test fail, and run scripts.{services} What the setup printed is in `{}/{setup_log}`. `ask-setup` and `ask-read pr` are not there; use `ask-read git` to read other commits. The review's record is in `{}`. The environment stays while the conversation goes on; after {} without a message Whooper pauses it and deletes it, and the next message starts a new one. What you change in the two checkouts carries across a pause, but builds, running processes, and the services the start command runs don't, so put each test you wrote in your answer too.\n",
+        "\n## Your workspace\n\nYou run in an environment of your own on provider {name}, not on Wooper's Mac, so none of the user's settings, MCP servers, or sessions load. Your working directory, `{}`, is a checkout of the PR's head, and `{}` one of its merge base, after the repository's setup ran there: build, run the tests, add a test, break a line to see a test fail, and run scripts.{services} What the setup printed is in `{}/{setup_log}`. `ask-setup` and `ask-read pr` are not there; use `ask-read git` to read other commits. The review's record is in `{}`. The environment stays while the conversation goes on; after {} without a message Wooper pauses it and deletes it, and the next message starts a new one. What you change in the two checkouts carries across a pause, but builds, running processes, and the services the start command runs don't, so put each test you wrote in your answer too.\n",
         env_place::HEAD_AT,
         env_place::BASE_AT,
         env_place::RUN_AT,
@@ -165,7 +165,7 @@ impl Drop for Agent {
 /// carrying carry, with the staging in work.
 #[allow(clippy::too_many_arguments)]
 pub fn start(
-    whooper: &Whooper,
+    wooper: &Wooper,
     chosen: ReviewPlace,
     agent: &str,
     run: &Path,
@@ -187,10 +187,10 @@ pub fn start(
         .as_str()
         .filter(|_| recorded[SETUP_FAILED]["at"].as_i64() >= Some(asked_at))
     {
-        crate::fail!("whooper-swarm: the swarm's setup failed in another agent's ask: {error}")
+        crate::fail!("wooper-swarm: the swarm's setup failed in another agent's ask: {error}")
     }
     // run.json keeps one provider's records: another's that still has something to delete stays
-    // for whooper clean, under that provider's name, rather than be lost.
+    // for wooper clean, under that provider's name, rather than be lost.
     if let Some(other) = recorded["provider"].as_str().filter(|p| *p != name)
         && (recorded["snapshot"].is_string()
             || recorded["environments"]
@@ -198,7 +198,7 @@ pub fn start(
                 .is_some_and(|e| !e.is_empty()))
     {
         crate::fail!(
-            "whooper-swarm: run.json's place still records what this run made on provider {other}, and the swarm runs on {name}; run whooper clean --yes with eevee's config naming {other}, then start the swarm again"
+            "wooper-swarm: run.json's place still records what this run made on provider {other}, and the swarm runs on {name}; run wooper clean --yes with eevee's config naming {other}, then start the swarm again"
         )
     }
     let limit = deadline.saturating_duration_since(Instant::now());
@@ -209,15 +209,15 @@ pub fn start(
             ask: n,
         },
         agent,
-        &whooper.state,
+        &wooper.state,
         &run_id,
         run,
         work,
         limit,
     )
-    .map_err(|e| reworded(e, "whooper-swarm"))?;
+    .map_err(|e| reworded(e, "wooper-swarm"))?;
     let me = std::process::id() as i64;
-    // This process uses the snapshot before anything is made, so whooper clean leaves the run alone.
+    // This process uses the snapshot before anything is made, so wooper clean leaves the run alone.
     env_place::update_place(run, &name, |p| {
         let users = p.entry(USERS).or_insert_with(|| json!([]));
         if let Some(list) = users.as_array_mut() {
@@ -231,7 +231,7 @@ pub fn start(
     ) {
         // A review that started from a dependency store: its agents start from the store too.
         (None, _, true) if crate::stores::recorded(&recorded).is_some() => {
-            from_store(whooper, &mut place, run, &recorded)
+            from_store(wooper, &mut place, run, &recorded)
         }
         (Some(id), Some(path), true) => {
             place.use_snapshot(
@@ -243,20 +243,20 @@ pub fn start(
             Ok(())
         }
         // A snapshot recorded without the image's PATH is one a review, or a swarm's setup, left
-        // before Whooper recorded it: whooper clean's, which this swarm deletes for its own.
+        // before Wooper recorded it: wooper clean's, which this swarm deletes for its own.
         (Some(id), None, true) => match delete_snapshot(place.provider(), &SnapshotId(id.into())) {
             true => {
                 env_place::drop_snapshot(run, &name)?;
-                set_up_again(whooper, &mut place, run, &recorded, progress)
+                set_up_again(wooper, &mut place, run, &recorded, progress)
             }
             false => Err(Exit::new(
                 1,
                 format!(
-                    "whooper-swarm: run.json records a snapshot, {id}, that an earlier review or swarm left, which the provider couldn't delete; run whooper clean --yes, then start the swarm again"
+                    "wooper-swarm: run.json records a snapshot, {id}, that an earlier review or swarm left, which the provider couldn't delete; run wooper clean --yes, then start the swarm again"
                 ),
             )),
         },
-        _ => set_up_again(whooper, &mut place, run, &recorded, progress),
+        _ => set_up_again(wooper, &mut place, run, &recorded, progress),
     };
     // A stop or a provider with no room is no failure of the setup's, which the next agent tries.
     let _ = env_place::update_place(run, &name, |p| match &made {
@@ -267,7 +267,7 @@ pub fn start(
         Err(e) => {
             p.insert(
                 SETUP_FAILED.into(),
-                json!({"error": e.message.trim_start_matches("whooper-review: ").trim_start_matches("whooper-swarm: "),
+                json!({"error": e.message.trim_start_matches("wooper-review: ").trim_start_matches("wooper-swarm: "),
                        "at": jiff::Timestamp::now().as_millisecond()}),
             );
         }
@@ -276,10 +276,10 @@ pub fn start(
     if let Err(e) = made {
         place.end_agent();
         release(run, me);
-        return Err(reworded(e, "whooper-swarm"));
+        return Err(reworded(e, "wooper-swarm"));
     }
     env_place::note_ran(run, &name, "swarm", "provider");
-    let skills = crate::skills::of_run(&whooper.values, run);
+    let skills = crate::skills::of_run(&wooper.values, run);
     let step = place.swarm_step(&skills, carry);
     let setup_log = match run.join(env_place::SWARM_SETUP_LOG).is_file() {
         true => env_place::SWARM_SETUP_LOG,
@@ -298,21 +298,23 @@ pub fn start(
 
 /// Starts place's environments from the dependency store the review whose run directory is run
 /// started from, as its run.json's place, recorded, says, checking out its head and merge base.
-fn from_store(whooper: &Whooper, place: &mut Place, run: &Path, recorded: &Value) -> Result<()> {
+fn from_store(wooper: &Wooper, place: &mut Place, run: &Path, recorded: &Value) -> Result<()> {
     let Some((snapshot, commit, path)) = crate::stores::recorded(recorded) else {
-        crate::fail!("whooper-swarm: the review's dependency store is gone")
+        crate::fail!("wooper-swarm: the review's dependency store is gone")
     };
     let ran = fsx::read_json(&run.join("run.json")).unwrap_or_default();
     let text = |key: &str| ran[key].as_str().filter(|t| !t.is_empty());
     let (Some(repo), Some(head), Some(base)) = (text("repo"), text("head_sha"), text("merge_base"))
     else {
-        crate::fail!("whooper-swarm: the review's run.json names no repo, head, or merge base")
+        crate::fail!("wooper-swarm: the review's run.json names no repo, head, or merge base")
     };
-    let clone = whooper.repo(repo)?.clone;
+    let clone = wooper.repo(repo)?.clone;
     let pack = crate::stores::checkout_pack(&clone, &commit, head, base).map_err(|why| {
         Exit::new(
             1,
-            format!("whooper-swarm: couldn't make the checkout from the review's dependency store: {why}"),
+            format!(
+                "wooper-swarm: couldn't make the checkout from the review's dependency store: {why}"
+            ),
         )
     })?;
     place.use_store(&snapshot, &path, &pack, head, base)
@@ -327,7 +329,7 @@ fn from_store(whooper: &Whooper, place: &mut Place, run: &Path, recorded: &Value
 /// the run's later asks, which eevee's [stores] budget_gb's eviction counts. progress gets a line
 /// saying what it does and about how long it takes.
 fn set_up_again(
-    whooper: &Whooper,
+    wooper: &Wooper,
     place: &mut Place,
     run: &Path,
     recorded: &Value,
@@ -337,10 +339,10 @@ fn set_up_again(
     let text = |key: &str| ran[key].as_str().filter(|t| !t.is_empty());
     let (Some(repo), Some(head), Some(base)) = (text("repo"), text("head_sha"), text("merge_base"))
     else {
-        crate::fail!("whooper-swarm: the review's run.json names no repo, head, or merge base")
+        crate::fail!("wooper-swarm: the review's run.json names no repo, head, or merge base")
     };
     // As a review's setup, which reads the commits from the clone with git fetch, without its lock.
-    let clone = whooper.repo(repo)?.clone;
+    let clone = wooper.repo(repo)?.clone;
     let found = crate::stores::lookup(&place.name, repo, place.environment(), &clone, head, base);
     let about = setup_minutes(recorded)
         .map(|n| format!(", about {}", fsx::plural(n as usize, "minute", "minutes")))
@@ -362,7 +364,7 @@ fn set_up_again(
             match place.prepare_near(&clone, head, base, &store, &pack, &|_| {}) {
                 Ok(_) => Ok(()),
                 Err(e) if !signals::stopping() && place.setup_time_left() => {
-                    let reason = e.message.trim_start_matches("whooper-review: ").to_string();
+                    let reason = e.message.trim_start_matches("wooper-review: ").to_string();
                     progress(&format!(
                         "The top-up failed, so the setup runs from the image: {reason}"
                     ));
@@ -407,14 +409,14 @@ fn used_now(run: &Path, name: &str) {
 }
 
 /// Starts ask n, of the run whose run directory is run, on chosen (src/ask_place.rs), its agent on the
-/// AI agent, within deadline: adds this process to the snapshot's users, so whooper clean and
+/// AI agent, within deadline: adds this process to the snapshot's users, so wooper clean and
 /// eviction leave it alone, and returns the ask's step, carrying carry, with the staging in work.
 /// It starts from the snapshot run.json records with the image's PATH, else the dependency store
 /// the review started from, else sets the review's environment up again (set_up_again), saying so
 /// to progress.
 #[allow(clippy::too_many_arguments)]
 pub fn start_ask(
-    whooper: &Whooper,
+    wooper: &Wooper,
     chosen: ReviewPlace,
     agent: &str,
     run: &Path,
@@ -432,7 +434,7 @@ pub fn start_ask(
     let archived = recorded[SNAPSHOT_ARCHIVES] == true;
     if let Some(other) = recorded["provider"].as_str().filter(|p| *p != name) {
         crate::fail!(
-            "whooper-ask: the review ran on provider {other}, not {name}, so the ask can't run there"
+            "wooper-ask: the review ran on provider {other}, not {name}, so the ask can't run there"
         )
     }
     let own = match (
@@ -447,13 +449,13 @@ pub fn start_ask(
         chosen,
         Job::Ask { ask: n },
         agent,
-        &whooper.state,
+        &wooper.state,
         &fsx::name_of(run),
         run,
         work,
         limit,
     )
-    .map_err(|e| reworded(e, "whooper-ask"))?;
+    .map_err(|e| reworded(e, "wooper-ask"))?;
     let me = std::process::id() as i64;
     env_place::update_place(run, &name, |p| {
         let users = p.entry(USERS).or_insert_with(|| json!([]));
@@ -466,7 +468,7 @@ pub fn start_ask(
     // environment it can pause in.
     let lease = match carry.restore {
         true => None,
-        false => kept_for_ask(whooper, &name, agent, run, n, deadline)?,
+        false => kept_for_ask(wooper, &name, agent, run, n, deadline)?,
     };
     let used = match (&lease, own) {
         (Some(lease), _) => {
@@ -490,19 +492,19 @@ pub fn start_ask(
             used_now(run, &name);
             Ok(())
         }
-        (None, None) if store => from_store(whooper, &mut place, run, &recorded),
+        (None, None) if store => from_store(wooper, &mut place, run, &recorded),
         // The review's snapshot is gone, as a near miss's or a miss's review deletes it as it
         // ends, or the store it started from is: the ask sets up again, which the run's next asks
         // then start from.
-        (None, None) => set_up_again(whooper, &mut place, run, &recorded, progress),
+        (None, None) => set_up_again(wooper, &mut place, run, &recorded, progress),
     };
     drop(held);
     if let Err(e) = used {
         place.end_agent();
         release(run, me);
-        return Err(reworded(e, "whooper-ask"));
+        return Err(reworded(e, "wooper-ask"));
     }
-    let skills = crate::skills::of_run(&whooper.values, run);
+    let skills = crate::skills::of_run(&wooper.values, run);
     let step = place.ask_step(&skills, carry);
     let setup_log = match run.join(env_place::SWARM_SETUP_LOG).is_file() {
         true => env_place::SWARM_SETUP_LOG,
@@ -523,7 +525,7 @@ pub fn start_ask(
 /// on agent, whose CLI's login it holds, when one is kept that lasts until deadline and no other
 /// ask uses it.
 fn kept_for_ask(
-    whooper: &Whooper,
+    wooper: &Wooper,
     name: &str,
     agent: &str,
     run: &Path,
@@ -544,12 +546,10 @@ fn kept_for_ask(
             && crate::kept::str(r, "provider") == name
             && crate::kept::str(r, "agent") == agent
     };
-    Ok(
-        match crate::kept::try_lease(&whooper.state, &pick, &want)? {
-            crate::kept::Leased::Got(lease) => Some(lease),
-            _ => None,
-        },
-    )
+    Ok(match crate::kept::try_lease(&wooper.state, &pick, &want)? {
+        crate::kept::Leased::Got(lease) => Some(lease),
+        _ => None,
+    })
 }
 
 /// Readies the kept sandbox lease holds for ask n's agent: what the follow-up before it left
@@ -558,7 +558,7 @@ fn ready_kept(place: &Place, lease: &crate::kept::Lease, n: u64) {
     let hooks = crate::kept::KeptHooks {
         labels: std::collections::BTreeMap::new(),
         created: None,
-        command: "whooper-ask",
+        command: "wooper-ask",
     };
     let Some(runner) = crate::kept::runner_of(place.provider_arc(), &lease.record, hooks) else {
         return;
@@ -571,13 +571,13 @@ fn ready_kept(place: &Place, lease: &crate::kept::Lease, n: u64) {
         &follow_up,
         &[eevee::user::AGENT_ID],
         true,
-        "whooper-ask",
+        "wooper-ask",
     );
 }
 
-/// A provider's message, said by whooper-review, as command's.
+/// A provider's message, said by wooper-review, as command's.
 fn reworded(mut e: Exit, command: &str) -> Exit {
-    if let Some(rest) = e.message.strip_prefix("whooper-review: ") {
+    if let Some(rest) = e.message.strip_prefix("wooper-review: ") {
         e.message = format!("{command}: {rest}");
     }
     e
@@ -588,7 +588,7 @@ fn delete_snapshot(provider: &eevee_sandbox::client::Provider, id: &SnapshotId) 
     match provider.delete_snapshot(id) {
         Err(e) if e.kind != eevee_sandbox::error::ErrorKind::NotFound => {
             eprintln!(
-                "whooper: couldn't delete the run's setup snapshot {}, which run.json keeps for whooper clean and eviction: {e}",
+                "wooper: couldn't delete the run's setup snapshot {}, which run.json keeps for wooper clean and eviction: {e}",
                 id.0
             );
             false
@@ -613,13 +613,13 @@ fn lock_until(run: &Path, deadline: Instant) -> Result<Flock> {
         Some(held) => Ok(held),
         None if signals::stopping() => Err(proc::stopped()),
         None => crate::fail!(
-            "whooper-swarm: another swarm agent's setup on the provider took the whole time limit"
+            "wooper-swarm: another swarm agent's setup on the provider took the whole time limit"
         ),
     }
 }
 
-/// Whether process pid still runs a whooper chat-host or a whooper run, either of which hosts the
-/// chats on a provider (src/ask_chat.rs), or a whooper review-local-work, as a user of the snapshot
+/// Whether process pid still runs a wooper chat-host or a wooper run, either of which hosts the
+/// chats on a provider (src/ask_chat.rs), or a wooper review-local-work, as a user of the snapshot
 /// does; a
 /// process that exists counts too when ps couldn't say what it runs, so a failed ps never deletes a
 /// snapshot in use.
@@ -628,12 +628,12 @@ fn live(processes: &lock::Processes, pid: i64) -> bool {
     let exists = pid > 0 && pid <= i32::MAX as i64 && unsafe { libc::kill(pid as i32, 0) } == 0;
     exists
         && (processes.is_empty()
-            || processes.runs(pid, "whooper-chat-host")
-            || processes.runs(pid, "whooper-review-local-work")
-            || processes.runs(pid, "whooper-run"))
+            || processes.runs(pid, "wooper-chat-host")
+            || processes.runs(pid, "wooper-review-local-work")
+            || processes.runs(pid, "wooper-run"))
 }
 
-/// Whether a process still uses the snapshot run.json's place records, so whooper clean leaves the
+/// Whether a process still uses the snapshot run.json's place records, so wooper clean leaves the
 /// run's environments alone.
 pub fn in_use(place: &Value) -> bool {
     let users: Vec<i64> = place[USERS]
@@ -647,7 +647,7 @@ pub fn in_use(place: &Value) -> bool {
 }
 
 /// Takes process me out of the users of run's snapshot once, as it added itself once for each use,
-/// such as each of whooper run's chats, with those that are gone, under the flock.
+/// such as each of wooper run's chats, with those that are gone, under the flock.
 /// The last user of the snapshot of a review that ended while it was in use deletes it
 /// (ENDED_REVIEWS); any other stays for the run's asks until the review is removed or cleaned
 /// (src/clean.rs) or eevee's [stores] budget_gb's eviction deletes it (src/stores.rs).
@@ -694,11 +694,11 @@ pub fn release(run: &Path, me: i64) {
         match spec.map(|spec| env_place::spawn(&spec)) {
             Some(Ok(provider)) => {
                 if let Some(line) = delete_held(run, name, &provider) {
-                    eprintln!("whooper-ask: {line}");
+                    eprintln!("wooper-ask: {line}");
                 }
             }
             _ => eprintln!(
-                "whooper-ask: couldn't reach provider {name} to delete the review's snapshot, which whooper clean deletes"
+                "wooper-ask: couldn't reach provider {name} to delete the review's snapshot, which wooper clean deletes"
             ),
         }
     }
@@ -715,7 +715,7 @@ pub fn end_review(run: &Path, provider: &eevee_sandbox::client::Provider) -> Opt
     let _ = fs::OpenOptions::new().create(true).append(true).open(&file);
     let Some(_held) = lock::wait_exclusive_for(&file, RELEASE_WAIT) else {
         return Some(format!(
-            "kept the review's snapshot {id}, as an ask or a swarm agent was starting from it; whooper clean deletes it once it is older than [ask] provider_snapshot_days"
+            "kept the review's snapshot {id}, as an ask or a swarm agent was starting from it; wooper clean deletes it once it is older than [ask] provider_snapshot_days"
         ));
     };
     if in_use(&place_of(run)) {
@@ -805,10 +805,10 @@ mod tests {
     fn a_review_of_local_work_holds_the_snapshot_by_its_name() {
         let me = std::process::id() as i64;
         let runs = |line: &str| live(&lock::Processes::listing(&[(me, line)]), me);
-        assert!(runs("/x/bin/whooper review-local-work --wait"));
-        assert!(!runs("/x/bin/whooper review-local --wait --swarm 2"));
-        assert!(runs("/x/bin/whooper chat-host"));
-        assert!(!runs("/x/bin/whooper ask 20310727T010246Z-local q"));
-        assert!(!runs("/x/bin/whooper reviews"));
+        assert!(runs("/x/bin/wooper review-local-work --wait"));
+        assert!(!runs("/x/bin/wooper review-local --wait --swarm 2"));
+        assert!(runs("/x/bin/wooper chat-host"));
+        assert!(!runs("/x/bin/wooper ask 20310727T010246Z-local q"));
+        assert!(!runs("/x/bin/wooper reviews"));
     }
 }

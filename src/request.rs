@@ -1,4 +1,4 @@
-//! whooper request: finds the pull requests a request names, such as PR links, `owner/repo#123`, `#123`,
+//! wooper request: finds the pull requests a request names, such as PR links, `owner/repo#123`, `#123`,
 //! or a description the review agent resolves, adds the rest of each one's stack, and with --queue puts
 //! the chosen ones on the recheck list for the next round, each with its place in its stack.
 //!
@@ -6,7 +6,7 @@
 //! of the one below it, down to a PR whose base is the trunk. A PR body that lists its stack, as ghstack
 //! writes ("Stack from ghstack" and a list of #numbers, the top first), links its PRs too when no base
 //! branch does, and so does a GitHub stack, GitHub's own list of a stack's PRs, which a request can
-//! also link (https://github.com/<owner>/<repo>/stack/<n>). Whooper reads GitHub with the user's gh
+//! also link (https://github.com/<owner>/<repo>/stack/<n>). Wooper reads GitHub with the user's gh
 //! login, a few batched GraphQL reads and a REST read for each linked stack, and posts nothing.
 
 use eevee_os::signals;
@@ -20,7 +20,7 @@ use std::time::Duration;
 use regex::Regex;
 use serde_json::{Value, json};
 
-use crate::config::{Whooper, table};
+use crate::config::{Wooper, table};
 use crate::fsx::{self, Exit, Object, Result, read_object, str_of};
 use crate::proc::{self, Ended};
 use crate::work::{list_again, record_path, write_record};
@@ -50,7 +50,7 @@ fn stack_fields() -> String {
 static NO_STACKS: AtomicBool = AtomicBool::new(false);
 
 fn die(message: impl Into<String>) -> Exit {
-    Exit::new(1, format!("whooper-request: {}", message.into()))
+    Exit::new(1, format!("wooper-request: {}", message.into()))
 }
 
 /// One pull request a request names: owner/repo and number.
@@ -681,7 +681,7 @@ pub struct Branches {
 }
 
 /// The place of each of prs that is in a stack of two or more among prs alone, linked as a request
-/// links them by branch: {id, position, size, parent, children, bottom_base_ref}, as whooper request
+/// links them by branch: {id, position, size, parent, children, bottom_base_ref}, as wooper request
 /// gives its PRs, bottom first. id is the bottom PR's owner/repo#123, the same for each read of the
 /// stack, and bottom_base_ref the branch the bottom PR merges into, such as main. A PR the lists leave
 /// out splits its stack in two here, since the lists show only their own PRs.
@@ -826,29 +826,29 @@ fn work_key(pr: &Pr) -> Object {
         .clone()
 }
 
-/// The field of a work item whooper request --queue sets: true with --rereview, so a sync reviews the
+/// The field of a work item wooper request --queue sets: true with --rereview, so a sync reviews the
 /// PR again once new commits change its code, as it does every review that came another way, such as
 /// a Slack ask, and false without, so the requested review runs once (crate::sync's queue_rereview).
 /// A request queued before the field existed has none, and keeps the re-reviews requests had then.
 pub const REREVIEW: &str = "rereview";
 
-/// Whether item is a review whooper request queued without --rereview, which new commits don't
+/// Whether item is a review wooper request queued without --rereview, which new commits don't
 /// review again (REREVIEW).
 pub fn runs_once(item: &Object) -> bool {
     item.get("source") == Some(&json!("request")) && item.get(REREVIEW) == Some(&json!(false))
 }
 
-/// What whooper request prints, and with queue, what it queued. picks names the PRs to queue; without
+/// What wooper request prints, and with queue, what it queued. picks names the PRs to queue; without
 /// any, it queues each PR it selects by default; rereview asks for re-reviews of them (REREVIEW).
 pub fn request(
-    whooper: &Whooper,
+    wooper: &Wooper,
     text: &str,
     queue: bool,
     picks: &[String],
     rereview: bool,
 ) -> Result<Value> {
-    let repos = table(&whooper.values, "repos");
-    let takes = crate::config::Reviewed::of(&whooper.values);
+    let repos = table(&wooper.values, "repos");
+    let takes = crate::config::Reviewed::of(&wooper.values);
     let default = repos.keys().next().map(String::as_str);
     let (mut seeds, mut notes) = parse_refs(text, default);
     // A linked GitHub stack brings its PRs, bottom first, after the PRs text names itself.
@@ -868,10 +868,10 @@ pub fn request(
     let resolved_by = if seeds.is_empty() && links.is_empty() {
         if text.trim().is_empty() {
             return Err(die(
-                "usage: whooper request <PR links, stack links, owner/repo#123, #123, or a description> [--queue] [--pick <owner/repo#123>]...",
+                "usage: wooper request <PR links, stack links, owner/repo#123, #123, or a description> [--queue] [--pick <owner/repo#123>]...",
             ));
         }
-        let (refs, said) = resolve(whooper, text)?;
+        let (refs, said) = resolve(wooper, text)?;
         if refs.is_empty() {
             return Err(die(format!(
                 "the agent found no pull requests for “{}”{}",
@@ -911,7 +911,7 @@ pub fn request(
             )));
         }
     }
-    let state = &whooper.state;
+    let state = &wooper.state;
     let mut listed = vec![];
     let mut queued = 0;
     // Each queued review's work item, with its place in listed.
@@ -937,7 +937,7 @@ pub fn request(
             // A request is the user's own ask, which sets up a repo without a table (Reviewed).
             if !takes.includes(&pr.repo, true) {
                 pr_notes.push(format!(
-                    "the config has no [repos.\"{}\"] table, so Whooper can't review it",
+                    "the config has no [repos.\"{}\"] table, so Wooper can't review it",
                     pr.repo
                 ));
                 queueable = false;
@@ -995,8 +995,8 @@ pub fn request(
                     work.insert(
                         "reason".into(),
                         json!(format!(
-                            "{} asked Whooper to review it, with the request “{}”.",
-                            whooper.login,
+                            "{} asked Wooper to review it, with the request “{}”.",
+                            wooper.login,
                             text.trim()
                         )),
                     );
@@ -1005,7 +1005,7 @@ pub fn request(
                         "stack".into(),
                         json!({"position": at + 1, "size": stack.len(), "prs": entries}),
                     );
-                    // retry, as whooper rerun writes it: the user asked for this review, so select's
+                    // retry, as wooper rerun writes it: the user asked for this review, so select's
                     // limit on failures does not hold it.
                     write_record(state, &work, "retry")?;
                     list_again(state, &work, &pr.head_sha)?;
@@ -1053,7 +1053,7 @@ pub fn request(
         return Err(die(refused.join("; ")));
     }
     notes.extend(refused);
-    // whooper run starts the queued reviews now; each PR says how its review starts.
+    // wooper run starts the queued reviews now; each PR says how its review starts.
     let items: Vec<Object> = started.iter().map(|(_, item)| item.clone()).collect();
     let starts = if items.is_empty() {
         vec![]
@@ -1084,8 +1084,8 @@ pub fn request(
     Ok(out)
 }
 
-/// How a queued review starts, as whooper request prints it: started, waits, with how many reviews
-/// come before it in the round's queue, paused, stopped while whooper run is not running, or pending
+/// How a queued review starts, as wooper request prints it: started, waits, with how many reviews
+/// come before it in the round's queue, paused, stopped while wooper run is not running, or pending
 /// while it is neither started nor in a queue yet.
 fn start_word(start: crate::round::Start) -> (&'static str, Option<usize>) {
     use crate::round::Start;
@@ -1100,16 +1100,16 @@ fn start_word(start: crate::round::Start) -> (&'static str, Option<usize>) {
 }
 
 /// The prompt that asks the agent which PRs text means.
-pub(crate) fn resolve_prompt(whooper: &Whooper, text: &str) -> Result<String> {
-    let repos: Vec<&str> = table(&whooper.values, "repos")
+pub(crate) fn resolve_prompt(wooper: &Wooper, text: &str) -> Result<String> {
+    let repos: Vec<&str> = table(&wooper.values, "repos")
         .keys()
         .map(String::as_str)
         .collect();
     Ok(format!(
-        "You find the GitHub pull requests that a request to Whooper, a review helper, names. The request is from {login}, in their words:\n\n<request>\n{text}\n</request>\n\n{purpose}\n\nThe repos Whooper reviews: {repos}. Read GitHub with gh, which Whooper answers with {login}'s login for the repos it reviews; this run allows only `gh pr list`, `gh pr view`, and `gh search prs`, all of which only read. For example `gh pr list --repo {first} --author <login> --state open --json number,title,author,headRefName,baseRefName` lists someone's open PRs, and `gh search prs --repo {first} <words> --state open --json number,title,author` searches titles and bodies.\n\nWhen the request names a stack, any one PR of the stack is enough: Whooper adds the rest of the stack itself.\n\nAnswer with the pull requests only, one per line, each as owner/repo#number, such as {first}#123, and no other text. When no pull request fits, answer one line: none: and why.\n\n{how_to_write}\n",
-        how_to_write = crate::prompt::how_to_write(whooper)?,
-        purpose = crate::prompt::purpose(whooper)?,
-        login = whooper.login,
+        "You find the GitHub pull requests that a request to Wooper, a review helper, names. The request is from {login}, in their words:\n\n<request>\n{text}\n</request>\n\n{purpose}\n\nThe repos Wooper reviews: {repos}. Read GitHub with gh, which Wooper answers with {login}'s login for the repos it reviews; this run allows only `gh pr list`, `gh pr view`, and `gh search prs`, all of which only read. For example `gh pr list --repo {first} --author <login> --state open --json number,title,author,headRefName,baseRefName` lists someone's open PRs, and `gh search prs --repo {first} <words> --state open --json number,title,author` searches titles and bodies.\n\nWhen the request names a stack, any one PR of the stack is enough: Wooper adds the rest of the stack itself.\n\nAnswer with the pull requests only, one per line, each as owner/repo#number, such as {first}#123, and no other text. When no pull request fits, answer one line: none: and why.\n\n{how_to_write}\n",
+        how_to_write = crate::prompt::how_to_write(wooper)?,
+        purpose = crate::prompt::purpose(wooper)?,
+        login = wooper.login,
         text = text.trim(),
         repos = if repos.is_empty() {
             "none configured".to_string()
@@ -1124,22 +1124,22 @@ pub(crate) fn resolve_prompt(whooper: &Whooper, text: &str) -> Result<String> {
 /// the user's gh login through gh pr list, gh pr view, and gh search prs, and do nothing else. Its
 /// files go in <state>/requests/<time>/. Returns the PRs its answer names and, when it names none,
 /// its answer's first line.
-fn resolve(whooper: &Whooper, text: &str) -> Result<(Vec<Ref>, Option<String>)> {
-    let agent = whooper.agent("review");
+fn resolve(wooper: &Wooper, text: &str) -> Result<(Vec<Ref>, Option<String>)> {
+    let agent = wooper.agent("review");
     if crate::agent::Agent::from_name(&agent).is_none() {
         return Err(die(format!(
-            "the config's review agent {agent} is not one Whooper runs"
+            "the config's review agent {agent} is not one Wooper runs"
         )));
     }
     signals::catch();
-    let folder = new_folder(&whooper.state.join("requests"))?;
+    let folder = new_folder(&wooper.state.join("requests"))?;
     let prompt = folder.join("prompt.md");
-    fs::write(&prompt, resolve_prompt(whooper, text)?)?;
+    fs::write(&prompt, resolve_prompt(wooper, text)?)?;
     let answer = folder.join("answer.md");
     let prefix = folder.join("resolve");
-    let minutes = whooper.limits.ask;
+    let minutes = wooper.limits.ask;
     let ended = crate::agent::run(
-        whooper,
+        wooper,
         &agent,
         &crate::agent::Job::Resolve {
             prompt: &prompt,
@@ -1180,7 +1180,7 @@ fn resolve(whooper: &Whooper, text: &str) -> Result<(Vec<Ref>, Option<String>)> 
     {
         return Ok((vec![], first));
     }
-    let repos = table(&whooper.values, "repos");
+    let repos = table(&wooper.values, "repos");
     let (refs, _) = parse_refs(&said, repos.keys().next().map(String::as_str));
     Ok((refs, first))
 }

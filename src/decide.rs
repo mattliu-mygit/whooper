@@ -1,4 +1,4 @@
-//! What the user's intent (crate::intent) does to a PR, the one rule whooper status and select both
+//! What the user's intent (crate::intent) does to a PR, the one rule wooper status and select both
 //! apply (hold), and the section of the lists a PR's newest review goes in (section).
 
 use std::path::Path;
@@ -19,7 +19,7 @@ pub enum Hold {
 }
 
 impl Hold {
-    /// How whooper status, whooper reviews, and whooper show give it in a review's hold: null,
+    /// How wooper status, wooper reviews, and wooper show give it in a review's hold: null,
     /// "parked", "done", or "removed".
     pub fn to_json(self) -> Value {
         match self {
@@ -61,7 +61,7 @@ pub fn hold_of_run(state: &Path, run: &Path) -> Hold {
     }
 }
 
-/// Whether whooper-rerun queued another review of the review's PR that has not started.
+/// Whether wooper-rerun queued another review of the review's PR that has not started.
 pub fn rerun_queued(review: &Object) -> bool {
     review
         .get("rerun_queued_at")
@@ -76,14 +76,14 @@ fn closed(review: &Object) -> bool {
     ) && review["outcome"] != "running"
 }
 
-/// The status group of a PR's newest review, a record whooper status made with its hold: None once the
+/// The status group of a PR's newest review, a record wooper status made with its hold: None once the
 /// user removed it; local for local work; parked while the user parked its PR; reviewing while a rerun
 /// the user queued waits for its round, since the next review is on its way as for one that waits, and
 /// the run it reruns no longer needs the user; done when GitHub merged or closed the PR, before the
 /// review started, which left nothing to review, or after; not-reviewed when the review agent declined
 /// to review the PR, until the user submits it; ready or look while it waits on the user's decision,
 /// look when its submit pushed the fixes but didn't post it (unposted), until the user posts it with
-/// whooper submit --post-only or records with --posted-by-hand that they posted it;
+/// wooper submit --post-only or records with --posted-by-hand that they posted it;
 /// done once the user is finished with it, by posting it or marking it done at its head; reviewing
 /// while it runs or waits without a cause that stops every review; waiting while it waits or failed at
 /// such a cause; and failed when it failed at a cause of its own PR's.
@@ -117,7 +117,7 @@ pub fn section(review: &Object) -> Option<&'static str> {
         || reviewed && review["needs_you"] == false;
     if reviewed && review["needs_you"] == true && !finished {
         // A submit that pushed the fixes but failed to post the review locks the page's Submit, so
-        // nothing approves it from Whooper: the user posts it on GitHub by hand.
+        // nothing approves it from Wooper: the user posts it on GitHub by hand.
         return Some(
             if review["safe_to_approve"] == true && review.get("unposted") != Some(&true.into()) {
                 "ready"

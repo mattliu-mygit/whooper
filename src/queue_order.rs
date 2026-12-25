@@ -1,13 +1,13 @@
-//! The order the user set for the reviews that wait to start: whooper queue move, which the page's
+//! The order the user set for the reviews that wait to start: wooper queue move, which the page's
 //! drag and Move to top call, keeps it in <state>/queue-order.json as {"prs": ["owner/repo#12", ...]},
 //! the first to start first.
 //!
-//! The rounds and whooper status order the reviews that wait by it (arrange): first the reviews the
+//! The rounds and wooper status order the reviews that wait by it (arrange): first the reviews the
 //! user asked for that the list leaves out (crate::select::asked_by_user), such as a rerun pressed
 //! after the last move, which start next as without a list; then the list's PRs, in its order; then
-//! the rest, in Whooper's usual order. A move saves the whole queue as whooper status gives it, with
+//! the rest, in Wooper's usual order. A move saves the whole queue as wooper status gives it, with
 //! the move applied, so the list holds only PRs that wait: that drops what finished or left the queue
-//! since. A round takes a PR off once it starts its review, and whooper start and whooper rerun take
+//! since. A round takes a PR off once it starts its review, and wooper start and wooper rerun take
 //! off the PRs they start, so those start next.
 //!
 //! The order only orders what would start. A running review goes on; a round starts the first that
@@ -40,7 +40,7 @@ pub fn read(state: &Path) -> Vec<String> {
 }
 
 /// Saves prs as the order, or deletes the file once none is left. The caller holds the state folder's
-/// lock, which whooper queue move and the rounds write under, so neither loses the other's change.
+/// lock, which wooper queue move and the rounds write under, so neither loses the other's change.
 fn save(state: &Path, prs: &[String]) -> Result<()> {
     if prs.is_empty() {
         match std::fs::remove_file(state.join(FILE)) {
@@ -99,7 +99,7 @@ pub fn arrange_items(state: &Path, order: &[String], items: Vec<Object>) -> Vec<
     })
 }
 
-/// Where whooper queue move puts a PR.
+/// Where wooper queue move puts a PR.
 pub enum Place {
     Top,
     Bottom,
@@ -107,7 +107,7 @@ pub enum Place {
     After(String),
 }
 
-/// A review that waits to start, as whooper status lists it in queued: its PR, owner/repo#12; which
+/// A review that waits to start, as wooper status lists it in queued: its PR, owner/repo#12; which
 /// round starts it, this-round or next-round; and its work item.
 pub struct Waiting {
     pub pr: String,
@@ -115,14 +115,14 @@ pub struct Waiting {
     pub item: Object,
 }
 
-/// What whooper queue move did: the order it saved, and the work item of the review it pulled into the
-/// running round, which whooper run is then asked to take (crate::round::start_now).
+/// What wooper queue move did: the order it saved, and the work item of the review it pulled into the
+/// running round, which wooper run is then asked to take (crate::round::start_now).
 pub struct Moved {
     pub saved: Vec<String>,
     pub pulled: Option<Object>,
 }
 
-/// whooper queue move: puts pr at place among the reviews that wait to start, queued, as whooper
+/// wooper queue move: puts pr at place among the reviews that wait to start, queued, as wooper
 /// status lists them in order, which it reads under the state folder's lock, and saves them all as
 /// the order. Fails when pr, or the PR it goes before or after, does not wait.
 ///
@@ -145,14 +145,14 @@ pub fn move_pr(
     let find = |p: &str| waiting.iter().find(|w| w.pr == p);
     let Some(moved) = find(pr) else {
         fail!(
-            "whooper queue move: {pr} has no review waiting to start; whooper status lists those under queued"
+            "wooper queue move: {pr} has no review waiting to start; wooper status lists those under queued"
         );
     };
     let next_to = match place {
         Place::Before(other) | Place::After(other) => match find(other) {
             Some(other) => Some(other),
             None => fail!(
-                "whooper queue move: {other} has no review waiting to start, so {pr} can't go {} it",
+                "wooper queue move: {other} has no review waiting to start, so {pr} can't go {} it",
                 if matches!(place, Place::Before(_)) {
                     "before"
                 } else {
@@ -171,7 +171,7 @@ pub fn move_pr(
     if pulled.is_some()
         && let Some(why) = held(state, moved, &waiting, schedule, &fsx::now())
     {
-        fail!("whooper queue move: {pr} can't start this round: {why}");
+        fail!("wooper queue move: {pr} can't start this round: {why}");
     }
     let mut prs: Vec<String> = waiting.iter().map(|w| w.pr.clone()).collect();
     // Before or after itself leaves it where it is.
@@ -192,24 +192,24 @@ pub fn move_pr(
     Ok(Moved { saved: prs, pulled })
 }
 
-/// whooper unqueue: takes the ref's PR's review that waits to start off the queue, as whooper status
+/// wooper unqueue: takes the ref's PR's review that waits to start off the queue, as wooper status
 /// lists it in queued, under the state folder's lock: it leaves the recheck list, with an ask to start
 /// it now, the order the user set, and the running round's queue (crate::round::unqueue). It holds
 /// nothing back: the next poll, sync, or request may queue the PR again. Waits for the running round
-/// to drop it, so whooper status agrees once it ends. Fails when the PR has no review waiting to
+/// to drop it, so wooper status agrees once it ends. Fails when the PR has no review waiting to
 /// start, as one that runs.
 pub fn unqueue(
     state: &Path,
     r: &str,
     queued: impl FnOnce() -> Result<Vec<Waiting>>,
 ) -> Result<String> {
-    let pr = crate::work::PrRef::resolve(state, r, "whooper-unqueue")?.name();
+    let pr = crate::work::PrRef::resolve(state, r, "wooper-unqueue")?.name();
     std::fs::create_dir_all(state)?;
     {
         let _lock = crate::lock::folder(state)?;
         let Some(waiting) = queued()?.into_iter().find(|w| w.pr == pr) else {
             fail!(
-                "whooper-unqueue: {pr} has no review waiting to start; whooper status lists those under queued"
+                "wooper-unqueue: {pr} has no review waiting to start; wooper status lists those under queued"
             );
         };
         crate::work::unlist(state, &waiting.item)?;
@@ -229,7 +229,7 @@ pub fn unqueue(
 }
 
 /// Why moved, a review that waits for a later round, can't join the running round now, or None when
-/// nothing holds it: Whooper is paused; the running round is one of the [schedule]'s, not one whooper
+/// nothing holds it: Wooper is paused; the running round is one of the [schedule]'s, not one wooper
 /// run started for the reviews the user asked for, and now is outside the schedule's days or hours; or
 /// a PR below it in its stack waits for a later round, since a stack's PRs start bottom first. waiting
 /// is the whole queue.
@@ -241,7 +241,7 @@ fn held(
     now: &jiff::Zoned,
 ) -> Option<String> {
     if state.join("paused").exists() {
-        return Some("Whooper is paused".into());
+        return Some("Wooper is paused".into());
     }
     let round = fsx::read_json(&state.join("round.lock").join("round.json"));
     let user_round = round.is_some_and(|r| r["user"] == true);
@@ -296,7 +296,7 @@ fn outside_hours(schedule: &Schedule, now: &jiff::Zoned) -> Option<String> {
     })
 }
 
-/// What whooper queue move prints: with json, {"pr", "queued", "pulled"}, queued being the order it
+/// What wooper queue move prints: with json, {"pr", "queued", "pulled"}, queued being the order it
 /// saved and pulled whether pr joined the running round; else a line, "moved owner/repo#12 to the top
 /// of the queue", or "moved owner/repo#12 into the running round, ahead of owner/repo#13".
 pub fn moved_text(pr: &str, place: &Place, moved: &Moved, json: bool) -> String {
@@ -349,7 +349,7 @@ mod tests {
         assert_eq!(got, ["a#4", "a#3", "a#1", "a#2", "a#5"]);
     }
 
-    /// The queue of whooper status: each PR of example-org/repo by number, with its round.
+    /// The queue of wooper status: each PR of example-org/repo by number, with its round.
     fn queue(list: &[(i64, &'static str)]) -> Vec<Waiting> {
         list.iter()
             .map(|&(pr, when)| Waiting {
@@ -475,7 +475,7 @@ mod tests {
                 .message
         };
         std::fs::write(state.join("paused"), "").unwrap();
-        assert!(refused(2, &always()).ends_with("can't start this round: Whooper is paused"));
+        assert!(refused(2, &always()).ends_with("can't start this round: Wooper is paused"));
         std::fs::remove_file(state.join("paused")).unwrap();
         // Every day but today.
         let today = fsx::now().weekday().to_monday_zero_offset() as usize;
@@ -494,7 +494,7 @@ mod tests {
             why.contains("can't start this round: outside review days ("),
             "{why}"
         );
-        // A round whooper run started for the reviews the user asked for starts it whatever the hours.
+        // A round wooper run started for the reviews the user asked for starts it whatever the hours.
         std::fs::create_dir_all(state.join("round.lock")).unwrap();
         std::fs::write(state.join("round.lock/round.json"), r#"{"user": true}"#).unwrap();
         let moved = move_pr(state, &pr(2), &Place::Top, &never, || Ok(queue(&rounds))).unwrap();
@@ -528,7 +528,7 @@ mod tests {
         assert_eq!(
             e.message,
             format!(
-                "whooper queue move: {} can't start this round: {}, below it in its stack, waits for a later round, and a stack's PRs start bottom first",
+                "wooper queue move: {} can't start this round: {}, below it in its stack, waits for a later round, and a stack's PRs start bottom first",
                 pr(6),
                 pr(5)
             )

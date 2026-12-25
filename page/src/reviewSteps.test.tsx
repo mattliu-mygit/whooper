@@ -171,9 +171,9 @@ describe("a finished review's Steps view", () => {
     expect(activityReads(host)).toBe(2);
   });
 
-  it("says a review from before Whooper kept its steps has none", async () => {
+  it("says a review from before Wooper kept its steps has none", async () => {
     renderWithFakeHost({ openOnReady: `/reviews/${RETRY_RUN}`, shown: { [RETRY_RUN]: { overview: retryOverview(), activity: [], setup_tail: null } } });
     fireEvent.click(await stepsButton());
-    expect(await screen.findByText("This review ran before Whooper kept its steps.")).toBeInTheDocument();
+    expect(await screen.findByText("This review ran before Wooper kept its steps.")).toBeInTheDocument();
   });
 });

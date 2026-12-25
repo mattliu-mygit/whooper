@@ -1,11 +1,11 @@
 //! The PR's description as GitHub draws it, for the review page: the HTML GitHub renders from the
 //! body (GraphQL's bodyHTML), with each image it shows downloaded into the run folder. The page's
 //! frame loads no image from the web, and GitHub signs the addresses of attached images for only
-//! about five minutes, so Whooper downloads them right after it reads bodyHTML, with curl, and the
-//! page reads each with whooper show <run-id> --image <n>.
+//! about five minutes, so Wooper downloads them right after it reads bodyHTML, with curl, and the
+//! page reads each with wooper show <run-id> --image <n>.
 //!
 //! Saved as description/description.json, which holds the body the HTML is of, the HTML with each
-//! image's address replaced by whooper-image:<n>, and for each image n its type or why it wasn't
+//! image's address replaced by wooper-image:<n>, and for each image n its type or why it wasn't
 //! downloaded; image n is description/<n+1>.<extension>.
 
 use std::fs;
@@ -53,9 +53,9 @@ static SRC: LazyLock<Regex> = LazyLock::new(|| Regex::new(r#"(?i)\ssrc\s*=\s*"([
 
 /// Whether save downloads the images again when the saved description is of the same body.
 pub enum Images {
-    /// Download them again, as whooper review and the page's Refresh do.
+    /// Download them again, as wooper review and the page's Refresh do.
     Download,
-    /// Keep the saved ones, as whooper sync does on each read.
+    /// Keep the saved ones, as wooper sync does on each read.
     KeepForSameBody,
 }
 
@@ -64,7 +64,7 @@ fn extension(kind: &str) -> Option<&'static str> {
     TYPES.iter().find(|(t, _)| *t == kind).map(|(_, e)| *e)
 }
 
-/// Whether url is one of GitHub's image addresses, which Whooper downloads: GitHub serves attached
+/// Whether url is one of GitHub's image addresses, which Wooper downloads: GitHub serves attached
 /// images from private-user-images.githubusercontent.com, and every other image in a description
 /// through its camo.githubusercontent.com proxy, so no download reaches a host the PR's author picked.
 fn github_image(url: &str) -> bool {
@@ -225,7 +225,7 @@ pub fn save(run: &Path, body: &Value, html: &str, images: Images) -> Result<()> 
         .prefix(".description.")
         .tempdir_in(run)?;
     let sources = image_sources(html);
-    // The images Whooper downloads: GitHub's, the first MAX_IMAGES of them.
+    // The images Wooper downloads: GitHub's, the first MAX_IMAGES of them.
     let mut wanted: Vec<(usize, String)> = Vec::new();
     let mut entries: Vec<Value> = sources
         .iter()
@@ -235,7 +235,7 @@ pub fn save(run: &Path, body: &Value, html: &str, images: Images) -> Result<()> 
             if !github_image(&url) {
                 json!({"error": "it is not on GitHub"})
             } else if wanted.len() >= MAX_IMAGES {
-                json!({"error": format!("Whooper saves at most {MAX_IMAGES} images of a description")})
+                json!({"error": format!("Wooper saves at most {MAX_IMAGES} images of a description")})
             } else {
                 wanted.push((i, url));
                 Value::Null
@@ -263,11 +263,11 @@ pub fn save(run: &Path, body: &Value, html: &str, images: Images) -> Result<()> 
             }
         }
     }
-    // Each image's address, also where a link around it repeats it, becomes whooper-image:<n>, so the
+    // Each image's address, also where a link around it repeats it, becomes wooper-image:<n>, so the
     // saved HTML holds no signed address and the page knows which saved image to show.
     let mut html = html.to_string();
     for (i, src) in sources.iter().enumerate() {
-        html = html.replace(&format!("=\"{src}\""), &format!("=\"whooper-image:{i}\""));
+        html = html.replace(&format!("=\"{src}\""), &format!("=\"wooper-image:{i}\""));
     }
     let description = json!({"body": body, "html": html, "images": entries});
     eevee_os::fs::write_atomic(
@@ -275,7 +275,7 @@ pub fn save(run: &Path, body: &Value, html: &str, images: Images) -> Result<()> 
         (fsx::pretty(&description) + "\n").as_bytes(),
         0o600,
     )?;
-    // Another save may run at once, as whooper sync beside the page's Refresh; the last to finish wins.
+    // Another save may run at once, as wooper sync beside the page's Refresh; the last to finish wins.
     let folder = run.join(DIR);
     let _ = fs::remove_dir_all(&folder);
     if let Err(e) = fs::rename(new.path(), &folder)
@@ -325,11 +325,11 @@ pub fn base64(bytes: &[u8]) -> String {
     out
 }
 
-/// whooper show <run-id> --image <n>: image n of the run's saved description as a data URL, which
+/// wooper show <run-id> --image <n>: image n of the run's saved description as a data URL, which
 /// the page's frame may show, and the saved file's absolute path, which the page asks Prompting Time
 /// to open in Preview (the manifest's page.open_files lets it open files under runs/).
 pub fn show_image(state: &Path, run_id: &str, n: usize) -> Result<Value> {
-    let run = crate::status::run_dir(state, run_id, "whooper-show")?;
+    let run = crate::status::run_dir(state, run_id, "wooper-show")?;
     let saved = read_object(&run.join(DIR).join(FILE)).unwrap_or_default();
     let entry = saved
         .get("images")
@@ -340,7 +340,7 @@ pub fn show_image(state: &Path, run_id: &str, n: usize) -> Result<Value> {
         .as_str()
         .and_then(|k| Some((k, extension(k)?)))
     else {
-        crate::fail!("whooper-show: the review's description has no saved image {n}");
+        crate::fail!("wooper-show: the review's description has no saved image {n}");
     };
     let file = std::path::absolute(run.join(DIR).join(format!("{}.{ext}", n + 1)))?;
     let bytes = fs::read(&file)?;

@@ -1,4 +1,4 @@
-//! whooper backfill: fills in recent history's file contents in the repos' blob-less clones, and
+//! wooper backfill: fills in recent history's file contents in the repos' blob-less clones, and
 //! keeps each clone under a size cap.
 //!
 //! Each clone in the cache is a partial clone made with --filter=blob:none (README.md): it holds every
@@ -17,7 +17,7 @@
 //! The fetches run without the clone's flock, so reviews and asks never wait for a backfill: each
 //! writes new pack files only, as git's own fetches of missing files do, which run without the flock
 //! too. It changes no ref, writes no FETCH_HEAD, and starts no gc, the files the flock keeps two fetches
-//! from colliding on. One backfill of a clone runs at a time, by a flock on .git/whooper-backfill.
+//! from colliding on. One backfill of a clone runs at a time, by a flock on .git/wooper-backfill.
 //! Before it lists the missing files, it runs git's gc --auto under the flock, which packs the
 //! thousands of one-file packs git's own fetches leave into one.
 //!
@@ -31,8 +31,8 @@
 //! bigger, and says to raise clone_gb or lower history_days, rather than drop and fetch the same files
 //! every half hour. A clone that grew since, by reviews' and asks' fetches, drops as before.
 //!
-//! whooper run starts a backfill of every clone in the cache as it starts and every BACKFILL_EVERY
-//! after (src/round.rs), and logs its lines; whooper backfill runs one now.
+//! wooper run starts a backfill of every clone in the cache as it starts and every BACKFILL_EVERY
+//! after (src/round.rs), and logs its lines; wooper backfill runs one now.
 
 use std::fs;
 use std::io::{Read, Seek};
@@ -40,7 +40,7 @@ use std::path::{Path, PathBuf};
 use std::process::{Command, Stdio};
 use std::time::{Duration, Instant, SystemTime};
 
-use crate::config::Whooper;
+use crate::config::Wooper;
 use crate::fsx::{self, Result};
 use crate::{clean, lock, proc};
 
@@ -60,7 +60,7 @@ const STALE_TMP: Duration = Duration::from_secs(3600);
 /// The file in a clone's .git folder that holds the size in bytes a backfill's own fetches left it at,
 /// above [cache] clone_gb, and the [cache] history_days it filled, so the next backfill leaves it
 /// while both stand.
-const OVER: &str = "whooper-backfill-over";
+const OVER: &str = "wooper-backfill-over";
 
 /// Whether clone, at size bytes, is no bigger than a backfill's own fetches of days' window left it
 /// above the cap, give or take the 5% git's own files, such as gc's and the fetch's records, add;
@@ -75,21 +75,21 @@ pub fn overshot(clone: &Path, size: u64, days: i64) -> bool {
 }
 
 /// [cache] clone_gb in bytes.
-pub fn clone_cap(whooper: &Whooper) -> u64 {
-    (whooper.limits.clone_gb * 1024.0 * 1024.0 * 1024.0) as u64
+pub fn clone_cap(wooper: &Wooper) -> u64 {
+    (wooper.limits.clone_gb * 1024.0 * 1024.0 * 1024.0) as u64
 }
 
-/// whooper backfill [--quiet]: backfills each clone in the cache and prints a line for each, or with
+/// wooper backfill [--quiet]: backfills each clone in the cache and prints a line for each, or with
 /// quiet only for one where it fetched, dropped, or failed.
 pub fn backfill(quiet: bool) -> Result<()> {
-    let whooper = Whooper::load()?;
-    let days = whooper.limits.history_days;
-    let cap = clone_cap(&whooper);
+    let wooper = Wooper::load()?;
+    let days = wooper.limits.history_days;
+    let cap = clone_cap(&wooper);
     for clone in clean::clones() {
         proc::check()?;
         let name = fsx::name_of(&clone);
-        if let Some(line) = backfill_clone(&clone, days, cap, whooper.limits.clone_gb)?
-            .filter(|l| !quiet || !l.idle)
+        if let Some(line) =
+            backfill_clone(&clone, days, cap, wooper.limits.clone_gb)?.filter(|l| !quiet || !l.idle)
         {
             println!("{name}: {}", line.text);
         }
@@ -180,7 +180,7 @@ fn backfill_clone(clone: &Path, days: i64, cap: u64, gb: f64) -> Result<Option<L
     if partial.ok().is_none_or(|v| v.trim() != "true") {
         return Ok(None);
     }
-    let held = clone.join(".git/whooper-backfill");
+    let held = clone.join(".git/wooper-backfill");
     if !held.exists() {
         fs::write(&held, "")?;
     }
@@ -423,7 +423,7 @@ pub fn drop_contents(clone: &Path) -> Result<bool> {
     )?;
     let hash = match written {
         Ok(out) => out.trim().to_string(),
-        Err(why) => crate::fail!("whooper-backfill: git pack-objects failed: {why}"),
+        Err(why) => crate::fail!("wooper-backfill: git pack-objects failed: {why}"),
     };
     fs::write(packs.join(format!("pack-{hash}.promisor")), "")?;
     // The multi-pack index names the packs about to go; git reads the packs themselves without it.

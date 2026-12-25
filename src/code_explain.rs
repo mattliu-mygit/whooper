@@ -1,13 +1,13 @@
-//! whooper explain-code: explains one changed function, or one hunk, of a finished review, on the
+//! wooper explain-code: explains one changed function, or one hunk, of a finished review, on the
 //! page's click, with the AI [jobs] rewrite_places names, on the agent's ask model: what the code does for
 //! its caller or user, what the PR changed in it and why, who calls it and what the change does there,
 //! and two or three questions to ask next.
 //!
-//! Whooper checks out the review's head read-only (src/ask_trees.rs) before the agent starts, so the
+//! Wooper checks out the review's head read-only (src/ask_trees.rs) before the agent starts, so the
 //! agent reads the code the diff shows with its file tools and runs no command. Each explanation is
 //! saved in the run's folder as code-explain/<key>.json, key a hash of the file, the function's name,
 //! and the head, so asking again shows the saved one at once. The record says explaining, explained,
-//! failed, or stopped, and whooper show reads it as interrupted once the process it names is gone. The
+//! failed, or stopped, and wooper show reads it as interrupted once the process it names is gone. The
 //! prompt, transcript, and error output sit beside it as code-explain/<key>.*, and while a Claude or
 //! Codex agent works, code-explain/<key>.steps.txt holds one line per tool it called.
 
@@ -20,12 +20,12 @@ use std::time::Duration;
 use serde_json::{Value, json};
 use sha2::{Digest, Sha256};
 
-use crate::config::Whooper;
+use crate::config::Wooper;
 use crate::fsx::{self, Exit, Result};
 use crate::proc::{self, Ended};
 
-const TAG: &str = "whooper-explain-code";
-const USAGE: &str = "usage: whooper explain-code <run-id> --file <path> --name <name> --lines <first>-<last>, or whooper explain-code <run-id> --file <path> --name <name> --stop";
+const TAG: &str = "wooper-explain-code";
+const USAGE: &str = "usage: wooper explain-code <run-id> --file <path> --name <name> --lines <first>-<last>, or wooper explain-code <run-id> --file <path> --name <name> --stop";
 
 /// How long a stop waits for the explanation it signalled to save its record before it kills it:
 /// the run stops its agent's process tree within 6 seconds (proc::stop_tree), then writes the record.
@@ -61,7 +61,7 @@ struct Unit {
     end: i64,
 }
 
-/// whooper explain-code <run-id> --file <path> --name <name> --lines <first>-<last>: explains that
+/// wooper explain-code <run-id> --file <path> --name <name> --lines <first>-<last>: explains that
 /// code of a finished review and prints a line saying so; a saved explanation of the same file, name,
 /// and head prints at once without running the agent. --stop, with --file and --name, stops one that
 /// runs, which keeps no explanation.
@@ -88,8 +88,8 @@ pub fn explain_code(args: &[String]) -> Result<()> {
             "--name takes one line of at most {MAX_NAME} characters"
         )));
     }
-    let whooper = Whooper::load()?;
-    let run = crate::status::run_dir(&whooper.state, &run_id, TAG)?;
+    let wooper = Wooper::load()?;
+    let run = crate::status::run_dir(&wooper.state, &run_id, TAG)?;
     let Some(ran) = fsx::read_object(&run.join("run.json")) else {
         return Err(die(format!(
             "{run_id} has no run.json, so it has no code to explain"
@@ -125,7 +125,7 @@ pub fn explain_code(args: &[String]) -> Result<()> {
         end,
     };
     signals::catch();
-    let line = explain(&whooper, &run, &run_id, &ran, &head, &record, &unit, &patch)?;
+    let line = explain(&wooper, &run, &run_id, &ran, &head, &record, &unit, &patch)?;
     println!("{line}");
     Ok(())
 }
@@ -156,7 +156,7 @@ fn short(sha: &str) -> &str {
     &sha[..sha.len().min(7)]
 }
 
-/// One record as whooper show reads it: interrupted when it says explaining but the process it
+/// One record as wooper show reads it: interrupted when it says explaining but the process it
 /// names is gone, and while it works, `steps`, what its agent did so far (Claude's and Codex's only).
 fn read_one(path: &Path) -> Option<Value> {
     let mut record = fsx::read_json(path)?;
@@ -176,7 +176,7 @@ fn read_one(path: &Path) -> Option<Value> {
     Some(record)
 }
 
-/// Every explanation of the review in run, oldest first, as whooper show lists them.
+/// Every explanation of the review in run, oldest first, as wooper show lists them.
 pub fn records(run: &Path) -> Vec<Value> {
     let mut all: Vec<Value> = fsx::entries(&run.join(FOLDER))
         .iter()
@@ -210,7 +210,7 @@ fn write_record(path: &Path, record: &Value) -> Result<()> {
 /// Runs the agent on unit and saves its explanation, or prints the saved one.
 #[allow(clippy::too_many_arguments)]
 fn explain(
-    whooper: &Whooper,
+    wooper: &Wooper,
     run: &Path,
     run_id: &str,
     ran: &fsx::Object,
@@ -219,10 +219,10 @@ fn explain(
     unit: &Unit,
     patch: &str,
 ) -> Result<String> {
-    let agent = whooper.agent("rewrite_places");
+    let agent = wooper.agent("rewrite_places");
     if crate::agent::Agent::from_name(&agent).is_none() {
         return Err(die(format!(
-            "{} ran on {agent}, which Whooper cannot run",
+            "{} ran on {agent}, which Wooper cannot run",
             run.display()
         )));
     }
@@ -248,7 +248,7 @@ fn explain(
                 _ => {}
             }
         }
-        if let Some(pid) = crate::status::running_runs(&whooper.state).get(run_id) {
+        if let Some(pid) = crate::status::running_runs(&wooper.state).get(run_id) {
             return Err(die(format!(
                 "the review is still running, in process {pid}; explain its code once it ends"
             )));
@@ -263,7 +263,7 @@ fn explain(
     let prefix = prefix_of(record);
     let marker = with_suffix(&prefix, ".stop");
     let _ = fs::remove_file(&marker);
-    let outcome = write_explanation(whooper, run, ran, head, &agent, &prefix, unit, patch);
+    let outcome = write_explanation(wooper, run, ran, head, &agent, &prefix, unit, patch);
     let stopped_by_user =
         matches!(&outcome, Err(e) if e.code == proc::stopped().code) && marker.is_file();
     let _ = fs::remove_file(with_suffix(&prefix, ".steps.txt"));
@@ -278,7 +278,7 @@ fn explain(
             }
         }
         Err(_) if stopped_by_user => saved["status"] = json!("stopped"),
-        // Another signal leaves the record explaining, which whooper show reads as interrupted once
+        // Another signal leaves the record explaining, which wooper show reads as interrupted once
         // this process is gone.
         Err(e) if e.code == proc::stopped().code => return Err(proc::stopped()),
         Err(e) => {
@@ -305,10 +305,10 @@ fn explain(
 }
 
 /// Checks out the head, runs the agent, and returns the explanation it wrote that keeps the rules,
-/// with each part Whooper left out and why.
+/// with each part Wooper left out and why.
 #[allow(clippy::too_many_arguments)]
 fn write_explanation(
-    whooper: &Whooper,
+    wooper: &Wooper,
     run: &Path,
     ran: &fsx::Object,
     head: &str,
@@ -325,7 +325,7 @@ fn write_explanation(
     let file_patch = crate::diff::files_named(patch, &HashSet::from([unit.path.clone()]));
     let callers = found_callers(run, unit);
     let prompt = crate::prompt::explain_code(
-        whooper,
+        wooper,
         &crate::prompt::CodeToExplain {
             run,
             repo,
@@ -340,7 +340,7 @@ fn write_explanation(
             callers: &callers,
         },
     )?;
-    let text = read_agent(whooper, agent, run, prefix, TAG, &prompt)?;
+    let text = read_agent(wooper, agent, run, prefix, TAG, &prompt)?;
     let answer = json_in(&text).map_err(die)?;
     check(&answer, tree.as_deref().ok()).map_err(die)
 }
@@ -487,7 +487,7 @@ fn check(answer: &Value, tree: Option<&Path>) -> std::result::Result<(Value, Vec
     Ok((explanation, problems))
 }
 
-/// whooper explain-code ... --stop: stops the explanation that runs, keeping none. It gets TERM, after a
+/// wooper explain-code ... --stop: stops the explanation that runs, keeping none. It gets TERM, after a
 /// marker that says the user stopped it, and is killed with its agent's process tree when it has not
 /// saved its record ask::STOP_WAIT later.
 fn stop_explaining(run: &Path, record: &Path) -> Result<String> {
@@ -547,9 +547,9 @@ fn stop_explaining(run: &Path, record: &Path) -> Result<String> {
 /// Runs agent on prompt_text with an ask's read-only tools, on its ask model, and
 /// returns its answer. Its files go beside prefix: <prefix>.prompt.md, the transcript, the error
 /// output, and while a Claude or Codex agent works, <prefix>.steps.txt, one line per tool it called.
-/// tag starts its errors, such as whooper-explain-code.
+/// tag starts its errors, such as wooper-explain-code.
 fn read_agent(
-    whooper: &Whooper,
+    wooper: &Wooper,
     agent: &str,
     run: &Path,
     prefix: &Path,
@@ -574,10 +574,10 @@ fn read_agent(
             Vec::new(),
         )
     });
-    let env = vec![("WHOOPER_RUN".to_string(), run.display().to_string())];
-    let minutes = whooper.limits.ask;
+    let env = vec![("WOOPER_RUN".to_string(), run.display().to_string())];
+    let minutes = wooper.limits.ask;
     let ended = crate::agent::run(
-        whooper,
+        wooper,
         agent,
         &crate::agent::Job::Read {
             prompt: &prompt,

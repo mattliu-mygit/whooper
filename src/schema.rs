@@ -1,6 +1,6 @@
-//! JSON Schema checks of the JSON that comes from outside Whooper's code: a review agent's findings and
+//! JSON Schema checks of the JSON that comes from outside Wooper's code: a review agent's findings and
 //! overview, a poll's answer, a settings form's values. The jsonschema crate validates; this words its
-//! first error the way Whooper's messages name a place, such as findings.json.findings[0].
+//! first error the way Wooper's messages name a place, such as findings.json.findings[0].
 
 use jsonschema::error::ValidationErrorKind;
 use serde_json::Value;
@@ -404,7 +404,7 @@ mod tests {
             (
                 "a name a pt-plugin:// address cannot hold",
                 "name",
-                json!("Whooper Reviews"),
+                json!("Wooper Reviews"),
             ),
             (
                 "a version that is not <major>.<minor>.<patch>",
@@ -452,7 +452,7 @@ mod tests {
                 "status",
                 upper_group,
             ),
-            ("an unexpected key", "socket", json!("whooper.sock")),
+            ("an unexpected key", "socket", json!("wooper.sock")),
             (
                 "a time limit of 0 seconds",
                 "actions",
@@ -471,7 +471,7 @@ mod tests {
             (
                 "an execution job whose key is not a snake_case config key",
                 "execution",
-                json!({"section": "whooper", "jobs": [{"key": "re-view", "label": "Reviews"}]}),
+                json!({"section": "wooper", "jobs": [{"key": "re-view", "label": "Reviews"}]}),
             ),
             (
                 "an execution block in eevee's own providers table",
@@ -486,7 +486,7 @@ mod tests {
         assert_eq!(
             manifest["execution"],
             json!({
-                "section": "whooper",
+                "section": "wooper",
                 "jobs": [
                     {"key": "review", "label": "Reviews"},
                     {"key": "swarm", "label": "Swarms"}
@@ -501,7 +501,7 @@ mod tests {
 
     /// The actions that run until their work ends, which can't be bounded; Prompting Time gives them
     /// its 6-hour backstop. None does now: check returns once its round started its reviews, and a
-    /// kill leaves the round, whooper run's, going.
+    /// kill leaves the round, wooper run's, going.
     const UNBOUNDED: [&str; 0] = [];
 
     /// The actions that run an agent for up to [ask] timeout_minutes (Limits::ask).

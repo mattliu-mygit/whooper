@@ -108,10 +108,10 @@ describe("find in the review", () => {
     expect(count()).toBe("1 of 1");
   }, 30_000);
 
-  it("finds what Whooper didn't check while that part is folded, and opens it", async () => {
+  it("finds what Wooper didn't check while that part is folded, and opens it", async () => {
     openReview(RETRY_RUN);
     await walkthrough();
-    const fold = screen.getByRole("button", { name: /What Whooper checked and didn't/ });
+    const fold = screen.getByRole("button", { name: /What Wooper checked and didn't/ });
     expect(fold).toHaveAttribute("aria-expanded", "false");
     findKey();
     search("integration suite");

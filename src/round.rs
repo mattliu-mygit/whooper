@@ -1,10 +1,10 @@
-//! whooper round and whooper run.
+//! wooper round and wooper run.
 //!
 //! A round syncs (src/sync.rs), fetches, polls, and selects, then reviews the selected items, up to
 //! [review] local_parallel at once, or provider_parallel on a provider, or fewer (parallel_for),
 //! starting them in the order select chose them, or the order the user set (src/queue_order.rs),
 //! which it reads again before each start, and runs [schedule] notify
-//! as <notify> <title> <message> when a review finishes or fails, unless whooper park stopped it; a
+//! as <notify> <title> <message> when a review finishes or fails, unless wooper park stopped it; a
 //! finished follow-up (src/follow_up.rs) says so, with how many of the user's comments were addressed.
 //! When a review stops at a cause that stops every review, such as a setup script that cannot reach Docker,
 //! the round starts none of its remaining reviews: each waits, with that cause, and goes on the recheck
@@ -21,46 +21,46 @@
 //! the round ends it writes last-round.json and adds the round to rounds.jsonl with a reason. It exits
 //! 0 when the poll steps succeeded and 1 when one failed.
 //!
-//! whooper run runs rounds on the config's [schedule] until stopped: the first at once, each later one
+//! wooper run runs rounds on the config's [schedule] until stopped: the first at once, each later one
 //! interval_minutes after the last poll started, or as the last round ends when that time passed, moved
 //! to the next start outside the configured hours and days. While a round runs its reviews past that
-//! time, whooper run asks it to check beside them (Polls), so a round of long reviews holds back no
+//! time, wooper run asks it to check beside them (Polls), so a round of long reviews holds back no
 //! poll.
 //! Before each wait it writes the next round's Unix time to <state>/next-round. While <state>/paused
 //! exists it skips each round it comes to and adds it to the history as skipped; a pause does not
 //! survive a restart. Every [sync] interval_minutes it also syncs, during waits and rounds alike,
-//! whatever the hours and a pause, in a whooper sync process of its own, so a restart request stops the
+//! whatever the hours and a pause, in a wooper sync process of its own, so a restart request stops the
 //! sync instead of waiting for it; within the hours and while not paused it starts the re-reviews and
 //! follow-ups syncs queued, and otherwise those wait for a round. Only
 //! one copy runs at a time, holding <state>/run.lock. A stop ends the round it runs, with the round's
-//! reviews, and waits for it to end. whooper restart asks it to restart in place
-//! with bin/whooper as it is now, as after an update: it replaces its program (exec) and keeps its
+//! reviews, and waits for it to end. wooper restart asks it to restart in place
+//! with bin/wooper as it is now, as after an update: it replaces its program (exec) and keeps its
 //! process ID, so Prompting Time sees no stop, and the round it runs goes on with its reviews while the
 //! new program waits for it, as it waits for a round it starts, a stop included.
 //!
-//! whooper check (src/check.rs) asks whooper run for a whole round now, whatever the hours and a pause,
-//! by writing <state>/check-now, which whooper run takes while no round runs; round.json's step says
+//! wooper check (src/check.rs) asks wooper run for a whole round now, whatever the hours and a pause,
+//! by writing <state>/check-now, which wooper run takes while no round runs; round.json's step says
 //! how far the round got (sync, fetch, poll, start, then reviews once it started the reviews that may
 //! start now), and its settling lists the PRs whose reviews wait for their PR to settle. A round that
 //! runs its reviews takes the ask itself and checks beside them (check_apart), its step back at sync
 //! until it added the new work to its queue (add_checked) and started what may start, then writes
 //! LAST_CHECK; it ends only once its check did.
 //!
-//! Reviews the user asks for start now (start_now): whooper rerun and whooper request --queue write
-//! <state>/run-now, as do a sync the user runs and whooper start for the recheck list's items, which
-//! keep its holds (start_listed), and whooper run, which looks every 200 ms, starts whooper round
+//! Reviews the user asks for start now (start_now): wooper rerun and wooper request --queue write
+//! <state>/run-now, as do a sync the user runs and wooper start for the recheck list's items, which
+//! keep its holds (start_listed), and wooper run, which looks every 200 ms, starts wooper round
 //! --user, a round of those reviews alone with no poll, whatever the hours, while no round runs and
-//! Whooper is not paused; a round that runs adds them to its queue instead, ahead of the reviews that
+//! Wooper is not paused; a round that runs adds them to its queue instead, ahead of the reviews that
 //! wait, and starts each in its next free slot (add_user_work).
 //!
-//! Each round, before its sync, and whooper run, as it starts, remove what reviews that no longer run
+//! Each round, before its sync, and wooper run, as it starts, remove what reviews that no longer run
 //! left: their checkouts, tmp/ and other scratch folders, refs, and the clones' stale worktree entries
 //! (src/clean.rs). After each review it sees end, and after the reviews, a round trims the reviews' Go
 //! build cache once it holds more than [review] go_cache_gb.
 //!
-//! whooper run also backfills the repos' clones (src/backfill.rs) as it starts and every
-//! BACKFILL_EVERY after, in a whooper backfill process it does not wait for, and logs what it did;
-//! and runs whooper store sync (src/stores.rs) as it starts and every STORE_SYNC_EVERY after, the
+//! wooper run also backfills the repos' clones (src/backfill.rs) as it starts and every
+//! BACKFILL_EVERY after, in a wooper backfill process it does not wait for, and logs what it did;
+//! and runs wooper store sync (src/stores.rs) as it starts and every STORE_SYNC_EVERY after, the
 //! same way, which runs eevee's sync: eevee builds the repos' dependency stores when their default
 //! branches' lockfiles change, and evicts.
 //!
@@ -76,7 +76,7 @@ use std::time::Duration;
 
 use serde_json::{Value, json};
 
-use crate::config::{self, Whooper};
+use crate::config::{self, Wooper};
 use crate::fsx::{self, Object, Result, read_object, str_of};
 use crate::proc::{self, Ended};
 use crate::{clean, lock, status, sync, work};
@@ -84,7 +84,7 @@ use eevee_os::run_lock;
 use eevee_os::signals;
 use eevee_os::spawn::Spawn;
 
-/// Runs whooper <args> in a session of its own with no input, and returns its exit code; a stop of
+/// Runs wooper <args> in a session of its own with no input, and returns its exit code; a stop of
 /// this command stops it.
 fn child(args: &[&str], stdout: Stdio) -> Result<Ended> {
     let mut command = Command::new(crate::fsx::me()?);
@@ -106,7 +106,7 @@ struct Finished {
     finishing: bool,
 }
 
-/// Starts whooper review <file> of item in a session of its own, as child does, and a thread that waits
+/// Starts wooper review <file> of item in a session of its own, as child does, and a thread that waits
 /// for it and sends done what it printed once it ends, and before that, once the review wrote its
 /// findings and only cleans up (status::FINISHING in its lock, which names it), what it printed so far.
 /// Each thread watches the stop flag itself, so a stop stops every review the round runs at the same
@@ -177,7 +177,7 @@ fn printed(file: &fs::File) -> String {
 /// (status::FINISHING), so a new review of the PR cannot take the lock yet and waits for it.
 fn finishing(state: &Path, item: &Object) -> bool {
     let lock = work::lock_path(state, item);
-    lock.join(status::FINISHING).exists() && lock::holder(state, &lock, "whooper-review").is_some()
+    lock.join(status::FINISHING).exists() && lock::holder(state, &lock, "wooper-review").is_some()
 }
 
 /// How many reviews a round runs at once while a busy Mac holds it lower.
@@ -188,17 +188,17 @@ const LIGHT_PARALLEL: usize = 2;
 /// load; else [review] local_parallel, or at most LIGHT_PARALLEL when the 1-minute load average is
 /// above [review] busy_load_per_cpu times the CPU cores, since then reviews running at once slow each
 /// other down, and the connections step's language servers run out of time.
-fn parallel_for(whooper: &Whooper, on_provider: bool) -> (usize, Option<String>) {
+fn parallel_for(wooper: &Wooper, on_provider: bool) -> (usize, Option<String>) {
     if on_provider {
-        return (whooper.limits.provider_parallel, None);
+        return (wooper.limits.provider_parallel, None);
     }
-    let parallel = whooper.limits.local_parallel;
+    let parallel = wooper.limits.local_parallel;
     if parallel <= LIGHT_PARALLEL {
         return (parallel, None);
     }
     let mut load = [0.0f64; 1];
     let cpus = std::thread::available_parallelism().map_or(1, |n| n.get());
-    let busy = whooper.limits.busy_load_per_cpu * cpus as f64;
+    let busy = wooper.limits.busy_load_per_cpu * cpus as f64;
     if unsafe { libc::getloadavg(load.as_mut_ptr(), 1) } == 1 && load[0] > busy {
         return (
             LIGHT_PARALLEL,
@@ -212,10 +212,10 @@ fn parallel_for(whooper: &Whooper, on_provider: bool) -> (usize, Option<String>)
 /// (fixing::running). They run on this Mac, so they count toward [review] local_parallel only; with
 /// reviews on a provider they take none of provider_parallel, and the swarm checkout folders, 6 per
 /// repo, bound them instead.
-fn fixers(whooper: &Whooper, on_provider: bool) -> usize {
+fn fixers(wooper: &Wooper, on_provider: bool) -> usize {
     match on_provider {
         true => 0,
-        false => crate::fixing::running(&whooper.state),
+        false => crate::fixing::running(&wooper.state),
     }
 }
 
@@ -233,8 +233,8 @@ fn local_clock() -> String {
     fsx::now().strftime("%Y-%m-%d %H:%M:%S").to_string()
 }
 
-fn notify(whooper: &Whooper, title: &str, message: &str) {
-    if let Some(script) = whooper.notify()
+fn notify(wooper: &Wooper, title: &str, message: &str) {
+    if let Some(script) = wooper.notify()
         && !run_notify(&script, title, message)
     {
         println!("notify failed: {title}");
@@ -278,10 +278,10 @@ fn sweep(state: &Path) -> Result<()> {
 /// Trims the reviews' Go build cache once it holds more than [review] go_cache_gb (clean::trim_go_cache)
 /// and says so: after each review the round sees end, and at the round's end, so a round of many
 /// reviews does not fill the disk before it ends.
-fn trim_go_cache(whooper: &Whooper) {
-    let cache = whooper.go_cache();
-    let trim = clean::trim_go_cache(&whooper.state, &cache, clean::go_cache_cap(whooper), true);
-    if trim.before <= clean::go_cache_cap(whooper) {
+fn trim_go_cache(wooper: &Wooper) {
+    let cache = wooper.go_cache();
+    let trim = clean::trim_go_cache(&wooper.state, &cache, clean::go_cache_cap(wooper), true);
+    if trim.before <= clean::go_cache_cap(wooper) {
         return;
     }
     println!(
@@ -298,8 +298,8 @@ fn trim_go_cache(whooper: &Whooper) {
 
 /// Deletes what idle checkout folders and killed go builds in TMPDIR hold (clean::trim_idle) and says
 /// how much of each, at the round's end.
-fn trim_idle(whooper: &Whooper) {
-    let freed = clean::trim_idle(whooper.limits.local_parallel, &std::env::temp_dir());
+fn trim_idle(wooper: &Wooper) {
+    let freed = clean::trim_idle(wooper.limits.local_parallel, &std::env::temp_dir());
     let parts: Vec<String> = [
         (
             freed.trees,
@@ -330,8 +330,8 @@ fn trim_idle(whooper: &Whooper) {
 
 /// Trims the node_modules folders the checkout folders keep once they hold more than [review]
 /// node_modules_gb (clean::trim_node_modules) and says so, at the round's end.
-fn trim_node_modules(whooper: &Whooper) {
-    let cap = clean::node_modules_cap(whooper);
+fn trim_node_modules(wooper: &Wooper) {
+    let cap = clean::node_modules_cap(wooper);
     let trim = clean::trim_node_modules(cap, true);
     if trim.before <= cap {
         return;
@@ -347,13 +347,13 @@ fn trim_node_modules(whooper: &Whooper) {
     );
 }
 
-/// The file whooper rerun, whooper request --queue, a sync the user runs, and whooper start write in the
-/// state folder once they queued reviews or asked for listed ones, to ask whooper run to start them now
+/// The file wooper rerun, wooper request --queue, a sync the user runs, and wooper start write in the
+/// state folder once they queued reviews or asked for listed ones, to ask wooper run to start them now
 /// (start_now).
 pub const RUN_NOW: &str = "run-now";
 
-/// Whether the user queued reviews that wait to start now: RUN_NOW is there and Whooper is not paused.
-/// While Whooper is paused, RUN_NOW stays, so whooper resume starts them.
+/// Whether the user queued reviews that wait to start now: RUN_NOW is there and Wooper is not paused.
+/// While Wooper is paused, RUN_NOW stays, so wooper resume starts them.
 fn user_queued(state: &Path) -> bool {
     state.join(RUN_NOW).exists() && !state.join("paused").exists()
 }
@@ -376,16 +376,16 @@ pub fn asked(state: &Path, item: &Object) -> bool {
 /// runs is left out; a PR the queue already holds keeps its place when the user asked for it, with the
 /// item the user queued now, and otherwise moves up. Returns how many it added or moved.
 fn add_user_work(
-    whooper: &Whooper,
+    wooper: &Wooper,
     queue: &mut Vec<Object>,
     next: usize,
     running: &BTreeMap<usize, String>,
 ) -> usize {
-    let state = &whooper.state;
+    let state = &wooper.state;
     if !user_queued(state) || fs::remove_file(state.join(RUN_NOW)).is_err() {
         return 0;
     }
-    let found = match crate::select::select_user(state, &config::Reviewed::of(&whooper.values)) {
+    let found = match crate::select::select_user(state, &config::Reviewed::of(&wooper.values)) {
         Ok(found) => found,
         Err(e) => {
             println!(
@@ -429,7 +429,7 @@ fn add_user_work(
 /// notes what it found in looked; a read that fails says why once and lets their reviews start as
 /// before.
 fn look_now(
-    whooper: &Whooper,
+    wooper: &Wooper,
     items: &[Object],
     next: usize,
     free: usize,
@@ -444,12 +444,12 @@ fn look_now(
                 repo: str_of(i, "repo").unwrap_or("").to_string(),
                 pr: i["pr"].as_i64().unwrap_or(0),
                 base_ref: str_of(i, "base_ref").unwrap_or("").to_string(),
-                activity: settles && crate::settle::applies(&whooper.state, i),
+                activity: settles && crate::settle::applies(&wooper.state, i),
             })
             .collect();
-        let found = config::read_sync(&whooper.values)
+        let found = config::read_sync(&wooper.values)
             .map_err(|e| e.message)
-            .and_then(|settings| sync::look(&whooper.state, &settings, &batch));
+            .and_then(|settings| sync::look(&wooper.state, &settings, &batch));
         let found = found.unwrap_or_else(|why| {
             println!(
                 "=== {} could not check on GitHub that {} still open, so {} as before: {why}",
@@ -498,7 +498,7 @@ fn settle_at(
     })
 }
 
-/// Writes the round's queue to items/selected.jsonl, which whooper status reads for the PRs the round
+/// Writes the round's queue to items/selected.jsonl, which wooper status reads for the PRs the round
 /// reviews.
 fn write_selected(items: &Path, queue: &[Object]) -> Result<()> {
     let text: String = queue
@@ -510,7 +510,7 @@ fn write_selected(items: &Path, queue: &[Object]) -> Result<()> {
 }
 
 /// Notes in round.json the reviews that run and the PRs that wait to start, in the order they start,
-/// which whooper status and start_now read.
+/// which wooper status and start_now read.
 fn note(record: &mut Object, queue: &[Object], next: usize, running: &BTreeMap<usize, String>) {
     record.insert(
         "reviewing".into(),
@@ -534,8 +534,8 @@ enum Checked {
     Done(std::result::Result<Vec<Object>, String>),
 }
 
-/// Takes whooper check's ask (CHECK_NOW), and returns when whooper check asked and who asked, as the
-/// round logs it, or None without one. whooper run's own ask (Polls) says schedule after its time.
+/// Takes wooper check's ask (CHECK_NOW), and returns when wooper check asked and who asked, as the
+/// round logs it, or None without one. wooper run's own ask (Polls) says schedule after its time.
 fn take_check(state: &Path) -> Option<(i64, &'static str)> {
     let ask = state.join(CHECK_NOW);
     let asked = fsx::read_text(&ask)?;
@@ -547,7 +547,7 @@ fn take_check(state: &Path) -> Option<(i64, &'static str)> {
         .unwrap_or_else(|| jiff::Timestamp::now().as_second());
     let by = match words.next() {
         Some("schedule") => "as [schedule] interval_minutes passed since the last poll started",
-        _ => "as whooper check asked",
+        _ => "as wooper check asked",
     };
     Some((at, by))
 }
@@ -624,7 +624,7 @@ fn add_checked(
 }
 
 /// The file a round writes in the state folder once a check beside its reviews started the reviews that
-/// may start now, which whooper check reads: when whooper check asked, the check's result and why it
+/// may start now, which wooper check reads: when wooper check asked, the check's result and why it
 /// failed, and of the PRs it added, those whose reviews run, wait in the queue, wait for their PR to
 /// settle, or ended, as round.json's fields of those names give them.
 pub const LAST_CHECK: &str = "last-check.json";
@@ -670,9 +670,9 @@ pub enum Start {
     Waits(usize),
     /// It waits for activity on its PR to settle, until this Unix time (src/settle.rs).
     Settles(i64),
-    /// Whooper is paused; whooper resume starts it.
+    /// Wooper is paused; wooper resume starts it.
     Paused,
-    /// whooper run is not running; it starts once whooper run does.
+    /// wooper run is not running; it starts once wooper run does.
     NotRunning,
     /// Neither started nor in a queue yet, as while a round polls.
     Pending,
@@ -681,13 +681,13 @@ pub enum Start {
 /// How long start_now waits for the reviews to start or wait in a round's queue.
 const START_WAIT: Duration = Duration::from_secs(3);
 
-/// Asks whooper run to start the reviews of items, which the user just queued, now, and says how each
-/// starts. It writes RUN_NOW, which whooper run takes within 200 ms to start a round of the user's
+/// Asks wooper run to start the reviews of items, which the user just queued, now, and says how each
+/// starts. It writes RUN_NOW, which wooper run takes within 200 ms to start a round of the user's
 /// reviews alone while no round runs, and which the round that runs takes to add them to its queue
 /// (add_user_work). It waits up to START_WAIT for each review to start, as its record leaving retry, a
 /// start-now ask ending (crate::select::start_waits), or round.json listing it as reviewing shows, to
 /// wait in the round's queue, or to wait for its PR to settle (src/settle.rs). Whatever the [schedule]
-/// hours, but not while Whooper is paused.
+/// hours, but not while Wooper is paused.
 pub fn start_now(state: &Path, items: &[Object]) -> Vec<Start> {
     let _ = eevee_os::fs::write_atomic(
         &state.join(RUN_NOW),
@@ -697,7 +697,7 @@ pub fn start_now(state: &Path, items: &[Object]) -> Vec<Start> {
     if state.join("paused").exists() {
         return vec![Start::Paused; items.len()];
     }
-    if lock::holder(state, &state.join("run.lock"), "whooper-run").is_none() {
+    if lock::holder(state, &state.join("run.lock"), "wooper-run").is_none() {
         return vec![Start::NotRunning; items.len()];
     }
     let deadline = std::time::Instant::now() + START_WAIT;
@@ -735,7 +735,7 @@ pub fn start_now(state: &Path, items: &[Object]) -> Vec<Start> {
     }
 }
 
-/// The file in the running round's lock folder that says whooper unqueue took item off that round's
+/// The file in the running round's lock folder that says wooper unqueue took item off that round's
 /// queue: unqueued/<owner>-<repo>-<pr>.json, holding the item. It goes with the round's lock, so it
 /// holds back nothing in a later round.
 fn unqueued_path(state: &Path, item: &Object) -> std::path::PathBuf {
@@ -762,7 +762,7 @@ pub fn unqueue(state: &Path, item: &Object) -> Result<()> {
 }
 
 /// Why the running round drops item from its queue before it starts it, or None when nothing does: the
-/// user's hold on the PR at the item's head (crate::decide::hold), or whooper unqueue took this very
+/// user's hold on the PR at the item's head (crate::decide::hold), or wooper unqueue took this very
 /// item off the round's queue (unqueue).
 pub fn dropped(state: &Path, item: &Object) -> Option<&'static str> {
     let hold = crate::decide::hold_at(
@@ -801,7 +801,7 @@ pub fn wait_dropped(state: &Path, pr: &str) {
     }
 }
 
-/// The recheck list's items a sync the user ran or whooper start asked to start now (start_listed):
+/// The recheck list's items a sync the user ran or wooper start asked to start now (start_listed):
 /// those select would start, each with how it starts, and those it holds back, with why.
 pub struct Asked {
     pub work: Vec<Object>,
@@ -811,18 +811,18 @@ pub struct Asked {
 
 /// Starts now, whatever the [schedule] hours, the recheck list's items that keep and that a round would
 /// start (crate::select::select_listed): it asks for each to start (crate::work::ask_start), then asks
-/// whooper run to start them (start_now). The list's holds stay, unlike a rerun's: select drops a
-/// skipped or removed review's item; a pause holds them until whooper resume. Without skips_settle, as for a sync the user runs, a sync's
-/// re-reviews and follow-ups still wait for their PRs to settle (src/settle.rs); whooper start passes
+/// wooper run to start them (start_now). The list's holds stay, unlike a rerun's: select drops a
+/// skipped or removed review's item; a pause holds them until wooper resume. Without skips_settle, as for a sync the user runs, a sync's
+/// re-reviews and follow-ups still wait for their PRs to settle (src/settle.rs); wooper start passes
 /// it.
 pub fn start_listed(
-    whooper: &Whooper,
+    wooper: &Wooper,
     keep: impl Fn(&Object) -> bool,
     skips_settle: bool,
 ) -> Result<Asked> {
-    let state = &whooper.state;
+    let state = &wooper.state;
     let selection =
-        crate::select::select_listed(state, &config::Reviewed::of(&whooper.values), keep)?;
+        crate::select::select_listed(state, &config::Reviewed::of(&wooper.values), keep)?;
     for item in &selection.work {
         work::ask_start(state, item, skips_settle)?;
     }
@@ -847,21 +847,21 @@ pub fn noun(item: &Object) -> (&'static str, &'static str) {
     }
 }
 
-/// whooper round, and with user, whooper round --user: a round of the reviews the user queued alone
-/// (crate::select::select_user), which whooper run starts once the user queues one, whatever the
+/// wooper round, and with user, wooper round --user: a round of the reviews the user queued alone
+/// (crate::select::select_user), which wooper run starts once the user queues one, whatever the
 /// [schedule] hours. It skips the cleanup, the sync, and the poll, so the reviews start at once; it
 /// leaves last-round.json to the scheduled rounds, and adds itself to the history only when it
 /// reviewed something.
 pub fn round(user: bool) -> Result<()> {
-    let whooper = Whooper::load()?;
-    let state = whooper.state.clone();
+    let wooper = Wooper::load()?;
+    let state = wooper.state.clone();
     let items = state.join("items");
     fs::create_dir_all(&items)?;
     signals::catch();
     let lock_dir = state.join("round.lock");
     let record_path = lock_dir.join("round.json");
     let started = jiff::Timestamp::now().as_second();
-    let held = match run_lock::take(&state, "round.lock", &lock::program("whooper-round"), |l| {
+    let held = match run_lock::take(&state, "round.lock", &lock::program("wooper-round"), |l| {
         save(
             &l.join("round.json"),
             &json!({"started_at": started, "step": if user { "start" } else { "sync" }, "selected": null,
@@ -871,7 +871,7 @@ pub fn round(user: bool) -> Result<()> {
     }) {
         Ok(held) => held,
         Err(run_lock::Taken::Held { pid }) => crate::fail!(
-            "whooper-round: a round is already running, in process {pid}; see {}/pid",
+            "wooper-round: a round is already running, in process {pid}; see {}/pid",
             lock_dir.display()
         ),
         Err(run_lock::Taken::Io(e)) => return Err(e.into()),
@@ -884,7 +884,7 @@ pub fn round(user: bool) -> Result<()> {
         if user {
             println!("=== {} the reviews you queued", local_clock());
             selected_items =
-                crate::select::select_user(&state, &config::Reviewed::of(&whooper.values))?;
+                crate::select::select_user(&state, &config::Reviewed::of(&wooper.values))?;
             write_selected(&items, &selected_items)?;
         } else {
             sweep(&state)?;
@@ -892,7 +892,7 @@ pub fn round(user: bool) -> Result<()> {
             crate::kept::sweep_later(&state, false);
             // Each round starts with a sync, so select sees merged PRs' reviews skipped. A sync that fails
             // only logs: the round goes on without it.
-            match config::read_sync(&whooper.values).and_then(|s| sync::sync(&state, &s)) {
+            match config::read_sync(&wooper.values).and_then(|s| sync::sync(&state, &s)) {
                 Ok(saved) => println!("=== {} {}", local_clock(), sync::log_line(&saved)),
                 Err(e) if e.code == 130 || signals::stopping() => return Err(proc::stopped()),
                 Err(e) => println!("=== {} sync failed: {}", local_clock(), e.message),
@@ -914,7 +914,7 @@ pub fn round(user: bool) -> Result<()> {
                 );
                 save(&record_path, &Value::Object(record.clone()))?;
                 let ok = if command == "select" {
-                    match crate::select::select(&state, &config::Reviewed::of(&whooper.values)) {
+                    match crate::select::select(&state, &config::Reviewed::of(&wooper.values)) {
                         Ok(work) => {
                             selected_items = work;
                             write_selected(&items, &selected_items)?;
@@ -953,10 +953,10 @@ pub fn round(user: bool) -> Result<()> {
         };
         // Reviews that would fail for want of a review model wait for the round after Settings sets one.
         let mut blocked: Option<Value> =
-            config::review_model_missing(&whooper.values).map(status::no_review_model);
+            config::review_model_missing(&wooper.values).map(status::no_review_model);
         let mut waited = 0;
         // [sync] settle_minutes, which a config the sync could not read leaves at 0.
-        let settle_minutes = config::read_sync(&whooper.values).map_or(0, |s| s.settle_minutes);
+        let settle_minutes = config::read_sync(&wooper.values).map_or(0, |s| s.settle_minutes);
         // The reviews running now, by their place in the selection, each with its PR, and those that
         // wrote their findings and only clean up (status::FINISHING), which no longer count.
         let mut running: BTreeMap<usize, String> = BTreeMap::new();
@@ -970,7 +970,7 @@ pub fn round(user: bool) -> Result<()> {
         // What GitHub said, as reviews were about to start, of each PR it was asked about since the
         // round last looked for a free slot: its state and base, else None (look_now).
         let mut looked: BTreeMap<String, Option<sync::Look>> = BTreeMap::new();
-        // The check whooper check asked for while the round runs its reviews (check_apart): when it
+        // The check wooper check asked for while the round runs its reviews (check_apart): when it
         // asked, and what the check's thread says.
         let mut checking: Option<(i64, mpsc::Receiver<Checked>)> = None;
         // What the check that just ended found, which LAST_CHECK gets once its reviews started.
@@ -979,7 +979,7 @@ pub fn round(user: bool) -> Result<()> {
         let on_provider = config::provider_for("review").is_ok_and(|p| p.is_some());
         loop {
             looked.clear();
-            // whooper check asked for a check while the round runs its reviews: the round syncs,
+            // wooper check asked for a check while the round runs its reviews: the round syncs,
             // fetches, polls, and selects beside them, round.json's step saying which, and adds what
             // it selected to its queue, so no second round starts.
             if checking.is_none()
@@ -994,7 +994,7 @@ pub fn round(user: bool) -> Result<()> {
                 record.insert("step".into(), json!("sync"));
                 record.insert("check".into(), json!({"asked_at": asked}));
                 save(&record_path, &Value::Object(record.clone()))?;
-                let repos = config::Reviewed::of(&whooper.values);
+                let repos = config::Reviewed::of(&wooper.values);
                 checking = Some((asked, check_apart(&state, repos)));
             }
             let said: Vec<Checked> = checking
@@ -1041,7 +1041,7 @@ pub fn round(user: bool) -> Result<()> {
             // round.json lists them once they started or wait for a slot, below, so start_now never
             // reads one as waiting that starts at once.
             let added = (!signals::stopping()
-                && add_user_work(&whooper, &mut selected_items, next, &running) > 0)
+                && add_user_work(&wooper, &mut selected_items, next, &running) > 0)
                 || checked;
             // The reviews that wait start in the order the user set (crate::queue_order), which the
             // round reads again each time it looks, so a move counts from the next free slot on.
@@ -1097,12 +1097,12 @@ pub fn round(user: bool) -> Result<()> {
                         let item = selected_items.remove(later);
                         selected_items.insert(next, item);
                     }
-                    let (limit, why) = parallel_for(&whooper, on_provider);
+                    let (limit, why) = parallel_for(&wooper, on_provider);
                     // The fix agents reviews started on their own hold slots too while they run
                     // (fixers). A review holds its fixer's slot right before it begins to finish, so
                     // until the round sees it finishing, it counts twice for a moment.
-                    let fixers = fixers(&whooper, on_provider);
-                    // `whooper sandbox run`'s sandboxes share provider_parallel with the reviews.
+                    let fixers = fixers(&wooper, on_provider);
+                    // `wooper sandbox run`'s sandboxes share provider_parallel with the reviews.
                     let checks = match on_provider {
                         true => crate::kept::checks(&state),
                         false => 0,
@@ -1150,7 +1150,7 @@ pub fn round(user: bool) -> Result<()> {
                         None
                     } else {
                         look_now(
-                            &whooper,
+                            &wooper,
                             &selected_items,
                             next,
                             free,
@@ -1194,7 +1194,7 @@ pub fn round(user: bool) -> Result<()> {
                             settle_minutes,
                         );
                     }
-                    // It stays on the recheck list, and whooper run asks for a round once it may
+                    // It stays on the recheck list, and wooper run asks for a round once it may
                     // start (settle::Wake).
                     if let Some(at) = settles {
                         let item = selected_items.remove(next);
@@ -1259,7 +1259,7 @@ pub fn round(user: bool) -> Result<()> {
                         cause["summary"].as_str().unwrap_or("")
                     );
                     let cause = json!({"id": cause["id"], "summary": cause["summary"], "scope": cause["scope"]});
-                    work::wait_review(&state, item, &cause, &whooper.agent("review"))?;
+                    work::wait_review(&state, item, &cause, &wooper.agent("review"))?;
                     push(&mut record, &pr, "waiting");
                     note(&mut record, &selected_items, next, &running);
                     save(&record_path, &Value::Object(record.clone()))?;
@@ -1280,7 +1280,7 @@ pub fn round(user: bool) -> Result<()> {
                 note(&mut record, &selected_items, next, &running);
                 save(&record_path, &Value::Object(record.clone()))?;
             }
-            // The round started every review that may start now, as did a check that ended; whooper
+            // The round started every review that may start now, as did a check that ended; wooper
             // check reports from here.
             let first_pass = checking.is_none() && record.get("step") != Some(&json!("reviews"));
             if first_pass {
@@ -1302,7 +1302,7 @@ pub fn round(user: bool) -> Result<()> {
             let waits = blocked.is_none()
                 && !signals::stopping()
                 && (rest.iter().any(|item| finishing(&state, item))
-                    || (!rest.is_empty() && (fixer_held || fixers(&whooper, on_provider) > 0)));
+                    || (!rest.is_empty() && (fixer_held || fixers(&wooper, on_provider) > 0)));
             if running.is_empty()
                 && cleaning.is_empty()
                 && !waits
@@ -1326,7 +1326,7 @@ pub fn round(user: bool) -> Result<()> {
                     eprintln!("[{pr}] {line}");
                 }
                 if !signals::stopping() {
-                    trim_go_cache(&whooper);
+                    trim_go_cache(&wooper);
                 }
                 continue;
             }
@@ -1347,7 +1347,7 @@ pub fn round(user: bool) -> Result<()> {
                 continue;
             }
             let outcome = match ended.ended {
-                // GitHub merged or closed the PR while the review fetched it (whooper-review's
+                // GitHub merged or closed the PR while the review fetched it (wooper-review's
                 // not_reviewed), which is no failure.
                 Ended::Exited(_)
                     if !run.as_os_str().is_empty() && run.join(status::NOT_REVIEWED).exists() =>
@@ -1383,11 +1383,11 @@ pub fn round(user: bool) -> Result<()> {
                         crate::follow_up::read(run).map(|_| crate::follow_up::addressed(run));
                     let (title, addressed) = match follow_up {
                         Some(Some(a)) => (
-                            format!("Whooper followed up on {pr}"),
+                            format!("Wooper followed up on {pr}"),
                             format!("Your comments: {}. ", a.words()),
                         ),
-                        Some(None) => (format!("Whooper followed up on {pr}"), String::new()),
-                        None => (format!("Whooper reviewed {pr}"), String::new()),
+                        Some(None) => (format!("Wooper followed up on {pr}"), String::new()),
+                        None => (format!("Wooper reviewed {pr}"), String::new()),
                     };
                     // A re-review that found nothing new may still carry earlier drafts that
                     // apply, which the message says beside its findings.
@@ -1396,7 +1396,7 @@ pub fn round(user: bool) -> Result<()> {
                         n => format!(", {}", status::drafts_apply(n)),
                     };
                     notify(
-                        &whooper,
+                        &wooper,
                         &title,
                         &format!(
                             "{addressed}{}, {} finding(s){carried}. {reason}",
@@ -1438,8 +1438,8 @@ pub fn round(user: bool) -> Result<()> {
                         .and_then(|f| f["summary"].as_str())
                         .unwrap_or("The review stopped unexpectedly");
                     notify(
-                        &whooper,
-                        &format!("Whooper: {pr} review failed"),
+                        &wooper,
+                        &format!("Wooper: {pr} review failed"),
                         &format!("{summary}. Its review page says more."),
                     );
                     if let Some(failure) = failure
@@ -1461,7 +1461,7 @@ pub fn round(user: bool) -> Result<()> {
             // A review that still cleans up trims once it ended, below: while it runs, the trim spares
             // what its builds may use.
             if !ended.finishing {
-                trim_go_cache(&whooper);
+                trim_go_cache(&wooper);
             }
         }
         proc::check()?;
@@ -1479,9 +1479,9 @@ pub fn round(user: bool) -> Result<()> {
     })();
     // Before the signals are ignored, so a stop ends the trim.
     if !signals::stopping() {
-        trim_idle(&whooper);
-        trim_go_cache(&whooper);
-        trim_node_modules(&whooper);
+        trim_idle(&wooper);
+        trim_go_cache(&wooper);
+        trim_node_modules(&wooper);
     }
     // However the round ends, round.json becomes last-round.json, with each review still running listed
     // as interrupted, and the history gets the round.
@@ -1525,26 +1525,26 @@ pub fn round(user: bool) -> Result<()> {
     }
 }
 
-/// How often whooper run looks for asks' checkout folders whose conversation went idle.
+/// How often wooper run looks for asks' checkout folders whose conversation went idle.
 const ASK_LOOK: Duration = Duration::from_secs(60);
 
 /// Lets go the asks' checkout folders whose conversation went idle, with their setup scripts' services
 /// (ask_workspace::free_idle), once ASK_LOOK passed since the last look. A teardown script it runs
-/// holds up whooper run's loop while it runs, a few seconds for a docker rm.
+/// holds up wooper run's loop while it runs, a few seconds for a docker rm.
 fn free_idle_asks(looked: &mut Option<std::time::Instant>) {
     if looked.is_some_and(|l| l.elapsed() < ASK_LOOK) || signals::stopping() {
         return;
     }
     *looked = Some(std::time::Instant::now());
-    if let Ok(whooper) = Whooper::load() {
-        crate::ask_workspace::free_idle(&whooper);
+    if let Ok(wooper) = Wooper::load() {
+        crate::ask_workspace::free_idle(&wooper);
     }
 }
 
-/// How often whooper run looks whether a sync is due.
+/// How often wooper run looks whether a sync is due.
 const SYNC_LOOK: Duration = Duration::from_secs(2);
 
-/// whooper run's syncs beside its rounds: one once [sync] interval_minutes passed since the last sync
+/// wooper run's syncs beside its rounds: one once [sync] interval_minutes passed since the last sync
 /// started, whoever ran it, and since the last round started, which synced first; none while the
 /// interval is 0. They run whatever the schedule's hours and a pause, since a sync only reads GitHub.
 /// Within the hours and while not paused, each starts the re-reviews and follow-ups syncs queued, as a
@@ -1557,7 +1557,7 @@ struct Syncs {
 }
 
 impl Syncs {
-    /// Syncs when one is due, in a whooper sync process of its own (sync_apart), and logs its line. A
+    /// Syncs when one is due, in a wooper sync process of its own (sync_apart), and logs its line. A
     /// failure logs and leaves the next try to the next interval, since the failed sync's start counts;
     /// a stop returns at once and the caller sees it.
     fn tick(&mut self) {
@@ -1590,22 +1590,22 @@ impl Syncs {
     }
 }
 
-/// Whether now is within schedule's hours and days, when whooper run starts rounds.
+/// Whether now is within schedule's hours and days, when wooper run starts rounds.
 fn in_hours(schedule: &config::Schedule) -> bool {
     let now = fsx::now().datetime();
     config::next_round(schedule, now) <= now
 }
 
-/// The file in the state folder that holds the Unix time of whooper run's next poll while a round runs:
+/// The file in the state folder that holds the Unix time of wooper run's next poll while a round runs:
 /// interval_minutes after the round's or its last check's poll started (Polls).
 pub const NEXT_CHECK: &str = "next-check";
 
-/// How often whooper run looks whether the round that runs is due a check.
+/// How often wooper run looks whether the round that runs is due a check.
 const CHECK_LOOK: Duration = Duration::from_secs(2);
 
-/// whooper run's polls while a round runs: once [schedule] interval_minutes passed since the round's
-/// poll, or its last check's, started, within the hours and while not paused, whooper run asks the
-/// round to check beside its reviews (CHECK_NOW), as whooper check does, so a Slack ask or a review
+/// wooper run's polls while a round runs: once [schedule] interval_minutes passed since the round's
+/// poll, or its last check's, started, within the hours and while not paused, wooper run asks the
+/// round to check beside its reviews (CHECK_NOW), as wooper check does, so a Slack ask or a review
 /// request waits for no long round to end. It asks only while the round runs its reviews (step
 /// reviews), so a round's own poll and a check that runs count as the poll; a check the user asked for
 /// counts too. The time of the next one is in NEXT_CHECK, which it reads each look, and polled, the
@@ -1631,7 +1631,7 @@ impl Polls {
     }
 
     /// Takes back an ask the round ended before it took, so the next whole round, due by then, starts as
-    /// a scheduled one rather than as whooper check's.
+    /// a scheduled one rather than as wooper check's.
     fn round_ended(&self) {
         let ask = self.state.join(CHECK_NOW);
         if fsx::read_text(&ask).is_some_and(|t| t.contains("schedule")) {
@@ -1684,15 +1684,15 @@ impl Polls {
     }
 }
 
-/// How often whooper run starts a backfill (src/backfill.rs): as it starts, then this long after the
+/// How often wooper run starts a backfill (src/backfill.rs): as it starts, then this long after the
 /// last one started. A backfill of a clone that lacks nothing takes about 2 s.
 const BACKFILL_EVERY: Duration = Duration::from_secs(30 * 60);
-/// How often whooper run starts whooper store sync (src/stores.rs), which runs eevee's sync: it
+/// How often wooper run starts wooper store sync (src/stores.rs), which runs eevee's sync: it
 /// reads each default branch on its remote and starts a dependency store's build where its
 /// lockfiles changed.
 const STORE_SYNC_EVERY: Duration = Duration::from_secs(15 * 60);
 
-/// whooper run's work beside its rounds and syncs: a whooper backfill --quiet process, and a whooper
+/// wooper run's work beside its rounds and syncs: a wooper backfill --quiet process, and a wooper
 /// store sync --quiet process, each started every while, which it never waits for, so neither delays
 /// a round, sync, or restart, and whose lines it logs once each ends. Only one of each runs at a
 /// time.
@@ -1725,7 +1725,7 @@ impl Backfills {
     }
 }
 
-/// One process whooper run starts beside its rounds every while.
+/// One process wooper run starts beside its rounds every while.
 struct Beside {
     name: &'static str,
     args: &'static [&'static str],
@@ -1777,7 +1777,7 @@ impl Beside {
         }
     }
 
-    /// Stops the running process, as whooper run does before it stops or restarts in place; the next
+    /// Stops the running process, as wooper run does before it stops or restarts in place; the next
     /// one goes on from what it did. A store's build runs in a session of its own, which stays.
     fn stop(&mut self) {
         if let Some((mut child, _)) = self.running.take() {
@@ -1787,11 +1787,11 @@ impl Beside {
     }
 }
 
-/// Runs whooper sync in a process of its own and returns the line whooper run logs for it, or None when
-/// a stop ended it. A sync can read GitHub for READ_SECONDS, and whooper run keeps looking for a restart
-/// request and whooper check's ask meanwhile: either stops the sync, which then saved nothing, so the
-/// restarted whooper run syncs again as soon as it looks, and the round whooper check asked for syncs
-/// first. With start, the sync starts the re-reviews and follow-ups syncs queued (whooper sync
+/// Runs wooper sync in a process of its own and returns the line wooper run logs for it, or None when
+/// a stop ended it. A sync can read GitHub for READ_SECONDS, and wooper run keeps looking for a restart
+/// request and wooper check's ask meanwhile: either stops the sync, which then saved nothing, so the
+/// restarted wooper run syncs again as soon as it looks, and the round wooper check asked for syncs
+/// first. With start, the sync starts the re-reviews and follow-ups syncs queued (wooper sync
 /// --start-synced), and the line says how they start.
 fn sync_apart(state: &Path, start: bool) -> std::io::Result<Option<String>> {
     let out = tempfile::tempfile()?;
@@ -1818,9 +1818,9 @@ fn sync_apart(state: &Path, start: bool) -> std::io::Result<Option<String>> {
             return;
         }
         abandoned = if restart.exists() {
-            Some("sync stopped for the restart; the restarted whooper run syncs again")
+            Some("sync stopped for the restart; the restarted wooper run syncs again")
         } else if check.exists() {
-            Some("sync stopped for the round whooper check asked for, which syncs first")
+            Some("sync stopped for the round wooper check asked for, which syncs first")
         } else {
             None
         };
@@ -1837,7 +1837,7 @@ fn sync_apart(state: &Path, start: bool) -> std::io::Result<Option<String>> {
     let saved = serde_json::from_str::<Value>(printed(&out).trim()).ok();
     let err = printed(&err);
     let mut said: Vec<&str> = err.lines().collect();
-    // When whooper sync fails, its last line says why, which the logged line says instead.
+    // When wooper sync fails, its last line says why, which the logged line says instead.
     let why = if ended == Ended::Exited(0) {
         None
     } else {
@@ -1853,20 +1853,20 @@ fn sync_apart(state: &Path, start: bool) -> std::io::Result<Option<String>> {
         },
         None => format!(
             "sync failed: {}",
-            why.unwrap_or("whooper sync ended without saying why")
+            why.unwrap_or("wooper sync ended without saying why")
         ),
     }))
 }
 
-/// The file whooper restart writes in the state folder to ask whooper run to restart in place.
+/// The file wooper restart writes in the state folder to ask wooper run to restart in place.
 const RESTART: &str = "restart";
 
-/// Restarts whooper run in place when whooper restart asked for it: it deletes the request and replaces
-/// its program with bin/whooper run as the file is now (exec), keeping its process ID, its process group,
+/// Restarts wooper run in place when wooper restart asked for it: it deletes the request and replaces
+/// its program with bin/wooper run as the file is now (exec), keeping its process ID, its process group,
 /// and its output, so Prompting Time, which watches that process, sees no stop. A round it runs is its
 /// child in a session of its own, so the round and its reviews go on, and the new program waits for the
 /// round (run). A stop that comes during the exec waits for the new program's handler. When the exec
-/// fails, whooper run goes on as it was and says why. It stops the running backfill first, which the new
+/// fails, wooper run goes on as it was and says why. It stops the running backfill first, which the new
 /// program would not know of, and which the new program starts again at once.
 fn restart_if_asked(state: &Path, backfills: &mut Backfills) {
     if fs::remove_file(state.join(RESTART)).is_err() {
@@ -1897,23 +1897,23 @@ fn restart_if_asked(state: &Path, backfills: &mut Backfills) {
     println!("=== {} could not restart: {error}", local_clock());
 }
 
-/// The file whooper run writes in run.lock to say it takes restart requests whatever it does, since it
-/// syncs in a process of its own (sync_apart). A whooper run from before that syncs in its own process
-/// and takes a request only between syncs; one from before whooper restart takes none.
+/// The file wooper run writes in run.lock to say it takes restart requests whatever it does, since it
+/// syncs in a process of its own (sync_apart). A wooper run from before that syncs in its own process
+/// and takes a request only between syncs; one from before wooper restart takes none.
 const TAKES_RESTART: &str = "takes-restart";
 
-/// How long whooper restart waits for whooper run to take its request.
+/// How long wooper restart waits for wooper run to take its request.
 const RESTART_WAIT: Duration = Duration::from_secs(5);
 
-/// whooper restart: asks the whooper run that holds run.lock to restart in place with bin/whooper as it
-/// is now (restart_if_asked), and waits up to RESTART_WAIT for it to take the request. For a whooper run
+/// wooper restart: asks the wooper run that holds run.lock to restart in place with bin/wooper as it
+/// is now (restart_if_asked), and waits up to RESTART_WAIT for it to take the request. For a wooper run
 /// that does not say it takes requests whatever it does (TAKES_RESTART), it also waits while a sync
 /// runs, up to sync::LONGEST, and only once no sync runs does it say that run is too old to take any.
 pub fn restart(state: &Path) -> Result<()> {
     let lock_dir = state.join("run.lock");
-    let Some(pid) = lock::holder(state, &lock_dir, "whooper-run") else {
+    let Some(pid) = lock::holder(state, &lock_dir, "wooper-run") else {
         crate::fail!(
-            "whooper-restart: whooper run is not running, so nothing restarts; Start in Prompting Time, or bin/whooper run, starts it with bin/whooper as it is now"
+            "wooper-restart: wooper run is not running, so nothing restarts; Start in Prompting Time, or bin/wooper run, starts it with bin/wooper as it is now"
         )
     };
     let request = state.join(RESTART);
@@ -1932,7 +1932,7 @@ pub fn restart(state: &Path) -> Result<()> {
         if syncing && now < asked + sync::LONGEST {
             if !said && now >= asked + RESTART_WAIT {
                 eprintln!(
-                    "whooper-restart: a sync runs, and whooper run, process {pid}, may take the request only once it ends; waiting up to {} seconds",
+                    "wooper-restart: a sync runs, and wooper run, process {pid}, may take the request only once it ends; waiting up to {} seconds",
                     sync::LONGEST.as_secs()
                 );
                 said = true;
@@ -1944,47 +1944,47 @@ pub fn restart(state: &Path) -> Result<()> {
             let waited = asked.elapsed().as_secs();
             if takes_any {
                 crate::fail!(
-                    "whooper-restart: whooper run, process {pid}, did not take the request within {waited} seconds; its output says what it does, and whooper restart can try again"
+                    "wooper-restart: wooper run, process {pid}, did not take the request within {waited} seconds; its output says what it does, and wooper restart can try again"
                 );
             }
             if syncing {
                 crate::fail!(
-                    "whooper-restart: whooper run, process {pid}, still syncs after {waited} seconds, and takes the request only once its sync ends; try again in a minute"
+                    "wooper-restart: wooper run, process {pid}, still syncs after {waited} seconds, and takes the request only once its sync ends; try again in a minute"
                 );
             }
             crate::fail!(
-                "whooper-restart: whooper run, process {pid}, did not restart within {waited} seconds while no sync ran, as a whooper run from before whooper restart existed does not look for it; stop and start Whooper in Prompting Time once no review runs"
+                "wooper-restart: wooper run, process {pid}, did not restart within {waited} seconds while no sync ran, as a wooper run from before wooper restart existed does not look for it; stop and start Wooper in Prompting Time once no review runs"
             );
         }
         std::thread::sleep(Duration::from_millis(50));
     }
     println!(
-        "whooper run, process {pid}, restarted with {}; the round it runs and the round's reviews go on",
+        "wooper run, process {pid}, restarted with {}; the round it runs and the round's reviews go on",
         crate::fsx::me()?.display()
     );
     Ok(())
 }
 
-/// Whether a round runs: a live process in round.lock counts as one without a ps call, since whooper
-/// run and whooper check look every 200 ms or less.
+/// Whether a round runs: a live process in round.lock counts as one without a ps call, since wooper
+/// run and wooper check look every 200 ms or less.
 pub fn round_runs(state: &Path) -> bool {
     eevee_os::run_lock::pid_in(&state.join("round.lock"))
         .map(i64::from)
         .is_some_and(|pid| unsafe { libc::kill(pid as i32, 0) } == 0)
 }
 
-/// Whether whooper run starts a round of the reviews the user queued: user_queued says they wait, and
+/// Whether wooper run starts a round of the reviews the user queued: user_queued says they wait, and
 /// no round runs, which would add them to its queue itself (add_user_work).
 fn user_round_due(state: &Path) -> bool {
     user_queued(state) && !round_runs(state)
 }
 
-/// The file whooper check writes in the state folder to ask whooper run for a whole round now
-/// (crate::check). whooper run deletes it as it starts any whole round, which answers the ask, and a
+/// The file wooper check writes in the state folder to ask wooper run for a whole round now
+/// (crate::check). wooper run deletes it as it starts any whole round, which answers the ask, and a
 /// round that runs its reviews takes it to check beside them (take_check).
 pub const CHECK_NOW: &str = "check-now";
 
-/// Whether whooper run starts the round whooper check asked for: CHECK_NOW is there and no round runs.
+/// Whether wooper run starts the round wooper check asked for: CHECK_NOW is there and no round runs.
 fn check_due(state: &Path) -> bool {
     state.join(CHECK_NOW).exists() && !round_runs(state)
 }
@@ -1999,21 +1999,16 @@ fn user_work_waits(state: &Path) -> bool {
         .any(|item| crate::select::start_waits(state, &item))
 }
 
-/// whooper run.
+/// wooper run.
 pub fn run() -> Result<()> {
     config::load_checked()?;
     let state = config::state_dir()?;
     signals::catch();
     let lock_dir = state.join("run.lock");
-    let held = match run_lock::take(
-        &state,
-        "run.lock",
-        &lock::program("whooper-run"),
-        |_| Ok(()),
-    ) {
+    let held = match run_lock::take(&state, "run.lock", &lock::program("wooper-run"), |_| Ok(())) {
         Ok(held) => held,
         Err(run_lock::Taken::Held { pid }) => crate::fail!(
-            "whooper-run: process {pid} is already running Whooper; see {}/pid",
+            "wooper-run: process {pid} is already running Wooper; see {}/pid",
             lock_dir.display()
         ),
         Err(run_lock::Taken::Io(e)) => return Err(e.into()),
@@ -2022,15 +2017,15 @@ pub fn run() -> Result<()> {
     // this process ID.
     let restarted = held.resumed();
     let _ = fs::remove_file(state.join(RESTART));
-    // whooper check deletes its ask when no whooper run takes it, so one left here is stale.
+    // wooper check deletes its ask when no wooper run takes it, so one left here is stale.
     let _ = fs::remove_file(state.join(CHECK_NOW));
     eevee_os::fs::write_atomic(&lock_dir.join(TAKES_RESTART), b"", 0o600)?;
-    // Reviews the user queued while no whooper run ran, or with a Whooper that left them for the next
+    // Reviews the user queued while no wooper run ran, or with a Wooper that left them for the next
     // round, start now.
     if user_work_waits(&state) {
         let _ = eevee_os::fs::write_atomic(&state.join(RUN_NOW), b"", 0o600);
     }
-    // A pause does not survive a restart: Prompting Time starts whooper run each time it opens. A
+    // A pause does not survive a restart: Prompting Time starts wooper run each time it opens. A
     // restart in place, as after an update, keeps it.
     if !restarted {
         let _ = fs::remove_file(state.join("paused"));
@@ -2043,7 +2038,7 @@ pub fn run() -> Result<()> {
     let mut asks_looked: Option<std::time::Instant> = None;
     // The host of the Ask conversations (src/ask_chat.rs).
     crate::ask_chat::start_host(&state);
-    // And `whooper sandbox` for agents, which have no Forge key (src/sandbox_host.rs).
+    // And `wooper sandbox` for agents, which have no Forge key (src/sandbox_host.rs).
     crate::sandbox_host::serve(&state);
     let mut polls = Polls {
         state: state.clone(),
@@ -2054,7 +2049,7 @@ pub fn run() -> Result<()> {
     // Asks for a round once a review's wait for its PR to settle ends (src/settle.rs).
     let mut settles = crate::settle::Wake::new();
     let outcome = (|| -> Result<()> {
-        // What reviews killed with an earlier whooper run left; the reviews of a round this process
+        // What reviews killed with an earlier wooper run left; the reviews of a round this process
         // started before it restarted in place go on, and keep their files.
         sweep(&state)?;
         // And the sandboxes kept for follow-ups whose keepers a restart or a crash ended.
@@ -2064,7 +2059,7 @@ pub fn run() -> Result<()> {
             // The round this process started before the exec, still its child, goes on with its reviews:
             // this waits for it as it waits for a round it starts, and the round records its reviews and
             // itself. A stop stops it.
-            let round = lock::holder(&state, &state.join("round.lock"), "whooper-round")
+            let round = lock::holder(&state, &state.join("round.lock"), "wooper-round")
                 .map(|pid| pid as i32)
                 .filter(|&pid| eevee_os::process::is_child(pid as u32));
             match round {
@@ -2098,7 +2093,7 @@ pub fn run() -> Result<()> {
         loop {
             // The schedule is read each time, so a change applies from the next round.
             let values = config::load()?.values;
-            // No round polls until the settings give a GitHub login; whooper status says so.
+            // No round polls until the settings give a GitHub login; wooper status says so.
             if config::github_login(&values).is_empty() {
                 if !said_login {
                     println!(
@@ -2127,7 +2122,7 @@ pub fn run() -> Result<()> {
             let when = config::next_round(&schedule, earliest);
             if when > earliest {
                 eprintln!(
-                    "whooper-run: outside the [schedule] hours; next round at {}",
+                    "wooper-run: outside the [schedule] hours; next round at {}",
                     when.strftime("%a %Y-%m-%d %H:%M")
                 );
             }
@@ -2154,7 +2149,7 @@ pub fn run() -> Result<()> {
                 backfills.tick();
                 free_idle_asks(&mut asks_looked);
                 settles.tick(&state);
-                // whooper check asked for a whole round now, whatever the hours and a pause.
+                // wooper check asked for a whole round now, whatever the hours and a pause.
                 if check_due(&state) {
                     checked = true;
                     break;
@@ -2191,20 +2186,20 @@ pub fn run() -> Result<()> {
             let _ = fs::remove_file(state.join("next-round"));
             if state.join("paused").exists() && !checked {
                 println!(
-                    "=== {} skipped this round: Whooper is paused; whooper resume resumes it",
+                    "=== {} skipped this round: Wooper is paused; wooper resume resumes it",
                     local_clock()
                 );
                 status::add_round(
                     &state,
                     &json!({"started_at": jiff::Timestamp::now().as_second(), "ended_at": null,
-                            "result": "skipped", "selected": 0, "reason": "Whooper is paused"}),
+                            "result": "skipped", "selected": 0, "reason": "Wooper is paused"}),
                 )?;
                 polls.polled(jiff::Timestamp::now().as_second());
             } else {
-                // Any whole round answers whooper check's ask, which then follows this round.
+                // Any whole round answers wooper check's ask, which then follows this round.
                 let _ = fs::remove_file(state.join(CHECK_NOW));
                 if checked {
-                    println!("=== {} checking now, as whooper check asked", local_clock());
+                    println!("=== {} checking now, as wooper check asked", local_clock());
                 }
                 // The round syncs first, so the next sync is due an interval after it started, and
                 // it polls, so the next poll is too.

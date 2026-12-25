@@ -31,7 +31,7 @@ const REPORT_HEAD: &str = "int count(int n)\n{\n    if (n > 0)\n    {\n        r
 /// has a name git quotes; sliders.txt gains 3 lines git could show in more than one place;
 /// generated.txt, which .gitattributes marks -diff, changes; and the PR adds the submodule vendor/lib.
 /// main moves on after it. Returns the work item's path and the merge base.
-fn pull_request(w: &Whooper) -> (PathBuf, String) {
+fn pull_request(w: &Wooper) -> (PathBuf, String) {
     let origin = w.root().join("origin");
     fs::create_dir_all(&origin).unwrap();
     let write = |files: &[(&str, Option<&str>)]| {
@@ -92,7 +92,7 @@ fn pull_request(w: &Whooper) -> (PathBuf, String) {
     w.git(&origin, &["checkout", "--quiet", "main"]);
     fs::write(origin.join("app.txt"), "one\nlater on main\n").unwrap();
     w.git(&origin, &["commit", "--quiet", "-am", "later on main"]);
-    let clone = w.root().join("cache/whooper/repos/sample-org-plain-repo");
+    let clone = w.root().join("cache/wooper/repos/sample-org-plain-repo");
     fs::create_dir_all(clone.parent().unwrap()).unwrap();
     w.git(
         &w.root(),
@@ -115,7 +115,7 @@ fn pull_request(w: &Whooper) -> (PathBuf, String) {
 
 /// The git settings, each as the config entries it takes, each of which changes the patch git diff
 /// prints of the PR.
-fn diff_settings(w: &Whooper) -> Vec<Vec<(&'static str, String)>> {
+fn diff_settings(w: &Wooper) -> Vec<Vec<(&'static str, String)>> {
     let tmp = w.root();
     let (order, attributes) = (tmp.join("order"), tmp.join("attributes"));
     fs::write(&order, "vendor/*\nreport.c\n").unwrap();
@@ -157,7 +157,7 @@ fn diff_settings(w: &Whooper) -> Vec<Vec<(&'static str, String)>> {
 
 /// git's own patch of the PR, with review's 12-digit object names, or its list of the files the PR
 /// changes, under setting.
-fn plain_patch(w: &Whooper, merge_base: &str, setting: &[(&str, String)], names: bool) -> String {
+fn plain_patch(w: &Wooper, merge_base: &str, setting: &[(&str, String)], names: bool) -> String {
     let mut args = vec!["-c".to_string(), "core.abbrev=12".to_string()];
     for (k, v) in setting {
         args.extend(["-c".to_string(), format!("{k}={v}")]);
@@ -168,12 +168,12 @@ fn plain_patch(w: &Whooper, merge_base: &str, setting: &[(&str, String)], names:
     }
     args.extend([merge_base.to_string(), "pr-12".to_string()]);
     let args: Vec<&str> = args.iter().map(String::as_str).collect();
-    // Whooper::git trims the output, so compare with a newline put back.
+    // Wooper::git trims the output, so compare with a newline put back.
     format!("{}\n", w.git(&w.root().join("origin"), &args))
 }
 
 /// Writes settings as the git config of the tests' home.
-fn write_git_config(w: &Whooper, settings: &[Vec<(&str, String)>]) {
+fn write_git_config(w: &Wooper, settings: &[Vec<(&str, String)>]) {
     let mut seen = std::collections::BTreeMap::new();
     for (k, v) in settings.iter().flatten() {
         seen.insert(*k, v.clone());
@@ -193,7 +193,7 @@ fn write_git_config(w: &Whooper, settings: &[Vec<(&str, String)>]) {
 #[test]
 fn each_diff_setting_changes_the_patch_of_the_pr() {
     // Without this, the tests below could pass with a setting left as git's default.
-    let w = Whooper::new();
+    let w = Wooper::new();
     let (_, merge_base) = pull_request(&w);
     let (plain, names) = (
         plain_patch(&w, &merge_base, &[], false),
@@ -227,7 +227,7 @@ fn each_diff_setting_changes_the_patch_of_the_pr() {
 
 #[test]
 fn the_kept_diff_is_a_plain_patch_whatever_the_git_config_or_gits_diff_variables_say() {
-    let w = Whooper::new();
+    let w = Wooper::new();
     let (item, merge_base) = pull_request(&w);
     let (plain, names) = (
         plain_patch(&w, &merge_base, &[], false),
@@ -243,7 +243,7 @@ fn the_kept_diff_is_a_plain_patch_whatever_the_git_config_or_gits_diff_variables
     let changed = w.root().join("changed.txt");
     script(
         &w.config.parent().unwrap().join("setup.sh"),
-        &format!("cp \"$WHOOPER_CHANGED\" '{}'", changed.display()),
+        &format!("cp \"$WOOPER_CHANGED\" '{}'", changed.display()),
     );
     let seen = w.root().join("variables");
     w.fake_claude(&format!(

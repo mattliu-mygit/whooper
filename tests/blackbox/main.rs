@@ -1,4 +1,4 @@
-//! Whooper's black-box tests, which run bin/whooper on a throwaway config and state folder (common.rs).
+//! Wooper's black-box tests, which run bin/wooper on a throwaway config and state folder (common.rs).
 //! They build into one test binary because cargo test runs test binaries one after another: in one
 //! binary, all of their tests share its threads, one a CPU core, instead of each file's tests waiting
 //! for the slowest test of the file before.

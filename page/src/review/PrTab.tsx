@@ -122,11 +122,11 @@ function Facts(props: { details: PrDetails }) {
 }
 
 /**
- * The Ask panel's PR tab: what GitHub says of the PR beside the review. First when Whooper read it,
- * with Refresh, which reads it again with whooper details and posts nothing; then its branches,
+ * The Ask panel's PR tab: what GitHub says of the PR beside the review. First when Wooper read it,
+ * with Refresh, which reads it again with wooper details and posts nothing; then its branches,
  * labels, and reviewers; the CI checks on its head, failed first with how each failed; and its
- * description as GitHub draws it (or as Markdown before Whooper saved that), or as the exact text
- * with Show raw. A review from before Whooper read PR
+ * description as GitHub draws it (or as Markdown before Wooper saved that), or as the exact text
+ * with Show raw. A review from before Wooper read PR
  * details shows the description its review read and says Refresh reads the rest.
  */
 export function PrTab(props: { store: PageStore }) {
@@ -151,7 +151,7 @@ export function PrTab(props: { store: PageStore }) {
             ? `Read from GitHub ${shortDate(details()!.fetched_at)}.`
             : store.readingDetails()
               ? "Reading this PR's labels, reviewers, and checks from GitHub…"
-              : "Whooper hasn't read this PR's labels, reviewers, or checks yet."}
+              : "Wooper hasn't read this PR's labels, reviewers, or checks yet."}
         </span>
         <Button disabled={feedback.pending()} onClick={refresh}>
           {feedback.pending() ? "Refreshing…" : "Refresh"}

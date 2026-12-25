@@ -82,7 +82,7 @@ const section = (name: string) => document.querySelector<HTMLElement>(`[data-sec
 const line = () => document.querySelector(".w-list-line")!;
 const bar = () => screen.queryByRole("region", { name: "Selected reviews" });
 const barButtons = () => within(bar()!).getAllByRole("button").map((button) => button.textContent);
-const tab = (name: string) => within(screen.getByRole("navigation", { name: "Whooper" })).getByRole("button", { name: new RegExp(`^${name}`) });
+const tab = (name: string) => within(screen.getByRole("navigation", { name: "Wooper" })).getByRole("button", { name: new RegExp(`^${name}`) });
 const rowBox = (title: string) => screen.getByRole("checkbox", { name: `Select ${title}` });
 const enabled = (find: () => HTMLElement) =>
   waitFor(
@@ -174,7 +174,7 @@ describe("the span the lists show, and their counts", () => {
     expect(screen.getByRole("button", { name: "All time" })).toBeInTheDocument();
   });
 
-  it("counts the span's removed reviews, which Past reviews reads a page at a time and searches through Whooper", async () => {
+  it("counts the span's removed reviews, which Past reviews reads a page at a time and searches through Wooper", async () => {
     const removed = (pr: number) => [review(pr, morning(pr), { removed_by_user: true, needs_you: false })[0], null] as [StatusReview, null];
     const host = renderWithFakeHost({ openOnReady: "/", status: statusOf(look(1), removed(60), removed(61), removed(62)) });
     await list("Needs a look");
@@ -186,7 +186,7 @@ describe("the span the lists show, and their counts", () => {
     const midnight = new Date(2031, 6, 27).toISOString();
     expect(host.calls("reviews").at(-1)).toEqual(["--past", "--since", midnight, "--limit", "50"]);
     expect(titles(document)).toEqual(["Change number 62", "Change number 61", "Change number 60"]);
-    // A search reads once, a moment after the last keystroke, and shows what Whooper found.
+    // A search reads once, a moment after the last keystroke, and shows what Wooper found.
     const box = screen.getByRole("searchbox", { name: "Search past reviews" });
     dom.input(box, { target: { value: "number 6" } });
     dom.input(box, { target: { value: "number 61" } });
@@ -343,7 +343,7 @@ describe("the sections, one per status", () => {
     await said(/^Removed 64 reviews from the list\.$/);
     click(tab("Past reviews"));
     await list("Removed");
-    // Whooper sends them 50 at a time: the header counts all 64, and the actions run on those read.
+    // Wooper sends them 50 at a time: the header counts all 64, and the actions run on those read.
     expect(headings()).toEqual(["Removed · 64"]);
     expect(link("removed")).toHaveTextContent(/^Restore 50 of 64 to the list$/);
     click(screen.getByRole("button", { name: "Show 14 more" }));
@@ -380,7 +380,7 @@ describe("the sections, one per status", () => {
     click(await enabled(() => link("failed")!));
     const rerun = await screen.findByRole("alertdialog", { name: "Rerun 3 reviews?" });
     expect(rerun).toHaveTextContent(
-      "Whooper reviews each of their pull requests again now, at the head it has now, as many at once as it runs, and each new review replaces the one it reruns. A rerun has no Undo.",
+      "Wooper reviews each of their pull requests again now, at the head it has now, as many at once as it runs, and each new review replaces the one it reruns. A rerun has no Undo.",
     );
     press("Escape");
     await waitFor(() => expect(screen.queryByRole("alertdialog")).not.toBeInTheDocument());
@@ -418,7 +418,7 @@ describe("the sections, one per status", () => {
   });
 
   it("says in a link's question which reviews it leaves alone, keeps Undo for a park from a link, and runs a link on one review at once", async () => {
-    // whooper-status offers no Rerun for a run whose run.json it can't read.
+    // wooper-status offers no Rerun for a run whose run.json it can't read.
     const unreadable = review(10, morning(10), { outcome: "failed", verdict: null }, { group: "failed", dot: "error", actions: ["park", "remove"] });
     const host = renderWithFakeHost({ openOnReady: "/", status: statusOf(unreadable, failed(11), failed(12), ...many(queued, 20, 3), parked(30)) });
     await list("Review failed");
@@ -455,7 +455,7 @@ describe("the sections, one per status", () => {
     const host = renderWithFakeHost({
       openOnReady: "/",
       status: statusOf(ready(1), ready(2), look(3), look(4), running(90)),
-      refuse: (action, [run]) => (action === "rerun" && run.endsWith("Z-3") ? "whooper-rerun: gh can't reach GitHub" : null),
+      refuse: (action, [run]) => (action === "rerun" && run.endsWith("Z-3") ? "wooper-rerun: gh can't reach GitHub" : null),
     });
     await list("Ready to approve");
     press("j");
@@ -466,7 +466,7 @@ describe("the sections, one per status", () => {
 
     click(await enabled(() => within(bar()!).getByRole("button", { name: "Rerun 3 of 4" })));
     await said("Queued 2 reruns; they start as slots free. Left “Change number 90” alone: still running.");
-    expect(screen.getByRole("alert")).toHaveTextContent("“Change number 3”: whooper-rerun: gh can't reach GitHub");
+    expect(screen.getByRole("alert")).toHaveTextContent("“Change number 3”: wooper-rerun: gh can't reach GitHub");
     expect(host.calls("rerun")).toEqual([["--item", expect.stringMatching(/Z-2$/), "--item", expect.stringMatching(/Z-4$/), "--item", expect.stringMatching(/Z-3$/)]]);
     // The one that failed and the one Rerun left alone stay selected; the others don't.
     expect(bar()).toHaveTextContent("2 selected in 2 sections");
@@ -549,13 +549,13 @@ describe("the sections, one per status", () => {
       renderWithFakeHost({
         openOnReady: "/",
         status: statusOf(...many(look, 1, 2), ...many(failed, 10, 3), ...many(parked, 200, 60)),
-        refuse: (action, [run]) => (action === "park" && run.endsWith("Z-11") ? "whooper-park: no run directory names this run" : null),
+        refuse: (action, [run]) => (action === "park" && run.endsWith("Z-11") ? "wooper-park: no run directory names this run" : null),
       });
       await list("Review failed");
       click(screen.getByRole("checkbox", { name: "Select all 3 in Review failed" }));
       click(await enabled(() => within(bar()!).getByRole("button", { name: "Park all 3" })));
       await said(/^Parked 2 reviews\.$/);
-      expect(screen.getByRole("alert")).toHaveTextContent("“Change number 11”: whooper-park: no run directory names this run");
+      expect(screen.getByRole("alert")).toHaveTextContent("“Change number 11”: wooper-park: no run directory names this run");
       // One block sticks at the top of the tab's body: the line, which now holds the review that failed,
       // the notice with its Undo, and why it failed. The rows scroll under it.
       const stuck = stuckIn(getStatus());
@@ -573,7 +573,7 @@ describe("each row's pull request size", () => {
   beforeEach(() => vi.useFakeTimers({ now: NOW, toFake: ["Date"] }));
   afterEach(() => vi.useRealTimers());
 
-  it("says the lines a review's PR adds and removes and the files it changes after the row's line, and nothing when Whooper gave no size", async () => {
+  it("says the lines a review's PR adds and removes and the files it changes after the row's line, and nothing when Wooper gave no size", async () => {
     const sized = review(1, morning(1), { additions: 78, deletions: 1, changed_files: 2 });
     const one = review(2, morning(2), { additions: 3, deletions: 0, changed_files: 1 });
     const older = review(3, at(24, 10), { additions: 5, deletions: 4, changed_files: 3 });

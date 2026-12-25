@@ -2,7 +2,7 @@
 //! its default branch after the store's setup, which a review whose lockfiles match starts from
 //! instead of running the repo's setup, checking out the head and the merge base over it.
 //!
-//! The provider is whooper-fake-provider, as in env_reviews.rs; origin's default branch is the PR's
+//! The provider is wooper-fake-provider, as in env_reviews.rs; origin's default branch is the PR's
 //! merge base.
 
 use std::fs;
@@ -24,7 +24,7 @@ const REPO: &str = "sample-org/plain-repo";
 /// head/app/deps/one.txt, in a folder the store keeps as an archive.
 pub(crate) fn with_store(invalidate: &[&str]) -> Value {
     let mut env = environment(
-        "echo by-review > deps.txt; echo \"${WHOOPER_STORE_COMMIT:-none}\" > store-commit.txt; echo 'The review set up.'",
+        "echo by-review > deps.txt; echo \"${WOOPER_STORE_COMMIT:-none}\" > store-commit.txt; echo 'The review set up.'",
         "true",
     );
     env["store"] = json!({
@@ -55,7 +55,7 @@ pub(crate) fn stores(p: &OnProvider) -> Vec<Value> {
 
 pub(crate) fn build(p: &OnProvider) -> Value {
     let out = p
-        .whooper(&["eevee-env", "store", "build", REPO])
+        .wooper(&["eevee-env", "store", "build", REPO])
         .output_locked()
         .unwrap();
     assert!(
@@ -76,7 +76,7 @@ fn seeing(p: &OnProvider) {
     agent(
         &p.w,
         &format!(
-            "cat \"$FAKE_PROVIDER_ROOT/workspace/head/app/deps/one.txt\" > '{fakes}/seen-packed' 2>/dev/null; git -C \"$FAKE_PROVIDER_ROOT$WHOOPER_HEAD\" status --porcelain --untracked-files=all > '{fakes}/seen-status'; cat \"$FAKE_PROVIDER_ROOT/workspace/head/installed.txt\" \"$FAKE_PROVIDER_ROOT/workspace/deps.txt\" \"$FAKE_PROVIDER_ROOT$WHOOPER_HEAD/a.txt\" \"$FAKE_PROVIDER_ROOT$WHOOPER_BASE/a.txt\" > '{fakes}/seen' 2>/dev/null; git -C \"$FAKE_PROVIDER_ROOT$WHOOPER_HEAD\" diff --stat HEAD \"$(git -C \"$FAKE_PROVIDER_ROOT$WHOOPER_BASE\" rev-parse HEAD)\" > '{fakes}/seen-diff'; w=\"$FAKE_PROVIDER_ROOT/workspace\"; {{ ls \"$w\"/.whooper-store/deps.tar.* >/dev/null 2>&1 && echo tar; [ -e \"$w/head/app/deps\" ] && echo deps-folder; [ -f \"$w/deps.txt\" ] && echo deps.txt; cat \"$w/store-commit.txt\" 2>/dev/null; }} > '{fakes}/seen-workspace';"
+            "cat \"$FAKE_PROVIDER_ROOT/workspace/head/app/deps/one.txt\" > '{fakes}/seen-packed' 2>/dev/null; git -C \"$FAKE_PROVIDER_ROOT$WOOPER_HEAD\" status --porcelain --untracked-files=all > '{fakes}/seen-status'; cat \"$FAKE_PROVIDER_ROOT/workspace/head/installed.txt\" \"$FAKE_PROVIDER_ROOT/workspace/deps.txt\" \"$FAKE_PROVIDER_ROOT$WOOPER_HEAD/a.txt\" \"$FAKE_PROVIDER_ROOT$WOOPER_BASE/a.txt\" > '{fakes}/seen' 2>/dev/null; git -C \"$FAKE_PROVIDER_ROOT$WOOPER_HEAD\" diff --stat HEAD \"$(git -C \"$FAKE_PROVIDER_ROOT$WOOPER_BASE\" rev-parse HEAD)\" > '{fakes}/seen-diff'; w=\"$FAKE_PROVIDER_ROOT/workspace\"; {{ ls \"$w\"/.wooper-store/deps.tar.* >/dev/null 2>&1 && echo tar; [ -e \"$w/head/app/deps\" ] && echo deps-folder; [ -f \"$w/deps.txt\" ] && echo deps.txt; cat \"$w/store-commit.txt\" 2>/dev/null; }} > '{fakes}/seen-workspace';"
         ),
     );
 }
@@ -241,12 +241,12 @@ fn a_review_whose_lockfiles_match_a_store_starts_from_it_without_a_setup() {
     );
     let log = fs::read_to_string(run.join("log.md")).unwrap();
     assert!(log.contains("started from a dependency store"), "{log}");
-    // Whooper told eevee it used the store.
-    let usage = read_json(&p.w.root().join("eevee/stores/usage/whooper.json"));
+    // Wooper told eevee it used the store.
+    let usage = read_json(&p.w.root().join("eevee/stores/usage/wooper.json"));
     assert!(usage["used"][snapshot.as_str()].as_i64() >= store["built_at"].as_i64());
 
-    // whooper clean and the review's end leave the store, which the index keeps.
-    let out = p.whooper(&["clean", "--yes"]).output_locked().unwrap();
+    // wooper clean and the review's end leave the store, which the index keeps.
+    let out = p.wooper(&["clean", "--yes"]).output_locked().unwrap();
     assert!(
         out.status.success(),
         "{}",
@@ -255,7 +255,7 @@ fn a_review_whose_lockfiles_match_a_store_starts_from_it_without_a_setup() {
     assert_eq!(p.left(), (vec![], vec![snapshot.clone()]));
     assert_eq!(stores(&p).len(), 1);
 
-    let out = p.whooper(&["store", "status"]).output_locked().unwrap();
+    let out = p.wooper(&["store", "status"]).output_locked().unwrap();
     let status = String::from_utf8_lossy(&out.stdout);
     assert!(
         status.contains(&format!("store of {}", &main[..12])),
@@ -340,7 +340,7 @@ fn a_pr_that_changes_a_lockfile_or_an_invalidated_file_tops_up_the_newest_store_
             log.contains("so the repo's setup ran on top of the newest"),
             "{log}"
         );
-        let out = p.whooper(&["store", "status"]).output_locked().unwrap();
+        let out = p.wooper(&["store", "status"]).output_locked().unwrap();
         let status = String::from_utf8_lossy(&out.stdout);
         assert!(
             status.contains("0 of 1 started from a store, 1 topped one up"),
@@ -395,7 +395,7 @@ fn a_store_of_another_image_leaves_the_review_to_set_up_from_the_image() {
     // Another image is another recipe, whose store isn't built yet, and one whose work can't
     // start from the earlier recipe's store.
     let mut env = with_store(&[]);
-    env["image"] = json!("registry.example.com/whooper-review:2");
+    env["image"] = json!("registry.example.com/wooper-review:2");
     fs::write(environment_path(&p.w), env.to_string()).unwrap();
     seeing(&p);
     let out = p.review();
@@ -471,13 +471,13 @@ fn the_steps_that_run_the_prs_code_check_out_over_the_store_too() {
         "inputs": [{"function": "Clamp", "input": "150"}]});
     fs::write(p.w.fakes.join("examples.json"), request.to_string()).unwrap();
     fs::write(
-        p.w.fakes.join("whooper_examples_test.go"),
+        p.w.fakes.join("wooper_examples_test.go"),
         "package prices\n",
     )
     .unwrap();
     agent(
         &p.w,
-        "cp \"${0%/*}/examples.json\" \"${0%/*}/whooper_examples_test.go\" \"$run/\";",
+        "cp \"${0%/*}/examples.json\" \"${0%/*}/wooper_examples_test.go\" \"$run/\";",
     );
     // go in the step's environment answers what Clamp returns by the checkout's prices.go, which
     // tells the head's from the merge base's, and says whether the store's file is beside it.
@@ -491,9 +491,9 @@ fn the_steps_that_run_the_prs_code_check_out_over_the_store_too() {
 esac
 if grep -q 'return 100' prices.go; then r=100; else r=150; fi
 [ -f "$FAKE_PROVIDER_ROOT/workspace/head/installed.txt" ] && echo installed >> '{root}/step-saw'
-echo '{{"Action":"run","Test":"TestWhooperExamples","Package":"example.com/shop/prices"}}'
-printf '{{"Action":"output","Test":"TestWhooperExamples","Package":"example.com/shop/prices","Output":"{{\\"function\\":\\"Clamp\\",\\"input\\":\\"150\\",\\"result\\":%s}}\\n"}}\n' "$r"
-echo '{{"Action":"pass","Test":"TestWhooperExamples","Package":"example.com/shop/prices"}}'"#
+echo '{{"Action":"run","Test":"TestWooperExamples","Package":"example.com/shop/prices"}}'
+printf '{{"Action":"output","Test":"TestWooperExamples","Package":"example.com/shop/prices","Output":"{{\\"function\\":\\"Clamp\\",\\"input\\":\\"150\\",\\"result\\":%s}}\\n"}}\n' "$r"
+echo '{{"Action":"pass","Test":"TestWooperExamples","Package":"example.com/shop/prices"}}'"#
         ),
     );
     let out = p.review();
@@ -514,7 +514,7 @@ echo '{{"Action":"pass","Test":"TestWhooperExamples","Package":"example.com/shop
     let puts: Vec<Value> = p
         .sent("put")
         .into_iter()
-        .filter(|put| put["path"] == "/workspace/.whooper-store-pack")
+        .filter(|put| put["path"] == "/workspace/.wooper-store-pack")
         .collect();
     assert!(!puts.is_empty());
     assert_eq!(p.left().0, Vec::<String>::new());
@@ -540,7 +540,7 @@ fn build_log(p: &OnProvider) -> PathBuf {
 }
 
 fn building(p: &OnProvider) -> bool {
-    let out = p.whooper(&["store", "status"]).output_locked().unwrap();
+    let out = p.wooper(&["store", "status"]).output_locked().unwrap();
     String::from_utf8_lossy(&out.stdout).contains("building")
 }
 
@@ -554,7 +554,7 @@ fn a_sync_builds_a_store_when_the_default_branchs_lockfiles_match_none() {
     let p = store_pr(&[("a.txt", "2\n")], &["db/**"]);
     let origin = p.w.root().join("origin");
     let sync = || {
-        let out = p.whooper(&["store", "sync"]).output_locked().unwrap();
+        let out = p.wooper(&["store", "sync"]).output_locked().unwrap();
         assert!(
             out.status.success(),
             "{}",
@@ -618,8 +618,8 @@ fn a_sync_deletes_the_stores_of_a_repo_whose_environment_file_names_none_but_not
     let env = environment_path(&p.w);
     let sync = || {
         let out = p
-            .whooper(&["store", "sync"])
-            .env("WHOOPER_STORE_RECENT_SECONDS", "0")
+            .wooper(&["store", "sync"])
+            .env("WOOPER_STORE_RECENT_SECONDS", "0")
             .output_locked()
             .unwrap();
         String::from_utf8_lossy(&out.stdout).into_owned()
@@ -659,8 +659,8 @@ fn a_changed_recipe_whose_build_fails_keeps_the_repos_last_store_until_one_of_it
     };
     let sync = || {
         let out = p
-            .whooper(&["store", "sync"])
-            .env("WHOOPER_STORE_RECENT_SECONDS", "0")
+            .wooper(&["store", "sync"])
+            .env("WOOPER_STORE_RECENT_SECONDS", "0")
             .output_locked()
             .unwrap();
         String::from_utf8_lossy(&out.stdout).into_owned()
@@ -700,8 +700,8 @@ fn a_changed_recipe_whose_build_fails_keeps_the_repos_last_store_until_one_of_it
     // Its replacement, once built and recorded, is the one kept.
     with_setup("echo fixed > head/installed.txt; mkdir -p head/app/deps");
     let out = p
-        .whooper(&["eevee-env", "store", "build", REPO])
-        .env("WHOOPER_STORE_RECENT_SECONDS", "0")
+        .wooper(&["eevee-env", "store", "build", REPO])
+        .env("WOOPER_STORE_RECENT_SECONDS", "0")
         .output_locked()
         .unwrap();
     let said = String::from_utf8_lossy(&out.stdout);
@@ -721,7 +721,7 @@ fn a_snapshot_the_provider_has_no_room_for_deletes_an_older_store_and_is_taken_a
     // The default branch's lockfile moves on, and a newer store is built from it.
     commit_on_main(&origin, &p, "app/deps.lock", "v2\n");
     let out = p
-        .whooper(&["eevee-env", "store", "build", REPO])
+        .wooper(&["eevee-env", "store", "build", REPO])
         .output_locked()
         .unwrap();
     assert!(
@@ -735,7 +735,7 @@ fn a_snapshot_the_provider_has_no_room_for_deletes_an_older_store_and_is_taken_a
     fs::write(p.w.root().join("snapshot-quota"), "1").unwrap();
     let out = p
         .command()
-        .env("WHOOPER_STORE_RECENT_SECONDS", "0")
+        .env("WOOPER_STORE_RECENT_SECONDS", "0")
         .output_locked()
         .unwrap();
     let run = reviewed(&out);

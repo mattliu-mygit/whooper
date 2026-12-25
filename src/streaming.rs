@@ -1,5 +1,5 @@
 //! An agent's answer so far and its steps, read from its transcript as it writes it, for a run the
-//! page shows as it goes, such as whooper explain-code's (src/code_explain.rs) and a review's activity
+//! page shows as it goes, such as wooper explain-code's (src/code_explain.rs) and a review's activity
 //! (src/activity.rs).
 
 use std::fs;
@@ -103,7 +103,7 @@ fn step(tool: &str, input: &Value, roots: &[PathBuf]) -> String {
         "Glob" => format!("Finding files named {}{}", arg("pattern"), within()),
         "Skill" => format!("Loading the {} skill", arg("skill")),
         "Bash" => {
-            // A program named by its path, as whooper ask-read is, shows by its name.
+            // A program named by its path, as wooper ask-read is, shows by its name.
             let command = arg("command");
             let program = command.split(' ').next().unwrap_or_default();
             let name = program.rsplit('/').next().unwrap_or(program);
@@ -132,7 +132,7 @@ impl Streaming {
     /// Starts reading transcript as it grows, and rewriting partial with the answer so far and steps
     /// with the steps so far, at most every PARTIAL_EVERY. A new message's text replaces the last
     /// message's only once it has some, so the answer so far never goes blank. roots are the folders
-    /// the steps name files in by their paths there (AnswerSoFar::take); first are steps Whooper took
+    /// the steps name files in by their paths there (AnswerSoFar::take); first are steps Wooper took
     /// before the agent's, which the list starts with.
     pub(crate) fn start(
         agent: &str,
@@ -265,7 +265,7 @@ mod tests {
         let mut answer = AnswerSoFar::default();
         let events = include_str!("../tests/fixtures/codex-events.jsonl");
         let roots = [PathBuf::from(
-            "/home/sam/.local/state/whooper/runs/20310727T010246Z-12",
+            "/home/sam/.local/state/wooper/runs/20310727T010246Z-12",
         )];
         assert!(answer.take("codex", events.as_bytes(), &roots));
         assert!(
@@ -281,8 +281,8 @@ mod tests {
         assert_eq!(
             steps,
             [
-                "Running ls -la /home/sam/.local/state/wh",
-                "Running find /home/sam/.local/state/whoo",
+                "Running ls -la /home/sam/.local/state/wo",
+                "Running find /home/sam/.local/state/woop",
                 "Running find /home/sam/.claude/skills -m",
                 "Searching the web for latest Python rele",
                 "Writing /home/sam/work/notes.txt",
@@ -304,7 +304,7 @@ mod tests {
             // A subagent's call adds nothing.
             + &call(json!("t9"), "Read", json!({"file_path": "/elsewhere"}))
             + &call(Value::Null, "Bash", json!({"command": "gh pr view 4322\necho done"}))
-            + &call(Value::Null, "Bash", json!({"command": "/opt/whooper/bin/whooper ask-read pr 4322"}))
+            + &call(Value::Null, "Bash", json!({"command": "/opt/wooper/bin/wooper ask-read pr 4322"}))
             + &call(Value::Null, "Skill", json!({"skill": "go-engineering"}))
             + &call(Value::Null, "Glob", json!({"pattern": "**/*.go"}))
             + &call(Value::Null, "Read", json!({"file_path": "/Users/me/notes.md"}))
@@ -321,7 +321,7 @@ mod tests {
                 "Reading diff.patch",
                 "Searching for readConfig in head",
                 "Running gh pr view 4322",
-                "Running whooper ask-read pr 4322",
+                "Running wooper ask-read pr 4322",
                 "Loading the go-engineering skill",
                 "Finding files named **/*.go",
                 "Reading /Users/me/notes.md",

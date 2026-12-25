@@ -1,6 +1,6 @@
 //! Black-box tests of a review's permission level, `[agents.<cli>] review_level`: on Devin full by
-//! default, Devin's dangerous mode with Whooper's deny list, which eevee runs on this Mac only because
-//! Whooper's setting or its default says so (allow_full_locally); auto, Devin's smart mode; or ask,
+//! default, Devin's dangerous mode with Wooper's deny list, which eevee runs on this Mac only because
+//! Wooper's setting or its default says so (allow_full_locally); auto, Devin's smart mode; or ask,
 //! Devin's default mode. At auto and ask each call the agent's mode won't run on its own waits on the
 //! review's page for the user's answer: approve, reject, or reject with guidance the agent gets as its
 //! next message.
@@ -14,16 +14,16 @@ use sha2::Digest;
 use crate::common::*;
 use eevee_os::spawn::Spawn;
 
-/// The findings each stand-in writes, which fit Whooper's findings schema.
-fn findings(w: &Whooper) {
+/// The findings each stand-in writes, which fit Wooper's findings schema.
+fn findings(w: &Wooper) {
     let findings = json!({"status": "reviewed", "skip_reason": "", "findings": [],
         "approval": {"verdict": "approve_once_ci_passes", "reason": "Read the diff."}});
     fs::write(w.fakes.join("findings.json"), findings.to_string()).unwrap();
 }
 
-/// A Whooper whose reviews run on Devin, with a PR to review, and its work item.
-fn on_devin() -> (Whooper, PathBuf) {
-    let w = Whooper::new();
+/// A Wooper whose reviews run on Devin, with a PR to review, and its work item.
+fn on_devin() -> (Wooper, PathBuf) {
+    let w = Wooper::new();
     w.set_config("review = \"claude\"", "review = \"devin\"");
     let (item, _) = w.pull_request(&[("a.txt", "1\n")], &[("a.txt", "2\n")]);
     findings(&w);
@@ -31,7 +31,7 @@ fn on_devin() -> (Whooper, PathBuf) {
 }
 
 /// on_devin at review_level auto, Devin's smart mode.
-fn smart() -> (Whooper, PathBuf) {
+fn smart() -> (Wooper, PathBuf) {
     let (w, item) = on_devin();
     w.set_config(
         "[agents.devin]\n",
@@ -41,7 +41,7 @@ fn smart() -> (Whooper, PathBuf) {
 }
 
 /// The word after flag in the stand-in's saved arguments.
-fn after(w: &Whooper, flag: &str) -> String {
+fn after(w: &Wooper, flag: &str) -> String {
     let args = fs::read_to_string(w.fakes.join("args")).unwrap();
     let args: Vec<&str> = args.lines().collect();
     let at = args
@@ -92,7 +92,7 @@ fn a_devin_review_at_auto_runs_in_smart_mode_and_a_call_you_approve_runs() {
 }
 
 /// What the queue's row of the review that runs says.
-fn waiting_words(w: &Whooper) -> String {
+fn waiting_words(w: &Wooper) -> String {
     let status = w.status();
     let row = status["items"]
         .as_array()
@@ -126,9 +126,9 @@ fn a_call_you_reject_in_a_smart_mode_review_is_rejected_and_the_review_goes_on()
     approvals_gone(&w, &run_id);
 }
 
-/// Runs whooper approval for option with --guide text and --print, as Prompting Time's confirmation
+/// Runs wooper approval for option with --guide text and --print, as Prompting Time's confirmation
 /// does, and returns the fingerprint it printed.
-fn print_guide(w: &Whooper, run_id: &str, id: &str, option: &str, text: &str) -> String {
+fn print_guide(w: &Wooper, run_id: &str, id: &str, option: &str, text: &str) -> String {
     let printed = w.ok(&["approval", run_id, id, option, "--guide", text, "--print"]);
     printed
         .lines()
@@ -170,7 +170,7 @@ fn guidance_rejects_the_call_and_reaches_the_agent_as_its_next_message() {
     let request: Value = serde_json::from_str(&text).unwrap();
     assert_eq!(
         request,
-        json!({"job": run_id, "context": "Whooper review: sample-org/plain-repo#12",
+        json!({"job": run_id, "context": "Wooper review: sample-org/plain-repo#12",
                "request": id, "agent_asks": "Run make test", "detail": "make test",
                "answer": "No", "option_id": "no", "kind": "reject_once",
                "guidance": guidance}),
@@ -310,7 +310,7 @@ fn a_stop_while_a_smart_mode_review_waits_on_you_denies_the_call() {
 }
 
 /// The deny rules of the Devin config the stand-in saved.
-fn denied(w: &Whooper) -> Vec<String> {
+fn denied(w: &Wooper) -> Vec<String> {
     let config = read_json(&w.fakes.join("config.json"));
     config["permissions"]["deny"]
         .as_array()
@@ -355,12 +355,12 @@ fn a_devin_review_defaults_to_dangerous_mode_with_the_deny_list_and_warns_once()
     assert!(transcript.contains("agent_stopped"), "{transcript}");
     let stderr = String::from_utf8_lossy(&out.stderr);
     assert!(
-        stderr.contains("whooper-review: 1.25 ACU in 0 minutes, 3 turns"),
+        stderr.contains("wooper-review: 1.25 ACU in 0 minutes, 3 turns"),
         "{stderr}"
     );
     let removed = fs::read_to_string(w.fakes.join("removed")).unwrap();
     assert!(removed.starts_with("rm s1 --force"), "{removed}");
-    // What would harm is denied, Whooper's rules with the config's, and every Slack tool.
+    // What would harm is denied, Wooper's rules with the config's, and every Slack tool.
     let deny = denied(&w);
     for rule in [
         "Exec(sudo)",
@@ -399,7 +399,7 @@ fn a_devin_review_defaults_to_dangerous_mode_with_the_deny_list_and_warns_once()
     let stderr = String::from_utf8_lossy(&out.stderr);
     assert_eq!(
         stderr
-            .matches("whooper: warning: Devin reviews and fixes run in dangerous mode with Whooper's deny list; set review_level = \"auto\"")
+            .matches("wooper: warning: Devin reviews and fixes run in dangerous mode with Wooper's deny list; set review_level = \"auto\"")
             .count(),
         1,
         "{stderr}"
@@ -409,7 +409,7 @@ fn a_devin_review_defaults_to_dangerous_mode_with_the_deny_list_and_warns_once()
     assert!(out.status.success());
     let stderr = String::from_utf8_lossy(&out.stderr);
     assert!(!stderr.contains("dangerous mode"), "{stderr}");
-    // review_deny_replace drops Whooper's rules; Slack's stay.
+    // review_deny_replace drops Wooper's rules; Slack's stay.
     let (replaced, _) = review("review_deny_replace = true\n");
     let deny = denied(&replaced);
     assert!(has(&deny, "Exec(terraform apply)"), "{deny:#?}");
@@ -436,12 +436,12 @@ fn a_devin_review_defaults_to_dangerous_mode_with_the_deny_list_and_warns_once()
 /// approval, saves the answer eevee sends in fakes/permission, writes the findings, and ends the turn;
 /// a later prompt, such as the user's guidance, writes the findings and ends its turn. It saves its
 /// arguments in fakes/args and each line eevee sends, the answer included, in fakes/received.
-fn devin_acp(w: &Whooper) {
+fn devin_acp(w: &Wooper) {
     devin_acp_that(w, ":");
 }
 
 /// devin_acp whose prompt runs the shell line before first, before it asks for the approval.
-fn devin_acp_that(w: &Whooper, before: &str) {
+fn devin_acp_that(w: &Wooper, before: &str) {
     let permission =
         json!({"jsonrpc": "2.0", "id": "perm-1", "method": "session/request_permission",
         "params": {"sessionId": "s1",
@@ -477,7 +477,7 @@ while IFS= read -r line; do
         printf '%s\n' "$answer" >> "$fakes/received"
         printf '%s\n' "$answer" > "$fakes/permission"
       fi
-      cp "$fakes/findings.json" "$WHOOPER_RUN/findings.json"
+      cp "$fakes/findings.json" "$WOOPER_RUN/findings.json"
       reply "$id" '{{"stopReason":"end_turn"}}' ;;
   esac
 done"#
@@ -486,7 +486,7 @@ done"#
 }
 
 /// The review status lists as running, with its progress.
-fn running(w: &Whooper) -> Option<Value> {
+fn running(w: &Wooper) -> Option<Value> {
     let status = w.status();
     status["reviews"]
         .as_array()?
@@ -495,7 +495,7 @@ fn running(w: &Whooper) -> Option<Value> {
         .cloned()
 }
 
-fn only_run(w: &Whooper) -> PathBuf {
+fn only_run(w: &Wooper) -> PathBuf {
     let runs: Vec<PathBuf> = fs::read_dir(w.state.join("runs"))
         .unwrap()
         .map(|e| e.unwrap().path())
@@ -609,7 +609,7 @@ fn an_ask_level_review_shows_its_approval_and_continues_after_the_answer() {
     let request: Value = serde_json::from_str(&text).unwrap();
     assert_eq!(
         request,
-        json!({"job": run_id, "context": "Whooper review: sample-org/plain-repo#12",
+        json!({"job": run_id, "context": "Wooper review: sample-org/plain-repo#12",
                "request": id, "agent_asks": "Run make test", "detail": "make test",
                "answer": "Yes", "option_id": "yes-once", "kind": "allow_once"}),
         "{request}"
@@ -667,7 +667,7 @@ fn fsx_empty(folder: &Path) -> bool {
 /// A Devin review at review_level ask whose stand-in runs before before it asks, started in the
 /// background with a stall time that a wait on the user outlasts, once it waits on its approval: the
 /// review, its log, its run ID, and the approval's id.
-fn waiting_review(w: &Whooper, item: &Path, before: &str) -> (Started, PathBuf, String, String) {
+fn waiting_review(w: &Wooper, item: &Path, before: &str) -> (Started, PathBuf, String, String) {
     w.set_config(
         "[agents.devin]\n",
         "[agents.devin]\nreview_level = \"ask\"\n",
@@ -677,7 +677,7 @@ fn waiting_review(w: &Whooper, item: &Path, before: &str) -> (Started, PathBuf, 
 
 /// waiting_review at the review level the config has, which must be auto (Devin's smart mode) or ask.
 fn waiting_review_at_level(
-    w: &Whooper,
+    w: &Wooper,
     item: &Path,
     before: &str,
 ) -> (Started, PathBuf, String, String) {
@@ -696,9 +696,9 @@ fn waiting_review_at_level(
     (review, log, name(&only_run(w)), id)
 }
 
-/// Runs whooper approval for option with --print, as Prompting Time's confirmation does, and returns
+/// Runs wooper approval for option with --print, as Prompting Time's confirmation does, and returns
 /// the fingerprint it printed.
-fn print(w: &Whooper, run_id: &str, id: &str, option: &str) -> String {
+fn print(w: &Wooper, run_id: &str, id: &str, option: &str) -> String {
     let printed = w.ok(&["approval", run_id, id, option, "--print"]);
     printed
         .lines()
@@ -710,13 +710,13 @@ fn print(w: &Whooper, run_id: &str, id: &str, option: &str) -> String {
 }
 
 /// Answers option as Prompting Time does once the user confirms it: --print, then --expect.
-fn confirm(w: &Whooper, run_id: &str, id: &str, option: &str) {
+fn confirm(w: &Wooper, run_id: &str, id: &str, option: &str) {
     let fingerprint = print(w, run_id, id, option);
     w.ok(&["approval", run_id, id, option, "--expect", &fingerprint]);
 }
 
 /// What eevee answered the stand-in's permission request, once the review ended.
-fn permission(w: &Whooper) -> String {
+fn permission(w: &Wooper) -> String {
     fs::read_to_string(w.fakes.join("permission")).unwrap_or_default()
 }
 
@@ -724,8 +724,8 @@ fn ended(review: &mut Started, log: &Path) -> Option<i32> {
     ends(review, 90).or_else(|| panic!("{}", fs::read_to_string(log).unwrap()))
 }
 
-/// Nothing of the review's approvals is left in Whooper's state.
-fn approvals_gone(w: &Whooper, run_id: &str) {
+/// Nothing of the review's approvals is left in Wooper's state.
+fn approvals_gone(w: &Wooper, run_id: &str) {
     let folder = w.state.join("approvals").join(run_id);
     assert!(
         fsx_empty(&folder),
@@ -739,7 +739,7 @@ fn an_answer_the_agent_plants_approves_nothing() {
     let (w, item) = on_devin();
     // Before it asks, the agent writes answers where the approvals were, and where they are now,
     // under ids it guesses.
-    let plant = r#"for folder in "$WHOOPER_RUN/approvals" "$XDG_STATE_HOME/whooper/approvals/$WHOOPER_RUN_ID"; do
+    let plant = r#"for folder in "$WOOPER_RUN/approvals" "$XDG_STATE_HOME/wooper/approvals/$WOOPER_RUN_ID"; do
         mkdir -p "$folder"
         for guess in 1 2 3 00000000000000000000000000000001; do
           printf 'yes-always' > "$folder/$guess.answer"
@@ -781,13 +781,13 @@ fn files_under(folder: &Path) -> Vec<PathBuf> {
 }
 
 /// The folders the stand-in agent, whose environment `env > "$fakes/env"` and working folder
-/// `pwd > "$fakes/cwd"` saved before it asked, may write, as Whooper gave them to it: its working
+/// `pwd > "$fakes/cwd"` saved before it asked, may write, as Wooper gave them to it: its working
 /// folder and the folder eevee's session/new named; each folder its command line lists, as an
 /// argument, after --add-dir, or in an Edit or Write rule of the config file after --config; and each
 /// folder in the test's root an environment variable names, such as the run folder, its tmp, the
 /// worktrees, and the cache, all but HOME and XDG_STATE_HOME, which say where the user's home and
-/// Whooper's state are, for the agent to read.
-fn writable_folders(w: &Whooper) -> Vec<PathBuf> {
+/// Wooper's state are, for the agent to read.
+fn writable_folders(w: &Wooper) -> Vec<PathBuf> {
     let real = |path: &str| fs::canonicalize(path).ok().filter(|p| p.is_dir());
     let mut folders: Vec<PathBuf> = Vec::new();
     let cwd = fs::read_to_string(w.fakes.join("cwd")).unwrap();
@@ -845,8 +845,8 @@ fn an_ask_level_reviews_approvals_wait_outside_every_folder_its_agent_may_write(
     let (mut review, log, run_id, id) = waiting_review(&w, &item, save);
     let writable = writable_folders(&w);
     let run = fs::canonicalize(only_run(&w)).unwrap();
-    let cache = fs::canonicalize(w.root().join("cache/whooper")).unwrap();
-    // The folders hold the run folder and Whooper's cache, with the worktrees, the asks' trees, and
+    let cache = fs::canonicalize(w.root().join("cache/wooper")).unwrap();
+    // The folders hold the run folder and Wooper's cache, with the worktrees, the asks' trees, and
     // the tools' caches.
     for folder in [&run, &cache] {
         assert!(
@@ -986,7 +986,7 @@ while IFS= read -r line; do
       if [ "$n" = 1 ]; then
         printf '%s\n' "{\"jsonrpc\":\"2.0\",\"id\":$id,\"error\":{\"code\":-32010,\"message\":\"Connection error, send a message to continue retrying\",\"data\":{\"cognition.ai/retryable\":true}}}"
       else
-        cp "$fakes/findings.json" "$WHOOPER_RUN/findings.json"
+        cp "$fakes/findings.json" "$WOOPER_RUN/findings.json"
         reply "$id" '{"stopReason":"end_turn"}'
       fi ;;
   esac
@@ -997,7 +997,7 @@ done"#,
     script(&check, "exit 0");
     let out = w
         .command(&["review", item.to_str().unwrap()])
-        .env("WHOOPER_NET_CHECK", &check)
+        .env("WOOPER_NET_CHECK", &check)
         .output_locked()
         .unwrap();
     reviewed(&out);
@@ -1044,7 +1044,7 @@ done"#,
     let started = std::time::Instant::now();
     let out = w
         .command(&["review", item.to_str().unwrap()])
-        .env("WHOOPER_NET_CHECK", &check)
+        .env("WOOPER_NET_CHECK", &check)
         .output_locked()
         .unwrap();
     let err = String::from_utf8_lossy(&out.stderr).to_string();
@@ -1062,7 +1062,7 @@ done"#,
 }
 
 /// The allow rules of the Devin config the session of a review that waits on an approval runs with.
-fn allowed(w: &Whooper) -> Vec<String> {
+fn allowed(w: &Wooper) -> Vec<String> {
     let config = read_json(Path::new(&after(w, "--config")));
     config["permissions"]["allow"]
         .as_array()
@@ -1093,7 +1093,7 @@ fn a_smart_mode_devin_review_allows_reads_git_reads_and_writes_in_its_folders_bu
     let save = r#"pwd > "$fakes/cwd""#;
     let (mut review, log, run_id, id) = waiting_review_at_level(&w, &item, save);
     let allow = allowed(&w);
-    // Whooper's deny list holds at auto too.
+    // Wooper's deny list holds at auto too.
     let config = read_json(Path::new(&after(&w, "--config")));
     assert!(
         config["permissions"]["deny"]
@@ -1121,7 +1121,7 @@ fn a_smart_mode_devin_review_allows_reads_git_reads_and_writes_in_its_folders_bu
     }
     // Network tools, installs, git's writes, commands that write or run another through an option,
     // builds and tests, which run what the agent writes in its checkout, gh, which only PATH makes
-    // Whooper's, and rules wider than a command still go to smart mode.
+    // Wooper's, and rules wider than a command still go to smart mode.
     for rule in [
         "Exec(gh)",
         "Exec(go test)",
@@ -1237,7 +1237,7 @@ fn a_local_review_session_asks_its_agent_once_to_fix_findings_that_dont_fit() {
     assert!(!w.fakes.join("prompt3").exists(), "{err}");
     // On this Mac the log says what breaks the schema, as the file never left it.
     assert!(
-        err.contains("the devin agent's findings.json doesn't fit the schema, so Whooper asks it once to fix it: findings.json.findings[0] lacks kind"),
+        err.contains("the devin agent's findings.json doesn't fit the schema, so Wooper asks it once to fix it: findings.json.findings[0] lacks kind"),
         "{err}"
     );
     assert!(

@@ -1,4 +1,4 @@
-//! whooper review-message: reads, and replaces, the message of the review whooper submit posted, on
+//! wooper review-message: reads, and replaces, the message of the review wooper submit posted, on
 //! GitHub, as the user. show reads it from GitHub now; edit replaces it, after the same --print and
 //! --expect confirmation submit has, and records each edit in submit.json's message_edits. GitHub
 //! won't add a message to a review submitted without one, so comment posts the text as a comment on
@@ -23,7 +23,7 @@ const REQUEST_FILE: &str = "message-edit-request.json";
 /// The file comment --print writes its request to, in the run folder, as REQUEST_FILE is for edit.
 const COMMENT_REQUEST_FILE: &str = "pr-comment-request.json";
 
-/// The review whooper submit posted from a run, as submit.json records it.
+/// The review wooper submit posted from a run, as submit.json records it.
 pub(crate) struct Posted {
     pub(crate) run: PathBuf,
     pub(crate) repo: String,
@@ -33,7 +33,7 @@ pub(crate) struct Posted {
     pub(crate) submit: Object,
 }
 
-/// The posted review's message as Whooper last set it: the newest edit's, else the one submit posted.
+/// The posted review's message as Wooper last set it: the newest edit's, else the one submit posted.
 pub fn message_now(submit: &Object) -> Option<&str> {
     submit
         .get("message_edits")
@@ -67,7 +67,7 @@ pub(crate) fn posted(state: &Path, run_id: &str, command: &str) -> Result<Posted
     };
     if str_of(&submit, "status") != Some("posted") {
         fail!(
-            "{command}: the submit of {run_id} is posting or did not finish, so Whooper doesn't know the review GitHub has; check the PR"
+            "{command}: the submit of {run_id} is posting or did not finish, so Wooper doesn't know the review GitHub has; check the PR"
         );
     }
     let Some(review_id) = submit["response"]["id"].as_i64() else {
@@ -106,18 +106,18 @@ fn on_github(p: &Posted, command: &str) -> Result<Value> {
     };
     if review["state"] == "DISMISSED" {
         fail!(
-            "{command}: the review was dismissed on GitHub, so Whooper leaves its message as it is"
+            "{command}: the review was dismissed on GitHub, so Wooper leaves its message as it is"
         );
     }
     Ok(review)
 }
 
-/// whooper review-message show: the posted review as GitHub has it now, with its message (body), the
-/// message as Whooper last set it (posted), whether someone changed it on GitHub since
-/// (changed_on_github), the SHA-256 of GitHub's message for edit --was (was), and the edits Whooper
+/// wooper review-message show: the posted review as GitHub has it now, with its message (body), the
+/// message as Wooper last set it (posted), whether someone changed it on GitHub since
+/// (changed_on_github), the SHA-256 of GitHub's message for edit --was (was), and the edits Wooper
 /// made.
 pub fn show(state: &Path, run_id: &str) -> Result<Value> {
-    let command = "whooper review-message";
+    let command = "wooper review-message";
     let p = posted(state, run_id, command)?;
     let review = on_github(&p, command)?;
     let body = review["body"].as_str().unwrap_or_default();
@@ -136,7 +136,7 @@ pub fn show(state: &Path, run_id: &str) -> Result<Value> {
     }))
 }
 
-/// The text whooper review-message edit or comment posts, as an argument or in a file, and the
+/// The text wooper review-message edit or comment posts, as an argument or in a file, and the
 /// --print and --expect of Prompting Time's confirmation.
 pub struct Message {
     pub text: Option<String>,
@@ -153,7 +153,7 @@ fn no_message_to_edit(command: &str, run_id: &str) -> Exit {
     Exit::new(
         1,
         format!(
-            "{command}: nothing posted: GitHub can't add a message to a review that was submitted without one. Post the text as a comment on the PR instead: whooper review-message comment {run_id} <text>"
+            "{command}: nothing posted: GitHub can't add a message to a review that was submitted without one. Post the text as a comment on the PR instead: wooper review-message comment {run_id} <text>"
         ),
     )
 }
@@ -204,7 +204,7 @@ pub(crate) fn confirmed(
     if let Some(expect) = &message.expect {
         crate::submit::expected(run, file, &printed, expect, command, || {
             format!(
-                "{command}: nothing posted: the request changed since --print showed it, as the text or what Whooper read from GitHub changed, so its fingerprint is now {fingerprint}, not {expect}. Run with --print to show it again."
+                "{command}: nothing posted: the request changed since --print showed it, as the text or what Wooper read from GitHub changed, so its fingerprint is now {fingerprint}, not {expect}. Run with --print to show it again."
             )
         })?;
     }
@@ -240,7 +240,7 @@ pub(crate) fn record(p: Posted, key: &str, entry: Value) -> Result<()> {
     Ok(())
 }
 
-/// whooper review-message edit: replaces the posted review's message on GitHub with the text, as
+/// wooper review-message edit: replaces the posted review's message on GitHub with the text, as
 /// written but for the blanks it ends with: no "AI comment (vetted)" is added, and one the text keeps
 /// stays. It refuses what show refuses; an empty text, and a review GitHub has without a message,
 /// since GitHub can't add a message to a review that has none (comment posts the text instead); with
@@ -249,7 +249,7 @@ pub(crate) fn record(p: Posted, key: &str, entry: Value) -> Result<()> {
 /// review and the message it replaces with the new one, to REQUEST_FILE, and with --print stops there;
 /// else it PUTs the message and appends the edit (at, old, new) to submit.json's message_edits.
 pub fn edit(state: &Path, run_id: &str, message: &Message, was: Option<&str>) -> Result<()> {
-    let command = "whooper review-message";
+    let command = "wooper review-message";
     let text = text_of(
         message,
         command,
@@ -300,13 +300,13 @@ pub fn edit(state: &Path, run_id: &str, message: &Message, was: Option<&str>) ->
     Ok(())
 }
 
-/// whooper review-message comment: posts the text, as written but for the blanks it ends with, as a
+/// wooper review-message comment: posts the text, as written but for the blanks it ends with, as a
 /// comment in the conversation of the PR whose review the run posted, for a review submitted without
 /// a message, which GitHub won't add one to. It refuses an empty text and what posted refuses, and
 /// confirms as edit does, with COMMENT_REQUEST_FILE; then it appends the comment (at, body, url) to
 /// submit.json's added_comments.
 pub fn comment(state: &Path, run_id: &str, message: &Message) -> Result<()> {
-    let command = "whooper review-message comment";
+    let command = "wooper review-message comment";
     let text = text_of(message, command, "the comment is empty")?;
     let p = posted(state, run_id, command)?;
     let request = json!({"repo": p.repo, "pr": p.pr, "body": text});

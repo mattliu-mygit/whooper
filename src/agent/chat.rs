@@ -18,7 +18,7 @@ use eevee::spec::RunSpec;
 
 use super::broker::Broker;
 use super::{Agent, Job, Start, agent, claude, codex, devin, once};
-use crate::config::{self, Whooper};
+use crate::config::{self, Wooper};
 use crate::fsx::Result;
 
 /// What a chat's session needs while it lives: the folder of its tools and config files, and its
@@ -50,13 +50,13 @@ pub struct ChatAsk<'a> {
     pub transcripts: &'a Path,
     pub reads: PathBuf,
     /// Whether it is the fix agent's (src/fixes.rs), which runs at [agents.<agent>] fixes_level,
-    /// denied Whooper's deny list, as every CLI's adapter says.
+    /// denied Wooper's deny list, as every CLI's adapter says.
     pub fix: bool,
 }
 
 /// The spec of ask's session on agent_name, and what it needs while it lives, with its instructions
 /// (instruct).
-pub fn spec(whooper: &Whooper, agent_name: &str, ask: &ChatAsk) -> Result<(RunSpec, Kept)> {
+pub fn spec(wooper: &Wooper, agent_name: &str, ask: &ChatAsk) -> Result<(RunSpec, Kept)> {
     let cli = agent(agent_name)?;
     fs::create_dir_all(ask.files)?;
     let prompt = ask.files.join("instructions.md");
@@ -73,7 +73,7 @@ pub fn spec(whooper: &Whooper, agent_name: &str, ask: &ChatAsk) -> Result<(RunSp
         place: None,
     };
     let mut s = Start {
-        whooper,
+        wooper,
         env: ask.env,
         // eevee-chat sets the chat's id in its place (Plan::session_spec).
         marker: super::marker(&job),
@@ -91,7 +91,7 @@ pub fn spec(whooper: &Whooper, agent_name: &str, ask: &ChatAsk) -> Result<(RunSp
         Ok(broker) => Some(broker),
         Err(e) => {
             eprintln!(
-                "whooper: could not start the agent's GitHub reader, so it reads no GitHub: {e}"
+                "wooper: could not start the agent's GitHub reader, so it reads no GitHub: {e}"
             );
             None
         }
@@ -130,7 +130,7 @@ pub struct ProviderAsk<'a> {
 /// CLI's adapter adds to an ask's prompt there, such as the rules it is refused. eevee-chat keeps
 /// the session open between messages, so eevee pauses none (`idle`).
 pub fn provider_spec(
-    whooper: &Whooper,
+    wooper: &Wooper,
     agent_name: &str,
     ask: &ProviderAsk,
 ) -> Result<(RunSpec, Kept)> {
@@ -148,12 +148,12 @@ pub fn provider_spec(
         fix: false,
         place: Some(ask.step),
     };
-    let (once, work) = super::provider_once(whooper, agent_name, &job)?;
+    let (once, work) = super::provider_once(wooper, agent_name, &job)?;
     let broker = match Broker::start_bridged(ask.reads.clone()) {
         Ok(broker) => Some(broker),
         Err(e) => {
             eprintln!(
-                "whooper: could not start the agent's GitHub reader, so it reads no GitHub: {e}"
+                "wooper: could not start the agent's GitHub reader, so it reads no GitHub: {e}"
             );
             None
         }

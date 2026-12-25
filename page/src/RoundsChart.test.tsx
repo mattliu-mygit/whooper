@@ -135,7 +135,7 @@ describe("the chart of rounds per day on the Causes tab", () => {
     expect(document.activeElement).toBe(bar(16));
   });
 
-  it("leaves the chart out for an older Whooper's status, which has no rounds_by_day", async () => {
+  it("leaves the chart out for an older Wooper's status, which has no rounds_by_day", async () => {
     await openCauses({ status: { rounds_by_day: undefined } });
     expect(screen.queryByRole("heading", { name: HEADING })).not.toBeInTheDocument();
     expect(screen.queryByRole("group", { name: "Days, oldest first" })).not.toBeInTheDocument();

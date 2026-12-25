@@ -128,7 +128,7 @@ describe("regions of code", () => {
     const css = cssOf(TS);
     expect(css).toContain('[data-column-number="47"]');
     expect(css).toContain("box-shadow:inset -3px 0 0 var(--w-helper-1)");
-    expect(css).toContain("::highlight(whooper-helper-1){text-decoration:underline 2px var(--w-helper-1)");
-    await waitFor(() => expect(highlights.get("whooper-helper-1")?.map(String)).toEqual(Array(5).fill("storageKey")));
+    expect(css).toContain("::highlight(wooper-helper-1){text-decoration:underline 2px var(--w-helper-1)");
+    await waitFor(() => expect(highlights.get("wooper-helper-1")?.map(String)).toEqual(Array(5).fill("storageKey")));
   }, 30_000);
 });

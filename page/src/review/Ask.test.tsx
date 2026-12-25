@@ -88,7 +88,7 @@ describe("selecting text in a review", () => {
     let refuse = true;
     const host = openReview(RUN, {}, {
       wait: (action) => (action === "ask" ? asked.promise : undefined),
-      refuse: (action) => (action === "ask" && refuse ? "whooper-ask: the ask run exited 1 without an answer" : null),
+      refuse: (action) => (action === "ask" && refuse ? "wooper-ask: the ask run exited 1 without an answer" : null),
       answer: (question) => `Answer to ${question}`,
     });
     await walkthrough();
@@ -111,7 +111,7 @@ describe("selecting text in a review", () => {
     vi.useRealTimers();
     asked.open();
     const failed = await within(panel()!).findByRole("alert");
-    expect(failed).toHaveTextContent("Failed: whooper-ask: the ask run exited 1 without an answer");
+    expect(failed).toHaveTextContent("Failed: wooper-ask: the ask run exited 1 without an answer");
     expect(failed.closest("[data-failed]")?.querySelector("strong")).toHaveTextContent("Failed:");
     // The question goes back in the box, to send again.
     expect(askBox()).toHaveValue("Why not keep slugify?");
@@ -335,7 +335,7 @@ describe("swarm mode", () => {
   });
 
   it("says why when the swarm cannot start", async () => {
-    openReview(RUN, {}, { refuse: (action) => (action === "swarm" ? "whooper-swarm: the inputs agent's ask ended before it started (exit 1): the review is still running" : null) });
+    openReview(RUN, {}, { refuse: (action) => (action === "swarm" ? "wooper-swarm: the inputs agent's ask ended before it started (exit 1): the review is still running" : null) });
     await walkthrough();
     fireEvent.click(screen.getByRole("button", { name: "Ask · PR · A" }));
     fireEvent.click(within(panel()!).getByRole("button", { name: "Swarm" }));
@@ -457,7 +457,7 @@ describe("an answer in the Ask panel", () => {
       from: null,
       finding: null,
       started_at: "2031-07-27T01:00:00Z",
-      context: "Whooper review: example-org/widgets#133",
+      context: "Wooper review: example-org/widgets#133",
       chat: {
         format: 1,
         id,

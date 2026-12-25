@@ -1,4 +1,4 @@
-//! Black-box tests of the config: the checks every command runs on it, and whooper settings, which
+//! Black-box tests of the config: the checks every command runs on it, and wooper settings, which
 //! reads and saves the part a settings form edits.
 
 use std::fs;
@@ -15,24 +15,24 @@ fn root() -> &'static Path {
 }
 
 /// The example config's [ask] limit line.
-const ASK_LINE: &str = "timeout_minutes = 30               # whooper-ask";
+const ASK_LINE: &str = "timeout_minutes = 30               # wooper-ask";
 
 fn example() -> String {
     fs::read_to_string(root().join("examples/config.example.toml")).unwrap()
 }
 
-/// The test config without its [schedule], so Whooper's defaults apply.
+/// The test config without its [schedule], so Wooper's defaults apply.
 fn plain_config() -> String {
     let start = CONFIG.find("[schedule]").unwrap();
     let end = CONFIG.find("[repos.").unwrap();
     format!("{}{}", &CONFIG[..start], &CONFIG[end..])
 }
 
-fn use_config(w: &Whooper, text: &str) {
+fn use_config(w: &Wooper, text: &str) {
     fs::write(&w.config, text).unwrap();
 }
 
-fn config_text(w: &Whooper) -> String {
+fn config_text(w: &Wooper) -> String {
     fs::read_to_string(&w.config).unwrap()
 }
 
@@ -46,7 +46,7 @@ fn names(folder: &Path) -> Vec<String> {
 }
 
 /// The files beside the config, which a save must leave as they were, without a temporary file.
-fn config_folder(w: &Whooper) -> Vec<String> {
+fn config_folder(w: &Wooper) -> Vec<String> {
     names(w.config.parent().unwrap())
 }
 
@@ -55,30 +55,30 @@ fn err(out: &std::process::Output) -> String {
 }
 
 /// Runs args and returns the error output, failing the test unless it exits 1.
-fn refused(w: &Whooper, args: &[&str]) -> String {
+fn refused(w: &Wooper, args: &[&str]) -> String {
     let out = w.run(args);
     assert_eq!(out.status.code(), Some(1), "{args:?}: {}", err(&out));
     err(&out)
 }
 
-fn settings(w: &Whooper) -> Value {
+fn settings(w: &Wooper) -> Value {
     serde_json::from_str(&w.ok(&["settings", "get"])).unwrap()
 }
 
-fn see(w: &Whooper) -> String {
+fn see(w: &Wooper) -> String {
     format!("; see {}", w.config.display())
 }
 
 #[test]
-fn the_example_config_loads_with_every_value_whooper_reads() {
-    let w = Whooper::new();
+fn the_example_config_loads_with_every_value_wooper_reads() {
+    let w = Wooper::new();
     let config = w.config.clone();
     let example = root().join("examples/config.example.toml");
     let mut status = w.command(&["status"]);
-    status.env("WHOOPER_CONFIG", &example);
+    status.env("WOOPER_CONFIG", &example);
     assert!(status.output_locked().unwrap().status.success());
     let mut get = w.command(&["settings", "get"]);
-    get.env("WHOOPER_CONFIG", &example);
+    get.env("WOOPER_CONFIG", &example);
     let got: Value = serde_json::from_slice(&get.output_locked().unwrap().stdout).unwrap();
     assert_eq!(got["ai"]["use"], "Devin");
     assert_eq!(
@@ -126,9 +126,9 @@ fn the_example_scripts_parse_and_the_notification_script_runs() {
     .unwrap();
     fs::set_permissions(&osascript, fs::Permissions::from_mode(0o755)).unwrap();
     let state = dir.path().join("state");
-    fs::create_dir_all(state.join("whooper")).unwrap();
+    fs::create_dir_all(state.join("wooper")).unwrap();
     let ran = std::process::Command::new(examples.join("notify.example.sh"))
-        .args(["Whooper: review done", "example-org/app#7 is ready"])
+        .args(["Wooper: review done", "example-org/app#7 is ready"])
         .env("PATH", format!("{}:/usr/bin:/bin", bin.display()))
         .env("XDG_STATE_HOME", &state)
         .output_locked()
@@ -140,18 +140,18 @@ fn the_example_scripts_parse_and_the_notification_script_runs() {
     );
     assert_eq!(
         fs::read_to_string(&shown).unwrap(),
-        "Whooper: review done: example-org/app#7 is ready\n"
+        "Wooper: review done: example-org/app#7 is ready\n"
     );
-    let log = fs::read_to_string(state.join("whooper/notifications.log")).unwrap();
+    let log = fs::read_to_string(state.join("wooper/notifications.log")).unwrap();
     assert!(
-        log.ends_with("Whooper: review done: example-org/app#7 is ready\n"),
+        log.ends_with("Wooper: review done: example-org/app#7 is ready\n"),
         "{log}"
     );
 }
 
 #[test]
-fn settings_get_fills_in_whoopers_defaults() {
-    let w = Whooper::new();
+fn settings_get_fills_in_woopers_defaults() {
+    let w = Wooper::new();
     use_config(&w, &plain_config());
     assert_eq!(
         settings(&w),
@@ -175,8 +175,8 @@ fn settings_get_fills_in_whoopers_defaults() {
 }
 
 #[test]
-fn without_a_config_file_whooper_runs_on_its_defaults_and_polls_once_a_save_gives_its_login() {
-    let w = Whooper::new();
+fn without_a_config_file_wooper_runs_on_its_defaults_and_polls_once_a_save_gives_its_login() {
+    let w = Wooper::new();
     fs::remove_file(&w.config).unwrap();
     let got = settings(&w);
     assert_eq!(
@@ -200,13 +200,13 @@ fn without_a_config_file_whooper_runs_on_its_defaults_and_polls_once_a_save_give
     assert!(refused(&w, &["check"]).contains("set your GitHub login in Settings"));
     let log = w.root().join("log");
     let _run = w.start(&["run"], &log);
-    wait_for("whooper run to wait for the login", || {
+    wait_for("wooper run to wait for the login", || {
         fs::read_to_string(&log)
             .unwrap_or_default()
             .contains("waiting for your GitHub login in Settings")
     });
     assert!(!w.state.join("next-check").exists());
-    // The first save makes the file. Tomorrow alone, so whooper run sets its next round and starts none.
+    // The first save makes the file. Tomorrow alone, so wooper run sets its next round and starts none.
     w.ok(&[
         "settings",
         "set",
@@ -218,14 +218,14 @@ fn without_a_config_file_whooper_runs_on_its_defaults_and_polls_once_a_save_give
     let days = json!({"schedule": {"days": [day]}});
     w.ok(&["settings", "set", &days.to_string()]);
     assert_eq!(w.status()["blockers"], json!([model]));
-    wait_for("whooper run to set its next round", || {
+    wait_for("wooper run to set its next round", || {
         w.state.join("next-check").exists()
     });
 }
 
 #[test]
 fn fixes_auto_defaults_on_and_reads_false() {
-    let w = Whooper::new();
+    let w = Wooper::new();
     use_config(&w, &plain_config());
     assert_eq!(settings(&w)["fixes"]["auto"], true);
     use_config(&w, &format!("{}\n[fixes]\nauto = false\n", plain_config()));
@@ -240,7 +240,7 @@ fn fixes_auto_defaults_on_and_reads_false() {
     );
     assert_eq!(
         refused(&w, &["status"]),
-        format!("whooper: [fixes] auto takes true or false{}", see(&w))
+        format!("wooper: [fixes] auto takes true or false{}", see(&w))
     );
 }
 
@@ -249,7 +249,7 @@ const SAME: &str = "Same as above";
 
 #[test]
 fn a_config_without_ai_or_jobs_runs_every_job_on_claude_code() {
-    let w = Whooper::new();
+    let w = Wooper::new();
     use_config(
         &w,
         &CONFIG.replacen("[jobs]\nreview = \"claude\"\npoll = \"claude\"\n", "", 1),
@@ -267,8 +267,8 @@ fn a_config_without_ai_or_jobs_runs_every_job_on_claude_code() {
 }
 
 #[test]
-fn a_jobs_ai_is_optional_and_takes_only_an_ai_whooper_can_run() {
-    let w = Whooper::new();
+fn a_jobs_ai_is_optional_and_takes_only_an_ai_wooper_can_run() {
+    let w = Wooper::new();
     w.ok(&[
         "settings",
         "set",
@@ -284,7 +284,7 @@ fn a_jobs_ai_is_optional_and_takes_only_an_ai_whooper_can_run() {
     assert_eq!(
         refused(&w, &["status"]),
         format!(
-            "whooper: [jobs] ask names 'gpt', which Whooper cannot run; it takes claude, devin, or codex{}",
+            "wooper: [jobs] ask names 'gpt', which Wooper cannot run; it takes claude, devin, or codex{}",
             see(&w)
         )
     );
@@ -307,10 +307,10 @@ fn a_jobs_ai_is_optional_and_takes_only_an_ai_whooper_can_run() {
 }
 
 #[test]
-fn a_key_whooper_doesnt_read_stops_every_command_naming_it_and_the_file() {
-    // A key an older Whooper read, such as the removed summary job or [review] parallel, fails loudly
+fn a_key_wooper_doesnt_read_stops_every_command_naming_it_and_the_file() {
+    // A key an older Wooper read, such as the removed summary job or [review] parallel, fails loudly
     // rather than reading as unset, which would run on the default instead of what it said.
-    let w = Whooper::new();
+    let w = Wooper::new();
     w.set_config(
         "poll = \"claude\"\n",
         "poll = \"claude\"\nsummary = \"claude\"\n",
@@ -320,7 +320,7 @@ fn a_key_whooper_doesnt_read_stops_every_command_naming_it_and_the_file() {
     assert!(!out.status.success());
     assert!(
         said.contains(&format!(
-            "whooper: {} has [jobs] summary, which is no setting Whooper reads; delete it",
+            "wooper: {} has [jobs] summary, which is no setting Wooper reads; delete it",
             w.config.display()
         )),
         "{said}"
@@ -352,11 +352,11 @@ fn a_key_whooper_doesnt_read_stops_every_command_naming_it_and_the_file() {
 }
 
 #[test]
-fn each_time_limit_whooper_cannot_keep_stops_every_command() {
-    let w = Whooper::new();
-    let review = "whooper: [review] timeout_minutes takes a number of minutes from 0.05 to 100000";
-    let poll = "whooper: [poll] timeout_minutes takes a whole number of minutes, at least 5";
-    let ask = "whooper: [ask] timeout_minutes takes a number of minutes above 0, at most 60";
+fn each_time_limit_wooper_cannot_keep_stops_every_command() {
+    let w = Wooper::new();
+    let review = "wooper: [review] timeout_minutes takes a number of minutes from 0.05 to 100000";
+    let poll = "wooper: [poll] timeout_minutes takes a whole number of minutes, at least 5";
+    let ask = "wooper: [ask] timeout_minutes takes a number of minutes above 0, at most 60";
     let mut cases: Vec<(String, Option<&str>)> = vec![];
     for value in [
         "0", "0.0", "0.04", "-5", "100001", "inf", "nan", "\"45\"", "true",
@@ -419,7 +419,7 @@ fn each_time_limit_whooper_cannot_keep_stops_every_command() {
 
 #[test]
 fn the_limits_a_config_sets_are_the_ones_settings_reads() {
-    let w = Whooper::new();
+    let w = Wooper::new();
     assert_eq!(settings(&w)["poll"]["timeout_minutes"], 10);
     assert_eq!(settings(&w)["ask"]["timeout_minutes"], 30);
     use_config(
@@ -431,8 +431,8 @@ fn the_limits_a_config_sets_are_the_ones_settings_reads() {
 }
 
 #[test]
-fn set_refuses_a_save_that_leaves_a_time_limit_whooper_refuses_to_start_on() {
-    let w = Whooper::new();
+fn set_refuses_a_save_that_leaves_a_time_limit_wooper_refuses_to_start_on() {
+    let w = Wooper::new();
     let review = "[review] timeout_minutes takes a number of minutes from 0.05 to 100000";
     for (old, new, why) in [
         ("timeout_minutes = 45 ", "timeout_minutes = 0.04 ", review),
@@ -446,7 +446,7 @@ fn set_refuses_a_save_that_leaves_a_time_limit_whooper_refuses_to_start_on() {
         ),
         (
             ASK_LINE,
-            "timeout_minutes = 0               # whooper-ask",
+            "timeout_minutes = 0               # wooper-ask",
             "[ask] timeout_minutes takes a number of minutes above 0, at most 60",
         ),
         // So long its seconds don't fit a Duration, which would end every conversation's host.
@@ -472,7 +472,7 @@ fn set_refuses_a_save_that_leaves_a_time_limit_whooper_refuses_to_start_on() {
                 r#"{"schedule": {"interval_minutes": 30}}"#,
             ],
         );
-        assert_eq!(save, format!("whooper: {why}{}", see(&w)));
+        assert_eq!(save, format!("wooper: {why}{}", see(&w)));
         assert_eq!(refused(&w, &["status"]), save);
         assert_eq!(config_text(&w), edited);
         assert_eq!(config_folder(&w), ["config.toml", "notes.md", "notify.sh"]);
@@ -480,8 +480,8 @@ fn set_refuses_a_save_that_leaves_a_time_limit_whooper_refuses_to_start_on() {
 }
 
 #[test]
-fn get_reads_a_review_limit_whooper_refuses_and_a_save_that_fixes_it_goes_through() {
-    let w = Whooper::new();
+fn get_reads_a_review_limit_wooper_refuses_and_a_save_that_fixes_it_goes_through() {
+    let w = Wooper::new();
     for (bad, read) in [
         ("1.5", json!(1.5)),
         ("0", json!(0)),
@@ -506,7 +506,7 @@ fn get_reads_a_review_limit_whooper_refuses_and_a_save_that_fixes_it_goes_throug
 
 #[test]
 fn set_rewrites_a_line_whose_value_equals_the_saved_one_but_has_another_type() {
-    let w = Whooper::new();
+    let w = Wooper::new();
     for (line, edited, values, saved) in [
         (
             "interval_minutes = 15\n",
@@ -529,7 +529,7 @@ fn set_rewrites_a_line_whose_value_equals_the_saved_one_but_has_another_type() {
 
 #[test]
 fn a_whole_number_sent_as_a_float_is_refused() {
-    let w = Whooper::new();
+    let w = Wooper::new();
     for (values, place) in [
         (
             r#"{"review": {"timeout_minutes": 45.0}}"#,
@@ -547,8 +547,8 @@ fn a_whole_number_sent_as_a_float_is_refused() {
 }
 
 #[test]
-fn a_save_takes_the_ask_limits_whooper_ask_starts_on_and_refuses_the_rest() {
-    let w = Whooper::new();
+fn a_save_takes_the_ask_limits_wooper_ask_starts_on_and_refuses_the_rest() {
+    let w = Wooper::new();
     for (text, works) in [
         ("2.5", true),
         ("0.05", true),
@@ -578,7 +578,7 @@ fn a_save_takes_the_ask_limits_whooper_ask_starts_on_and_refuses_the_rest() {
 
 #[test]
 fn a_save_takes_1_to_8_reviews_at_once_and_every_command_refuses_the_rest() {
-    let w = Whooper::new();
+    let w = Wooper::new();
     let line = "local_parallel = 3                 # how many";
     for (text, works) in [
         ("1", true),
@@ -613,7 +613,7 @@ fn a_save_takes_1_to_8_reviews_at_once_and_every_command_refuses_the_rest() {
 
 #[test]
 fn set_changes_only_the_given_line_and_keeps_every_comment() {
-    let w = Whooper::new();
+    let w = Wooper::new();
     for (values, old, new) in [
         (
             r#"{"schedule": {"interval_minutes": 30}}"#,
@@ -628,8 +628,8 @@ fn set_changes_only_the_given_line_and_keeps_every_comment() {
         ),
         (
             r#"{"ask": {"timeout_minutes": 15}}"#,
-            "timeout_minutes = 10               # whooper-ask",
-            "timeout_minutes = 15               # whooper-ask",
+            "timeout_minutes = 10               # wooper-ask",
+            "timeout_minutes = 15               # wooper-ask",
         ),
     ] {
         // [poll] and [ask] each get the line timeout_minutes = 10, and a change to one keeps the other.
@@ -643,7 +643,7 @@ fn set_changes_only_the_given_line_and_keeps_every_comment() {
 #[test]
 fn a_claude_budget_is_optional_and_can_be_set() {
     // With no budget_usd, as in the example config, a Claude review has no spending limit.
-    let w = Whooper::new();
+    let w = Wooper::new();
     use_config(&w, &example());
     assert!(settings(&w)["agents"]["claude"].get("budget_usd").is_none());
     w.ok(&[
@@ -657,7 +657,7 @@ fn a_claude_budget_is_optional_and_can_be_set() {
 #[test]
 fn two_saves_at_once_both_change_the_file() {
     // Prompting Time's settings form saves the schedule while a terminal saves the ask limit.
-    let w = Whooper::new();
+    let w = Wooper::new();
     for _ in 0..5 {
         use_config(&w, &example());
         let mut form = w
@@ -683,7 +683,7 @@ fn two_saves_at_once_both_change_the_file() {
 
 #[test]
 fn set_adds_a_missing_table() {
-    let w = Whooper::new();
+    let w = Wooper::new();
     use_config(&w, &plain_config());
     w.ok(&[
         "settings",
@@ -703,7 +703,7 @@ fn set_adds_a_missing_table() {
 #[test]
 fn saving_every_value_get_printed_changes_nothing() {
     // A form may send back every field, and rewriting an unchanged value could reformat its line.
-    let w = Whooper::new();
+    let w = Wooper::new();
     let text = example().replacen(
         "days = [\"mon\", \"tue\", \"wed\", \"thu\", \"fri\"]",
         "days = [\n  \"mon\",  # standup\n  \"tue\", \"wed\", \"thu\", \"fri\",\n]",
@@ -717,7 +717,7 @@ fn saving_every_value_get_printed_changes_nothing() {
 
 #[test]
 fn bad_values_are_rejected_and_leave_the_file_unchanged() {
-    let w = Whooper::new();
+    let w = Wooper::new();
     for (text, why) in [
         (
             r#"{"schedule": {"interval_minutes": 0}}"#,
@@ -782,7 +782,7 @@ fn bad_values_are_rejected_and_leave_the_file_unchanged() {
 
 #[test]
 fn set_runs_the_jobs_check_on_the_config_as_it_would_be_saved() {
-    let w = Whooper::new();
+    let w = Wooper::new();
     let broken = example().replacen(
         "ai = \"devin\"",
         "ai = \"devin\"\n\n[jobs]\nreview = \"nobody\"",
@@ -798,7 +798,7 @@ fn set_runs_the_jobs_check_on_the_config_as_it_would_be_saved() {
                 r#"{"schedule": {"interval_minutes": 30}}"#
             ]
         )
-        .contains("[jobs] review names 'nobody', which Whooper cannot run")
+        .contains("[jobs] review names 'nobody', which Wooper cannot run")
     );
     assert_eq!(config_text(&w), broken);
     w.ok(&[
@@ -815,7 +815,7 @@ fn set_runs_the_jobs_check_on_the_config_as_it_would_be_saved() {
 #[test]
 fn set_writes_through_a_link_and_keeps_the_files_mode() {
     // A config kept in a dotfiles folder is often a link to it.
-    let w = Whooper::new();
+    let w = Wooper::new();
     use_config(&w, &example());
     let target: PathBuf = w.config.with_file_name("dotfiles-config.toml");
     fs::rename(&w.config, &target).unwrap();
@@ -844,7 +844,7 @@ fn set_writes_through_a_link_and_keeps_the_files_mode() {
 
 #[test]
 fn a_failed_write_leaves_the_old_file_and_no_temporary_file() {
-    let w = Whooper::new();
+    let w = Wooper::new();
     use_config(&w, &example());
     // A file size limit of 0 fails the write after the temporary file exists, as a full disk would. A
     // read-only folder can't stand in: root, which a review on a provider runs the tests as, writes
@@ -876,9 +876,9 @@ fn a_failed_write_leaves_the_old_file_and_no_temporary_file() {
 
 #[test]
 fn settings_refuses_other_arguments_with_its_usage() {
-    let w = Whooper::new();
+    let w = Wooper::new();
     assert_eq!(
         refused(&w, &["settings", "put"]),
-        "usage: whooper settings get | set <json>"
+        "usage: wooper settings get | set <json>"
     );
 }

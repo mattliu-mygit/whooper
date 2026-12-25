@@ -1,4 +1,4 @@
-//! Black-box tests of the jobs Whooper runs as chats (src/ask_chat.rs's start_job): a swarm's agents
+//! Black-box tests of the jobs Wooper runs as chats (src/ask_chat.rs's start_job): a swarm's agents
 //! (src/swarm.rs) and a capture of the change (src/capture.rs), each a chat whose first message is
 //! its brief, run by the host the command starts, on eevee's stand-in for the CLI's session. The fix
 //! agent's chat is tested in fixes.rs.
@@ -14,13 +14,13 @@ const RUN_ID: &str = "20310727T010246Z-12";
 
 /// A finished review of sample-org/plain-repo#12 that a job can check out.
 struct Jobs {
-    w: Whooper,
+    w: Wooper,
     run: PathBuf,
 }
 
 impl Jobs {
     fn new() -> Jobs {
-        let w = Whooper::new();
+        let w = Wooper::new();
         let (_, base) = w.pull_request(&[("a.txt", "one\n")], &[("a.txt", "one\ntwo\n")]);
         let head = w.git(&w.root().join("origin"), &["rev-parse", "pr-12"]);
         let run = w.state.join("runs").join(RUN_ID);
@@ -59,10 +59,10 @@ echo "$model" >> "$fakes/models""#,
     fn checkouts(&self) -> PathBuf {
         self.w
             .root()
-            .join("cache/whooper/checkouts/sample-org-plain-repo")
+            .join("cache/wooper/checkouts/sample-org-plain-repo")
     }
 
-    /// Runs whooper with args, which must succeed, and returns what it printed as JSON.
+    /// Runs wooper with args, which must succeed, and returns what it printed as JSON.
     fn started(&self, args: &[&str]) -> Value {
         let out = self.w.run(args);
         let (code, stdout, stderr) = text(&out);
@@ -70,7 +70,7 @@ echo "$model" >> "$fakes/models""#,
         serde_json::from_str(&stdout).unwrap()
     }
 
-    /// The review's chats as whooper show --asks lists them.
+    /// The review's chats as wooper show --asks lists them.
     fn chats(&self) -> Vec<Value> {
         let shown: Value = serde_json::from_str(&self.w.ok(&["show", RUN_ID, "--asks"])).unwrap();
         shown["chats"].as_array().cloned().unwrap_or_default()
@@ -109,7 +109,7 @@ echo "$model" >> "$fakes/models""#,
             .collect()
     }
 
-    /// The review's captures as whooper show lists them, once none is capturing.
+    /// The review's captures as wooper show lists them, once none is capturing.
     fn captures(&self) -> Vec<Value> {
         let mut captures = Vec::new();
         wait_for("the captures to end", || {
@@ -221,7 +221,7 @@ fn swarm_refuses_what_it_cannot_start() {
             vec!["swarm", RUN_ID, "--agents", "7"],
             "--agents takes a number from 1 to 6, not 7",
         ),
-        (vec!["swarm"], "usage: whooper swarm <run-id>"),
+        (vec!["swarm"], "usage: wooper swarm <run-id>"),
         (
             vec!["swarm", RUN_ID, "--angles", "inputs,nope"],
             "no swarm angle nope",
@@ -301,9 +301,9 @@ fn the_configs_swarm_table_sets_how_many_agents_their_angles_and_model() {
 #[test]
 fn a_job_waits_while_the_review_runs() {
     let j = Jobs::new();
-    // A live whooper review holds the PR's lock, which names the run.
+    // A live wooper review holds the PR's lock, which names the run.
     let lock = j.w.state.join("locks/sample-org-plain-repo-12");
-    let mut holder = j.w.holder("whooper-review");
+    let mut holder = j.w.holder("wooper-review");
     j.w.hold(&lock, holder.id());
     fs::write(lock.join("run_id"), format!("{RUN_ID}\n")).unwrap();
     let out = j.w.run(&["capture", RUN_ID]);
@@ -338,7 +338,7 @@ fn png(width: u32, height: u32, marked: bool) -> Vec<u8> {
     bytes
 }
 
-/// A capture's agent that saves a screenshot frame and a text frame in .whooper-capture in its
+/// A capture's agent that saves a screenshot frame and a text frame in .wooper-capture in its
 /// working directory as its session starts, writing capture.json as capture says: "json" as the
 /// schema asks, "none" not at all, or any other text as written.
 fn capture_agent(j: &Jobs, capture: &str) {
@@ -357,7 +357,7 @@ fn capture_agent(j: &Jobs, capture: &str) {
         &format!(
             r#"fakes="${{0%/*}}"
 pwd >> "$fakes/cwds"
-dir="$PWD/.whooper-capture"
+dir="$PWD/.wooper-capture"
 mkdir -p "$dir/base" "$dir/head"
 cp "$fakes/base.png" "$dir/base/1.png"
 cp "$fakes/head.png" "$dir/head/1.png"
@@ -384,7 +384,7 @@ fn a_capture_saves_frames_that_show_with_red_boxes_on_what_differs() {
         "{brief}"
     );
     assert!(
-        brief.contains("Save each pair in .whooper-capture/ in your working directory"),
+        brief.contains("Save each pair in .wooper-capture/ in your working directory"),
         "{brief}"
     );
     // It worked in a swarm folder, not the user's ask folders.
@@ -414,7 +414,7 @@ fn a_capture_saves_frames_that_show_with_red_boxes_on_what_differs() {
     let text_frame = &capture["frames"][1];
     assert_eq!(text_frame["base_changed"], json!([1]));
     assert_eq!(text_frame["head_changed"], json!([1]));
-    // The frames moved from the agent's workspace into the run, and Whooper keeps the boxes until
+    // The frames moved from the agent's workspace into the run, and Wooper keeps the boxes until
     // capture.json changes.
     assert!(j.run.join("captures/1/head/1.png").is_file());
     assert!(j.run.join("captures/1/boxes.json").is_file());
@@ -481,9 +481,9 @@ fn capture_refuses_what_it_cannot_start() {
     for (args, why) in [
         (
             vec!["capture", RUN_ID, "--agents", "2"],
-            "usage: whooper capture <run-id>",
+            "usage: wooper capture <run-id>",
         ),
-        (vec!["capture"], "usage: whooper capture <run-id>"),
+        (vec!["capture"], "usage: wooper capture <run-id>"),
         (
             vec!["show", RUN_ID, "--capture", "1", "0", "middle"],
             "capture 1 has no middle side of frame 0",

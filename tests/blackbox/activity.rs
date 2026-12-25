@@ -1,5 +1,5 @@
 //! Black-box tests of a review's activity.jsonl, its steps and their lines (src/activity.rs), and of
-//! whooper show's list of them while the review runs and after.
+//! wooper show's list of them while the review runs and after.
 
 use std::fs;
 use std::path::PathBuf;
@@ -8,7 +8,7 @@ use crate::common::*;
 use serde_json::Value;
 
 /// What the fake Claude prints before its result: a Read of diff.patch, as stream-json says it.
-const READ_DIFF: &str = r#"echo '{"type": "assistant", "parent_tool_use_id": null, "message": {"content": [{"type": "tool_use", "name": "Read", "input": {"file_path": "'"$WHOOPER_RUN"'/diff.patch"}}]}}';"#;
+const READ_DIFF: &str = r#"echo '{"type": "assistant", "parent_tool_use_id": null, "message": {"content": [{"type": "tool_use", "name": "Read", "input": {"file_path": "'"$WOOPER_RUN"'/diff.patch"}}]}}';"#;
 
 fn entries(run: &std::path::Path) -> Vec<Value> {
     fs::read_to_string(run.join("activity.jsonl"))
@@ -18,7 +18,7 @@ fn entries(run: &std::path::Path) -> Vec<Value> {
         .collect()
 }
 
-fn shown_steps(w: &Whooper, run_id: &str, args: &[&str]) -> Vec<Value> {
+fn shown_steps(w: &Wooper, run_id: &str, args: &[&str]) -> Vec<Value> {
     let out = w.run(&[&["show", run_id], args].concat());
     assert!(
         out.status.success(),
@@ -38,7 +38,7 @@ fn step<'a>(steps: &'a [Value], name: &str) -> &'a Value {
 
 #[test]
 fn a_review_logs_a_start_and_an_end_for_each_step_it_ran_and_a_line_per_tool_call() {
-    let w = Whooper::new();
+    let w = Wooper::new();
     let (item, _) = w.pull_request(&[("a.txt", "1\n")], &[("a.txt", "2\n")]);
     w.fake_claude(READ_DIFF);
     let out = w.run(&["review", item.to_str().unwrap()]);
@@ -78,7 +78,7 @@ fn a_review_logs_a_start_and_an_end_for_each_step_it_ran_and_a_line_per_tool_cal
         (&lines[0]["step"], &lines[0]["line"]),
         (&Value::from("agent"), &Value::from("Reading diff.patch"))
     );
-    // whooper show of the ended review leaves its steps to --activity, which lists each step done.
+    // wooper show of the ended review leaves its steps to --activity, which lists each step done.
     let run_id = run.file_name().unwrap().to_str().unwrap();
     let shown: Value = serde_json::from_slice(&w.run(&["show", run_id]).stdout).unwrap();
     assert!(shown.get("activity").is_none() && shown.get("setup_tail").is_none());
@@ -101,8 +101,8 @@ fn a_review_logs_a_start_and_an_end_for_each_step_it_ran_and_a_line_per_tool_cal
 }
 
 #[test]
-fn whooper_show_of_a_review_held_in_its_agent_step_lists_that_step_running() {
-    let w = Whooper::new();
+fn wooper_show_of_a_review_held_in_its_agent_step_lists_that_step_running() {
+    let w = Wooper::new();
     let (item, _) = w.pull_request(&[("a.txt", "1\n")], &[("a.txt", "2\n")]);
     let go = w.fakes.join("go");
     w.fake_claude(&format!(

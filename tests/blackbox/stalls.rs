@@ -1,7 +1,7 @@
 //! Black-box tests of the watchdog (src/watch.rs): a review's step and the command it waits on, a
 //! stall's warning and its one notification, the agent started again once the connection is back,
 //! at most twice, never after the user's stop, and Offline while the Mac has no connection. The
-//! stall time is a few seconds here, and WHOOPER_NET_CHECK points at a fake check that says online
+//! stall time is a few seconds here, and WOOPER_NET_CHECK points at a fake check that says online
 //! while the file fakes/online exists.
 
 use std::fs;
@@ -16,7 +16,7 @@ use serde_json::{Value, json};
 const STALL: &str = "stall_minutes = 0.04";
 
 /// The fake connection check, online while fakes/online exists.
-fn net_check(w: &Whooper) -> PathBuf {
+fn net_check(w: &Wooper) -> PathBuf {
     let check = w.fakes.join("net-check");
     script(
         &check,
@@ -25,7 +25,7 @@ fn net_check(w: &Whooper) -> PathBuf {
     check
 }
 
-fn online(w: &Whooper, up: bool) {
+fn online(w: &Wooper, up: bool) {
     let file = w.fakes.join("online");
     if up {
         fs::write(file, "").unwrap();
@@ -34,24 +34,24 @@ fn online(w: &Whooper, up: bool) {
     }
 }
 
-/// whooper args with the fake connection check, as a Started, its output in log.
-fn start(w: &Whooper, args: &[&str], log: &Path) -> Started {
+/// wooper args with the fake connection check, as a Started, its output in log.
+fn start(w: &Wooper, args: &[&str], log: &Path) -> Started {
     let out = fs::File::create(log).unwrap();
     Started::spawn(
         w.command(args)
-            .env("WHOOPER_NET_CHECK", net_check(w))
+            .env("WOOPER_NET_CHECK", net_check(w))
             .stdout(out.try_clone().unwrap())
             .stderr(out),
     )
 }
 
-fn run(w: &Whooper, args: &[&str]) -> std::process::Output {
+fn run(w: &Wooper, args: &[&str]) -> std::process::Output {
     let mut command: Command = w.command(args);
-    command.env("WHOOPER_NET_CHECK", net_check(w));
+    command.env("WOOPER_NET_CHECK", net_check(w));
     command.output_locked().unwrap()
 }
 
-fn notifications(w: &Whooper) -> Vec<String> {
+fn notifications(w: &Wooper) -> Vec<String> {
     fs::read_to_string(w.root().join("notifications.log"))
         .unwrap_or_default()
         .lines()
@@ -60,7 +60,7 @@ fn notifications(w: &Whooper) -> Vec<String> {
 }
 
 /// A pull request of sample-org/plain-repo whose repo has a setup script.
-fn with_setup(w: &Whooper, body: &str) -> PathBuf {
+fn with_setup(w: &Wooper, body: &str) -> PathBuf {
     let (item, _) = w.pull_request(&[("a.txt", "1\n")], &[("a.txt", "2\n")]);
     w.set_config(
         "[repos.\"sample-org/plain-repo\"]\n",
@@ -70,7 +70,7 @@ fn with_setup(w: &Whooper, body: &str) -> PathBuf {
     item
 }
 
-fn only_run(w: &Whooper) -> PathBuf {
+fn only_run(w: &Wooper) -> PathBuf {
     let runs: Vec<PathBuf> = fs::read_dir(w.state.join("runs"))
         .unwrap()
         .map(|e| e.unwrap().path())
@@ -82,7 +82,7 @@ fn only_run(w: &Whooper) -> PathBuf {
 #[test]
 fn a_review_says_its_step_and_the_command_its_setup_waits_on_and_a_stall_offers_stop_which_is_retried()
  {
-    let w = Whooper::new();
+    let w = Wooper::new();
     w.set_config("[review]\n", &format!("[review]\n{STALL}\n"));
     w.fake_claude("exit 1;");
     let item = with_setup(&w, "sleep 30");
@@ -119,7 +119,7 @@ fn a_review_says_its_step_and_the_command_its_setup_waits_on_and_a_stall_offers_
     // A step the watchdog may not restart only warns: one notification, no restart.
     assert_eq!(
         notifications(&w),
-        ["Whooper: review stalled | plain-repo#12 · no progress for 0 min · waiting on sleep 30"]
+        ["Wooper: review stalled | plain-repo#12 · no progress for 0 min · waiting on sleep 30"]
     );
     let run_id = fsx_name(&only_run(&w));
     let out = run(&w, &["stop", &run_id]);
@@ -161,7 +161,7 @@ fn a_review_says_its_step_and_the_command_its_setup_waits_on_and_a_stall_offers_
 
 #[test]
 fn a_step_that_keeps_the_cpu_busy_without_writing_a_file_does_not_stall() {
-    let w = Whooper::new();
+    let w = Wooper::new();
     w.set_config("[review]\n", &format!("[review]\n{STALL}\n"));
     w.fake_claude("exit 1;");
     // A setup that computes for 6 seconds, past twice the stall time, and writes nothing meanwhile, as
@@ -198,7 +198,7 @@ fn fsx_name(path: &Path) -> String {
 
 #[test]
 fn a_review_whose_agent_stalls_offline_starts_it_again_once_online_within_its_time_limit() {
-    let w = Whooper::new();
+    let w = Wooper::new();
     w.set_config("[review]\n", &format!("[review]\n{STALL}\n"));
     let item = with_setup(&w, "exit 0");
     let calls = w.root().join("agent-calls");
@@ -238,14 +238,14 @@ fn a_review_whose_agent_stalls_offline_starts_it_again_once_online_within_its_ti
     assert!(
         fs::read_to_string(&log)
             .unwrap()
-            .contains("whooper-review: started the review agent again: connection dropped")
+            .contains("wooper-review: started the review agent again: connection dropped")
     );
     assert_eq!(notifications(&w).len(), 1, "{:?}", notifications(&w));
 }
 
 #[test]
 fn rerun_of_a_stalled_review_stops_it_first_and_rerun_of_a_review_at_work_is_refused() {
-    let w = Whooper::new();
+    let w = Wooper::new();
     w.set_config("[review]\n", &format!("[review]\n{STALL}\n"));
     w.fake_claude("exit 1;");
     let item = with_setup(&w, "sleep 30");
@@ -281,13 +281,13 @@ fn rerun_of_a_stalled_review_stops_it_first_and_rerun_of_a_review_at_work_is_ref
 
 #[test]
 fn a_reviews_transcript_and_stderr_grow_in_its_run_folder_while_it_runs() {
-    let w = Whooper::new();
+    let w = Wooper::new();
     let (item, _) = w.pull_request(&[("a.txt", "1\n")], &[("a.txt", "2\n")]);
     // The agent prints a line to each, and notes when it reads both back from the run folder, where
     // the watchdog of a review with several sessions looks for growth.
     w.fake_claude(
         r#"echo '{"type":"system","subtype":"init"}'; echo working >&2;
-    i=0; until grep -q init "$WHOOPER_RUN/transcript.jsonl" 2>/dev/null && grep -q working "$WHOOPER_RUN/stderr.log" 2>/dev/null; do i=$((i+1)); [ $i -gt 200 ] && break; /bin/sleep 0.05; done;
+    i=0; until grep -q init "$WOOPER_RUN/transcript.jsonl" 2>/dev/null && grep -q working "$WOOPER_RUN/stderr.log" 2>/dev/null; do i=$((i+1)); [ $i -gt 200 ] && break; /bin/sleep 0.05; done;
     [ $i -le 200 ] && echo seen > "${0%/*}/live";"#,
     );
     let out = w.run(&["review", item.to_str().unwrap()]);

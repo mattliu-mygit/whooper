@@ -1,4 +1,4 @@
-//! whooper ask: starts an Ask conversation about a review, a chat of eevee-chat's, or goes on with one
+//! wooper ask: starts an Ask conversation about a review, a chat of eevee-chat's, or goes on with one
 //! (src/ask_chat.rs).
 
 use std::fs;
@@ -6,29 +6,29 @@ use std::io::Write;
 use std::path::Path;
 
 use crate::agent::Agent;
-use crate::config::Whooper;
+use crate::config::Wooper;
 use crate::fsx::{self, Exit, Result};
 
 fn die(message: impl Into<String>) -> Exit {
-    Exit::new(1, format!("whooper-ask: {}", message.into()))
+    Exit::new(1, format!("wooper-ask: {}", message.into()))
 }
 
-/// whooper ask <run-id> <question> [--finding <finding-id>] [--quote <text> [--from <where>]]
+/// wooper ask <run-id> <question> [--finding <finding-id>] [--quote <text> [--from <where>]]
 /// [--wait] [--json] starts an Ask conversation, a chat that a host keeps (src/ask_chat.rs), and
-/// whooper ask <run-id> --chat <id> ... goes on with it. --quote is text the user selected in the
+/// wooper ask <run-id> --chat <id> ... goes on with it. --quote is text the user selected in the
 /// review, and --from where it sits, such as a section's name or path:line. Its prompt is made here
 /// first, so a finding or a run it can't ask about is refused now rather than as its turn starts. A
-/// review a live whooper review still runs gets no ask.
+/// review a live wooper review still runs gets no ask.
 pub fn ask(args: &[String]) -> Result<()> {
     if args.iter().any(|a| a == "--chat") {
         let Some((run_id, rest)) = args.split_first().filter(|(r, _)| !r.starts_with("--")) else {
-            return Err(die("usage: whooper ask <run-id> --chat <id> ..."));
+            return Err(die("usage: wooper ask <run-id> --chat <id> ..."));
         };
-        return crate::ask_chat::command(&Whooper::load()?.state, run_id, rest);
+        return crate::ask_chat::command(&Wooper::load()?.state, run_id, rest);
     }
     let usage = || {
         die(
-            "usage: whooper ask <run-id> <question> [--finding <finding-id>] [--quote <text> [--from <where>]] [--wait] [--json], or whooper ask <run-id> --chat <id> ...",
+            "usage: wooper ask <run-id> <question> [--finding <finding-id>] [--quote <text> [--from <where>]] [--wait] [--json], or wooper ask <run-id> --chat <id> ...",
         )
     };
     let (mut run_id, mut question, mut finding) = (None, None, None);
@@ -61,9 +61,9 @@ pub fn ask(args: &[String]) -> Result<()> {
     ) else {
         return Err(usage());
     };
-    let whooper = Whooper::load()?;
-    let state = &whooper.state;
-    let run = crate::status::run_dir(state, &run_id, "whooper-ask")?;
+    let wooper = Wooper::load()?;
+    let state = &wooper.state;
+    let run = crate::status::run_dir(state, &run_id, "wooper-ask")?;
     match fsx::read_object(&run.join("run.json")) {
         Some(_) => {
             if let Some(pid) = crate::status::running_runs(state).get(&run_id) {
@@ -80,10 +80,10 @@ pub fn ask(args: &[String]) -> Result<()> {
             )));
         }
     };
-    let agent = whooper.agent("ask");
+    let agent = wooper.agent("ask");
     if Agent::from_name(&agent).is_none() {
         return Err(die(format!(
-            "{} ran on {agent}, which Whooper cannot run",
+            "{} ran on {agent}, which Wooper cannot run",
             run.display()
         )));
     }
@@ -92,10 +92,10 @@ pub fn ask(args: &[String]) -> Result<()> {
         quote: quote.as_deref(),
         from: from.as_deref(),
     };
-    crate::prompt::ask(&whooper, &agent, &run, &question, &context)?;
+    crate::prompt::ask(&wooper, &agent, &run, &question, &context)?;
     // A conversation idle past ask_workspace::IDLE lets its checkout folder go, so its services
     // stop even while no host runs.
-    crate::ask_workspace::free_idle(&whooper);
+    crate::ask_workspace::free_idle(&wooper);
     crate::ask_chat::start(
         state,
         &run,
@@ -113,7 +113,7 @@ pub fn ask(args: &[String]) -> Result<()> {
 /// Takes a new ask number in asks by writing text as its <n>.prompt.md, the first that doesn't
 /// exist: of two chats started at once each takes its own number, and a number one took is not
 /// used again. A chat on a provider, a question's or a swarm agent's, names its environments by it
-/// (src/ask_chat.rs), which whooper clean --ask finds them by.
+/// (src/ask_chat.rs), which wooper clean --ask finds them by.
 pub fn take_number(asks: &Path, text: &str) -> Result<u64> {
     fs::create_dir_all(asks)?;
     let mut n: u64 = 1;

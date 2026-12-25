@@ -1,16 +1,16 @@
-//! whooper review-local-work: reviews work in one of the user's checkouts before it is a pull
+//! wooper review-local-work: reviews work in one of the user's checkouts before it is a pull
 //! request, with the same review a PR gets (src/review.rs), for an agent's development loop and for
 //! the user's page.
 //!
 //! The checkout is never changed: its HEAD is the head, and with uncommitted changes, tracked and
 //! untracked files that are not ignored, a commit made from a temporary index on top of HEAD, which no
 //! ref names, so the branch, the index, and the files stay as they are. The review fetches that commit
-//! and the base from the checkout into Whooper's clone, so nothing is pushed anywhere.
+//! and the base from the checkout into Wooper's clone, so nothing is pushed anywhere.
 //!
 //! With --follow-up RUN it is a follow-up of RUN, an earlier local review that finished: a review of
 //! kind follow_up, as a PR's (src/follow_up.rs), whose follow-up.patch is what changed since RUN's
 //! head and whose items are the findings of RUN and of each review RUN followed up on. Only a named
-//! run makes one, never Whooper on its own. It reviews RUN's checkout, as RUN's repo, unless a path
+//! run makes one, never Wooper on its own. It reviews RUN's checkout, as RUN's repo, unless a path
 //! says, compares to RUN's base unless --base says, and refuses, before any review starts, a run that is no finished
 //! review of local work, one of another repo, work with no change since RUN, and work whose history
 //! lacks the commit RUN's work sat on (rebased, amended, or other work): a diff from RUN's head would
@@ -27,19 +27,19 @@ use serde_json::{Value, json};
 
 use crate::ask_chat::Kind;
 
-use crate::config::{self, Whooper};
+use crate::config::{self, Wooper};
 use crate::fsx::{self, Exit, Result};
 use crate::proc::{self, Ended};
 use eevee_os::signals;
 use eevee_os::spawn::Spawn;
 
 fn die(message: impl Into<String>) -> Exit {
-    Exit::new(1, format!("whooper-review-local-work: {}", message.into()))
+    Exit::new(1, format!("wooper-review-local-work: {}", message.into()))
 }
 
-const USAGE: &str = "usage: whooper review-local-work [path] [--repo owner/repo] [--base REF] [--committed] [--ai AI] [--model M] [--sessions N] [--skills a,b] [--timeout MIN] [--skip steps] [--swarm N] [--swarm-ai AI] [--swarm-model M] [--swarm-angles a,b] [--swarm-timeout MIN] [--capture] [--follow-up RUN] [--wait] [--json]";
+const USAGE: &str = "usage: wooper review-local-work [path] [--repo owner/repo] [--base REF] [--committed] [--ai AI] [--model M] [--sessions N] [--skills a,b] [--timeout MIN] [--skip steps] [--swarm N] [--swarm-ai AI] [--swarm-model M] [--swarm-angles a,b] [--swarm-timeout MIN] [--capture] [--follow-up RUN] [--wait] [--json]";
 
-/// What whooper review-local-work was asked to do.
+/// What wooper review-local-work was asked to do.
 #[derive(Default)]
 struct Options {
     path: Option<PathBuf>,
@@ -62,7 +62,7 @@ struct Options {
 
 /// The option the page's "Review again as a follow-up" runs with (prompting-time-plugin.json): it takes
 /// the run ID alone and no other argument, so the page, which nothing confirms, can start only a
-/// follow-up of a review Whooper ran, of the checkout that review read, with the [local] settings, and
+/// follow-up of a review Wooper ran, of the checkout that review read, with the [local] settings, and
 /// never a review of another folder or with other options.
 const FROM_PAGE: &str = "--from-page";
 
@@ -201,15 +201,15 @@ fn github_repo(url: &str) -> Option<String> {
 
 /// The configured repo the checkout at top is a clone of: --repo, else the one a remote names, origin
 /// first.
-fn find_repo(whooper: &Whooper, top: &Path, named: Option<&str>) -> Result<String> {
-    let configured: Vec<String> = config::table(&whooper.values, "repos")
+fn find_repo(wooper: &Wooper, top: &Path, named: Option<&str>) -> Result<String> {
+    let configured: Vec<String> = config::table(&wooper.values, "repos")
         .keys()
         .cloned()
         .collect();
     if let Some(name) = named {
         if !configured.iter().any(|r| r == name) {
             return Err(die(format!(
-                "{name} has no [repos.\"{name}\"] table in Whooper's config; it has {}",
+                "{name} has no [repos.\"{name}\"] table in Wooper's config; it has {}",
                 configured.join(", ")
             )));
         }
@@ -228,7 +228,7 @@ fn find_repo(whooper: &Whooper, top: &Path, named: Option<&str>) -> Result<Strin
     found.sort();
     let repo = found.into_iter().next().map(|(_, r)| r).ok_or_else(|| {
         die(format!(
-            "no remote of {} names a repo in Whooper's config ({}); pass --repo owner/repo",
+            "no remote of {} names a repo in Wooper's config ({}); pass --repo owner/repo",
             top.display(),
             configured.join(", ")
         ))
@@ -270,12 +270,12 @@ fn snapshot(top: &Path, uncommitted: bool) -> Result<(String, bool)> {
     let commit = output(
         git(top)
             .args(["commit-tree", &tree, "-p", &head, "-m"])
-            .arg("Uncommitted changes, as Whooper's local review saw them")
+            .arg("Uncommitted changes, as Wooper's local review saw them")
             .envs([
-                ("GIT_AUTHOR_NAME", "Whooper"),
-                ("GIT_AUTHOR_EMAIL", "whooper@localhost"),
-                ("GIT_COMMITTER_NAME", "Whooper"),
-                ("GIT_COMMITTER_EMAIL", "whooper@localhost"),
+                ("GIT_AUTHOR_NAME", "Wooper"),
+                ("GIT_AUTHOR_EMAIL", "wooper@localhost"),
+                ("GIT_COMMITTER_NAME", "Wooper"),
+                ("GIT_COMMITTER_EMAIL", "wooper@localhost"),
             ]),
     )?;
     Ok((commit, true))
@@ -294,7 +294,7 @@ fn base_ref(top: &Path, given: Option<&str>) -> String {
 /// command runs with: the AI as [jobs] review, the model as that AI's review_model, and the sessions,
 /// skills, and time limit in [review]; --skills also drops the [[review.skill_sets]] rules, so the
 /// review loads those skills alone.
-fn overlay(whooper: &Whooper, o: &Options) -> fsx::Object {
+fn overlay(wooper: &Wooper, o: &Options) -> fsx::Object {
     let mut overlay = std::env::var(config::OVERLAY)
         .ok()
         .and_then(|text| serde_json::from_str::<Value>(&text).ok())
@@ -305,7 +305,7 @@ fn overlay(whooper: &Whooper, o: &Options) -> fsx::Object {
         mine["jobs"] = json!({"review": ai});
     }
     if let Some(model) = &o.model {
-        let ai = o.ai.clone().unwrap_or_else(|| whooper.agent("review"));
+        let ai = o.ai.clone().unwrap_or_else(|| wooper.agent("review"));
         mine["agents"] = json!({ ai: {"review_model": model} });
     }
     let mut review = json!({});
@@ -337,7 +337,7 @@ struct Earlier {
     head: String,
     base_ref: Option<String>,
     /// The checkout's HEAD when it ran: its head, or below a snapshot of uncommitted changes, the
-    /// snapshot's parent. None for a snapshot from before Whooper saved it, whose parent the
+    /// snapshot's parent. None for a snapshot from before Wooper saved it, whose parent the
     /// checkout gives (follows).
     checkout_head: Option<String>,
 }
@@ -353,12 +353,12 @@ fn earlier(state: &Path, run_id: &str) -> Result<Earlier> {
         .flatten()
         .ok_or_else(|| {
             die(format!(
-                "--follow-up names no review: Whooper has no run {run_id}"
+                "--follow-up names no review: Wooper has no run {run_id}"
             ))
         })?;
     let local = ran.get("local").and_then(Value::as_object).ok_or_else(|| {
         die(format!(
-            "{run_id} is a review of a pull request, not of local work; a PR's follow-ups come from whooper sync"
+            "{run_id} is a review of a pull request, not of local work; a PR's follow-ups come from wooper sync"
         ))
     })?;
     let review = crate::status::read_review(
@@ -373,7 +373,7 @@ fn earlier(state: &Path, run_id: &str) -> Result<Earlier> {
             )
         } else {
             format!(
-                "{run_id} has not finished; a follow-up needs its findings, so wait for it first (whooper review-local-work --wait)"
+                "{run_id} has not finished; a follow-up needs its findings, so wait for it first (wooper review-local-work --wait)"
             )
         }));
     }
@@ -411,7 +411,7 @@ fn follows(top: &Path, earlier: &Earlier, head: &str) -> Result<()> {
         Some(commit) => commit.clone(),
         None => output(git(top).args(["rev-parse", &format!("{}^", earlier.head)])).map_err(|_| {
             die(format!(
-                "{} reviewed uncommitted changes in snapshot {}, which {} no longer has, so Whooper can't tell what changed since; review the work again without --follow-up",
+                "{} reviewed uncommitted changes in snapshot {}, which {} no longer has, so Wooper can't tell what changed since; review the work again without --follow-up",
                 earlier.run_id,
                 short(&earlier.head),
                 top.display()
@@ -459,18 +459,18 @@ fn follows(top: &Path, earlier: &Earlier, head: &str) -> Result<()> {
     Ok(())
 }
 
-/// whooper review-local-work: snapshots the checkout's work, writes a work item for it in
-/// <state>/local/, and runs `whooper review` on it with the options laid over the config. Without
+/// wooper review-local-work: snapshots the checkout's work, writes a work item for it in
+/// <state>/local/, and runs `wooper review` on it with the options laid over the config. Without
 /// --wait it prints the run ID once the review made its run folder and leaves it running in a session
 /// of its own; with --wait it waits for the review, and with --swarm N for the swarm it then starts,
 /// and prints the result (result). Exits 1 when the review failed.
 pub fn review_local(args: &[String]) -> Result<()> {
     let o = parse(args)?;
-    let whooper = Whooper::load()?;
+    let wooper = Wooper::load()?;
     let earlier = o
         .follow_up
         .as_deref()
-        .map(|id| earlier(&whooper.state, id))
+        .map(|id| earlier(&wooper.state, id))
         .transpose()?;
     // A follow-up reviews the checkout its earlier review read, unless a path says otherwise.
     let start = o
@@ -489,16 +489,16 @@ pub fn review_local(args: &[String]) -> Result<()> {
         .filter(|e| o.repo.is_none() && e.path == top)
     {
         Some(e) => e.repo.clone(),
-        None => find_repo(&whooper, &top, o.repo.as_deref())?,
+        None => find_repo(&wooper, &top, o.repo.as_deref())?,
     };
-    whooper.repo(&repo)?;
+    wooper.repo(&repo)?;
     if let Some(e) = earlier.as_ref().filter(|e| e.repo != repo) {
         return Err(die(format!(
             "{} reviewed {}, not {repo}; a follow-up reviews the same repo's work",
             e.run_id, e.repo
         )));
     }
-    let settings = &whooper.limits.local;
+    let settings = &wooper.limits.local;
     let branch = output(git(&top).args(["rev-parse", "--abbrev-ref", "HEAD"]))?;
     let checkout_head = output(git(&top).args(["rev-parse", "HEAD"]))?;
     let (head, snapshot) = snapshot(&top, settings.uncommitted && !o.committed)?;
@@ -533,12 +533,12 @@ pub fn review_local(args: &[String]) -> Result<()> {
         model: o.swarm.model.clone(),
         minutes: o.swarm.minutes,
     };
-    crate::swarm::agents_and_angles(&whooper, &options)?;
+    crate::swarm::agents_and_angles(&wooper, &options)?;
     // A swarm on a provider whose repo or AI can't run there is refused now too. When the review runs
     // on the same provider, the swarm starts from the setup snapshot the review keeps.
     if o.wait && agents > 0 {
-        let ai = o.swarm.ai.clone().unwrap_or_else(|| whooper.agent("swarm"));
-        crate::swarm_place::for_repo(&whooper, &repo, &ai)?;
+        let ai = o.swarm.ai.clone().unwrap_or_else(|| wooper.agent("swarm"));
+        crate::swarm_place::for_repo(&wooper, &repo, &ai)?;
     }
     // A revision that names no branch, such as HEAD~1 or @{u}, goes to the review as its commit,
     // which the review takes as a base as it does a branch's name.
@@ -569,7 +569,7 @@ pub fn review_local(args: &[String]) -> Result<()> {
         item["follow_up"] = json!({"run_id": e.run_id, "head_sha": e.head, "since_head": e.head,
                                    "since_run": e.run_id});
     }
-    let folder = whooper.state.join("local");
+    let folder = wooper.state.join("local");
     fs::create_dir_all(&folder)?;
     let (stamp, item_path) = new_item(&folder, &fsx::pretty(&item))?;
     let printed = folder.join(format!("{stamp}.out"));
@@ -580,7 +580,7 @@ pub fn review_local(args: &[String]) -> Result<()> {
         .arg(&item_path)
         .env(
             config::OVERLAY,
-            Value::Object(overlay(&whooper, &o)).to_string(),
+            Value::Object(overlay(&wooper, &o)).to_string(),
         )
         .stdin(Stdio::null())
         .stdout(fs::File::create(&printed)?)
@@ -616,7 +616,7 @@ pub fn review_local(args: &[String]) -> Result<()> {
             );
         } else {
             println!(
-                "Reviewing {repo} {branch} as run {run_id}; whooper review-local-work --wait waits for the result, and Whooper's page shows it."
+                "Reviewing {repo} {branch} as run {run_id}; wooper review-local-work --wait waits for the result, and Wooper's page shows it."
             );
         }
         return Ok(());
@@ -659,14 +659,14 @@ pub fn review_local(args: &[String]) -> Result<()> {
     let mut capture = None;
     if reviewed
         && agents > 0
-        && let Err(e) = crate::swarm::start(&whooper, &run, &run_id, &options)
+        && let Err(e) = crate::swarm::start(&wooper, &run, &run_id, &options)
     {
         swarm_error = Some(e.message);
     }
     if reviewed && o.capture {
-        capture = Some(crate::capture::start(&whooper, &run, &run_id, &options).map(|(n, _)| n));
+        capture = Some(crate::capture::start(&wooper, &run, &run_id, &options).map(|(n, _)| n));
     }
-    let jobs = wait_for_jobs(&whooper.state, &run)?;
+    let jobs = wait_for_jobs(&wooper.state, &run)?;
     let swarm = jobs
         .iter()
         .filter_map(|job| {
@@ -747,7 +747,7 @@ fn wait_for_jobs(state: &Path, run: &Path) -> Result<Vec<crate::ask_chat::JobCha
 }
 
 /// Capture n of run as --json prints it: its status, summary, and frames, each frame's files relative
-/// to folder, the capture's absolute folder, with Whooper's boxes or changed lines
+/// to folder, the capture's absolute folder, with Wooper's boxes or changed lines
 /// (capture::read_all), and the capture agent's answer.
 fn captured(run: &Path, n: u64) -> Value {
     let mut capture = crate::capture::read_all(run)

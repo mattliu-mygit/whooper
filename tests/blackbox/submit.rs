@@ -1,4 +1,4 @@
-//! Black-box tests of whooper draft and whooper submit, on a review run of example-org/example-repo#12
+//! Black-box tests of wooper draft and wooper submit, on a review run of example-org/example-repo#12
 //! at head h1. gh is a fake: it records each call in calls.log, reports the PR's head from the file
 //! head, saves each review it is asked to post as posted-<n>.json, finds a user or team that
 //! fakes/github/<path> names (`exists`), and fails any other call, so no test reaches GitHub. Unless a test changes it, the run is not safe to approve: its verdict is look_first,
@@ -70,14 +70,14 @@ fn reason(verdict: &str) -> &'static str {
 }
 
 struct Submit {
-    w: Whooper,
+    w: Wooper,
     run: PathBuf,
     work: Value,
 }
 
 impl Submit {
     fn new() -> Submit {
-        let w = Whooper::new();
+        let w = Wooper::new();
         fs::write(w.fakes.join("head"), "h1\n").unwrap();
         w.fake(
             "gh",
@@ -145,7 +145,7 @@ esac"#
     }
 
     /// Saves drafts.json as a user who left every comment out and kept the comment event, which the
-    /// drafts keep whatever whooper draft would start a new run as.
+    /// drafts keep whatever wooper draft would start a new run as.
     fn leave_all_out(&self) {
         let drafts = json!({"event": "COMMENT", "message": "", "findings": {}});
         fs::write(self.run.join("drafts.json"), drafts.to_string()).unwrap();
@@ -202,11 +202,11 @@ esac"#
         names
     }
 
-    /// Has the lock of the run's PR name the run and a live stand-in for whooper review, as review's
+    /// Has the lock of the run's PR name the run and a live stand-in for wooper review, as review's
     /// lock does while it reviews; returns the lock and the stand-in.
     fn hold(&self) -> (PathBuf, Holder) {
         let lock = self.w.state.join("locks/example-org-example-repo-12");
-        let holder = self.w.holder("whooper-review");
+        let holder = self.w.holder("wooper-review");
         self.w.hold(&lock, holder.id());
         fs::write(lock.join("run_id"), format!("{RUN_ID}\n")).unwrap();
         (lock, holder)
@@ -332,7 +332,7 @@ fn new_commits_post_nothing_and_leave_the_pr_to_the_next_round() {
         let result = s.submit(flags);
         assert_eq!(code(&result), Some(10));
         assert!(err(&result).contains("new commits"));
-        assert!(err(&result).contains("bin/whooper check"));
+        assert!(err(&result).contains("bin/wooper check"));
     }
     assert!(s.posted().is_empty());
     assert!(!s.run.join("submit.json").exists());
@@ -510,7 +510,7 @@ fn a_handle_gh_cannot_check_is_refused_and_says_why() {
     assert_eq!(
         listed(&refused),
         [
-            "@example-org/components in the message. Whooper couldn't check that this team exists: gh: Resource protected by organization SAML enforcement. (HTTP 403)"
+            "@example-org/components in the message. Wooper couldn't check that this team exists: gh: Resource protected by organization SAML enforcement. (HTTP 403)"
         ]
     );
     // GitHub hides an org's teams from a token without read:org, so its 404 proves nothing.
@@ -575,7 +575,7 @@ fn expect_posts_only_the_request_print_showed() {
     assert!(err(&missing).contains("usage"));
     s.draft(&["include", "2"]);
     let confirmed = s.shown(&[]);
-    // Whooper's agent edits the comment after the user confirmed the review.
+    // Wooper's agent edits the comment after the user confirmed the review.
     s.draft(&["text", "2", "**question:** Why retry at all?"]);
     let changed = s.submit(&["--expect", &confirmed]);
     assert_eq!(code(&changed), Some(13), "{}", err(&changed));
@@ -667,7 +667,7 @@ fn a_submit_json_that_cannot_be_read_blocks_the_next() {
                 Some(1),
                 String::new(),
                 format!(
-                    "whooper-submit: {} has a submit.json that cannot be read, so its review may be on GitHub; check the PR, then delete submit.json to submit again\n",
+                    "wooper-submit: {} has a submit.json that cannot be read, so its review may be on GitHub; check the PR, then delete submit.json to submit again\n",
                     fs::canonicalize(&s.run).unwrap().display()
                 )
             )
@@ -838,7 +838,7 @@ fn a_comment_outside_the_diff_stops_the_review_before_it_reads_github() {
                 "finding 5: Does the gateway retry too? (services/orders/internal/api/client.go:12)"
             ]
         );
-        assert!(err(&refused).contains("bin/whooper draft"));
+        assert!(err(&refused).contains("bin/wooper draft"));
     }
     // It refused before any call to GitHub, even the one that reads the PR's head.
     assert!(s.gh_calls().is_empty());
@@ -1116,7 +1116,7 @@ fn a_review_still_running_cannot_be_submitted() {
                 (
                     Some(1),
                     String::new(),
-                    "whooper-submit: the review is still running; submit it once it ends\n".into()
+                    "wooper-submit: the review is still running; submit it once it ends\n".into()
                 )
             );
         }
@@ -1126,7 +1126,7 @@ fn a_review_still_running_cannot_be_submitted() {
         s.files(),
         ["diff.patch", "drafts.json", "findings.json", "run.json"]
     );
-    // whooper review deletes the lock when the review ends.
+    // wooper review deletes the lock when the review ends.
     holder.kill().unwrap();
     holder.wait().unwrap();
     fs::remove_dir_all(lock).unwrap();
@@ -1306,7 +1306,7 @@ fn draft_records_each_choice_and_prints_the_drafts() {
 
 #[test]
 fn two_changes_to_the_drafts_at_once_both_stay() {
-    // Prompting Time's page includes finding 2 while Whooper's agent sets the message.
+    // Prompting Time's page includes finding 2 while Wooper's agent sets the message.
     for _ in 0..5 {
         let s = Submit::new();
         s.leave_all_out();
@@ -1402,7 +1402,7 @@ fn a_review_that_did_not_finish_has_no_drafts_and_cannot_be_submitted() {
                 (code(&out), err(&out)),
                 (
                     Some(1),
-                    format!("whooper-{command}: {} {why}\n", run.display())
+                    format!("wooper-{command}: {} {why}\n", run.display())
                 ),
                 "{args:?}"
             );
@@ -1425,7 +1425,7 @@ fn submit_refuses_a_run_json_it_cannot_read() {
                 Some(1),
                 String::new(),
                 format!(
-                    "whooper-submit: cannot read {}\n",
+                    "wooper-submit: cannot read {}\n",
                     s.run.join("run.json").display()
                 )
             )
@@ -1458,7 +1458,7 @@ fn a_comment_added_on_a_diff_line_is_drafted_and_posts_as_written_without_the_ve
     s.draft(&["include", "2"]);
     s.draft(&["text", "2", "**question:** Why retry at all?"]);
     s.draft(&["message", "> the retry loop\n\nI wrote this part myself."]);
-    // Whooper's findings, the user's edit of one too, keep the marker; the user's own comment and
+    // Wooper's findings, the user's edit of one too, keep the marker; the user's own comment and
     // message post as written. The confirmation's request is exactly what posts.
     s.shown(&[]);
     let shown = s.request();
@@ -1491,7 +1491,7 @@ fn a_comment_added_on_a_diff_line_is_drafted_and_posts_as_written_without_the_ve
     );
 }
 
-/// Saves asks/<n>.json in the run, as whooper ask --json does for an answered question.
+/// Saves asks/<n>.json in the run, as wooper ask --json does for an answered question.
 /// The ids of two Ask conversations of the run, as its chats.json lists them.
 const CHATS: [&str; 2] = [
     "0123456789abcdef0123456789abcdef",
@@ -1719,7 +1719,7 @@ fn remove_deletes_an_added_comment_of_either_origin_and_nothing_else() {
     assert_eq!(comments[1]["body"], "Mine too");
 
     for (change, why) in [
-        (&["remove", "2"][..], "is Whooper's finding"),
+        (&["remove", "2"][..], "is Wooper's finding"),
         (&["remove", "you-1"], "no added comment you-1"),
         (&["remove"], "usage"),
         (&["remove", "you-3", "extra"], "usage"),
@@ -1897,7 +1897,7 @@ fn an_included_candidate_counts_against_approving_as_a_finding_of_its_label_woul
 }
 
 #[test]
-fn show_lists_the_candidates_whooper_keeps_and_why_it_skipped_each_other() {
+fn show_lists_the_candidates_wooper_keeps_and_why_it_skipped_each_other() {
     let s = Submit::new();
     let mut list = candidates();
     // A candidate with a finding's ID, one on line 0, and one with an extra field are skipped.
@@ -1971,7 +1971,7 @@ fn a_submit_posts_with_the_users_login() {
 
 /// GitHub refuses an approval of the user's own PR (422 "Can not approve your own pull request"), so
 /// submit refuses one before it claims the run or posts, and says to post a comment instead, which
-/// posts. whooper show says whether the user wrote the PR, so the page offers only Comment.
+/// posts. wooper show says whether the user wrote the PR, so the page offers only Comment.
 #[test]
 fn an_approval_of_the_users_own_pr_is_refused_and_a_comment_posts() {
     let s = Submit::new();
@@ -1993,7 +1993,7 @@ fn an_approval_of_the_users_own_pr_is_refused_and_a_comment_posts() {
         let refused = s.submit(flags);
         assert_eq!(code(&refused), Some(1), "{}", err(&refused));
         assert!(
-            err(&refused).contains(&format!("nothing pushed or posted: GitHub doesn't let you approve your own pull request, and sam-example wrote this one. Post the review as a comment instead: choose Comment on the review's page, or run bin/whooper draft {RUN_ID} comment.")),
+            err(&refused).contains(&format!("nothing pushed or posted: GitHub doesn't let you approve your own pull request, and sam-example wrote this one. Post the review as a comment instead: choose Comment on the review's page, or run bin/wooper draft {RUN_ID} comment.")),
             "{}",
             err(&refused)
         );

@@ -32,14 +32,14 @@ function roundTime(iso: string, now = new Date()): string {
 const optionLabel = (option: string) => option.charAt(0).toUpperCase() + option.slice(1);
 
 /**
- * When saved settings take effect, from what changed. Nothing restarts: whooper-run reads [schedule]
- * each time it sets the next round, and whooper-round, whooper-poll, whooper-review, and whooper-ask
+ * When saved settings take effect, from what changed. Nothing restarts: wooper-run reads [schedule]
+ * each time it sets the next round, and wooper-round, wooper-poll, wooper-review, and wooper-ask
  * read the config as each starts, so a run that already started keeps the old settings.
  */
 export function appliesWhen(changes: Settings, nextRound: string | null): string {
   const parts: string[] = [];
   if (changes.schedule)
-    parts.push(nextRound ? `The round already set for ${roundTime(nextRound)} still starts then; the new schedule times the rounds after it.` : "The new schedule times the next round whooper-run sets.");
+    parts.push(nextRound ? `The round already set for ${roundTime(nextRound)} still starts then; the new schedule times the rounds after it.` : "The new schedule times the next round wooper-run sets.");
   const review = (changes.review ?? {}) as Record<string, unknown>;
   const { local_parallel: local, provider_parallel: provider, ...reviewRest } = review;
   if (changes.poll || changes.agents || Object.keys(reviewRest).length > 0)
@@ -57,7 +57,7 @@ export function appliesWhen(changes: Settings, nextRound: string | null): string
  * both edit the same config.toml lines and Prompting Time's check for each AI's CLI follows the AI
  * settings.
  * Each field shows why its value would be refused as it changes, and Save sends only the changed
- * settings once none is refused. whooper-settings set checks them again and refuses with its reason.
+ * settings once none is refused. wooper-settings set checks them again and refuses with its reason.
  * After a save, the tab says when the change applies.
  * The search box above the fields shows only the settings that match, as VS Code's settings editor
  * does. Searching only hides fields: edits to hidden ones stay in the draft and Save sends them, and
@@ -119,7 +119,7 @@ export function SettingsTab(props: { store: PageStore }) {
     setNote(null);
     try {
       await store.saveSettings(sent);
-      // Show what whooper-settings saved, which may read differently than what the form sent.
+      // Show what wooper-settings saved, which may read differently than what the form sent.
       const settings = await store.readSettings();
       if (disposed) return;
       setSaved(settings);
@@ -146,15 +146,15 @@ export function SettingsTab(props: { store: PageStore }) {
 
   return (
     <>
-      <TabHeader store={store} title="Settings" words="Whooper's config.toml" />
-      <form ref={form} class="w-tab-body w-settings" aria-label="Whooper settings" aria-busy={saving() ? "true" : "false"} novalidate onSubmit={(event) => void save(event)}>
+      <TabHeader store={store} title="Settings" words="Wooper's config.toml" />
+      <form ref={form} class="w-tab-body w-settings" aria-label="Wooper settings" aria-busy={saving() ? "true" : "false"} novalidate onSubmit={(event) => void save(event)}>
         <Show
           when={saved()}
           fallback={
             <Show when={loadError()} fallback={<p class="w-empty" role="status">Reading the settings…</p>}>
               {(error) => (
                 <div class="w-error" role="alert">
-                  <p>Whooper could not print its settings: {error()}</p>
+                  <p>Wooper could not print its settings: {error()}</p>
                   <Button onClick={() => void load()}>Read settings again</Button>
                 </div>
               )}

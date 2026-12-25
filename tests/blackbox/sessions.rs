@@ -11,11 +11,11 @@ use crate::common::*;
 use crate::parallel::{fake_prs, gated, lines};
 use serde_json::{Value, json};
 
-/// Each session's agent writes its WHOOPER_RUN_ID to <agents>/order: the review's run ID, and for a
+/// Each session's agent writes its WOOPER_RUN_ID to <agents>/order: the review's run ID, and for a
 /// second session the run ID with -s2.
 #[test]
 fn two_sessions_of_a_review_run_at_once_and_take_one_of_the_reviews_at_once() {
-    let w = Whooper::new();
+    let w = Wooper::new();
     w.set_config("sessions = 1\n", "sessions = 2\n");
     let agents = w.root().join("agents");
     let gate = w.root().join("gate");
@@ -93,7 +93,7 @@ fn finding(id: &str, line: i64, title: &str) -> Value {
 
 #[test]
 fn two_sessions_merge_their_findings_by_place_and_a_check_settles_a_disputed_one() {
-    let w = Whooper::new();
+    let w = Wooper::new();
     w.set_config("sessions = 1\n", "sessions = 2\n");
     let (base, head) = changed_file();
     let (item, _) = w.pull_request(&[("app.py", &base)], &[("app.py", &head)]);
@@ -107,14 +107,14 @@ fn two_sessions_merge_their_findings_by_place_and_a_check_settles_a_disputed_one
     script(
         &dir.join("setup.sh"),
         &format!(
-            "echo \"setup $WHOOPER_RUN_ID $WHOOPER_HEAD\" >> '{}'\necho \"Database for $WHOOPER_RUN_ID\"",
+            "echo \"setup $WOOPER_RUN_ID $WOOPER_HEAD\" >> '{}'\necho \"Database for $WOOPER_RUN_ID\"",
             scripts.display()
         ),
     );
     script(
         &dir.join("teardown.sh"),
         &format!(
-            "echo \"teardown $WHOOPER_RUN_ID\" >> '{}'",
+            "echo \"teardown $WOOPER_RUN_ID\" >> '{}'",
             scripts.display()
         ),
     );
@@ -148,7 +148,7 @@ fn two_sessions_merge_their_findings_by_place_and_a_check_settles_a_disputed_one
     fs::write(w.fakes.join("overview-one.json"), claimed.to_string()).unwrap();
     w.fake(
         "claude",
-        "case \"$(cat)\" in\n  *\"check-1. Write\"*) f=check ;;\n  *\"sessions/1. Write\"*) f=one ;;\n  *\"sessions/2. Write\"*) f=two ;;\n  *) exit 1 ;;\nesac\nif [ $f = one ]; then cp \"${0%/*}/overview-one.json\" \"$WHOOPER_RUN/overview.json\"; fi\necho \"# log of $f\" > \"$WHOOPER_RUN/log.md\"\npwd > \"$WHOOPER_RUN/cwd.txt\"\ncat \"${0%/*}/$f.json\"",
+        "case \"$(cat)\" in\n  *\"check-1. Write\"*) f=check ;;\n  *\"sessions/1. Write\"*) f=one ;;\n  *\"sessions/2. Write\"*) f=two ;;\n  *) exit 1 ;;\nesac\nif [ $f = one ]; then cp \"${0%/*}/overview-one.json\" \"$WOOPER_RUN/overview.json\"; fi\necho \"# log of $f\" > \"$WOOPER_RUN/log.md\"\npwd > \"$WOOPER_RUN/cwd.txt\"\ncat \"${0%/*}/$f.json\"",
     );
     let out = w.run(&["review", item.to_str().unwrap()]);
     let err = String::from_utf8_lossy(&out.stderr).into_owned();
@@ -229,7 +229,7 @@ fn two_sessions_merge_their_findings_by_place_and_a_check_settles_a_disputed_one
     );
     // Each session's cost line reaches the error output.
     assert_eq!(
-        err.matches("whooper-review: $0.5 in 1 minutes, 3 turns")
+        err.matches("wooper-review: $0.5 in 1 minutes, 3 turns")
             .count(),
         3,
         "{err}"
@@ -250,7 +250,7 @@ fn two_sessions_merge_their_findings_by_place_and_a_check_settles_a_disputed_one
     examples.sort();
     assert_eq!(examples, ["Session 1: done", "Session 2: done"]);
 
-    // whooper show gives the record, with session 2's overview for the page's switch.
+    // wooper show gives the record, with session 2's overview for the page's switch.
     let shown: Value = serde_json::from_str(&w.ok(&["show", &run_id])).unwrap();
     assert_eq!(shown["outcome"], "reviewed");
     assert_eq!(shown["sessions"]["shown"], 1);
@@ -264,7 +264,7 @@ fn two_sessions_merge_their_findings_by_place_and_a_check_settles_a_disputed_one
 
 #[test]
 fn checks_of_disputed_findings_run_at_once_one_in_each_sessions_worktrees() {
-    let w = Whooper::new();
+    let w = Wooper::new();
     w.set_config("sessions = 1\n", "sessions = 2\n");
     let (base, head) = changed_file();
     let (item, _) = w.pull_request(&[("app.py", &base)], &[("app.py", &head)]);
@@ -295,7 +295,7 @@ fn checks_of_disputed_findings_run_at_once_one_in_each_sessions_worktrees() {
     w.fake(
         "claude",
         &format!(
-            "r='{}'\ncase \"$(cat)\" in\n  *\"check-1. Write\"*) f=check; n=1; other=2 ;;\n  *\"check-2. Write\"*) f=check; n=2; other=1 ;;\n  *\"check-3. Write\"*) f=check; n=3; other= ;;\n  *\"sessions/1. Write\"*) f=one ;;\n  *\"sessions/2. Write\"*) f=two ;;\n  *) exit 1 ;;\nesac\nif [ -n \"$n\" ]; then touch \"$r/$n\"; ls \"$r\" | wc -l | tr -d ' ' >> \"$r.counts\"; if [ -n \"$other\" ]; then for i in $(seq 200); do [ -e \"$r/$other\" ] || [ -e \"$r.done-$other\" ] && break; sleep 0.05; done; fi; pwd > \"$WHOOPER_RUN/cwd.txt\"; fi\necho \"# log of $f\" > \"$WHOOPER_RUN/log.md\"\ncat \"${{0%/*}}/$f.json\"\n[ -n \"$n\" ] && rm \"$r/$n\" && touch \"$r.done-$n\"\nexit 0",
+            "r='{}'\ncase \"$(cat)\" in\n  *\"check-1. Write\"*) f=check; n=1; other=2 ;;\n  *\"check-2. Write\"*) f=check; n=2; other=1 ;;\n  *\"check-3. Write\"*) f=check; n=3; other= ;;\n  *\"sessions/1. Write\"*) f=one ;;\n  *\"sessions/2. Write\"*) f=two ;;\n  *) exit 1 ;;\nesac\nif [ -n \"$n\" ]; then touch \"$r/$n\"; ls \"$r\" | wc -l | tr -d ' ' >> \"$r.counts\"; if [ -n \"$other\" ]; then for i in $(seq 200); do [ -e \"$r/$other\" ] || [ -e \"$r.done-$other\" ] && break; sleep 0.05; done; fi; pwd > \"$WOOPER_RUN/cwd.txt\"; fi\necho \"# log of $f\" > \"$WOOPER_RUN/log.md\"\ncat \"${{0%/*}}/$f.json\"\n[ -n \"$n\" ] && rm \"$r/$n\" && touch \"$r.done-$n\"\nexit 0",
             running.display()
         ),
     );
@@ -346,7 +346,7 @@ fn checks_of_disputed_findings_run_at_once_one_in_each_sessions_worktrees() {
 
 #[test]
 fn a_check_starts_without_the_untracked_files_a_session_left_in_its_worktrees() {
-    let w = Whooper::new();
+    let w = Wooper::new();
     w.set_config("sessions = 1\n", "sessions = 2\n");
     let (base, head) = changed_file();
     let (item, _) = w.pull_request(&[("app.py", &base)], &[("app.py", &head)]);
@@ -365,7 +365,7 @@ fn a_check_starts_without_the_untracked_files_a_session_left_in_its_worktrees() 
     // check lists what the base worktree holds when it starts.
     w.fake(
         "claude",
-        "case \"$(cat)\" in\n  *\"check-1. Write\"*) f=check; ls ../base > \"$WHOOPER_RUN/base.txt\" ;;\n  *\"sessions/1. Write\"*) f=one; echo probe > ../base/probe_test.py ;;\n  *\"sessions/2. Write\"*) f=two ;;\n  *) exit 1 ;;\nesac\necho \"# log of $f\" > \"$WHOOPER_RUN/log.md\"\ncat \"${0%/*}/$f.json\"",
+        "case \"$(cat)\" in\n  *\"check-1. Write\"*) f=check; ls ../base > \"$WOOPER_RUN/base.txt\" ;;\n  *\"sessions/1. Write\"*) f=one; echo probe > ../base/probe_test.py ;;\n  *\"sessions/2. Write\"*) f=two ;;\n  *) exit 1 ;;\nesac\necho \"# log of $f\" > \"$WOOPER_RUN/log.md\"\ncat \"${0%/*}/$f.json\"",
     );
     let out = w.run(&["review", item.to_str().unwrap()]);
     assert!(
@@ -381,7 +381,7 @@ fn a_check_starts_without_the_untracked_files_a_session_left_in_its_worktrees() 
 
 #[test]
 fn the_poll_model_decides_whether_near_comments_the_rules_leave_apart_are_the_same() {
-    let w = Whooper::new();
+    let w = Wooper::new();
     w.set_config("sessions = 1\n", "sessions = 2\n");
     let (base, head) = changed_file();
     let (item, _) = w.pull_request(&[("app.py", &base)], &[("app.py", &head)]);
@@ -402,7 +402,7 @@ fn the_poll_model_decides_whether_near_comments_the_rules_leave_apart_are_the_sa
     }
     w.fake(
         "claude",
-        "case \"$(cat)\" in\n  *\"Two sessions of one code review\"*) printf '%s\\n' \"$@\" > \"${0%/*}/judge-args\"; f=same ;;\n  *\"sessions/1. Write\"*) f=one ;;\n  *\"sessions/2. Write\"*) f=two ;;\n  *) exit 1 ;;\nesac\necho \"# log\" > \"$WHOOPER_RUN/log.md\" 2>/dev/null\ncat \"${0%/*}/$f.json\"",
+        "case \"$(cat)\" in\n  *\"Two sessions of one code review\"*) printf '%s\\n' \"$@\" > \"${0%/*}/judge-args\"; f=same ;;\n  *\"sessions/1. Write\"*) f=one ;;\n  *\"sessions/2. Write\"*) f=two ;;\n  *) exit 1 ;;\nesac\necho \"# log\" > \"$WOOPER_RUN/log.md\" 2>/dev/null\ncat \"${0%/*}/$f.json\"",
     );
     let out = w.run(&["review", item.to_str().unwrap()]);
     let err = String::from_utf8_lossy(&out.stderr).into_owned();
@@ -433,9 +433,9 @@ fn the_poll_model_decides_whether_near_comments_the_rules_leave_apart_are_the_sa
 /// A review with one session keeps everything in its run directory, as before sessions.
 #[test]
 fn a_review_with_one_session_has_no_sessions_folder() {
-    let w = Whooper::new();
+    let w = Wooper::new();
     let (item, _) = w.pull_request(&[("a.txt", "1\n")], &[("a.txt", "2\n")]);
-    w.fake_claude("echo '# log' > \"$WHOOPER_RUN/log.md\";");
+    w.fake_claude("echo '# log' > \"$WOOPER_RUN/log.md\";");
     let out = w.run(&["review", item.to_str().unwrap()]);
     assert!(
         out.status.success(),

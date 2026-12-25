@@ -504,7 +504,7 @@ pub fn prepare(run: &Path, folder: &Path, worktrees: &Value) -> Result<()> {
 /// The review's log.md: how the sessions merged, then each session's own log under its number.
 pub fn log(run: &Path, merged: &Merged, count: usize) -> String {
     let mut text = format!(
-        "# Review log: {count} sessions\n\nWhooper merged the sessions' findings by place (src/sessions.rs). Each session's own log is below, under its number; a finding or left-out candidate ID s<n>-<id> is <id> in session n's log.\n\n## Merge\n\n- The page shows session {}'s overview, walkthrough, and examples.\n",
+        "# Review log: {count} sessions\n\nWooper merged the sessions' findings by place (src/sessions.rs). Each session's own log is below, under its number; a finding or left-out candidate ID s<n>-<id> is <id> in session n's log.\n\n## Merge\n\n- The page shows session {}'s overview, walkthrough, and examples.\n",
         merged.shown
     );
     for (key, word) in [("findings", "finding"), ("dropped", "left out")] {

@@ -26,10 +26,10 @@ function scrollerOf(element: HTMLElement | undefined): HTMLElement | null {
   return null;
 }
 
-/** Whooper's refusal without its command's name, as a sentence: "Can't load more lines: …". */
+/** Wooper's refusal without its command's name, as a sentence: "Can't load more lines: …". */
 function refusalText(error: unknown): string {
   const said = (error instanceof CallError && error.failure.stderr?.trim()) || (error instanceof Error ? error.message : String(error));
-  const why = said.replace(/^whooper-show: /, "").replace(/^can't load more lines: /, "").replace(/\.$/, "");
+  const why = said.replace(/^wooper-show: /, "").replace(/^can't load more lines: /, "").replace(/\.$/, "");
   return `Can't load more lines: ${why}.`;
 }
 
@@ -157,7 +157,7 @@ export type MoreLines = ReturnType<typeof createMoreLines>;
  * The bar for one gap of hidden lines: above the code, "↑ Show 20 more lines" and "Show all N lines
  * above"; between two parts, "↑ Show 20 more lines" and "Show N hidden lines"; below, "↓ Show 20 more
  * lines". A gap of 20 lines or fewer has its one button. Each is a button, so Tab reaches it and Enter
- * or Space clicks it; nothing happens on hover. When Whooper can't read the lines, as for a review
+ * or Space clicks it; nothing happens on hover. When Wooper can't read the lines, as for a review
  * whose commit the local clone no longer has, the bar says why.
  */
 export function MoreLinesBar(props: { more: MoreLines; gap: Gap }) {

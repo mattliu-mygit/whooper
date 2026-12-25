@@ -1,12 +1,12 @@
-//! Findings a review's agent finished without writing where Whooper reads them, its run directory's
+//! Findings a review's agent finished without writing where Wooper reads them, its run directory's
 //! findings.json, as one did on 2026-12-22 when it couldn't write that folder: it wrote them in a
-//! folder of its own instead, such as `.whooper-run` in the head's checkout, or printed them as its
+//! folder of its own instead, such as `.wooper-run` in the head's checkout, or printed them as its
 //! last message. A review's session (session.rs) takes them from there, saying so in the review's
 //! log, and only when there are none asks the agent once more, in the same session, to write them
 //! (follow_up). Findings it wrote that don't fit the schema, as ones a review on CoreWeave wrote
 //! without a finding's kind, it is asked once, in the same session, to fix, with every place they
 //! break it (problems, fix_up); the review fails only if they still don't fit. A run without a
-//! session, run_once's, can't be asked, and its review fails as before, naming every place: Whooper
+//! session, run_once's, can't be asked, and its review fails as before, naming every place: Wooper
 //! never drops a finding that doesn't fit, since that would hide what the review found.
 
 use std::fs;
@@ -55,7 +55,7 @@ pub(super) fn from_message(text: &str) -> Option<Value> {
         .find(fits)
 }
 
-/// A findings.json the agent wrote somewhere else on this Mac, a folder of run or `.whooper-run` of
+/// A findings.json the agent wrote somewhere else on this Mac, a folder of run or `.wooper-run` of
 /// the head's checkout, or that checkout itself, since the agent started at since, so never one the
 /// PR committed, that fits the schema: where it is, and the findings. Never follows a link.
 pub(super) fn stray(
@@ -77,8 +77,8 @@ pub(super) fn stray(
     };
     places.extend(folders_of(run));
     if let Some(head) = head {
-        places.push(head.join(".whooper-run/findings.json"));
-        places.extend(folders_of(&head.join(".whooper-run")));
+        places.push(head.join(".wooper-run/findings.json"));
+        places.extend(folders_of(&head.join(".wooper-run")));
         places.push(head.join("findings.json"));
     }
     places.into_iter().find_map(|at| {
@@ -93,7 +93,7 @@ pub(super) fn stray(
 
 /// Every place the findings.json text breaks the findings schema, in words that start with
 /// findings.json, as the review checks it, or that it is not JSON: empty when it fits, and None when
-/// the schema can't be read, so Whooper can't tell.
+/// the schema can't be read, so Wooper can't tell.
 pub(super) fn problems(text: &str) -> Option<Vec<String>> {
     let value = match serde_json::from_str::<Value>(text) {
         Ok(value) => value,
@@ -124,7 +124,7 @@ pub(super) fn places(problems: &[String]) -> Vec<String> {
 pub(super) fn fix_up(at: &str, problems: &[String]) -> String {
     let list: String = problems.iter().map(|p| format!("\n- {p}")).collect();
     format!(
-        "Your findings.json in {at} doesn't fit the findings schema the prompt names, so Whooper can't read your findings. Where it breaks the schema:{list}\n\nFix {at}/findings.json so it fits that schema, keeping every finding you meant to give, with the fields each one needs, then end your turn. Don't review again, and don't drop a finding to make the file fit."
+        "Your findings.json in {at} doesn't fit the findings schema the prompt names, so Wooper can't read your findings. Where it breaks the schema:{list}\n\nFix {at}/findings.json so it fits that schema, keeping every finding you meant to give, with the fields each one needs, then end your turn. Don't review again, and don't drop a finding to make the file fit."
     )
 }
 
@@ -141,7 +141,7 @@ pub(super) fn take(run: &Path, value: &Value) -> crate::fsx::Result<()> {
 /// directory `at` as the agent names it.
 pub(super) fn follow_up(at: &str) -> String {
     format!(
-        "Your review ended without writing findings.json in {at}, where Whooper reads your findings, so the review has none. Write your findings now to {at}/findings.json, as one JSON object that fits the findings schema the prompt names, and write log.md there if you haven't, then end your turn. Don't review again: write what you found. If you can't write that folder, give the findings JSON as your whole last message instead."
+        "Your review ended without writing findings.json in {at}, where Wooper reads your findings, so the review has none. Write your findings now to {at}/findings.json, as one JSON object that fits the findings schema the prompt names, and write log.md there if you haven't, then end your turn. Don't review again: write what you found. If you can't write that folder, give the findings JSON as your whole last message instead."
     )
 }
 
@@ -209,22 +209,22 @@ mod tests {
             not_json[0].starts_with("findings.json is not JSON: "),
             "{not_json:?}"
         );
-        let message = fix_up("/whooper/run", &found);
+        let message = fix_up("/wooper/run", &found);
         assert!(
             message.contains("\n- findings.json.findings[0] lacks kind"),
             "{message}"
         );
         assert!(
-            message.contains("Fix /whooper/run/findings.json"),
+            message.contains("Fix /wooper/run/findings.json"),
             "{message}"
         );
     }
 
     #[test]
-    fn stray_findings_come_from_a_folder_of_the_run_or_the_heads_whooper_run_never_a_link() {
+    fn stray_findings_come_from_a_folder_of_the_run_or_the_heads_wooper_run_never_a_link() {
         let dir = tempfile::tempdir().unwrap();
         let (run, head) = (dir.path().join("run"), dir.path().join("head"));
-        fs::create_dir_all(head.join(".whooper-run")).unwrap();
+        fs::create_dir_all(head.join(".wooper-run")).unwrap();
         // One the PR committed, there before the agent started, is never taken.
         fs::write(head.join("findings.json"), findings().to_string()).unwrap();
         let old = SystemTime::now() - std::time::Duration::from_secs(60);
@@ -243,16 +243,16 @@ mod tests {
         assert!(stray(&run, Some(&head)).is_none());
         let elsewhere = dir.path().join("elsewhere.json");
         fs::write(&elsewhere, findings().to_string()).unwrap();
-        std::os::unix::fs::symlink(&elsewhere, head.join(".whooper-run/findings.json")).unwrap();
+        std::os::unix::fs::symlink(&elsewhere, head.join(".wooper-run/findings.json")).unwrap();
         assert!(stray(&run, Some(&head)).is_none());
-        fs::remove_file(head.join(".whooper-run/findings.json")).unwrap();
+        fs::remove_file(head.join(".wooper-run/findings.json")).unwrap();
         fs::write(
-            head.join(".whooper-run/findings.json"),
+            head.join(".wooper-run/findings.json"),
             findings().to_string(),
         )
         .unwrap();
         let (at, value) = stray(&run, Some(&head)).unwrap();
-        assert_eq!(at, head.join(".whooper-run/findings.json"));
+        assert_eq!(at, head.join(".wooper-run/findings.json"));
         assert_eq!(value, findings());
         assert!(!present(&run));
         take(&run, &value).unwrap();

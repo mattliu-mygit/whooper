@@ -40,8 +40,8 @@ export function stackEntries(stack: SavedStack, labels: Overview["stack_labels"]
 /**
  * The stack map: where the PR sits in its stack, the PRs below it plain, it with a heavy border and
  * "This PR", and the PRs built on it dashed and grey, in one column per area when the overview gives
- * every PR an area, else in one chain. A box opens that PR's newest review when Whooper has one, else
- * the PR on GitHub, and says "not reviewed" when neither Whooper nor the user on GitHub reviewed it;
+ * every PR an area, else in one chain. A box opens that PR's newest review when Wooper has one, else
+ * the PR on GitHub, and says "not reviewed" when neither Wooper nor the user on GitHub reviewed it;
  * the stack's panel offers Request review for it.
  */
 export function StackMap(props: { store: PageStore; entries: Entry[]; repo: string; cut: boolean }) {
@@ -51,7 +51,7 @@ export function StackMap(props: { store: PageStore; entries: Entry[]; repo: stri
     if (review) props.store.open(`/reviews/${review.run_id}`);
     else void props.store.openUrl(`https://github.com/${props.repo}/pull/${pr}`).catch(() => undefined);
   };
-  /** Whether nobody reviewed pr: Whooper has no review of it, in the lists or before their span, nor
+  /** Whether nobody reviewed pr: Wooper has no review of it, in the lists or before their span, nor
    * one queued, and the user has no review of it on GitHub, so its box says so. */
   const unreviewed = (pr: number) => {
     const listed = props.store.state.listed;
@@ -105,7 +105,7 @@ export function StackMap(props: { store: PageStore; entries: Entry[]; repo: stri
         </div>
       </Show>
       <Show when={props.cut}>
-        <p class="walk-muted">Whooper read the first 40 PRs of the stack and stopped, so it may have more.</p>
+        <p class="walk-muted">Wooper read the first 40 PRs of the stack and stopped, so it may have more.</p>
       </Show>
     </div>
   );

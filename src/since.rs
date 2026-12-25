@@ -1,6 +1,6 @@
 //! What the commits since a review change of what the review points at. When a PR's head moves past
-//! its newest review with a code change, whooper sync, and the page's check of one PR as a review
-//! opens (whooper sync --run), fetch the new head into the repo's clone and save since.json in the run
+//! its newest review with a code change, wooper sync, and the page's check of one PR as a review
+//! opens (wooper sync --run), fetch the new head into the repo's clone and save since.json in the run
 //! folder: the lines of the reviewed head's files that the author's new commits change, counted at the
 //! reviewed head. Only the author's own change counts: when the PR's base moved, as after a rebase or
 //! a merge of the base branch, the reviewed change is first replayed onto the new base
@@ -9,7 +9,7 @@
 //! same lines as the reviewed change, the replay keeps the reviewed side (base resolved), so the base's
 //! edits of those lines count as the author's in the files resolved names: the page says so.
 //!
-//! whooper show reads since.json, while it is of the review's head and the PR's newest head, as the
+//! wooper show reads since.json, while it is of the review's head and the PR's newest head, as the
 //! review's since_impact: which of the overview's places, its layers, and the draft comments sit on
 //! lines the new commits change, so the page can say whether the review still applies.
 
@@ -59,7 +59,7 @@ pub fn refresh(targets: &[Target]) -> Result<()> {
             continue;
         }
         let _held = crate::lock::clone_write(&clone.join(".git"))?;
-        let at = |i: usize, end: &str| format!("refs/whooper/since/{i}/{end}");
+        let at = |i: usize, end: &str| format!("refs/wooper/since/{i}/{end}");
         let mut fetch: Vec<String> = ["fetch", "--quiet", "--no-write-fetch-head", "origin"]
             .map(String::from)
             .into();
@@ -108,7 +108,7 @@ pub fn refresh(targets: &[Target]) -> Result<()> {
                 }
             }
             Err(why) => eprintln!(
-                "whooper: couldn't fetch the new heads of {repo}'s PRs to tell what their commits since the review change: {}",
+                "wooper: couldn't fetch the new heads of {repo}'s PRs to tell what their commits since the review change: {}",
                 why.lines().next().unwrap_or_default()
             ),
         }
@@ -233,7 +233,7 @@ fn of_parts(parts: impl Iterator<Item = (String, bool)>) -> Value {
     json!({"ids": ids, "changed": hit})
 }
 
-/// What the new commits change of a review, for whooper show: null unless since.json is of `since`, the
+/// What the new commits change of a review, for wooper show: null unless since.json is of `since`, the
 /// review's head, at `head`, the PR's newest. Else which of the overview's places (by their lines, on
 /// the merge base's side in a file the PR deletes), its layers (by any of their files), and the
 /// review's draft comments (findings, the left-out candidates the user kept, and added comments, each

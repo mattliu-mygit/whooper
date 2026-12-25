@@ -24,8 +24,8 @@ const EARLIER = "20310726T120000Z-107";
 const TITLE = "refactor(cache): separate the cache configuration";
 const CACHE = /^(?!Actions for ).*refactor\(cache\)/;
 
-const tab = (name: string) => within(screen.getByRole("navigation", { name: "Whooper" })).getByRole("button", { name: new RegExp(`^${name}`) });
-const rail = () => screen.getByRole("button", { name: /^Whooper/, expanded: false });
+const tab = (name: string) => within(screen.getByRole("navigation", { name: "Wooper" })).getByRole("button", { name: new RegExp(`^${name}`) });
+const rail = () => screen.getByRole("button", { name: /^Wooper/, expanded: false });
 /** A section's list of rows, by the section's name, once it shows. */
 const list = (name: string) => screen.findByRole("list", { name });
 /** The sections of the tab shown, once they show. */
@@ -50,11 +50,11 @@ async function choose(title: string, item: string) {
 }
 
 describe("the page's tabs", () => {
-  it("opens on Reviews at /: Whooper's status, the tabs with their counts, and the reviews that wait on you first", async () => {
+  it("opens on Reviews at /: Wooper's status, the tabs with their counts, and the reviews that wait on you first", async () => {
     const host = renderWithFakeHost({ openOnReady: "/" });
     expect(await screen.findByRole("heading", { name: "Reviews" })).toBeInTheDocument();
     const ready = await list("Ready to approve");
-    const nav = screen.getByRole("navigation", { name: "Whooper" });
+    const nav = screen.getByRole("navigation", { name: "Wooper" });
     expect(within(nav).getByText("Can't review · Docker isn't running")).toBeInTheDocument();
     // The tab counts the reviews waiting on you; the header also says how many the list holds.
     expect(tab("Reviews")).toHaveTextContent("Reviews5");
@@ -221,19 +221,19 @@ describe("the page's tabs", () => {
     expect(host.reviewCalls()).toEqual([[RUN]]);
   }, 30_000);
 
-  it("offers only the row actions whooper-status lists for the review, such as Park alone while it runs", async () => {
+  it("offers only the row actions wooper-status lists for the review, such as Park alone while it runs", async () => {
     renderWithFakeHost({ openOnReady: "/" });
     await list("Reviewing");
     fireEvent.click(screen.getByRole("button", { name: /^Actions for feat\(api\)/ }));
     expect((await screen.findAllByRole("menuitem")).map((item) => item.textContent)).toEqual(["Open", "Select", "Park"]);
   });
 
-  it("pauses and resumes Whooper, and polls now, from any tab's header", async () => {
+  it("pauses and resumes Wooper, and polls now, from any tab's header", async () => {
     const host = renderWithFakeHost({ openOnReady: "/causes" });
     expect(await screen.findByRole("heading", { name: "Causes" })).toBeInTheDocument();
     await waitFor(() => expect(screen.getByRole("button", { name: "Pause" })).toBeEnabled());
     fireEvent.click(screen.getByRole("button", { name: "Pause" }));
-    // A cause that stops every review outranks the pause in whooper-status's words, so the page adds it.
+    // A cause that stops every review outranks the pause in wooper-status's words, so the page adds it.
     expect(await screen.findByText("Paused · Can't review · Docker isn't running")).toBeInTheDocument();
     await waitFor(() => expect(screen.getByRole("button", { name: "Resume" })).toBeEnabled(), { timeout: 2_000 });
     fireEvent.click(screen.getByRole("button", { name: "Resume" }));
@@ -310,25 +310,25 @@ describe("the page's tabs", () => {
   it("folds the tabs to a rail while a review shows, which unfolds them with the review open, « folds again, and Back unfolds", async () => {
     renderWithFakeHost({ openOnReady: `/reviews/${RUN}` });
     expect(await screen.findByRole("button", { name: "Back to the list" })).toBeInTheDocument();
-    await waitFor(() => expect(rail()).toHaveAccessibleName("Whooper · 5 waiting on you"));
-    expect(screen.queryByRole("navigation", { name: "Whooper" })).not.toBeInTheDocument();
+    await waitFor(() => expect(rail()).toHaveAccessibleName("Wooper · 5 waiting on you"));
+    expect(screen.queryByRole("navigation", { name: "Wooper" })).not.toBeInTheDocument();
     fireEvent.click(rail());
     expect(tab("Reviews")).toHaveAttribute("aria-current", "page");
     expect(screen.getByRole("button", { name: "Back to the list" })).toBeInTheDocument();
     fireEvent.click(screen.getByRole("button", { name: "Fold the tabs" }));
-    expect(screen.queryByRole("navigation", { name: "Whooper" })).not.toBeInTheDocument();
+    expect(screen.queryByRole("navigation", { name: "Wooper" })).not.toBeInTheDocument();
     fireEvent.click(screen.getByRole("button", { name: "Back to the list" }));
     expect(await screen.findByRole("heading", { name: "Reviews" })).toBeInTheDocument();
     expect(tab("Reviews")).toBeInTheDocument();
     // The lists have nothing to fold to.
     expect(screen.queryByRole("button", { name: "Fold the tabs" })).not.toBeInTheDocument();
-    expect(screen.queryByRole("button", { name: /^Whooper/, expanded: false })).not.toBeInTheDocument();
+    expect(screen.queryByRole("button", { name: /^Wooper/, expanded: false })).not.toBeInTheDocument();
   });
 
-  it("names only Whooper on the rail when nothing waits on you, and opens each review folded", async () => {
+  it("names only Wooper on the rail when nothing waits on you, and opens each review folded", async () => {
     const host = renderWithFakeHost({ openOnReady: `/reviews/${RUN}` });
     await screen.findByRole("button", { name: "Back to the list" });
-    await waitFor(() => expect(rail()).toHaveAccessibleName("Whooper · 5 waiting on you"));
+    await waitFor(() => expect(rail()).toHaveAccessibleName("Wooper · 5 waiting on you"));
     fireEvent.click(rail());
     host.open(`/reviews/${EARLIER}`);
     await screen.findByText(/Review 1 of 2, read-only/, undefined, { timeout: 15_000 });
@@ -348,7 +348,7 @@ describe("the page's tabs", () => {
     }
     await waitFor(() => expect(tab("Reviews")).toHaveTextContent(/^Reviews$/));
     host.open(`/reviews/${RUN}`);
-    await waitFor(() => expect(rail()).toHaveAccessibleName("Whooper"));
+    await waitFor(() => expect(rail()).toHaveAccessibleName("Wooper"));
   }, 30_000);
 
   it("finds a review only when every word of the search is in its text", () => {
@@ -511,7 +511,7 @@ describe("selecting rows to act on several reviews at once", () => {
   it("keeps the reviews whose call failed selected, beside why, and says what the others did", async () => {
     const host = renderWithFakeHost({
       openOnReady: "/",
-      refuse: (action, [run]) => (action === "rerun" && run === refused ? "whooper-rerun: gh can't reach GitHub" : null),
+      refuse: (action, [run]) => (action === "rerun" && run === refused ? "wooper-rerun: gh can't reach GitHub" : null),
     });
     const reviews = await sections();
     const [first, refused] = runs(reviews);
@@ -519,7 +519,7 @@ describe("selecting rows to act on several reviews at once", () => {
     fireEvent.click(await barButton("Rerun all 2"));
     // The one rerun that worked says how it starts.
     await said(/^Queued a rerun of “.+”; it starts as a slot frees\.$/);
-    expect(screen.getByRole("alert")).toHaveTextContent(`“${titleOf(refused)}”: whooper-rerun: gh can't reach GitHub`);
+    expect(screen.getByRole("alert")).toHaveTextContent(`“${titleOf(refused)}”: wooper-rerun: gh can't reach GitHub`);
     expect(checkedRuns(reviews)).toEqual([refused]);
     expect(bar()).toHaveTextContent("1 selected in Ready to approve");
     expect(host.calls("rerun")).toEqual([["--item", first, "--item", refused]]);
@@ -540,7 +540,7 @@ describe("the Processes tab's failed teardowns", () => {
     at: "2031-07-27T10:00:00Z",
     log_tail: "stopping db\ndocker: daemon not running",
   };
-  /** The failed cleanup as whooper processes lists it under stuck. */
+  /** The failed cleanup as wooper processes lists it under stuck. */
   const stuck = {
     id: `cleanup:${failed.id}`,
     kind: "failed_teardown" as const,
@@ -577,7 +577,7 @@ describe("the Processes tab's failed teardowns", () => {
     renderWithFakeHost({
       openOnReady: "/processes",
       processes: { stuck: [stuck] },
-      refuse: (action) => (action === "cleanup" ? "whooper-cleanup: /config/teardown.sh exited 3; see the log" : null),
+      refuse: (action) => (action === "cleanup" ? "wooper-cleanup: /config/teardown.sh exited 3; see the log" : null),
     });
     const item = await screen.findByRole("region", { name: "widgets#12 · review teardown failed" });
     fireEvent.click(within(item).getByRole("button", { name: "Clean up" }));
@@ -628,14 +628,14 @@ describe("the tabs in a narrow page", () => {
     const app = document.querySelector(".w-app")!;
     expect(tab("Reviews")).toBeInTheDocument();
     resize(app, 500);
-    expect(screen.queryByRole("navigation", { name: "Whooper" })).toBeNull();
+    expect(screen.queryByRole("navigation", { name: "Wooper" })).toBeNull();
     fireEvent.click(rail());
     fireEvent.click(tab("Past reviews"));
     expect(await screen.findByRole("heading", { name: "Past reviews" })).toBeInTheDocument();
-    expect(screen.queryByRole("navigation", { name: "Whooper" })).toBeNull();
+    expect(screen.queryByRole("navigation", { name: "Wooper" })).toBeNull();
     expect(rail()).toBeInTheDocument();
     resize(app, 1000);
     expect(tab("Past reviews")).toHaveAttribute("aria-current", "page");
-    expect(screen.queryByRole("button", { name: /^Whooper/, expanded: false })).toBeNull();
+    expect(screen.queryByRole("button", { name: /^Wooper/, expanded: false })).toBeNull();
   }, 30_000);
 });

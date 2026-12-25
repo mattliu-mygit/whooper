@@ -8,7 +8,7 @@ import { fireEvent, openReview, SLOW, walkthrough } from "../test/review";
 import { getStatus } from "../test/status";
 
 // Explain this code: a row under each changed function in the Diff that opens into a card, written
-// by whooper explain-code on the first click.
+// by wooper explain-code on the first click.
 
 const RUN = "20310727T010246Z-101";
 const GO = "internal/evaluations/handler.go";

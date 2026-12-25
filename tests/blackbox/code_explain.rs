@@ -1,4 +1,4 @@
-//! Black-box tests of whooper explain-code on a finished review, with a fake claude that answers with
+//! Black-box tests of wooper explain-code on a finished review, with a fake claude that answers with
 //! the file result, the last line of a stream-json transcript, and, while fakes/slow exists, first
 //! names a tool call and waits for fakes/go.
 
@@ -23,20 +23,20 @@ fn explanation() -> Value {
 }
 
 struct Code {
-    w: Whooper,
+    w: Wooper,
     run: PathBuf,
 }
 
 impl Code {
     fn new() -> Code {
-        let w = Whooper::new();
+        let w = Wooper::new();
         w.fake(
             "claude",
             r#"fakes="${0%/*}"
 printf '%s\n' "$@" > "$fakes/args"
 echo run >> "$fakes/runs"
 if [ -e "$fakes/slow" ]; then
-  echo '{"type": "assistant", "parent_tool_use_id": null, "message": {"content": [{"type": "tool_use", "name": "Read", "input": {"file_path": "'"$WHOOPER_RUN"'/github.json"}}]}}'
+  echo '{"type": "assistant", "parent_tool_use_id": null, "message": {"content": [{"type": "tool_use", "name": "Read", "input": {"file_path": "'"$WOOPER_RUN"'/github.json"}}]}}'
   i=0
   while [ ! -e "$fakes/go" ] && [ $i -lt 3000 ]; do sleep 0.05; i=$((i+1)); done
 fi
@@ -152,7 +152,7 @@ fn explain_code_saves_the_explanation_and_shows_the_saved_one_without_the_agent(
             &json!("a".repeat(40))
         )
     );
-    // The agent ran read-only on the ask model, and got the code, the callers Whooper found, the
+    // The agent ran read-only on the ask model, and got the code, the callers Wooper found, the
     // record, and why it has no checkout, with the one command it may run instead.
     let args = fs::read_to_string(c.w.fakes.join("args")).unwrap();
     assert!(
@@ -169,7 +169,7 @@ fn explain_code_saves_the_explanation_and_shows_the_saved_one_without_the_agent(
         "`header` in `page.ts`, lines 1 to 4",
         "App calls it, at app.ts:10 (found by typescript)",
         "github.json: the PR's title",
-        "Whooper couldn't check out the head (",
+        "Wooper couldn't check out the head (",
         "ask-read git example-org/example-repo show aaaa",
         "+  const title = name.trim();",
         // A Devin run ends without an answer at a shell command its config doesn't allow.
@@ -208,7 +208,7 @@ fn explain_code_refuses_a_file_outside_the_diff_and_saves_why_an_answer_breaks_t
     let (code, _, stderr) = out(&c.w.run(&args));
     assert_eq!(code, Some(1));
     assert!(
-        stderr.contains("whooper-explain-code: other.ts is not a file the review's diff changes"),
+        stderr.contains("wooper-explain-code: other.ts is not a file the review's diff changes"),
         "{stderr}"
     );
     let (code, _, stderr) = out(&c.w.run(&header("4-1")));
@@ -229,7 +229,7 @@ fn explain_code_refuses_a_file_outside_the_diff_and_saves_why_an_answer_breaks_t
         let (code, _, stderr) = out(&c.w.run(&header("1-4")));
         assert_eq!(code, Some(1), "{stderr}");
         assert!(
-            stderr.contains(&format!("whooper-explain-code: {why}")),
+            stderr.contains(&format!("wooper-explain-code: {why}")),
             "{stderr}"
         );
         let record = &c.records()[0];
@@ -286,7 +286,7 @@ fn explain_code_shows_its_steps_while_it_runs_and_stop_keeps_no_explanation() {
     assert!(
         fs::read_to_string(&log)
             .unwrap()
-            .contains("whooper-explain-code: stopped; no explanation was saved")
+            .contains("wooper-explain-code: stopped; no explanation was saved")
     );
     let record = &c.records()[0];
     assert_eq!(record["status"], "stopped");

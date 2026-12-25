@@ -1,8 +1,8 @@
-//! What Whooper adds to eevee-os's process control (eevee_os::process and eevee_os::signals, which
+//! What Wooper adds to eevee-os's process control (eevee_os::process and eevee_os::signals, which
 //! every product shares): the exit code a stopped command returns, its 4-second grace, waits that
 //! say how a child ended (Ended), and the restart that outlives its starter (spawn_apart).
 //!
-//! Every program Whooper starts runs in a session of its own (eevee_os::process::spawn_in_session),
+//! Every program Wooper starts runs in a session of its own (eevee_os::process::spawn_in_session),
 //! so it and everything it starts form one process group, and none of it reads the terminal. When
 //! the program ends, passes its time limit, or the command that started it stops, its tree is
 //! stopped (stop_tree): a TERM to its group, then, once the group ended or 4 seconds later, a SIGKILL
@@ -16,8 +16,8 @@ use std::process::{Child, Command, ExitStatus, Stdio};
 use std::time::Duration;
 
 /// How long stop_tree, and the waits below, give a child's tree after its TERM before they SIGKILL
-/// what is left: under the 5 seconds Prompting Time gives whooper run between its TERM and its
-/// SIGKILL, so whooper run's own stop ends what it started first.
+/// what is left: under the 5 seconds Prompting Time gives wooper run between its TERM and its
+/// SIGKILL, so wooper run's own stop ends what it started first.
 pub const TERM_GRACE: Duration = Duration::from_secs(4);
 const _: () = assert!(TERM_GRACE.as_millis() < 5000);
 
@@ -34,7 +34,7 @@ pub fn check() -> crate::fsx::Result<()> {
     Ok(())
 }
 
-/// Starts whooper with args through a shell that starts it in the background and ends at once, in a
+/// Starts wooper with args through a shell that starts it in the background and ends at once, in a
 /// session of its own, so its parent is gone once it starts: stop_tree, which finds what to stop
 /// through parent process IDs, never reaches it, and it outlives a stop that kills the command that
 /// started it. What it prints is appended to log.
@@ -105,13 +105,13 @@ pub fn wait(child: &mut Child, limit: Option<Duration>) -> Ended {
     wait_ticking(child, limit, || {})
 }
 
-/// wait that calls tick between its looks at child, such as whooper run's check for a sync that is
+/// wait that calls tick between its looks at child, such as wooper run's check for a sync that is
 /// due while its round runs. The wait goes on while tick runs.
 pub fn wait_ticking(child: &mut Child, limit: Option<Duration>, tick: impl FnMut()) -> Ended {
     process::wait(child, limits(limit), TERM_GRACE, tick).into()
 }
 
-/// wait_ticking for this process's child pid, which it knows by process ID only, as whooper run knows
+/// wait_ticking for this process's child pid, which it knows by process ID only, as wooper run knows
 /// the round it started before it restarted in place (eevee_os::process::is_child).
 pub fn wait_pid_ticking(pid: i32, tick: impl FnMut()) -> Ended {
     process::wait_pid(pid as u32, limits(None), TERM_GRACE, tick).into()
@@ -155,11 +155,11 @@ pub fn run_captured(command: &mut Command, limit: Option<Duration>) -> std::io::
 }
 
 /// wait, for a wait whose end means a process failed to do what it should have by then, such as an
-/// ask that saved no record after its stop, times WHOOPER_WAIT_SCALE when that is a number above 1.
+/// ask that saved no record after its stop, times WOOPER_WAIT_SCALE when that is a number above 1.
 /// The black-box tests set it, so a loaded machine's slow process starts don't run such waits out;
 /// unset, the wait is as given.
 pub fn give_up_after(wait: Duration) -> Duration {
-    let scale = std::env::var("WHOOPER_WAIT_SCALE")
+    let scale = std::env::var("WOOPER_WAIT_SCALE")
         .ok()
         .and_then(|s| s.parse::<f64>().ok())
         .filter(|s| s.is_finite() && *s > 1.0)

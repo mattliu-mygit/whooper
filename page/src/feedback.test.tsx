@@ -159,7 +159,7 @@ describe("instant feedback on actions", () => {
     expect(within(card).getByLabelText("Why it failed")).toHaveTextContent("the review run exited 0 without findings");
   });
 
-  it("says a rerun queued while Whooper is paused waits for Resume, on the line and the row", async () => {
+  it("says a rerun queued while Wooper is paused waits for Resume, on the line and the row", async () => {
     renderWithFakeHost({ openOnReady: "/" });
     const pause = await screen.findByRole("button", { name: "Pause" });
     await waitFor(() => expect(pause).toBeEnabled());
@@ -170,9 +170,9 @@ describe("instant feedback on actions", () => {
     click(screen.getByRole("button", { name: `Actions for ${TITLE}` }));
     click(await screen.findByRole("menuitem", { name: "Rerun" }));
     // The header's line still says it paused; the list's line says the rerun.
-    expect(await screen.findByText(`Queued a rerun of “${TITLE}”; Whooper is paused, and Resume starts it.`)).toBeInTheDocument();
+    expect(await screen.findByText(`Queued a rerun of “${TITLE}”; Wooper is paused, and Resume starts it.`)).toBeInTheDocument();
     const reviewing = screen.getByRole("list", { name: "Reviewing" });
-    expect(reviewing.querySelector(`[data-row="${RUN}"] .w-row-detail`)).toHaveTextContent(/^widgets#101 · @alex · Rerun queued · Whooper is paused · Jul 26, 2031$/);
+    expect(reviewing.querySelector(`[data-row="${RUN}"] .w-row-detail`)).toHaveTextContent(/^widgets#101 · @alex · Rerun queued · Wooper is paused · Jul 26, 2031$/);
   });
 
   it("says a header action at once, holds its button, and replaces the words with the failure, Failed: in red", async () => {
@@ -180,7 +180,7 @@ describe("instant feedback on actions", () => {
     const host = renderWithFakeHost({
       openOnReady: `/reviews/${RUN}`,
       wait: (action) => (action === "park" ? held.promise : undefined),
-      refuse: (action) => (action === "park" ? "whooper-park: the review's state folder is read-only" : null),
+      refuse: (action) => (action === "park" ? "wooper-park: the review's state folder is read-only" : null),
     });
     const skip = await waitFor(() => {
       const button = screen.getByRole("button", { name: "Park" });
@@ -196,7 +196,7 @@ describe("instant feedback on actions", () => {
 
     held.open();
     const alert = await screen.findByRole("alert");
-    expect(alert).toHaveTextContent("Failed: whooper-park: the review's state folder is read-only");
+    expect(alert).toHaveTextContent("Failed: wooper-park: the review's state folder is read-only");
     expect(alert.closest("[data-failed]")?.querySelector("strong")).toHaveTextContent(/^Failed:$/);
     expect(screen.queryByText("Parking this pull request…")).not.toBeInTheDocument();
     expect(host.calls("park")).toEqual([[RUN]]);

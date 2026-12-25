@@ -2,7 +2,7 @@ import { createEffect, createMemo, createSignal, For, onSettled, Show, snapshot,
 import { Button, CheckIcon, ChevronsLeftIcon, ChevronsRightIcon, CloseIcon, Diff, excerptFile, IconButton, Markdown, parsePatchFiles, type DiffLineAnnotation, type DiffMark, type DiffTarget, type FileDiffMetadata, type LineRange, createFeedback, FeedbackLine, createNarrowFold } from "solid-ditto";
 import type { JSX } from "@solidjs/web";
 import type { LineRange as CodeRange, Finding, Overview, Review } from "../protocol";
-import { draftFindings, leftOutByWhooper, type PageStore } from "../store";
+import { draftFindings, leftOutByWooper, type PageStore } from "../store";
 import { DraftThread } from "../DraftThread";
 import { ChangedTag, changedSince, type SinceTarget } from "../SinceImpact";
 import { createCodeRegions } from "../CodeRegions";
@@ -107,7 +107,7 @@ type CodeNote = string | number;
 /**
  * A place's lines with up to 3 lines around them, as the Diff marks them, under its card in Places to
  * look: from places.patch, which has the 3 lines around a place even where diff.patch's hunk ends, or
- * from diff.patch for a review from before Whooper saved it.
+ * from diff.patch for a review from before Wooper saved it.
  */
 function PlaceCode(props: { store: PageStore; id: string; entry: PlaceEntry; file: FileDiffMetadata | null; context: number; onOpenInDiff(): void }) {
   const place = () => props.entry.place;
@@ -185,7 +185,7 @@ function PlaceCode(props: { store: PageStore; id: string; entry: PlaceEntry; fil
 /**
  * "Comment here" on a place with no draft comment, an untouched candidate the review left out counting
  * as none: an editor for a draft comment on the place's last
- * line, which ⌘↵ saves through `whooper draft add` and Esc or Cancel drops. What the user typed
+ * line, which ⌘↵ saves through `wooper draft add` and Esc or Cancel drops. What the user typed
  * stays through re-reads until then. A submitted or replaced review has no button.
  */
 function CommentHere(props: { store: PageStore; place: Place; side: Finding["side"]; hasDrafts: boolean; onSaved(): void }) {
@@ -264,9 +264,9 @@ function CommentHere(props: { store: PageStore; place: Place; side: Finding["sid
 
 /**
  * A place's suggested comment, under its code in Places to look: what the review's agent would send
- * the author about these lines. Add as draft adds it on its line with `whooper draft add
+ * the author about these lines. Add as draft adds it on its line with `wooper draft add
  * --from-place`, where it shows as a draft comment card with Leave out, Edit, and Discard and posts
- * marked "AI comment (vetted)"; Dismiss hides it for this review with `whooper draft dismiss`. The
+ * marked "AI comment (vetted)"; Dismiss hides it for this review with `wooper draft dismiss`. The
  * walkthrough shows it only while the place has no draft comment, the user hasn't dismissed it, and
  * the review takes changes. Once either button saves, the Submit and decision bars say what it did.
  */
@@ -381,11 +381,11 @@ export function Walkthrough(props: Props) {
 }
 
 /**
- * A review's walkthrough, Whooper's overview of the change read top to bottom: About this PR, in
+ * A review's walkthrough, Wooper's overview of the change read top to bottom: About this PR, in
  * plain words: its point, why, what it does, how, its design decisions, where it fits, and its terms;
  * the PR's description as its author wrote it; the places to
  * look, a list beside the selected place, the first until j, k, or a click selects another, with
- * its reason, evidence, its lines, and its draft comments or Comment here, then the draft comments at no place; the calls before and after; what Whooper
+ * its reason, evidence, its lines, and its draft comments or Comment here, then the draft comments at no place; the calls before and after; what Wooper
  * checked and didn't; then the change layer by layer, each with its line excerpts and a read check
  * that folds it. A navigator on the left lists the parts, layers, and places, and folds to a rail,
  * on its own while the walkthrough is too narrow for it beside the column, as with the Ask panel open.
@@ -652,7 +652,7 @@ function WalkthroughView(props: Props) {
   const connections = () => (props.views.isOn("connections") ? review().connections : null);
   const examples = () => (props.views.isOn("inputs") ? review().examples : null);
   const testGaps = () => (props.views.isOn("test-gaps") ? review().test_gaps : null);
-  /** Each place's changed lines no test ran and changes no test noticed, once Whooper measured them. */
+  /** Each place's changed lines no test ran and changes no test noticed, once Wooper measured them. */
   const placeGaps = createMemo(() => {
     const gaps = testGaps();
     return new Map(gaps ? places().flatMap((entry): Array<[string, PlaceGapLines]> => {
@@ -661,19 +661,19 @@ function WalkthroughView(props: Props) {
     }) : []);
   });
   const gapsOf = (id: string) => placeGaps().get(id) ?? null;
-  /** The file a place's code shows from: places.patch, or diff.patch for a review from before Whooper saved it. */
+  /** The file a place's code shows from: places.patch, or diff.patch for a review from before Wooper saved it. */
   const codeFile = (place: Place) => fileAt(placesPatchFiles(), place.path) ?? fileAt(patchFiles(), place.path);
   /** The side of the diff a place's lines are on: the old side only in a deleted file. */
   const sideOf = (place: Place): Finding["side"] => (codeFile(place)?.type === "deleted" ? "LEFT" : "RIGHT");
   const atPlace = (finding: Finding, place: Place) =>
     finding.path === place.path && finding.side === sideOf(place) && finding.line >= place.start_line && finding.line <= place.end_line;
-  /** The IDs of each place's draft comments, Whooper's and the user's, on its file and inside its lines;
+  /** The IDs of each place's draft comments, Wooper's and the user's, on its file and inside its lines;
    * IDs, so a re-read that changes a comment keeps its card and any edit in it. */
   const placeDrafts = createMemo(() => new Map(places().map((entry): [string, string[]] => [entry.place.id, findings().filter((finding) => atPlace(finding, entry.place)).map((finding) => finding.id)])));
   const draftsAt = (id: string) => placeDrafts().get(id) ?? [];
   /** The candidates the review left out that the user hasn't included or left out since. Each shows at
    * its place, but counts as no draft comment there until the user includes or leaves it out. */
-  const untouched = createMemo(() => new Set(leftOutByWhooper(review())));
+  const untouched = createMemo(() => new Set(leftOutByWooper(review())));
   /** How many draft comments sit on a place's lines, leaving out the untouched candidates. */
   const draftCount = (id: string) => draftsAt(id).filter((finding) => !untouched().has(finding)).length;
   /** Whether Places to look offers place's suggested comment: it has one, no draft comment sits on its
@@ -760,7 +760,7 @@ function WalkthroughView(props: Props) {
   };
   /** The undo and can-break lines, under the description, when the overview has either. */
   const showRisk = () => Boolean(overview().undo || overview().can_break);
-  /** The boxes of the stack map, under them, for a PR in a stack Whooper read. */
+  /** The boxes of the stack map, under them, for a PR in a stack Wooper read. */
   const stackMap = createSameMemo(() => {
     const stack = props.store.state.shown?.stack;
     return stack ? stackEntries(stack, overview().stack_labels, review().pr) : [];
@@ -787,7 +787,7 @@ function WalkthroughView(props: Props) {
     return text ? plural(text.split(/\s+/).length, "word") : "none";
   };
   const fileCount = () => new Set(layers().flatMap((entry) => entry.files.map((file) => file.path))).size;
-  /** One file of a layer: its excerpts, with the places' marks, the open place's reason, and Whooper's
+  /** One file of a layer: its excerpts, with the places' marks, the open place's reason, and Wooper's
    * draft comments. Its Diff draws once it comes near the screen; until then it stands about as tall
    * as it will draw, without the bars above and below its code. */
   function LayerFileView(fileProps: { file: LayerFile }) {

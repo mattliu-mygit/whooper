@@ -1,4 +1,4 @@
-//! Black-box tests of whooper show --file, which prints lines of a review's changed file at its head or
+//! Black-box tests of wooper show --file, which prints lines of a review's changed file at its head or
 //! merge base from the git objects of the repo's clone, for the page's Show more lines.
 
 use std::fs;
@@ -10,10 +10,10 @@ use serde_json::{Value, json};
 const RUN: &str = "20310727T010246Z-12";
 
 /// A finished review of PR 12, whose clone and diff.patch are real: app.go's line 15 changes, old.txt
-/// is renamed to new.txt with a change, and data.bin, a binary file, changes. Returns the Whooper, the
+/// is renamed to new.txt with a change, and data.bin, a binary file, changes. Returns the Wooper, the
 /// head commit, and the merge base.
-fn review() -> (Whooper, String, String) {
-    let w = Whooper::new();
+fn review() -> (Wooper, String, String) {
+    let w = Wooper::new();
     let lines = |word: &str| {
         (1..=30)
             .map(|n| {
@@ -42,7 +42,7 @@ fn review() -> (Whooper, String, String) {
     w.git(&origin, &["commit", "--quiet", "--all", "-m", "rename"]);
     let head = w.git(&origin, &["rev-parse", "HEAD"]);
     w.git(&origin, &["checkout", "--quiet", "main"]);
-    let clone = w.root().join("cache/whooper/repos/sample-org-plain-repo");
+    let clone = w.root().join("cache/wooper/repos/sample-org-plain-repo");
     w.git(&clone, &["fetch", "--quiet", "origin", "pr-12"]);
     let run = w.finished_run(
         RUN,
@@ -59,13 +59,13 @@ fn review() -> (Whooper, String, String) {
     (w, head, merge_base)
 }
 
-fn lines(w: &Whooper, args: &[&str]) -> Value {
+fn lines(w: &Wooper, args: &[&str]) -> Value {
     let mut all = vec!["show", RUN];
     all.extend_from_slice(args);
     serde_json::from_str(&w.ok(&all)).unwrap()
 }
 
-fn refusal(w: &Whooper, args: &[&str]) -> String {
+fn refusal(w: &Wooper, args: &[&str]) -> String {
     let mut all = vec!["show", RUN];
     all.extend_from_slice(args);
     let out: Output = w.run(&all);
@@ -145,7 +145,7 @@ fn show_file_refuses_paths_outside_the_diff_bad_ranges_and_binary_files() {
     assert!(refusal(&w, &["--file", "data.bin"]).contains("data.bin at "));
     assert!(refusal(&w, &["--file", "data.bin"]).ends_with("is a binary file"));
     assert!(refusal(&w, &["--file", "app.go", "--asks"]).starts_with(
-        "usage: whooper show <run-id> [--asks [--chat <id> [--before <seq>]] [--limit <n>] | --activity | --versions | --diff <parts> | --image <n> | --capture"
+        "usage: wooper show <run-id> [--asks [--chat <id> [--before <seq>]] [--limit <n>] | --activity | --versions | --diff <parts> | --image <n> | --capture"
     ));
 }
 
@@ -160,7 +160,7 @@ fn show_file_says_why_it_cant_load_lines_of_an_old_or_pruned_review() {
     fs::write(&run_json, pruned.to_string()).unwrap();
     assert_eq!(
         refusal(&w, &["--file", "app.go", "--lines", "1-3"]),
-        "whooper-show: can't load more lines: commit cccccccccccc is not in the local copy of sample-org/plain-repo"
+        "wooper-show: can't load more lines: commit cccccccccccc is not in the local copy of sample-org/plain-repo"
     );
     // A review from before run.json named its merge base.
     let mut old = item.clone();
@@ -168,18 +168,18 @@ fn show_file_says_why_it_cant_load_lines_of_an_old_or_pruned_review() {
     fs::write(&run_json, old.to_string()).unwrap();
     assert_eq!(
         refusal(&w, &["--file", "app.go", "--side", "base"]),
-        "whooper-show: can't load more lines: the review saved no base commit"
+        "wooper-show: can't load more lines: the review saved no base commit"
     );
     // No clone at all.
     fs::write(&run_json, item.to_string()).unwrap();
-    fs::remove_dir_all(w.root().join("cache/whooper/repos")).unwrap();
+    fs::remove_dir_all(w.root().join("cache/wooper/repos")).unwrap();
     assert!(
         refusal(&w, &["--file", "app.go"])
             .contains("is not in the local copy of sample-org/plain-repo")
     );
     assert!(
         refusal(&w, &["--file", "app.go"])
-            .starts_with("whooper-show: can't load more lines: commit")
+            .starts_with("wooper-show: can't load more lines: commit")
     );
     // An unknown run.
     let out = w.run(&["show", "20310727T010246Z-99", "--file", "app.go"]);

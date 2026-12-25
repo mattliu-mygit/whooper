@@ -1,23 +1,23 @@
 //! Ask conversations on eevee-chat: each conversation the user starts from a review's Ask panel is a
 //! chat in eevee-chat's store, `<state>/chats/<id>/`, which a host keeps on an eevee session between
-//! messages, on this Mac, or on the provider the review ran on: `whooper run`'s while it runs, else
+//! messages, on this Mac, or on the provider the review ran on: `wooper run`'s while it runs, else
 //! the one the command that wrote the message starts (host_now).
 //!
 //! ```text
-//! whooper ask <run-id> <question> [--quote …] [--finding …]   new_chat + send; runs/<id>/chats.json lists it
-//! whooper ask <run-id> --chat <id> <message>                  send: runs now, or queues behind the turn
+//! wooper ask <run-id> <question> [--quote …] [--finding …]   new_chat + send; runs/<id>/chats.json lists it
+//! wooper ask <run-id> --chat <id> <message>                  send: runs now, or queues behind the turn
 //!                     --chat <id> --stop | --steer <text> | --steer-queued <qid>
 //!                     --chat <id> --queue-edit <qid> <text> | --queue-remove <qid> | --queue-resume
-//! whooper show <run-id> --asks                                 each chat in eevee-chat's format 1 (chats)
-//! whooper approval <run-id> <request> <option> --chat <id>     answer_text / answer_apply, confirmed (src/answer.rs)
-//! whooper run                                                  Host: eevee_chat::host::run, CONCURRENCY at once
-//! whooper chat-host                                            the same until no chat has work (host_now)
+//! wooper show <run-id> --asks                                 each chat in eevee-chat's format 1 (chats)
+//! wooper approval <run-id> <request> <option> --chat <id>     answer_text / answer_apply, confirmed (src/answer.rs)
+//! wooper run                                                  Host: eevee_chat::host::run, CONCURRENCY at once
+//! wooper chat-host                                            the same until no chat has work (host_now)
 //!   Asks::open, as a chat's session opens, a Plan of, on this Mac (equip):
 //!     the conversation's checkout folder (src/ask_workspace.rs, key chat-<id>)
 //!     the review's instructions (prompts/ask.md, its record, the quote, the finding, the stack)
 //!     the ask's run on its AI (src/agent/chat.rs): Claude's auto mode, Devin's smart mode, or
 //!       Codex's workspace-write sandbox, with a GitHub reader of its own
-//!     tools: `whooper mcp`, the GitHub reads of src/ask_tools.rs, through that reader
+//!     tools: `wooper mcp`, the GitHub reads of src/ask_tools.rs, through that reader
 //!     keep: UntilTurnEnds, so a turn that ends with nothing waiting closes its session
 //!   or, about a review that ran on a provider, while it still can run there (equip_on):
 //!     an environment from the review's snapshot (src/swarm_place.rs), set up again when it is gone
@@ -37,7 +37,7 @@
 //! answers (src/answer.rs).
 //!
 //! A swarm agent's, a capture's, and the fix agent's conversation are chats too, each of which
-//! Whooper starts with its brief (start_job) and whose session's close Whooper acts on, collecting
+//! Wooper starts with its brief (start_job) and whose session's close Wooper acts on, collecting
 //! frames or fixes and freeing a review's slot (Asks::closed).
 //!
 //! A chat on this Mac holds its checkout folder only while a turn runs, as an ask held it while it
@@ -80,12 +80,12 @@ use eevee_chat::tools::ToolServer;
 use eevee_chat::{ChatId, Closed, Keep, Opening, Plan, Product, actions, host};
 use serde_json::{Value, json};
 
-use crate::config::Whooper;
+use crate::config::Wooper;
 use crate::fsx::{self, Exit, Result};
 use crate::proc;
 
-/// The name the agent knows Whooper's tools by: mcp__whooper__github_read.
-pub const SERVER: &str = "whooper";
+/// The name the agent knows Wooper's tools by: mcp__wooper__github_read.
+pub const SERVER: &str = "wooper";
 
 /// The run folder's list of its chats, oldest first: [{"id": …, "started_at": …}].
 const LIST: &str = "chats.json";
@@ -100,30 +100,30 @@ pub const READER: &str = "github-reader";
 /// ever wait on each other.
 const CONCURRENCY: usize = 4;
 
-/// The file in Whooper's state that the host a command starts appends what it prints to
+/// The file in Wooper's state that the host a command starts appends what it prints to
 /// (host_now): the chats' own errors are in each chat.
 const HOST_LOG: &str = "chat-host.log";
 
 fn die(message: impl Into<String>) -> Exit {
-    Exit::new(1, format!("whooper-ask: {}", message.into()))
+    Exit::new(1, format!("wooper-ask: {}", message.into()))
 }
 
 fn failed(e: eevee_chat::Error) -> Exit {
     die(e.message)
 }
 
-/// eevee-chat's store in Whooper's state, `<state>/chats/`.
+/// eevee-chat's store in Wooper's state, `<state>/chats/`.
 pub fn store(state: &Path) -> Result<FileStore> {
     FileStore::new(state).map_err(failed)
 }
 
-/// What a chat is for: a question the user asked, or a job Whooper starts with a brief of its own and
+/// What a chat is for: a question the user asked, or a job Wooper starts with a brief of its own and
 /// acts on as each of its sessions closes (Asks::closed).
 #[derive(Clone, Debug, PartialEq)]
 pub enum Kind {
     Ask,
     /// A swarm agent, which tries to break the PR from the angle (src/swarm.rs): on the provider
-    /// eevee's config names for `[whooper] swarm`, at its AI's review_level, else on this Mac as an
+    /// eevee's config names for `[wooper] swarm`, at its AI's review_level, else on this Mac as an
     /// ask runs.
     Swarm {
         angle: String,
@@ -153,7 +153,7 @@ impl Kind {
 #[derive(Clone, Debug, PartialEq)]
 pub struct Settings {
     pub run_id: String,
-    /// The AI the conversation runs on, chosen as it starts (Whooper::agent).
+    /// The AI the conversation runs on, chosen as it starts (Wooper::agent).
     pub agent: String,
     pub kind: Kind,
     /// A job's model, its AI's own default for None, and its time limit in minutes, [ask]
@@ -168,7 +168,7 @@ pub struct Settings {
     /// this Mac.
     pub provider: Option<String>,
     /// On a provider, the ask number the conversation took (ask::take_number), which its
-    /// environments' labels carry, so whooper clean --ask and the end of its use find them.
+    /// environments' labels carry, so wooper clean --ask and the end of its use find them.
     pub ask: Option<u64>,
 }
 
@@ -225,12 +225,12 @@ impl Settings {
     }
 }
 
-/// The line the confirmation of each answer names the chat by: "Whooper review: owner/repo#123".
+/// The line the confirmation of each answer names the chat by: "Wooper review: owner/repo#123".
 pub fn context(run: &Path, run_id: &str) -> String {
     let ran = fsx::read_json(&run.join("run.json")).unwrap_or_default();
     match (ran["repo"].as_str(), ran["pr"].as_i64()) {
-        (Some(repo), Some(pr)) => format!("Whooper review: {repo}#{pr}"),
-        _ => format!("Whooper review: {run_id}"),
+        (Some(repo), Some(pr)) => format!("Wooper review: {repo}#{pr}"),
+        _ => format!("Wooper review: {run_id}"),
     }
 }
 
@@ -306,7 +306,7 @@ pub fn start(
     told(&store, &chat, wait, as_json)
 }
 
-/// A job Whooper starts as a chat (start_job): its kind, and the AI, model, and time limit it runs
+/// A job Wooper starts as a chat (start_job): its kind, and the AI, model, and time limit it runs
 /// on, which its chat keeps for every later turn.
 pub struct Job {
     pub kind: Kind,
@@ -329,7 +329,7 @@ pub fn start_job(state: &Path, run: &Path, run_id: &str, job: Job, brief: &str) 
         )));
     }
     if crate::agent::Agent::from_name(&job.agent).is_none() {
-        return Err(die(format!("Whooper cannot run {}", job.agent)));
+        return Err(die(format!("Wooper cannot run {}", job.agent)));
     }
     let store = store(state)?;
     let fixer = (job.kind == Kind::Fixes)
@@ -391,7 +391,7 @@ pub struct JobChat {
 /// The file in a job chat's folder that names the host process whose session will collect what the
 /// turn made (Asks::closed), from the moment its session opens until it closed; a process that is
 /// gone, as one that crashed, collects nothing, so the job reads as ended.
-const COLLECTING: &str = "whooper-collecting";
+const COLLECTING: &str = "wooper-collecting";
 
 /// The run's chats of jobs, oldest first.
 pub fn jobs(state: &Path, run: &Path) -> Vec<JobChat> {
@@ -450,7 +450,7 @@ fn told(store: &FileStore, chat: &ChatId, wait: bool, as_json: bool) -> Result<(
             fsx::pretty(&json!({"chat": chat.as_str(), "state": read(store, chat)?}))
         );
     } else {
-        println!("chat {chat}: whooper show <run-id> --asks shows its answer as it comes");
+        println!("chat {chat}: wooper show <run-id> --asks shows its answer as it comes");
     }
     Ok(())
 }
@@ -463,7 +463,7 @@ fn read(store: &FileStore, chat: &ChatId) -> Result<Value> {
 
 /// Waits until the turn of the chat's last message ends, and prints its answer, the agent's last
 /// message, or the chat with as_json. A turn that failed or was stopped fails with why, and one that
-/// waits on the user's answer fails saying so. whooper run's host, or the one host_now started,
+/// waits on the user's answer fails saying so. wooper run's host, or the one host_now started,
 /// runs the turn.
 fn waited(store: &FileStore, chat: &ChatId, as_json: bool) -> Result<()> {
     let sent = actions::read(store, chat).map_err(failed)?.items.len();
@@ -472,7 +472,7 @@ fn waited(store: &FileStore, chat: &ChatId, as_json: bool) -> Result<()> {
         let now = actions::read(store, chat).map_err(failed)?;
         if now.status == Status::NeedsYou {
             return Err(die(format!(
-                "chat {chat}'s turn waits on your answer to what its agent asks: whooper show <run-id> --asks lists it, and whooper approval <run-id> <request> <option> --chat {chat} answers it"
+                "chat {chat}'s turn waits on your answer to what its agent asks: wooper show <run-id> --asks lists it, and wooper approval <run-id> <request> <option> --chat {chat} answers it"
             )));
         }
         let ended = (now.status == Status::Idle)
@@ -520,14 +520,14 @@ fn waited(store: &FileStore, chat: &ChatId, as_json: bool) -> Result<()> {
     }
 }
 
-/// whooper ask <run-id> --chat <id> …: what the user does to a conversation (the module's list).
+/// wooper ask <run-id> --chat <id> …: what the user does to a conversation (the module's list).
 pub fn command(state: &Path, run_id: &str, args: &[String]) -> Result<()> {
     let usage = || {
         die(
-            "usage: whooper ask <run-id> --chat <id> (<message> [--wait] | --stop | --steer <text> | --steer-queued <queued-id> | --queue-edit <queued-id> <text> | --queue-remove <queued-id> | --queue-resume) [--json]",
+            "usage: wooper ask <run-id> --chat <id> (<message> [--wait] | --stop | --steer <text> | --steer-queued <queued-id> | --queue-edit <queued-id> <text> | --queue-remove <queued-id> | --queue-resume) [--json]",
         )
     };
-    let run = crate::status::run_dir(state, run_id, "whooper-ask")?;
+    let run = crate::status::run_dir(state, run_id, "wooper-ask")?;
     let (mut chat, mut rest, mut wait, mut as_json) = (None, Vec::new(), false, false);
     let mut words = args.iter();
     while let Some(arg) = words.next() {
@@ -562,7 +562,7 @@ pub fn command(state: &Path, run_id: &str, args: &[String]) -> Result<()> {
     told(&store, &chat, wait && sent, as_json)
 }
 
-/// The review's chats for whooper show --asks: each with its settings, context, and a window of the
+/// The review's chats for wooper show --asks: each with its settings, context, and a window of the
 /// chat in format 1 (eevee-chat's ChatWindow: `items` holds only `window`'s, with `first_seq`,
 /// `has_older`, `has_newer`, and `total`), oldest first; with `only`, that chat alone. A chat the
 /// store no longer has is left out. An Ask conversation whose window leaves out its first item also
@@ -626,8 +626,8 @@ struct Collects {
     marker: PathBuf,
 }
 
-/// Whooper's Ask conversations, as eevee-chat's host runs them: each session opens with equip's
-/// spec and Whooper's tools, and closes once its turn ends, letting its folder and reader go; or,
+/// Wooper's Ask conversations, as eevee-chat's host runs them: each session opens with equip's
+/// spec and Wooper's tools, and closes once its turn ends, letting its folder and reader go; or,
 /// about a review that ran on a provider, with equip_on's, kept until it sits idle.
 struct Asks {
     state: PathBuf,
@@ -639,7 +639,7 @@ struct Asks {
 
 impl Product for Asks {
     /// On the provider the chat's settings name, while it can still run there (ask_place::on),
-    /// equip_on's plan; else equip's spec, with Whooper's tools, kept only while a turn runs, as
+    /// equip_on's plan; else equip's spec, with Wooper's tools, kept only while a turn runs, as
     /// an ask held its folder only while it ran, saying why it no longer runs on the provider.
     fn open(&self, opening: &Opening) -> std::result::Result<Plan, String> {
         // A session that opens again, after its resume failed, drops what it held before, its
@@ -652,36 +652,36 @@ impl Product for Asks {
         drop(held);
         let settings = Settings::of(opening.settings)
             .ok_or_else(|| "the chat's settings name no review or AI".to_string())?;
-        let mut whooper = Whooper::load().map_err(said)?;
+        let mut wooper = Wooper::load().map_err(said)?;
         // A job runs on the model and time limit it started with, which its chat keeps.
         if let Some(model) = &settings.model {
-            whooper.set_agent_setting(&settings.agent, "ask_model", model);
+            wooper.set_agent_setting(&settings.agent, "ask_model", model);
         }
         if let Some(minutes) = settings.minutes {
-            whooper.limits.ask = minutes;
+            wooper.limits.ask = minutes;
         }
         let run =
-            crate::status::run_dir(&self.state, &settings.run_id, "whooper-ask").map_err(said)?;
+            crate::status::run_dir(&self.state, &settings.run_id, "wooper-ask").map_err(said)?;
         let mut away = None;
         let chosen = match (&settings.kind, &settings.provider) {
             (Kind::Ask, Some(name)) => {
                 let place =
-                    crate::ask_place::on(&whooper, &run, name, opening.resuming).map_err(said)?;
+                    crate::ask_place::on(&wooper, &run, name, opening.resuming).map_err(said)?;
                 away = place.why_here;
                 place.provider
             }
             (Kind::Swarm { .. }, _) => {
-                crate::swarm_place::place(&whooper, &run, &settings.agent).map_err(said)?
+                crate::swarm_place::place(&wooper, &run, &settings.agent).map_err(said)?
             }
             _ => None,
         };
         if let Some(chosen) = chosen {
-            let (plan, equipment) = self.equip_on(&whooper, &run, &settings, chosen, opening)?;
+            let (plan, equipment) = self.equip_on(&wooper, &run, &settings, chosen, opening)?;
             self.hold(opening.chat, equipment);
             return Ok(plan);
         }
         let (spec, equipment) =
-            equip(&self.store, opening.chat, &whooper, &run, &settings).map_err(said)?;
+            equip(&self.store, opening.chat, &wooper, &run, &settings).map_err(said)?;
         self.hold(opening.chat, equipment);
         let mut plan = Plan::new(spec);
         plan.tools = vec![self.tools.clone()];
@@ -719,7 +719,7 @@ impl Product for Asks {
                 Kind::Capture { n } => {
                     let into = crate::capture::folder(&collects.run, n);
                     if let Err(why) = crate::capture::collect(&workspace.head(), &into) {
-                        eprintln!("whooper-ask: kept none of capture {n}'s frames: {why}");
+                        eprintln!("wooper-ask: kept none of capture {n}'s frames: {why}");
                     }
                 }
                 Kind::Fixes => {
@@ -732,9 +732,9 @@ impl Product for Asks {
         }
         if let Some(workspace) = held.workspace.take() {
             if why == Closed::Stopped
-                && let Ok(whooper) = Whooper::load()
+                && let Ok(wooper) = Wooper::load()
             {
-                workspace.tear_down(&whooper);
+                workspace.tear_down(&wooper);
             }
             workspace.done();
         }
@@ -779,7 +779,7 @@ impl Asks {
     /// without the conversation's saved session.
     fn equip_on(
         &self,
-        whooper: &Whooper,
+        wooper: &Wooper,
         run: &Path,
         settings: &Settings,
         chosen: crate::config::ReviewPlace,
@@ -814,14 +814,14 @@ impl Asks {
         let restore = carry.restore;
         (opening.progress)(&format!("Starting an environment on provider {name}"));
         let staging = tempfile::tempdir().map_err(io)?;
-        let limit = Duration::from_secs_f64(whooper.limits.ask * 60.0);
+        let limit = Duration::from_secs_f64(wooper.limits.ask * 60.0);
         let work = staging.path().join("place");
         let deadline = std::time::Instant::now() + limit;
         let placed = match &settings.kind {
             // A swarm agent runs from the swarm's snapshot, which the first of them makes when
             // there is none, at its AI's review_level (agent::once::ask_level).
             Kind::Swarm { angle } => crate::swarm_place::start(
-                whooper,
+                wooper,
                 chosen,
                 &settings.agent,
                 run,
@@ -833,7 +833,7 @@ impl Asks {
                 opening.progress,
             ),
             _ => crate::swarm_place::start_ask(
-                whooper,
+                wooper,
                 chosen,
                 &settings.agent,
                 run,
@@ -845,20 +845,20 @@ impl Asks {
             ),
         }
         .map_err(said)?;
-        // A stop of whooper run starts whooper clean --ask once the use ends, after the
+        // A stop of wooper run starts wooper clean --ask once the use ends, after the
         // session's last save, rather than as the stop comes, which would cut the save short.
         placed.reap_at_end();
         let section = crate::swarm_place::prompt_section(
             &placed.provider,
             placed.start,
             placed.setup_log,
-            whooper.limits.provider_idle,
+            wooper.limits.provider_idle,
         );
-        let instructions = instructions(whooper, settings, run, &section, false).map_err(said)?;
+        let instructions = instructions(wooper, settings, run, &section, false).map_err(said)?;
         let transcripts = folder.join("transcript");
         fs::create_dir_all(&transcripts).map_err(io)?;
         let (spec, reader) = crate::agent::chat::provider_spec(
-            whooper,
+            wooper,
             &settings.agent,
             &crate::agent::chat::ProviderAsk {
                 run,
@@ -888,7 +888,7 @@ impl Asks {
             told.push(STALE.map(str::to_string));
         }
         let mut plan = Plan::new(spec);
-        plan.keep = Keep::UntilIdle(Duration::from_secs_f64(whooper.limits.provider_idle * 60.0));
+        plan.keep = Keep::UntilIdle(Duration::from_secs_f64(wooper.limits.provider_idle * 60.0));
         plan.close_on_stop = true;
         plan.notes = std::iter::once(format!(
             "Working in an environment on provider {name}, which stays while the conversation goes on."
@@ -915,12 +915,12 @@ impl Asks {
 /// What failed, as a chat's turn shows it: e's message without the command's name.
 fn said(e: Exit) -> String {
     e.message
-        .trim_start_matches("whooper-ask: ")
-        .trim_start_matches("whooper-review: ")
+        .trim_start_matches("wooper-ask: ")
+        .trim_start_matches("wooper-review: ")
         .to_string()
 }
 
-/// The host of the Ask conversations, on a thread of whooper run's own, until stop.
+/// The host of the Ask conversations, on a thread of wooper run's own, until stop.
 pub struct Host {
     stop: Arc<AtomicBool>,
     thread: Option<std::thread::JoinHandle<()>>,
@@ -956,11 +956,11 @@ impl Drop for Host {
     }
 }
 
-/// whooper run's host, which a restart in place and the end of whooper run stop (stop_host), a
+/// wooper run's host, which a restart in place and the end of wooper run stop (stop_host), a
 /// signal's stop among them.
 static HOST: Mutex<Option<Host>> = Mutex::new(None);
 
-/// Starts whooper run's host of the Ask conversations.
+/// Starts wooper run's host of the Ask conversations.
 pub fn start_host(state: &Path) {
     let mut host = HOST.lock().unwrap_or_else(|p| p.into_inner());
     if host.is_none() {
@@ -968,24 +968,24 @@ pub fn start_host(state: &Path) {
     }
 }
 
-/// Stops whooper run's host, if it runs: each running turn ends with a note, its queue held, and
+/// Stops wooper run's host, if it runs: each running turn ends with a note, its queue held, and
 /// each chat's folder and reader go (Asks::closed).
 pub fn stop_host() {
     let host = HOST.lock().unwrap_or_else(|p| p.into_inner()).take();
     drop(host);
 }
 
-/// The thread's body: runs the chats, CONCURRENCY at once, with Whooper's tools, once no command's
+/// The thread's body: runs the chats, CONCURRENCY at once, with Wooper's tools, once no command's
 /// host serves them (host_now), until stop.
 fn serve(state: &Path, stop: &AtomicBool) {
     if let Err(e) = serve_until(state, host::Until::Stopped, stop) {
-        eprintln!("whooper-run: Ask conversations stopped: {}", e.message);
+        eprintln!("wooper-run: Ask conversations stopped: {}", e.message);
     }
 }
 
-/// Has the store's chats served now, as a command that just wrote to a chat must, since whooper run
-/// may not run: starts `whooper chat-host` apart from this command (proc::spawn_apart), which serves
-/// them until none has work, unless a host, whooper run's or another command's, serves them already
+/// Has the store's chats served now, as a command that just wrote to a chat must, since wooper run
+/// may not run: starts `wooper chat-host` apart from this command (proc::spawn_apart), which serves
+/// them until none has work, unless a host, wooper run's or another command's, serves them already
 /// (eevee_chat::host::run with Until::Idle). It runs apart so that the command returns at once and a
 /// stop of the command doesn't stop the turns; a command that waits for the answer reads the store
 /// meanwhile (waited).
@@ -994,15 +994,15 @@ pub fn host_now(state: &Path) -> Result<()> {
     Ok(())
 }
 
-/// The folder in Whooper's state that holds an empty file named by the process ID of each
-/// `whooper chat-host` while it runs, so the Processes tab lists it as this state's
+/// The folder in Wooper's state that holds an empty file named by the process ID of each
+/// `wooper chat-host` while it runs, so the Processes tab lists it as this state's
 /// (src/processes.rs).
 pub const HOSTS: &str = "chat-hosts";
 
-/// whooper chat-host: serves the store's chats until none has work, or a signal stops it, unless
+/// wooper chat-host: serves the store's chats until none has work, or a signal stops it, unless
 /// another process hosts them (host_now), which ends it at once.
 pub fn chat_host() -> Result<()> {
-    let state = Whooper::load()?.state;
+    let state = Wooper::load()?.state;
     let stop = eevee_os::signals::catch();
     let mine = state.join(HOSTS).join(std::process::id().to_string());
     fs::create_dir_all(state.join(HOSTS))?;
@@ -1021,7 +1021,7 @@ pub fn chat_host() -> Result<()> {
     served.map(|_| ())
 }
 
-/// Serves the store's chats, CONCURRENCY at once, with Whooper's tools, for as long as until says,
+/// Serves the store's chats, CONCURRENCY at once, with Wooper's tools, for as long as until says,
 /// once this process holds the store's host lock (eevee_chat::host::run).
 fn serve_until(state: &Path, until: host::Until, stop: &AtomicBool) -> Result<host::Hosted> {
     let store = store(state)?;
@@ -1031,7 +1031,7 @@ fn serve_until(state: &Path, until: host::Until, stop: &AtomicBool) -> Result<ho
         tools: ToolServer {
             name: SERVER.into(),
             command: vec![
-                fsx::me().map_or_else(|_| "whooper".into(), |me| me.display().to_string()),
+                fsx::me().map_or_else(|_| "wooper".into(), |me| me.display().to_string()),
                 "mcp".into(),
                 "--state".into(),
                 state.display().to_string(),
@@ -1054,11 +1054,11 @@ fn serve_until(state: &Path, until: host::Until, stop: &AtomicBool) -> Result<ho
 fn equip(
     store: &FileStore,
     chat: &ChatId,
-    whooper: &Whooper,
+    wooper: &Wooper,
     run: &Path,
     settings: &Settings,
 ) -> Result<(eevee::spec::RunSpec, Equipment)> {
-    let state = &whooper.state;
+    let state = &wooper.state;
     let fix = settings.kind == Kind::Fixes;
     let ran = fsx::read_json(&run.join("run.json")).unwrap_or_default();
     let text = |key: &str| ran[key].as_str().filter(|t| !t.is_empty());
@@ -1068,7 +1068,7 @@ fn equip(
     };
     let taken = match (text("repo"), text("head_sha"), text("merge_base")) {
         (Some(repo), Some(head), Some(base)) => crate::ask_workspace::take(
-            whooper,
+            wooper,
             repo,
             run,
             &settings.run_id,
@@ -1087,7 +1087,7 @@ fn equip(
             workspace
         })
         .map_err(|e| {
-            let message = e.message.trim_start_matches("whooper: ").trim();
+            let message = e.message.trim_start_matches("wooper: ").trim();
             if message.is_empty() {
                 format!("git could not check out {head} and {base}")
             } else {
@@ -1098,19 +1098,19 @@ fn equip(
     };
     crate::proc::check()?;
     let has_setup = text("repo")
-        .and_then(|repo| whooper.repo(repo).ok())
+        .and_then(|repo| wooper.repo(repo).ok())
         .is_some_and(|r| r.setup.is_some());
     let section = crate::ask_workspace::prompt_section(&taken, has_setup);
-    let instructions = instructions(whooper, settings, run, &section, true)?;
+    let instructions = instructions(wooper, settings, run, &section, true)?;
     let workspace = taken.ok();
     let folder = store.folder(chat);
     let scratch = folder.join("tmp");
     fs::create_dir_all(&scratch)?;
     let mut env = vec![
         ("GIT_TERMINAL_PROMPT".to_string(), "0".to_string()),
-        ("WHOOPER_RUN".into(), run.display().to_string()),
+        ("WOOPER_RUN".into(), run.display().to_string()),
         ("TMPDIR".into(), scratch.display().to_string()),
-        ("GOCACHE".into(), whooper.go_cache().display().to_string()),
+        ("GOCACHE".into(), wooper.go_cache().display().to_string()),
     ];
     if let Some(w) = &workspace {
         env.push((
@@ -1121,7 +1121,7 @@ fn equip(
     let transcripts = folder.join("transcript");
     fs::create_dir_all(&transcripts)?;
     let (mut spec, kept) = crate::agent::chat::spec(
-        whooper,
+        wooper,
         &settings.agent,
         &crate::agent::chat::ChatAsk {
             run,
@@ -1129,7 +1129,7 @@ fn equip(
             instructions: &instructions,
             files: &folder.join("files"),
             env: &env,
-            limit: Duration::from_secs_f64(whooper.limits.ask * 60.0),
+            limit: Duration::from_secs_f64(wooper.limits.ask * 60.0),
             transcripts: &transcripts,
             reads: folder.join("github-reads.jsonl"),
             fix,
@@ -1162,8 +1162,8 @@ fn equip(
     ))
 }
 
-/// Denies the agent's file tools Whooper's chats folder, where its approvals and their answers
-/// wait, as deny.rs denies a review's agent Whooper's state: an agent that could write an answer
+/// Denies the agent's file tools Wooper's chats folder, where its approvals and their answers
+/// wait, as deny.rs denies a review's agent Wooper's state: an agent that could write an answer
 /// could approve its own call. Codex has no rules by path; its sandbox keeps its writes out.
 fn keep_out_of_state(spec: &mut eevee::spec::RunSpec, chats: &Path) {
     let chats = chats.display();
@@ -1185,10 +1185,10 @@ fn keep_out_of_state(spec: &mut eevee::spec::RunSpec, chats: &Path) {
 /// The instructions a chat's session starts with: an ask's prompt (prompts/ask.md and the review's
 /// record, the finding and the quote the conversation is about, and the drafts), then its workspace
 /// section, and the PR's stack, without the question, which comes as the user's message; with
-/// tools, what Whooper's own tools read (src/ask_tools.rs), which a session on a provider has none
+/// tools, what Wooper's own tools read (src/ask_tools.rs), which a session on a provider has none
 /// of, reading GitHub with ask-read alone.
 fn instructions(
-    whooper: &Whooper,
+    wooper: &Wooper,
     settings: &Settings,
     run: &Path,
     section: &str,
@@ -1199,13 +1199,13 @@ fn instructions(
         quote: settings.quote.as_deref(),
         from: settings.from.as_deref(),
     };
-    let asked = crate::prompt::ask(whooper, &settings.agent, run, "", &context)?;
+    let asked = crate::prompt::ask(wooper, &settings.agent, run, "", &context)?;
     let asked = asked
         .strip_suffix("\n## The question\n\n\n")
         .unwrap_or(&asked);
     let tools = match tools {
         true => {
-            " Whooper's own tools read GitHub for you too, without asking: `github_read` runs what `ask-read github` runs, `pr_checkout` what `ask-read pr` does, and `git_read` what `ask-read git` runs."
+            " Wooper's own tools read GitHub for you too, without asking: `github_read` runs what `ask-read github` runs, `pr_checkout` what `ask-read pr` does, and `git_read` what `ask-read git` runs."
         }
         false => "",
     };

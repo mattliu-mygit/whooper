@@ -24,7 +24,7 @@ fn finding(id: &str, line: i64, kind: &str) -> Value {
 /// the fix agent logs its checkout's commits, fixes line 1, and line 2 on top of it when the fakes'
 /// folder holds `chain`, and lists those with the fixes it found listed; it waits while it holds `hold`, and fails to start when the test's folder
 /// holds `no-asks`, whose setup script leaves a folder where the run's chats.json goes. Returns the review's output, its run folder, and the scripts' log.
-fn reviewed(w: &Whooper, auto: bool, findings: Value) -> (Output, PathBuf, PathBuf) {
+fn reviewed(w: &Wooper, auto: bool, findings: Value) -> (Output, PathBuf, PathBuf) {
     if auto {
         w.set_config("[fixes]\nauto = false\n", "[fixes]\nauto = true\n");
     }
@@ -41,7 +41,7 @@ fn reviewed(w: &Whooper, auto: bool, findings: Value) -> (Output, PathBuf, PathB
     script(
         &w.config.with_file_name("setup.sh"),
         &format!(
-            "mkdir -p \"$WHOOPER_HEAD/node_modules\" && touch \"$WHOOPER_HEAD/node_modules/marker\"\necho DB_URL=postgres://x >> \"$WHOOPER_SETUP_ENV\"\necho setup >> '{}'\n[ ! -e '{}' ] || mkdir -p \"$WHOOPER_RUN/chats.json\"",
+            "mkdir -p \"$WOOPER_HEAD/node_modules\" && touch \"$WOOPER_HEAD/node_modules/marker\"\necho DB_URL=postgres://x >> \"$WOOPER_SETUP_ENV\"\necho setup >> '{}'\n[ ! -e '{}' ] || mkdir -p \"$WOOPER_RUN/chats.json\"",
             log.display(),
             w.root().join("no-asks").display()
         ),
@@ -49,7 +49,7 @@ fn reviewed(w: &Whooper, auto: bool, findings: Value) -> (Output, PathBuf, PathB
     script(
         &w.config.with_file_name("teardown.sh"),
         &format!(
-            "echo \"teardown $WHOOPER_HEAD $DB_URL\" >> '{}'",
+            "echo \"teardown $WOOPER_HEAD $DB_URL\" >> '{}'",
             log.display()
         ),
     );
@@ -81,10 +81,10 @@ case "$PWD" in
       git -c user.name=t -c user.email=t@example.com commit -qam "Fix: Line 2"
       fixes="$fixes"', {"comment": "2", "status": "fixed", "reason": "Capitalized it.", "commit": "'$(git rev-parse HEAD)'"}'
     fi
-    # The fixes Whooper restored, listed again as they are.
-    [ -f .whooper-fixes/fixes.json ] && fixes="$(tr -d '\n' < .whooper-fixes/fixes.json | sed -e 's/^\[//' -e 's/\]$//'), $fixes"
-    mkdir -p .whooper-fixes
-    printf '[%s]' "$fixes" > .whooper-fixes/fixes.json ;;
+    # The fixes Wooper restored, listed again as they are.
+    [ -f .wooper-fixes/fixes.json ] && fixes="$(tr -d '\n' < .wooper-fixes/fixes.json | sed -e 's/^\[//' -e 's/\]$//'), $fixes"
+    mkdir -p .wooper-fixes
+    printf '[%s]' "$fixes" > .wooper-fixes/fixes.json ;;
 esac"#,
     );
     let out = w.run(&["review", item.to_str().unwrap()]);
@@ -97,7 +97,7 @@ fn err(out: &Output) -> String {
 }
 
 /// The PR's record of the review of its head.
-fn record(w: &Whooper, run: &Path) -> Value {
+fn record(w: &Wooper, run: &Path) -> Value {
     let head = read_json(&run.join("run.json"))["head_sha"]
         .as_str()
         .unwrap()
@@ -112,18 +112,18 @@ fn run_id(run: &Path) -> String {
 }
 
 /// Run's fixes once its fix agent ended its turn (fixes::fixed_in).
-fn fixed(w: &Whooper, run: &Path) -> Value {
+fn fixed(w: &Wooper, run: &Path) -> Value {
     crate::fixes::fixed_in(w, &run_id(run))
 }
 
-fn checkouts(w: &Whooper) -> PathBuf {
+fn checkouts(w: &Wooper) -> PathBuf {
     w.root()
-        .join("cache/whooper/checkouts/sample-org-plain-repo")
+        .join("cache/wooper/checkouts/sample-org-plain-repo")
 }
 
 #[test]
 fn a_review_starts_fixes_for_its_included_comments() {
-    let w = Whooper::new();
+    let w = Wooper::new();
     let mut findings = nit_and_question();
     findings
         .as_array_mut()
@@ -165,7 +165,7 @@ fn a_review_starts_fixes_for_its_included_comments() {
     assert_eq!(fs::read_to_string(&log).unwrap(), "setup\n");
     let setup = &read_json(&folder.join("ask.json"))["setup"]["env"];
     assert_eq!(setup["DB_URL"], "postgres://x", "{setup}");
-    assert_eq!(setup["WHOOPER_HEAD"], head.display().to_string(), "{setup}");
+    assert_eq!(setup["WOOPER_HEAD"], head.display().to_string(), "{setup}");
 
     let shown: Value = serde_json::from_str(&w.ok(&["show", &run_id(&run)])).unwrap();
     assert_eq!(shown["fixes"]["jobs"][0]["status"], "done", "{shown}");
@@ -180,7 +180,7 @@ fn a_review_starts_fixes_for_its_included_comments() {
 
 #[test]
 fn no_automatic_fixes_when_off_or_nothing_to_fix() {
-    let w = Whooper::new();
+    let w = Wooper::new();
     let (out, run, log) = reviewed(&w, false, nit_and_question());
     assert!(out.status.success(), "{}", err(&out));
     assert_eq!(record(&w, &run)["status"], "done");
@@ -189,7 +189,7 @@ fn no_automatic_fixes_when_off_or_nothing_to_fix() {
     assert!(fs::read_to_string(&log).unwrap().contains("teardown"));
     assert!(checkouts(&w).join("0/head").is_dir());
 
-    let w = Whooper::new();
+    let w = Wooper::new();
     let (out, run, _) = reviewed(
         &w,
         true,
@@ -203,7 +203,7 @@ fn no_automatic_fixes_when_off_or_nothing_to_fix() {
 
 #[test]
 fn generate_fixes_is_refused_while_the_automatic_fixer_runs() {
-    let w = Whooper::new();
+    let w = Wooper::new();
     fs::write(w.fakes.join("hold"), "").unwrap();
     let (out, run, _) = reviewed(&w, true, nit_and_question());
     assert!(out.status.success(), "{}", err(&out));
@@ -221,7 +221,7 @@ fn generate_fixes_is_refused_while_the_automatic_fixer_runs() {
 
 #[test]
 fn a_review_with_every_swarm_folder_held_still_finishes() {
-    let w = Whooper::new();
+    let w = Wooper::new();
     let held: Vec<fs::File> = (0..6)
         .map(|n| {
             let folder = checkouts(&w).join(format!("swarm-{n}"));
@@ -235,7 +235,7 @@ fn a_review_with_every_swarm_folder_held_still_finishes() {
     let (out, run, log) = reviewed(&w, true, nit_and_question());
     assert!(out.status.success(), "{}", err(&out));
     assert!(
-        err(&out).contains("whooper-review: no automatic fixes in the review's checkout: every swarm checkout folder of sample-org/plain-repo is in use"),
+        err(&out).contains("wooper-review: no automatic fixes in the review's checkout: every swarm checkout folder of sample-org/plain-repo is in use"),
         "{}",
         err(&out)
     );
@@ -251,7 +251,7 @@ fn a_review_with_every_swarm_folder_held_still_finishes() {
 
 #[test]
 fn a_checkout_handed_to_a_fixer_that_failed_to_start_is_let_go_at_once() {
-    let w = Whooper::new();
+    let w = Wooper::new();
     fs::write(w.root().join("no-asks"), "").unwrap();
     let (out, run, log) = reviewed(&w, true, nit_and_question());
     assert!(out.status.success(), "{}", err(&out));
@@ -285,7 +285,7 @@ fn a_checkout_handed_to_a_fixer_that_failed_to_start_is_let_go_at_once() {
 
 #[test]
 fn a_new_head_is_reviewed_while_the_last_reviews_fixer_still_runs() {
-    let w = Whooper::new();
+    let w = Wooper::new();
     fs::write(w.fakes.join("hold"), "").unwrap();
     let (out, first, _) = reviewed(&w, true, nit_and_question());
     assert!(out.status.success(), "{}", err(&out));
@@ -338,7 +338,7 @@ fn a_review_on_a_provider_starts_its_fixes_in_a_swarm_folder_on_this_mac() {
         "[agents.claude]\n",
         "[agents.claude]\nfixes_level = \"auto\"\n",
     );
-    p.w.fake_claude(r#"cat > /dev/null; echo '# Log' > "$FAKE_PROVIDER_ROOT$WHOOPER_RUN/log.md";"#);
+    p.w.fake_claude(r#"cat > /dev/null; echo '# Log' > "$FAKE_PROVIDER_ROOT$WOOPER_RUN/log.md";"#);
     let mut result = read_json(&p.w.fakes.join("result.json"));
     result["structured_output"]["findings"] = json!([finding("1", 1, "nit")]);
     fs::write(p.w.fakes.join("result.json"), result.to_string()).unwrap();
@@ -352,7 +352,7 @@ fn a_review_on_a_provider_starts_its_fixes_in_a_swarm_folder_on_this_mac() {
             r#"fakes="${{0%/*}}"
 case "$PWD" in */swarm-*/head) pwd >> "$fakes/cwds"; exec python3 '{}' "$@" ;; esac
 {CLAUDE_SESSION_FIRST}case "$*" in
-  *--json-schema*) cat > /dev/null; echo '# Log' > "$FAKE_PROVIDER_ROOT$WHOOPER_RUN/log.md"; cat "$fakes/result.json" ;;
+  *--json-schema*) cat > /dev/null; echo '# Log' > "$FAKE_PROVIDER_ROOT$WOOPER_RUN/log.md"; cat "$fakes/result.json" ;;
 esac"#,
             stand_ins.claude_session.display()
         ),
@@ -384,7 +384,7 @@ esac"#,
 /// Then reviews it again, finding findings, once the first review's fixer ended. Returns the review's
 /// output and run folder.
 fn reviewed_again(
-    w: &Whooper,
+    w: &Wooper,
     first: &Path,
     (rebase, at, text): (bool, usize, &str),
     findings: Value,
@@ -429,7 +429,7 @@ fn reviewed_again(
 
 #[test]
 fn a_re_review_after_a_rebase_carries_the_fixes_in_order_and_submit_pushes_them() {
-    let w = Whooper::new();
+    let w = Wooper::new();
     fs::write(w.fakes.join("chain"), "").unwrap();
     let (out, first, _) = reviewed(
         &w,
@@ -502,7 +502,7 @@ fn a_re_review_after_a_rebase_carries_the_fixes_in_order_and_submit_pushes_them(
 
 #[test]
 fn a_fix_that_no_longer_applies_is_not_carried_and_is_fixed_again() {
-    let w = Whooper::new();
+    let w = Wooper::new();
     let (out, first, _) = reviewed(&w, true, nit_and_question());
     assert!(out.status.success(), "{}", err(&out));
     // The author changed a line of 1's fix's context.
@@ -525,7 +525,7 @@ fn a_fix_that_no_longer_applies_is_not_carried_and_is_fixed_again() {
 
 #[test]
 fn a_fix_whose_dependency_no_longer_applies_is_not_carried() {
-    let w = Whooper::new();
+    let w = Wooper::new();
     fs::write(w.fakes.join("chain"), "").unwrap();
     let (out, first, _) = reviewed(
         &w,
@@ -556,7 +556,7 @@ fn a_fix_whose_dependency_no_longer_applies_is_not_carried() {
 
 #[test]
 fn the_fixer_of_a_re_review_starts_on_the_carried_fixes_and_keeps_them_carried() {
-    let w = Whooper::new();
+    let w = Wooper::new();
     let (out, first, _) = reviewed(&w, true, nit_and_question());
     assert!(out.status.success(), "{}", err(&out));
     let (out, second) = reviewed_again(&w, &first, (true, 0, ""), json!([finding("3", 4, "nit")]));

@@ -71,7 +71,7 @@ describe("a path with the home folder as ~", () => {
     // A folder whose name only starts with the home folder's is outside it.
     expect(homePath("/Users/samantha/widgets", "/Users/sam")).toBe("/Users/samantha/widgets");
     expect(homePath("/Users/Shared/widgets", "/Users/sam")).toBe("/Users/Shared/widgets");
-    // Without a home, from an older Whooper or with HOME unset, or with / for one, every path stays whole.
+    // Without a home, from an older Wooper or with HOME unset, or with / for one, every path stays whole.
     for (const home of [undefined, null, "", "/"]) expect(homePath("/Users/sam/code/widgets", home)).toBe("/Users/sam/code/widgets");
   });
 });

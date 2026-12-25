@@ -205,8 +205,8 @@ function collect(root: Element, pattern: RegExp, hidden: readonly Hidden[], obse
 }
 
 /** The highlights' names; review.css and SHADOW_CSS color them. */
-const ALL = "whooper-find";
-const CURRENT = "whooper-find-current";
+const ALL = "wooper-find";
+const CURRENT = "wooper-find-current";
 /** The same colors inside the diff's shadow roots, which the page's CSS doesn't reach: WebKit applies the
  * page's ::highlight rules there anyway, but the spec and Chromium don't, and the marked elements need them. */
 const SHADOW_CSS = `::highlight(${ALL}){background-color:var(--w-find-match);color:inherit}

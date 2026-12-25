@@ -270,7 +270,7 @@ ul {
   font-size: var(--s-size-xs);
 }
 
-/* Left out, by the user or by Whooper, so it doesn't post: a quiet edge and the raised surface in place
+/* Left out, by the user or by Wooper, so it doesn't post: a quiet edge and the raised surface in place
    of the sunken one, so it reads apart from the included cards beside its "left out" word. */
 .w-thread[data-included="no"] {
   border-inline-start-color: var(--s-border);
@@ -278,20 +278,20 @@ ul {
 }
 
 /* Left out by the user: dimmed and folded to one line, its meta, what it says, and Include. A comment
-   left out by Whooper stays whole until the user includes or leaves it out, so it reads without opening. */
+   left out by Wooper stays whole until the user includes or leaves it out, so it reads without opening. */
 .w-thread-folded {
   padding-block: 2px;
   color: var(--s-text-muted);
 }
 
-/* A left-out-by-Whooper comment's title, whole and wrapping. */
+/* A left-out-by-Wooper comment's title, whole and wrapping. */
 .w-thread-title {
   margin: 0;
   font-weight: var(--s-weight-medium);
   overflow-wrap: anywhere;
 }
 
-/* A long left-out-by-Whooper comment cut to about 3 lines, the last fading out; Show all opens it. */
+/* A long left-out-by-Wooper comment cut to about 3 lines, the last fading out; Show all opens it. */
 .w-thread-body[data-clip] {
   max-block-size: 4lh;
   overflow: hidden;
@@ -468,7 +468,7 @@ ul {
   inline-size: 100%;
 }
 
-/* whooper-submit's refusal, one line per reason as it wrote them. */
+/* wooper-submit's refusal, one line per reason as it wrote them. */
 .w-refusal {
   margin: 0;
   white-space: pre-wrap;
@@ -847,7 +847,7 @@ ul {
   min-block-size: 0;
 }
 
-/* A tab: its header with Whooper's controls, then its list in a centered column. */
+/* A tab: its header with Wooper's controls, then its list in a centered column. */
 /* The header's border spans the tab; its title and buttons line up with the centered list below. */
 .w-tab-header {
   display: grid;
@@ -1063,7 +1063,7 @@ ul {
   font-size: var(--s-size-sm);
 }
 
-/* Why Whooper kept a later round's review out of the running round, on the review's row. */
+/* Why Wooper kept a later round's review out of the running round, on the review's row. */
 .w-row-detail[data-refused] {
   color: var(--s-error);
 }
@@ -1152,7 +1152,7 @@ ul {
   border-inline-start: var(--s-border-thin) var(--s-border-style) var(--s-border);
 }
 
-/* Between two rows of a stack's group, the PRs Whooper never reviewed, quieter than a row. */
+/* Between two rows of a stack's group, the PRs Wooper never reviewed, quieter than a row. */
 .w-stack-gap {
   padding: var(--s-space-4) var(--s-space-12);
   color: var(--s-text-muted);
@@ -1627,7 +1627,7 @@ ul {
   color: var(--s-text);
 }
 
-/* The diff's message when it can't show the patch, with the patch as Whooper saved it. */
+/* The diff's message when it can't show the patch, with the patch as Wooper saved it. */
 .w-diff-problem {
   display: grid;
   gap: var(--s-space-8);
@@ -1640,7 +1640,7 @@ ul {
 }
 
 /* Request a review, under the Reviews toolbar: its button, and once open, the box with the field the
-   user types PRs or a description in, then what whooper request found in stack order, each with its
+   user types PRs or a description in, then what wooper request found in stack order, each with its
    checkbox, its place in the stack, its title, and its detail line, and the buttons that queue them. */
 .w-request {
   display: grid;

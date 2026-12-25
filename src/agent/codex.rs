@@ -46,7 +46,7 @@ use eevee::spec::{CodexOptions, Level, Profile, Settings};
 
 use super::once::Once;
 use super::{ASK_TOOLS, Event, Job, Start, answered, file, home, stream, tools_path, with_suffix};
-use crate::config::Whooper;
+use crate::config::Wooper;
 use crate::fsx::{self, Result};
 use crate::proc::Ended;
 use eevee_os::spawn::Spawn;
@@ -61,9 +61,9 @@ const NETWORK: [&str; 2] = ["-c", "sandbox_workspace_write.network_access=true"]
 
 /// The model of [agents.codex] key, else of its review_model, when either names one.
 fn model(s: &Start, key: &str) -> Option<String> {
-    s.whooper
+    s.wooper
         .agent_setting("codex", key)
-        .or_else(|| s.whooper.agent_setting("codex", "review_model"))
+        .or_else(|| s.wooper.agent_setting("codex", "review_model"))
 }
 
 /// codex exec, with the model of [agents.codex] key, else of its review_model, when either names
@@ -76,7 +76,7 @@ fn codex(s: &Start, key: &str) -> Command {
     }
     command.args([
         "-c".to_string(),
-        format!("model_reasoning_effort=\"{}\"", s.whooper.effort("codex")),
+        format!("model_reasoning_effort=\"{}\"", s.wooper.effort("codex")),
     ]);
     command
 }
@@ -136,7 +136,7 @@ fn git_common_dir(worktree: &Path) -> Option<PathBuf> {
 
 /// A review's, a judgment's, and an ask's run, as eevee runs it (super::once).
 pub(super) fn once(s: &mut Start, job: &Job, folder: Option<&Path>) -> Result<Once> {
-    let effort = Some(super::once::effort(s.whooper, "codex")?);
+    let effort = Some(super::once::effort(s.wooper, "codex")?);
     match *job {
         Job::Review {
             prompt: text,
@@ -160,7 +160,7 @@ pub(super) fn once(s: &mut Start, job: &Job, folder: Option<&Path>) -> Result<On
             // [agents.codex] review_level: the workspace-write sandbox by default; ask, the same
             // sandbox on Codex's app-server, which asks before anything but the reads it trusts, the
             // review's page answering (session.rs); or full, no sandbox and no approvals.
-            let (level, allow_full_locally) = super::once::review_level(s.whooper, "codex");
+            let (level, allow_full_locally) = super::once::review_level(s.wooper, "codex");
             Ok(Once {
                 agent: eevee::spec::Agent::Codex {
                     model: model(s, "review_model"),
@@ -248,8 +248,7 @@ pub(super) fn once(s: &mut Start, job: &Job, folder: Option<&Path>) -> Result<On
             // config, which both commands take. A fix agent runs at [agents.codex] fixes_level
             // instead: at ask, the same sandbox on the app-server, which asks before anything but the
             // reads it trusts, the user answering (session.rs).
-            let (level, allow_full_locally) =
-                super::once::ask_level(s.whooper, "codex", fix, place);
+            let (level, allow_full_locally) = super::once::ask_level(s.wooper, "codex", fix, place);
             let folder = s.empty_folder()?;
             s.path = Some(tools_path(&folder, s.env, &ASK_TOOLS)?);
             let trees = crate::ask_trees::dir();
@@ -411,7 +410,7 @@ pub(super) fn log_cost(s: &Start, run: &Path) {
         .filter(|(kind, item)| *kind == "item.completed" && item["type"] == "command_execution")
         .count();
     eprintln!(
-        "whooper-review: {} input and {} output tokens in {} minutes, {commands} commands",
+        "wooper-review: {} input and {} output tokens in {} minutes, {commands} commands",
         tokens("input_tokens", "inputTokens"),
         tokens("output_tokens", "outputTokens"),
         s.started.elapsed().as_secs() / 60,
@@ -442,7 +441,7 @@ fn item(line: &Value) -> Option<(&'static str, Value)> {
     Some((kind, item))
 }
 
-pub(super) fn forget(whooper: &Whooper, id: &str) {
+pub(super) fn forget(wooper: &Wooper, id: &str) {
     let mut command = Command::new("codex");
     command
         .args(["delete", "--force", id])
@@ -450,7 +449,7 @@ pub(super) fn forget(whooper: &Whooper, id: &str) {
         .stdout(Stdio::null())
         .stderr(Stdio::null());
     // The environment an agent gets, without GitHub credentials, which deleting a session needs none of.
-    super::github::seal(&mut command, whooper, None);
+    super::github::seal(&mut command, wooper, None);
     let _ = command.status_locked();
 }
 
@@ -540,7 +539,7 @@ pub(super) fn wording(findings: &Path) -> Vec<(&'static str, String)> {
 mod tests {
     use super::*;
 
-    /// Events of real codex exec --json runs (codex-cli 0.162.1, 2026-12-03): a Whooper ask, then a
+    /// Events of real codex exec --json runs (codex-cli 0.162.1, 2026-12-03): a Wooper ask, then a
     /// web search and a file change from another run, with home folders renamed and long outputs cut.
     const EVENTS: &str = include_str!("../../tests/fixtures/codex-events.jsonl");
 
@@ -567,7 +566,7 @@ mod tests {
             tools[0].1["command"]
                 .as_str()
                 .unwrap()
-                .starts_with("ls -la /home/sam/.local/state/whooper/runs/")
+                .starts_with("ls -la /home/sam/.local/state/wooper/runs/")
         );
         assert_eq!(
             tools[3].1["query"],

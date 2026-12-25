@@ -17,7 +17,7 @@ struct Stack {
     child: String,
 }
 
-fn stack(w: &Whooper) -> Stack {
+fn stack(w: &Wooper) -> Stack {
     fake_prs(w, &[12], 1, "");
     let origin = w.root().join("origin");
     let commit = |branch: &str, from: &str, file: &str| {
@@ -37,7 +37,7 @@ fn stack(w: &Whooper) -> Stack {
 
 /// Squash-merges branch into into in origin, as GitHub merges example-org/widgets's PRs, and deletes branch,
 /// as GitHub deletes a merged PR's branch. Returns into's new commit.
-fn squash_merge(w: &Whooper, branch: &str, into: &str) -> String {
+fn squash_merge(w: &Wooper, branch: &str, into: &str) -> String {
     let origin = w.root().join("origin");
     w.git(&origin, &["checkout", "--quiet", into]);
     w.git(&origin, &["merge", "--quiet", "--squash", branch]);
@@ -54,7 +54,7 @@ fn squash_merge(w: &Whooper, branch: &str, into: &str) -> String {
 /// Has gh answer the round's look at the PRs, the GraphQL read of their state and base, with
 /// look.json beside the fakes, or fail it with HTTP 502 while look-fails exists, then run after-look
 /// with sh when it exists. Each look adds a line to looks. Any other call goes to the gh before.
-fn fake_look(w: &Whooper) -> PathBuf {
+fn fake_look(w: &Wooper) -> PathBuf {
     fs::rename(w.fakes.join("gh"), w.fakes.join("gh-before")).unwrap();
     w.fake(
         "gh",
@@ -74,7 +74,7 @@ esac"#,
 /// What the look says of #12: open at head, based on base at base_oid, the head branch of the open PR
 /// parent, with merged the newest PR merged from the branch the review was queued against.
 fn answer(
-    w: &Whooper,
+    w: &Wooper,
     head: &str,
     base: &str,
     base_oid: &str,
@@ -96,7 +96,7 @@ fn answer(
 }
 
 /// Puts #12's review at head, against base_ref, on the recheck list, as a sync's re-review leaves it.
-fn queue(w: &Whooper, head: &str, base_ref: &str) -> Value {
+fn queue(w: &Wooper, head: &str, base_ref: &str) -> Value {
     let mut item = work_item("sample-org/plain-repo", 12, head);
     item["base_ref"] = json!(base_ref);
     let listed = w.state.join("rechecks/sample-org-plain-repo-12.json");
@@ -115,7 +115,7 @@ fn queue(w: &Whooper, head: &str, base_ref: &str) -> Value {
 }
 
 /// Runs a round of the queued reviews and returns its output and the run folder of its one review.
-fn round(w: &Whooper) -> (String, PathBuf) {
+fn round(w: &Wooper) -> (String, PathBuf) {
     let out = w.run(&["round", "--user"]);
     let text =
         String::from_utf8_lossy(&out.stdout).into_owned() + &String::from_utf8_lossy(&out.stderr);
@@ -140,7 +140,7 @@ fn changed(run: &std::path::Path) -> Vec<String> {
 #[test]
 fn a_review_whose_parent_merged_and_lost_its_branch_diffs_against_the_trunk_with_only_its_own_changes()
  {
-    let w = Whooper::new();
+    let w = Wooper::new();
     let s = stack(&w);
     let looks = fake_look(&w);
     let main = squash_merge(&w, "parent", "main");
@@ -189,7 +189,7 @@ fn a_review_whose_parent_merged_and_lost_its_branch_diffs_against_the_trunk_with
 
 #[test]
 fn a_review_whose_base_moved_to_another_pr_diffs_against_that_prs_head() {
-    let w = Whooper::new();
+    let w = Wooper::new();
     let s = stack(&w);
     fake_look(&w);
     // #12 moved from parent onto zero, #10's head branch, which holds main and z.txt; parent is gone.
@@ -227,7 +227,7 @@ fn a_review_whose_base_moved_to_another_pr_diffs_against_that_prs_head() {
 
 #[test]
 fn a_review_fetches_its_base_by_commit_so_a_branch_deleted_after_the_look_does_not_break_it() {
-    let w = Whooper::new();
+    let w = Wooper::new();
     let s = stack(&w);
     let looks = fake_look(&w);
     queue(&w, &s.child, "parent");
@@ -251,7 +251,7 @@ fn a_review_fetches_its_base_by_commit_so_a_branch_deleted_after_the_look_does_n
 
 #[test]
 fn a_review_whose_fetch_of_a_deleted_base_fails_looks_again_and_fetches_the_base_github_has_now() {
-    let w = Whooper::new();
+    let w = Wooper::new();
     let s = stack(&w);
     let looks = fake_look(&w);
     let main = squash_merge(&w, "parent", "main");
@@ -264,14 +264,14 @@ fn a_review_whose_fetch_of_a_deleted_base_fails_looks_again_and_fetches_the_base
         None,
         Some((11, &s.parent, "main")),
     );
-    // whooper review alone, as the round runs it after a look that did not see the merge yet.
+    // wooper review alone, as the round runs it after a look that did not see the merge yet.
     let path = w.root().join("item.json");
     fs::write(&path, item.to_string()).unwrap();
     let out = w.run(&["review", path.to_str().unwrap()]);
     let err = String::from_utf8_lossy(&out.stderr);
     assert!(out.status.success(), "{err}");
     assert!(
-        err.contains("whooper-review: Base changed since queued: #11 merged, now based on main"),
+        err.contains("wooper-review: Base changed since queued: #11 merged, now based on main"),
         "{err}"
     );
     assert_eq!(lines(&looks), ["look"]);
@@ -282,7 +282,7 @@ fn a_review_whose_fetch_of_a_deleted_base_fails_looks_again_and_fetches_the_base
 
 #[test]
 fn a_round_whose_look_fails_fetches_the_base_branch_as_before() {
-    let w = Whooper::new();
+    let w = Wooper::new();
     let s = stack(&w);
     let looks = fake_look(&w);
     squash_merge(&w, "parent", "main");
@@ -307,7 +307,7 @@ fn a_round_whose_look_fails_fetches_the_base_branch_as_before() {
 }
 
 /// Has the look say #12's parent, #11, has head now, beside what answer wrote.
-fn parent_head(w: &Whooper, head: &str) {
+fn parent_head(w: &Wooper, head: &str) {
     let path = w.fakes.join("look.json");
     let mut look = read_json(&path);
     look["data"]["p0"]["pullRequest"]["baseRef"]["associatedPullRequests"]["nodes"] =
@@ -316,8 +316,8 @@ fn parent_head(w: &Whooper, head: &str) {
 }
 
 /// Puts #12's review at head on the recheck list against parent, with base_sha, the parent's head
-/// when whooper request queued it.
-fn queue_pinned(w: &Whooper, head: &str, base_sha: &str) {
+/// when wooper request queued it.
+fn queue_pinned(w: &Wooper, head: &str, base_sha: &str) {
     let mut item = queue(w, head, "parent");
     item["base_sha"] = json!(base_sha);
     fs::write(
@@ -328,7 +328,7 @@ fn queue_pinned(w: &Whooper, head: &str, base_sha: &str) {
 }
 
 /// After stack: #11 gets a commit with p2.txt, and #12 is rebased onto it. Returns the two new heads.
-fn parent_moves(w: &Whooper) -> Stack {
+fn parent_moves(w: &Wooper) -> Stack {
     let origin = w.root().join("origin");
     w.git(&origin, &["checkout", "--quiet", "parent"]);
     fs::write(origin.join("p2.txt"), "parent again\n").unwrap();
@@ -345,7 +345,7 @@ fn parent_moves(w: &Whooper) -> Stack {
 
 #[test]
 fn a_review_whose_parent_got_commits_since_queued_diffs_from_the_parents_head_now() {
-    let w = Whooper::new();
+    let w = Wooper::new();
     let s = stack(&w);
     fake_look(&w);
     let moved = parent_moves(&w);
@@ -372,16 +372,15 @@ fn a_review_whose_parent_got_commits_since_queued_diffs_from_the_parents_head_no
     assert_eq!(ran["base_change"]["note"], json!(note));
     let prompt = fs::read_to_string(run.join("prompt.md")).unwrap();
     assert!(
-        prompt.contains(
-            "Its parent sample-org/plain-repo#11 got new commits after Whooper queued it"
-        ),
+        prompt
+            .contains("Its parent sample-org/plain-repo#11 got new commits after Wooper queued it"),
         "{prompt}"
     );
 }
 
 #[test]
 fn a_review_whose_parent_was_amended_before_it_was_restacked_keeps_its_pinned_parent_head() {
-    let w = Whooper::new();
+    let w = Wooper::new();
     let s = stack(&w);
     fake_look(&w);
     // #11 is amended, a new commit on main in place of its old head; #12 still sits on the old one.
@@ -409,7 +408,7 @@ fn a_review_whose_parent_was_amended_before_it_was_restacked_keeps_its_pinned_pa
 #[test]
 fn a_review_without_a_pinned_parent_head_diffs_from_the_parents_head_over_githubs_stale_base_commit()
  {
-    let w = Whooper::new();
+    let w = Wooper::new();
     let s = stack(&w);
     fake_look(&w);
     let moved = parent_moves(&w);
@@ -428,7 +427,7 @@ fn a_review_without_a_pinned_parent_head_diffs_from_the_parents_head_over_github
 
 #[test]
 fn a_review_whose_parent_did_not_move_keeps_its_pinned_parent_head() {
-    let w = Whooper::new();
+    let w = Wooper::new();
     let s = stack(&w);
     fake_look(&w);
     queue_pinned(&w, &s.child, &s.parent);
@@ -446,7 +445,7 @@ fn a_review_whose_parent_did_not_move_keeps_its_pinned_parent_head() {
 
 #[test]
 fn a_round_whose_look_fails_keeps_the_pinned_parent_head_as_before() {
-    let w = Whooper::new();
+    let w = Wooper::new();
     let s = stack(&w);
     let looks = fake_look(&w);
     let moved = parent_moves(&w);
@@ -469,7 +468,7 @@ fn a_round_whose_look_fails_keeps_the_pinned_parent_head_as_before() {
 
 #[test]
 fn a_queued_review_whose_pr_got_commits_before_it_started_reviews_the_head_github_has_now() {
-    let w = Whooper::new();
+    let w = Wooper::new();
     let s = stack(&w);
     fake_look(&w);
     // #12 gets a commit with c2.txt after its review was queued at s.child.
@@ -482,13 +481,13 @@ fn a_queued_review_whose_pr_got_commits_before_it_started_reviews_the_head_githu
     w.git(&origin, &["checkout", "--quiet", "main"]);
     fs::write(w.fakes.join("head"), format!("{newer}\n")).unwrap();
     queue_pinned(&w, &s.child, &s.parent);
-    // As whooper request queues a review to run once.
+    // As wooper request queues a review to run once.
     let listed = w.state.join("rechecks/sample-org-plain-repo-12.json");
     let mut item = read_json(&listed);
     item["source"] = json!("request");
     item["rereview"] = json!(false);
     fs::write(&listed, item.to_string()).unwrap();
-    // And asked to start now, as whooper request asks.
+    // And asked to start now, as wooper request asks.
     let mark = w.state.join("start-now/sample-org-plain-repo-12.json");
     fs::create_dir_all(mark.parent().unwrap()).unwrap();
     fs::write(

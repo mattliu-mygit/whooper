@@ -55,26 +55,26 @@ const confirmed = (confirmSubmit: Mock) => {
 };
 
 describe("a candidate comment the review left out", () => {
-  it("shows as a draft comment that starts left out by Whooper, with why, at its place, among the others, and in the counts", async () => {
+  it("shows as a draft comment that starts left out by Wooper, with why, at its place, among the others, and in the counts", async () => {
     renderReview();
     await walkthrough();
     press("j");
     const atPlace = await within(panel()).findByRole("region", { name: "Draft comment on client.rs:2" }, SLOW);
-    expect(atPlace).toHaveTextContent("Whooper's draft comment · question · client.rs:2 · left out by Whooper");
-    expect(atPlace).toHaveTextContent("Left out by Whooper: The PR's description says the uploads team chose five.");
+    expect(atPlace).toHaveTextContent("Wooper's draft comment · question · client.rs:2 · left out by Wooper");
+    expect(atPlace).toHaveTextContent("Left out by Wooper: The PR's description says the uploads team chose five.");
     expect(atPlace).toHaveTextContent("Five attempts could be a setting");
     expect(atPlace).not.toHaveClass("w-thread-folded");
     expect(headButtons(atPlace)).toEqual(["Include", "Discard"]);
     // The one with no label is a suggestion, and the one on no line names only its file.
     const others = await screen.findByRole("region", { name: /^Other draft comments/ }, SLOW);
-    expect(within(others).getByRole("region", { name: "Draft comment on retry.rs:3" })).toHaveTextContent("Whooper's draft comment · suggestion · retry.rs:3 · left out by Whooper");
-    expect(within(others).getByRole("region", { name: "Draft comment on client.rs" })).toHaveTextContent("Left out by Whooper: It's on no line of the diff.");
-    expect(screen.getByRole("button", { name: /^Decide / })).toHaveTextContent("1 included · 0 left out · 3 left out by Whooper");
-    // What Whooper skipped of the list, as it says what it left out of the overview.
-    expect(screen.getByText("Whooper couldn't read 1 left-out comment: dropped[3] lacks reason.")).toBeInTheDocument();
+    expect(within(others).getByRole("region", { name: "Draft comment on retry.rs:3" })).toHaveTextContent("Wooper's draft comment · suggestion · retry.rs:3 · left out by Wooper");
+    expect(within(others).getByRole("region", { name: "Draft comment on client.rs" })).toHaveTextContent("Left out by Wooper: It's on no line of the diff.");
+    expect(screen.getByRole("button", { name: /^Decide / })).toHaveTextContent("1 included · 0 left out · 3 left out by Wooper");
+    // What Wooper skipped of the list, as it says what it left out of the overview.
+    expect(screen.getByText("Wooper couldn't read 1 left-out comment: dropped[3] lacks reason.")).toBeInTheDocument();
 
     await toDiff();
-    expect(submitBar()).toHaveTextContent("1 included · 0 left out · 3 left out by Whooper");
+    expect(submitBar()).toHaveTextContent("1 included · 0 left out · 3 left out by Wooper");
   }, 30_000);
 
   it("shows its whole title and comment until the user includes or leaves it out, in Places to look, among the others, and in the Diff", async () => {
@@ -126,21 +126,21 @@ describe("a candidate comment the review left out", () => {
     await walkthrough();
     const d2 = await toDiff();
     fireEvent.click(within(d2).getByRole("button", { name: "Include" }));
-    await waitFor(() => expect(d2).toHaveTextContent("Whooper's draft comment · suggestion · retry.rs:3 · included"));
+    await waitFor(() => expect(d2).toHaveTextContent("Wooper's draft comment · suggestion · retry.rs:3 · included"));
     expect(within(d2).getByText("RetryPolicy", { selector: "code" })).toBeInTheDocument();
-    await waitFor(() => expect(submitBar()).toHaveTextContent("2 included · 0 left out · 2 left out by Whooper"));
+    await waitFor(() => expect(submitBar()).toHaveTextContent("2 included · 0 left out · 2 left out by Wooper"));
     expect(headButtons(d2)).toEqual(["Leave out", "Edit", "Discard"]);
 
     fireEvent.click(await enabled(() => within(d2).getByRole("button", { name: "Leave out" })));
     await waitFor(() => expect(d2).toHaveTextContent("retry.rs:3 · left out"));
     expect(d2.querySelector(".w-thread-meta")?.textContent).toMatch(/· left out$/);
-    await waitFor(() => expect(submitBar()).toHaveTextContent("1 included · 1 left out · 2 left out by Whooper"));
+    await waitFor(() => expect(submitBar()).toHaveTextContent("1 included · 1 left out · 2 left out by Wooper"));
 
     fireEvent.click(await enabled(() => within(d2).getByRole("button", { name: "Include" })));
     fireEvent.click(await enabled(() => within(d2).getByRole("button", { name: "Edit" })));
     fireEvent.input(within(d2).getByRole("textbox", { name: "Comment" }), { target: { value: "**nit:** Derive `Debug`." } });
     fireEvent.click(within(d2).getByRole("button", { name: "Save" }));
-    await waitFor(() => expect(d2).toHaveTextContent("Whooper's draft comment · nit · retry.rs:3 · included"));
+    await waitFor(() => expect(d2).toHaveTextContent("Wooper's draft comment · nit · retry.rs:3 · included"));
     expect(changes(host)).toEqual([
       [RUN, "include", "d2"],
       [RUN, "leave-out", "d2"],
@@ -166,24 +166,24 @@ describe("a candidate comment the review left out", () => {
     const bar = submitBar();
     expect(within(bar).getByRole("radio", { name: "Approve" })).toBeChecked();
     fireEvent.click(await enabled(() => within(bar).getByRole("button", { name: "Submit review" })));
-    expect(await within(bar).findByText(/Whooper flagged a question on this PR: Five attempts could be a setting/)).toBeInTheDocument();
+    expect(await within(bar).findByText(/Wooper flagged a question on this PR: Five attempts could be a setting/)).toBeInTheDocument();
     expect(within(bar).getByRole("button", { name: "Approve anyway" })).toBeInTheDocument();
     expect(host.calls("submit")).toEqual([]);
     // Left out again, it argues for nothing.
     host.changeFromElsewhere(RUN, "leave-out", "d1");
-    await waitFor(() => expect(bar).toHaveTextContent("1 included · 1 left out · 2 left out by Whooper"));
+    await waitFor(() => expect(bar).toHaveTextContent("1 included · 1 left out · 2 left out by Wooper"));
     expect(screen.queryByText("has a question", { exact: false })).not.toBeInTheDocument();
   }, 30_000);
 
-  it("Discard takes it out of the review through whooper draft remove", async () => {
+  it("Discard takes it out of the review through wooper draft remove", async () => {
     const host = renderReview();
     await walkthrough();
     const d2 = await toDiff();
     fireEvent.click(within(d2).getByRole("button", { name: "Discard" }));
-    expect(await screen.findByText("Discarded. The comment Whooper left out on retry.rs:3 is out of the review.")).toHaveAttribute("role", "status");
+    expect(await screen.findByText("Discarded. The comment Wooper left out on retry.rs:3 is out of the review.")).toHaveAttribute("role", "status");
     expect(screen.queryByRole("region", { name: "Draft comment on retry.rs:3" })).not.toBeInTheDocument();
     expect(changes(host)).toEqual([[RUN, "remove", "d2"]]);
-    expect(submitBar()).toHaveTextContent("1 included · 0 left out · 2 left out by Whooper");
+    expect(submitBar()).toHaveTextContent("1 included · 0 left out · 2 left out by Wooper");
   }, 30_000);
 
   it("counts as no draft comment at its place until the user includes or leaves it out, so the place still offers its suggested comment and Comment here", async () => {
@@ -193,7 +193,7 @@ describe("a candidate comment the review left out", () => {
     const host = openReview(RUN, { findings: findings(), overview });
     await walkthrough();
     press("j");
-    expect(await within(panel()).findByRole("region", { name: "Draft comment on client.rs:2" }, SLOW)).toHaveTextContent("left out by Whooper");
+    expect(await within(panel()).findByRole("region", { name: "Draft comment on client.rs:2" }, SLOW)).toHaveTextContent("left out by Wooper");
     expect(await within(panel()).findByRole("region", { name: "Suggested comment on client.rs:2" }, SLOW)).toBeInTheDocument();
     expect(within(panel()).getByRole("button", { name: "Comment here" })).toBeInTheDocument();
 
@@ -226,7 +226,7 @@ describe("a candidate comment the review left out", () => {
   }, 30_000);
 });
 
-describe("a review from before Whooper read the candidates it left out", () => {
+describe("a review from before Wooper read the candidates it left out", () => {
   it("shows its drafts and counts as before", async () => {
     const { dropped: _, ...old } = findings();
     openReview(RUN, { findings: old });
@@ -234,7 +234,7 @@ describe("a review from before Whooper read the candidates it left out", () => {
     fireEvent.click(screen.getByRole("button", { name: "Diff" }));
     await card("retry.rs:7");
     expect(submitBar()).toHaveTextContent("1 included · 0 left out");
-    expect(submitBar()).not.toHaveTextContent("by Whooper");
+    expect(submitBar()).not.toHaveTextContent("by Wooper");
     expect(screen.queryByText(/couldn't read/)).not.toBeInTheDocument();
   }, 30_000);
 });

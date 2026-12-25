@@ -15,7 +15,7 @@ const RUN = "20310727T011502Z-107";
 const TITLE = "fix(store): make writers honor version constraints";
 const LINE = "widgets#107 · @jordan · 2 findings · 3 new commits since review";
 
-/** The fixture's status with PR 107's re-review queued for the next round at 10:00, as whooper-status words it. */
+/** The fixture's status with PR 107's re-review queued for the next round at 10:00, as wooper-status words it. */
 function queued(fields: Partial<NextReview> = {}) {
   const status = fixtures.status();
   const next: NextReview = {

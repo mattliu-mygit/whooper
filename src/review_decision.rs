@@ -1,4 +1,4 @@
-//! whooper review-decision: changes the decision of the review whooper submit posted, as the user,
+//! wooper review-decision: changes the decision of the review wooper submit posted, as the user,
 //! on GitHub, which can't change a submitted review's state. Approve, on a review that does not
 //! approve, posts a new review that approves the PR at its head now. Withdraw, on one that approves,
 //! dismisses the approval; GitHub lets only admins and the people a protected branch's rules name
@@ -108,12 +108,12 @@ fn short(sha: &str) -> &str {
     &sha[..sha.len().min(12)]
 }
 
-/// whooper review-decision show: the posted review's decision now (decision), the button the page
+/// wooper review-decision show: the posted review's decision now (decision), the button the page
 /// offers for it (offers: withdraw for an approval, else approve), the commit the posted review was
 /// on (reviewed_commit), the PR's head on GitHub now (pr_head), which an approval would approve,
 /// whether they differ (head_moved), and the changes made. Reads GitHub; posts nothing.
 pub fn show(state: &Path, run_id: &str) -> Result<Value> {
-    let command = "whooper review-decision";
+    let command = "wooper review-decision";
     let p = posted(state, run_id, command)?;
     let head = head_now(&p, command)?;
     let reviewed = reviewed_commit(&p.submit);
@@ -131,7 +131,7 @@ pub fn show(state: &Path, run_id: &str) -> Result<Value> {
     }))
 }
 
-/// whooper review-decision approve: posts a new review that approves the PR at its head on GitHub
+/// wooper review-decision approve: posts a new review that approves the PR at its head on GitHub
 /// now, with the message when there is one, for a posted review whose decision is not APPROVE. It
 /// refuses an approval, and with CHANGED_EXIT, a head other than `head`, the one the user saw, and a
 /// request whose fingerprint isn't --expect's. The request, in APPROVE_REQUEST, says the commit it
@@ -146,7 +146,7 @@ pub fn approve(
     message: &Message,
     head: Option<&str>,
 ) -> Result<()> {
-    let command = "whooper review-decision approve";
+    let command = "wooper review-decision approve";
     let body = match (&message.text, &message.file) {
         (None, None) => String::new(),
         (Some(text), None) if text.trim().is_empty() => String::new(),
@@ -234,7 +234,7 @@ fn github_says(said: &str) -> String {
     }
 }
 
-/// whooper review-decision withdraw: takes back the approval of a posted review whose decision is
+/// wooper review-decision withdraw: takes back the approval of a posted review whose decision is
 /// APPROVE, with the message, which GitHub requires for both ways. It reads the approving review from
 /// GitHub first and refuses one GitHub no longer shows as approved, and confirms as approve does, with
 /// WITHDRAW_REQUEST, which holds both steps. Then it dismisses the approval (method dismiss, to
@@ -242,7 +242,7 @@ fn github_says(said: &str) -> String {
 /// head, which replaces the approval (method request_changes, to REQUEST_CHANGES, dismiss_refused
 /// saying why). It records the change in submit.json's decision_changes and prints which it did.
 pub fn withdraw(state: &Path, run_id: &str, message: &Message) -> Result<()> {
-    let command = "whooper review-decision withdraw";
+    let command = "wooper review-decision withdraw";
     let text = text_of(
         message,
         command,
@@ -313,7 +313,7 @@ pub fn withdraw(state: &Path, run_id: &str, message: &Message) -> Result<()> {
                         "dismiss_refused": refusal});
     record(p, CHANGES, change)?;
     println!(
-        "GitHub refused to dismiss your approval ({refusal}), so Whooper requested changes instead, which replaces the approval: {posted_url}"
+        "GitHub refused to dismiss your approval ({refusal}), so Wooper requested changes instead, which replaces the approval: {posted_url}"
     );
     Ok(())
 }

@@ -39,7 +39,7 @@ describe("resolveHref", () => {
 });
 
 describe("the PR's description as GitHub draws it", () => {
-  it("shows each image from the copy Whooper saved, and says which it couldn't load with a link to the PR", async () => {
+  it("shows each image from the copy Wooper saved, and says which it couldn't load with a link to the PR", async () => {
     const { host, description } = await openDescription();
     const badge = await within(description).findByRole("img", { name: "CI" });
     expect(badge).toHaveAttribute("src", fakeImage(0));
@@ -65,7 +65,7 @@ describe("the PR's description as GitHub draws it", () => {
     const { host, description } = await openDescription();
     fireEvent.click(within(description).getByRole("link", { name: "#118" }));
     await waitFor(() => expect(host.opened).toEqual(["https://github.com/example-org/widgets/issues/118"]));
-    // A path in the repo opens at the PR's head as Whooper last read it.
+    // A path in the repo opens at the PR's head as Wooper last read it.
     fireEvent.click(within(description).getByRole("link", { name: "the retry notes" }));
     await waitFor(() => expect(host.opened.at(-1)).toBe("https://github.com/example-org/widgets/blob/cccc2222dddd/docs/retries.md"));
 
@@ -102,11 +102,11 @@ describe("the PR's description as GitHub draws it", () => {
 
   it("says why an image it couldn't read isn't shown", async () => {
     const { description } = await openDescription(MEDIA, {
-      refuse: (action, args) => (action === "show-review" && args.includes("--image") && args.at(-1) === "1" ? "whooper-show: the review's description has no saved image 1" : null),
+      refuse: (action, args) => (action === "show-review" && args.includes("--image") && args.at(-1) === "1" ? "wooper-show: the review's description has no saved image 1" : null),
     });
     await within(description).findByRole("img", { name: "CI" });
     await waitFor(() => expect(description.querySelectorAll(".desc-not-shown")).toHaveLength(2));
-    expect(description.querySelector(".desc-not-shown")).toHaveAttribute("title", "Upload retries: whooper-show: the review's description has no saved image 1");
+    expect(description.querySelector(".desc-not-shown")).toHaveAttribute("title", "Upload retries: wooper-show: the review's description has no saved image 1");
   });
 
   it("opens the walkthrough with the same description and images", async () => {
@@ -118,7 +118,7 @@ describe("the PR's description as GitHub draws it", () => {
   });
 });
 
-describe("a description Whooper saved no HTML for", () => {
+describe("a description Wooper saved no HTML for", () => {
   it("shows the Markdown, whose GitHub links open through Prompting Time and whose other links offer their address to copy", async () => {
     const text = "See [#7](https://github.com/example-org/widgets/pull/7) and [the docs](https://docs.example.com/retry).\n\n![chart](https://github.com/user-attachments/assets/1)";
     const { host, description } = await openDescription({ description: text });

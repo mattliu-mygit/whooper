@@ -1,4 +1,4 @@
-//! Black-box tests of whooper request: the PRs a request names, the rest of their stacks, a description
+//! Black-box tests of wooper request: the PRs a request names, the rest of their stacks, a description
 //! the review agent resolves, and the reviews --queue puts on the recheck list. gh is a fake GitHub that
 //! answers each lookup of a batched GraphQL read from the PRs a test gives it; claude is a fake agent.
 
@@ -12,7 +12,7 @@ use serde_json::{Value, json};
 const REPO: &str = "example-org/example-repo";
 
 /// A stack of four: 101 on main, 102 on 101's branch, 103 on 102's, 104 on 103's; and 99, merged.
-pub fn four(w: &Whooper) {
+pub fn four(w: &Wooper) {
     fake_github(w);
     github(
         w,
@@ -33,7 +33,7 @@ pub fn four(w: &Whooper) {
     );
 }
 
-pub fn request(w: &Whooper, args: &[&str]) -> Value {
+pub fn request(w: &Wooper, args: &[&str]) -> Value {
     let mut all = vec!["request"];
     all.extend_from_slice(args);
     serde_json::from_str(&w.ok(&all)).unwrap()
@@ -58,7 +58,7 @@ fn pr_of(out: &Value, number: i64) -> Value {
         .clone()
 }
 
-fn reads(w: &Whooper) -> usize {
+fn reads(w: &Wooper) -> usize {
     fs::read_to_string(w.fakes.join("github/reads.log"))
         .unwrap_or_default()
         .matches("\n---\n")
@@ -67,7 +67,7 @@ fn reads(w: &Whooper) -> usize {
 
 #[test]
 fn a_url_a_full_ref_and_a_number_each_name_a_pr() {
-    let w = Whooper::new();
+    let w = Wooper::new();
     fake_github(&w);
     github(&w, REPO, &[open(7, "fix-7", "main")]);
     github(&w, "sample-org/plain-repo", &[open(8, "fix-8", "main")]);
@@ -102,7 +102,7 @@ fn a_url_a_full_ref_and_a_number_each_name_a_pr() {
 
 #[test]
 fn any_pr_of_a_stack_brings_the_whole_stack_bottom_to_top() {
-    let w = Whooper::new();
+    let w = Wooper::new();
     four(&w);
     let out = request(&w, &["#103"]);
     assert_eq!(numbers(&out), [101, 102, 103, 104]);
@@ -126,7 +126,7 @@ fn any_pr_of_a_stack_brings_the_whole_stack_bottom_to_top() {
 
 #[test]
 fn a_merged_pr_is_listed_but_not_queued() {
-    let w = Whooper::new();
+    let w = Wooper::new();
     four(&w);
     let out = request(&w, &["#99", "--queue"]);
     let merged = pr_of(&out, 99);
@@ -168,7 +168,7 @@ fn a_merged_pr_is_listed_but_not_queued() {
 
 #[test]
 fn a_stack_its_bodies_list_is_one_stack_when_no_base_branch_links_it() {
-    let w = Whooper::new();
+    let w = Wooper::new();
     fake_github(&w);
     let body = "Stack from [ghstack](https://github.com/ezyang/ghstack):\n* #203\n* #202\n* #201\n";
     let pr = |number, head, base| Pr {
@@ -197,7 +197,7 @@ fn a_stack_its_bodies_list_is_one_stack_when_no_base_branch_links_it() {
 
 #[test]
 fn a_description_goes_to_the_review_agent_which_may_only_read_prs_with_gh() {
-    let w = Whooper::new();
+    let w = Wooper::new();
     four(&w);
     let args = w.root().join("claude-args");
     w.fake(
@@ -231,7 +231,7 @@ fn a_description_goes_to_the_review_agent_which_may_only_read_prs_with_gh() {
     assert_eq!(out.status.code(), Some(1));
     assert_eq!(
         String::from_utf8_lossy(&out.stderr).trim(),
-        "whooper-request: the agent found no pull requests for “bob's stack”: none: no open PR by bob"
+        "wooper-request: the agent found no pull requests for “bob's stack”: none: no open PR by bob"
     );
     // A PR that a none answer names, to say why none fits, is not found.
     w.fake(
@@ -242,13 +242,13 @@ fn a_description_goes_to_the_review_agent_which_may_only_read_prs_with_gh() {
     assert_eq!(out.status.code(), Some(1));
     assert_eq!(
         String::from_utf8_lossy(&out.stderr).trim(),
-        "whooper-request: the agent found no pull requests for “the ledger rows stack”: none: the only ledger rows PR, #101, is merged"
+        "wooper-request: the agent found no pull requests for “the ledger rows stack”: none: the only ledger rows PR, #101, is merged"
     );
 }
 
 #[test]
 fn a_devin_lookup_refuses_a_command_its_rules_dont_allow_and_goes_on() {
-    let w = Whooper::new();
+    let w = Wooper::new();
     four(&w);
     w.set_config("review = \"claude\"", "review = \"devin\"");
     w.fake_devin_print(
@@ -266,11 +266,11 @@ fn a_devin_lookup_refuses_a_command_its_rules_dont_allow_and_goes_on() {
     );
 }
 
-/// A description's lookup run searches GitHub with gh through Whooper, which runs the search with the
+/// A description's lookup run searches GitHub with gh through Wooper, which runs the search with the
 /// user's login, in the config's repos, while the run itself holds no login.
 #[test]
-fn a_descriptions_lookup_searches_prs_through_whooper_with_the_users_login() {
-    let w = Whooper::new();
+fn a_descriptions_lookup_searches_prs_through_wooper_with_the_users_login() {
+    let w = Wooper::new();
     four(&w);
     let gh = fs::read_to_string(w.fakes.join("gh")).unwrap();
     w.fake(
@@ -319,7 +319,7 @@ fn a_descriptions_lookup_searches_prs_through_whooper_with_the_users_login() {
 
 #[test]
 fn a_description_goes_to_codex_in_its_own_folder_with_the_network_and_none_of_the_users_config() {
-    let w = Whooper::new();
+    let w = Wooper::new();
     four(&w);
     w.set_config("review = \"claude\"", "review = \"codex\"");
     let args = w.root().join("codex-args");
@@ -346,7 +346,7 @@ fn a_description_goes_to_codex_in_its_own_folder_with_the_network_and_none_of_th
 
 #[test]
 fn queue_puts_each_chosen_pr_on_the_recheck_list_with_its_place_in_the_stack() {
-    let w = Whooper::new();
+    let w = Wooper::new();
     four(&w);
     // 101 was reviewed at its head, and the user parked 104.
     let done = w
@@ -488,7 +488,7 @@ fn queue_puts_each_chosen_pr_on_the_recheck_list_with_its_place_in_the_stack() {
 
 #[test]
 fn queue_asks_for_re_reviews_only_with_rereview() {
-    let w = Whooper::new();
+    let w = Wooper::new();
     four(&w);
     request(&w, &["#101", "--queue", "--pick", "#101"]);
     let item = read_json(&w.state.join("rechecks/example-org-example-repo-101.json"));
@@ -500,7 +500,7 @@ fn queue_asks_for_re_reviews_only_with_rereview() {
 
 #[test]
 fn a_poll_item_for_a_queued_pr_keeps_its_stack() {
-    let w = Whooper::new();
+    let w = Wooper::new();
     four(&w);
     request(&w, &["#102", "--queue"]);
     // The poll lists 102 at the same head, as while a GitHub review request for it stands.
@@ -525,11 +525,11 @@ fn a_poll_item_for_a_queued_pr_keeps_its_stack() {
 
 /// A local origin for sample-org/plain-repo with a stack of two: PR 21 on main changes base.txt, PR 22
 /// on 21's branch adds child.txt. 21's branch is then deleted, as after it merged, and only GitHub's
-/// refs/pull/21/head keeps its head. Returns the work item of 22 from whooper request --queue and 21's
+/// refs/pull/21/head keeps its head. Returns the work item of 22 from wooper request --queue and 21's
 /// head.
 /// PRs 21 and 22 of sample-org/plain-repo, 22 on 21's branch, in a local origin, its clone, and the
 /// fake GitHub; returns the origin and 21's head.
-fn stacked_github(w: &Whooper) -> (PathBuf, String) {
+fn stacked_github(w: &Wooper) -> (PathBuf, String) {
     let origin = w.root().join("origin");
     fs::create_dir_all(&origin).unwrap();
     w.git(&origin, &["init", "--quiet", "--initial-branch=main"]);
@@ -546,7 +546,7 @@ fn stacked_github(w: &Whooper) -> (PathBuf, String) {
     w.git(&origin, &["commit", "--quiet", "-m", "the child"]);
     let child = w.git(&origin, &["rev-parse", "HEAD"]);
     w.git(&origin, &["checkout", "--quiet", "main"]);
-    let clone = w.root().join("cache/whooper/repos/sample-org-plain-repo");
+    let clone = w.root().join("cache/wooper/repos/sample-org-plain-repo");
     fs::create_dir_all(clone.parent().unwrap()).unwrap();
     w.git(
         &w.root(),
@@ -573,7 +573,7 @@ fn stacked_github(w: &Whooper) -> (PathBuf, String) {
     (origin, parent)
 }
 
-fn stacked_origin(w: &Whooper) -> (PathBuf, String) {
+fn stacked_origin(w: &Wooper) -> (PathBuf, String) {
     let (origin, parent) = stacked_github(w);
     request(
         w,
@@ -597,9 +597,9 @@ fn stacked_origin(w: &Whooper) -> (PathBuf, String) {
 
 #[test]
 fn a_queued_pr_in_a_stack_is_reviewed_against_its_parents_head_with_the_stack_in_its_prompt() {
-    let w = Whooper::new();
+    let w = Wooper::new();
     let (item, parent) = stacked_origin(&w);
-    w.fake_claude("echo '# log' > \"$WHOOPER_RUN/log.md\";");
+    w.fake_claude("echo '# log' > \"$WOOPER_RUN/log.md\";");
     let out = w.run(&["review", item.to_str().unwrap()]);
     assert!(
         out.status.success(),
@@ -626,7 +626,7 @@ fn a_queued_pr_in_a_stack_is_reviewed_against_its_parents_head_with_the_stack_in
 
 #[test]
 fn a_queued_pr_with_an_earlier_review_shows_queued_with_its_place_on_that_reviews_row() {
-    let w = Whooper::new();
+    let w = Wooper::new();
     four(&w);
     // A review from before the request.
     w.finished_run(
@@ -650,7 +650,7 @@ fn a_queued_pr_with_an_earlier_review_shows_queued_with_its_place_on_that_review
         review["item"]["detail"]
             .as_str()
             .unwrap()
-            .ends_with("Review queued · Whooper isn't running · 3 of 4 in stack"),
+            .ends_with("Review queued · Wooper isn't running · 3 of 4 in stack"),
         "{}",
         review["item"]["detail"]
     );
@@ -665,14 +665,14 @@ fn a_queued_pr_with_an_earlier_review_shows_queued_with_its_place_on_that_review
 }
 
 #[test]
-fn queue_asks_whooper_run_to_start_the_reviews_now_outside_the_hours_too() {
-    let w = Whooper::new();
+fn queue_asks_wooper_run_to_start_the_reviews_now_outside_the_hours_too() {
+    let w = Wooper::new();
     stacked_github(&w);
     crate::run_now::outside_hours(&w);
-    w.fake_claude("echo '# log' > \"$WHOOPER_RUN/log.md\";");
+    w.fake_claude("echo '# log' > \"$WOOPER_RUN/log.md\";");
     let log = w.root().join("log");
     let _run = w.start(&["run"], &log);
-    wait_for("whooper run to wait for the next round", || {
+    wait_for("wooper run to wait for the next round", || {
         fs::read_to_string(&log)
             .unwrap()
             .contains("outside the [schedule] hours")
@@ -715,7 +715,7 @@ fn queue_asks_whooper_run_to_start_the_reviews_now_outside_the_hours_too() {
 
 /// GitHub stack 300 of four, 201 on main up to 204, each on the branch of the one below, whose bodies
 /// list the stack bottom first with a link to the stack as an item, as example-org/widgets's stacks do.
-fn github_four(w: &Whooper) {
+fn github_four(w: &Wooper) {
     fake_github(w);
     let body = format!(
         "## Stack\n\n- [Open stack #300](https://github.com/{REPO}/stack/300)\n\n0. main\n1. #201\n2. #202\n3. #203\n4. #204\n\n## Summary\n\nThings."
@@ -742,7 +742,7 @@ fn github_four(w: &Whooper) {
 
 #[test]
 fn a_stack_link_lists_the_github_stacks_prs_bottom_to_top_and_queues_them() {
-    let w = Whooper::new();
+    let w = Wooper::new();
     github_four(&w);
     let link = format!("https://github.com/{REPO}/stack/300");
     let out = request(&w, &["This", "stack", &link]);
@@ -789,7 +789,7 @@ fn a_stack_link_lists_the_github_stacks_prs_bottom_to_top_and_queues_them() {
 
 #[test]
 fn a_link_to_a_stack_github_does_not_have_fails_with_why() {
-    let w = Whooper::new();
+    let w = Wooper::new();
     github_four(&w);
     let link = format!("https://github.com/{REPO}/stack/999");
     let out = w.run(&["request", &link]);
@@ -797,7 +797,7 @@ fn a_link_to_a_stack_github_does_not_have_fails_with_why() {
     assert_eq!(
         String::from_utf8_lossy(&out.stderr).trim(),
         format!(
-            "whooper-request: found no pull requests for “{link}”: {REPO} stack 999: GitHub has no such stack"
+            "wooper-request: found no pull requests for “{link}”: {REPO} stack 999: GitHub has no such stack"
         )
     );
     // Beside a PR the request names, it is a note.
@@ -814,7 +814,7 @@ fn a_link_to_a_stack_github_does_not_have_fails_with_why() {
 /// the parent of the one below it.
 #[test]
 fn a_pr_of_a_github_stack_brings_the_stack_github_lists() {
-    let w = Whooper::new();
+    let w = Wooper::new();
     github_four(&w);
     let out = request(&w, &["#203"]);
     assert_eq!(numbers(&out), [201, 202, 203, 204]);
@@ -827,16 +827,16 @@ fn a_pr_of_a_github_stack_brings_the_stack_github_lists() {
 }
 
 /// An agent's shell may be the user's zsh, whose startup files put the folder of the real gh, which
-/// holds no login there, ahead of Whooper's gh on PATH, as Devin's shell did on 2026-12-09: the lookup
-/// still reads through Whooper.
+/// holds no login there, ahead of Wooper's gh on PATH, as Devin's shell did on 2026-12-09: the lookup
+/// still reads through Wooper.
 #[test]
-fn a_descriptions_lookup_reads_through_whooper_when_the_users_zsh_startup_files_put_the_real_gh_first()
+fn a_descriptions_lookup_reads_through_wooper_when_the_users_zsh_startup_files_put_the_real_gh_first()
  {
     if !std::path::Path::new("/bin/zsh").exists() {
         eprintln!("no /bin/zsh; skipped");
         return;
     }
-    let w = Whooper::new();
+    let w = Wooper::new();
     four(&w);
     let gh = fs::read_to_string(w.fakes.join("gh")).unwrap();
     w.fake(
@@ -863,14 +863,14 @@ fn a_descriptions_lookup_reads_through_whooper_when_the_users_zsh_startup_files_
     w.fake(
         "claude",
         &format!(
-            "{{ echo \"reader=${{WHOOPER_GITHUB_READER:+set}}\"; echo \"first=$(command -v gh)\"; /bin/zsh -l -i -c 'gh search prs ledger rows --state open --json number' 2>&1; echo \"login=$(/bin/zsh -l -c 'command -v gh')\"; echo \"plain=$(/bin/zsh -c 'command -v gh')\"; }} > '{found}' 2>&1\necho '{{\"type\": \"result\", \"subtype\": \"success\", \"result\": \"example-org/example-repo#102\"}}'",
+            "{{ echo \"reader=${{WOOPER_GITHUB_READER:+set}}\"; echo \"first=$(command -v gh)\"; /bin/zsh -l -i -c 'gh search prs ledger rows --state open --json number' 2>&1; echo \"login=$(/bin/zsh -l -c 'command -v gh')\"; echo \"plain=$(/bin/zsh -c 'command -v gh')\"; }} > '{found}' 2>&1\necho '{{\"type\": \"result\", \"subtype\": \"success\", \"result\": \"example-org/example-repo#102\"}}'",
             found = found.display()
         ),
     );
     let ran = w
         .command(&["request", "the", "ledger", "rows", "stack"])
         .env_remove("ZDOTDIR")
-        .env_remove("WHOOPER_USER_ZDOTDIR")
+        .env_remove("WOOPER_USER_ZDOTDIR")
         .output_locked()
         .unwrap();
     let out: Value = serde_json::from_slice(&ran.stdout)
@@ -907,7 +907,7 @@ fn a_descriptions_lookup_reads_through_whooper_when_the_users_zsh_startup_files_
 /// A GitHub whose schema has no stack field refuses a read that asks for it; the reads then stop asking.
 #[test]
 fn a_github_without_stacks_is_read_without_them() {
-    let w = Whooper::new();
+    let w = Wooper::new();
     four(&w);
     let gh = fs::read_to_string(w.fakes.join("gh")).unwrap();
     w.fake(
@@ -935,7 +935,7 @@ fn now() -> i64 {
 
 #[test]
 fn a_queued_review_is_asked_at_its_first_request_and_its_run_says_how_long_it_waited() {
-    let w = Whooper::new();
+    let w = Wooper::new();
     four(&w);
     let before = now();
     request(&w, &["#101", "--queue", "--pick", "#101"]);
@@ -954,7 +954,7 @@ fn a_queued_review_is_asked_at_its_first_request_and_its_run_says_how_long_it_wa
 
 #[test]
 fn a_review_records_its_ask_and_its_wait_in_run_json_and_its_listed_item_waits_no_more() {
-    let w = Whooper::new();
+    let w = Wooper::new();
     let (item, _) = stacked_origin(&w);
     let asked = now() - 100;
     let mut work = read_json(&item);
@@ -965,7 +965,7 @@ fn a_review_records_its_ask_and_its_wait_in_run_json_and_its_listed_item_waits_n
     // The agent copies the listed item as the review runs.
     let during = w.root().join("listed-during.json");
     w.fake_claude(&format!(
-        "cp '{}' '{}'; echo '# log' > \"$WHOOPER_RUN/log.md\";",
+        "cp '{}' '{}'; echo '# log' > \"$WOOPER_RUN/log.md\";",
         listed.display(),
         during.display()
     ));

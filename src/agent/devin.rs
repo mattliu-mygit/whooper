@@ -14,11 +14,11 @@
 //!
 //! Devin keeps every session in one store, $XDG_DATA_HOME/devin/cli/sessions.db, which Devin Desktop
 //! lists; DEVIN_SESSIONS_DIR moves only that store, to <dir>/cli/sessions.db, keeping the login, the
-//! plugins, and the logs where they are. [agents.devin] sessions says where Whooper's runs keep theirs
-//! (Sessions): by default in a store of Whooper's own, <state>/devin-sessions, so they stay out of
+//! plugins, and the logs where they are. [agents.devin] sessions says where Wooper's runs keep theirs
+//! (Sessions): by default in a store of Wooper's own, <state>/devin-sessions, so they stay out of
 //! Desktop's list. Each session is deleted once its transcript is saved, but for an ask's, which its
-//! conversation's next ask resumes (see super::forget_session). whooper clean --devin-sessions deletes
-//! the sessions Whooper left in the user's store (devin_clean.rs).
+//! conversation's next ask resumes (see super::forget_session). wooper clean --devin-sessions deletes
+//! the sessions Wooper left in the user's store (devin_clean.rs).
 
 use std::fs;
 use std::path::{Path, PathBuf};
@@ -33,7 +33,7 @@ use super::{
     ASK_TOOLS, Event, GH_ASK_READS, GH_READS, Job, Start, answered, file, home, tools_path,
     with_suffix,
 };
-use crate::config::Whooper;
+use crate::config::Wooper;
 use crate::fsx::{self, Result};
 use crate::proc::Ended;
 use eevee_os::spawn::Spawn;
@@ -57,7 +57,7 @@ const SLACK: [&str; 2] = ["mcp__slack-remote__*", "mcp__slack__*"];
 /// `git branch -a -m` do (tests::NEVER). Nor may one run the checkout's code: smart mode writes in
 /// its workspace, the head's checkout, without judging (seen 2026-12-22), so a build or test, which
 /// would run what the agent just wrote, goes to smart mode. Nor `gh`, which only PATH makes
-/// Whooper's; a review doesn't call it. Network tools, installs, git writes, and writes outside the
+/// Wooper's; a review doesn't call it. Network tools, installs, git writes, and writes outside the
 /// review's folders still ask.
 pub const REVIEW_ALLOW: [&str; 16] = [
     // Reading and searching.
@@ -88,14 +88,14 @@ pub const REVIEW_ALLOW: [&str; 16] = [
 const REVIEW_REJECT: &str = "Write(/**/.git)";
 
 /// The rules a Devin review at level allows without asking, added to the user's own: `ask-read`,
-/// Whooper's reader of the stack's other PRs, at every level; and at auto (smart mode), whose calls
+/// Wooper's reader of the stack's other PRs, at every level; and at auto (smart mode), whose calls
 /// smart mode won't run on its own wait on the user, REVIEW_ALLOW, writes in the head's checkout
 /// and the run folder (its findings, notes, and TMPDIR), and reads of those, the merge base's
-/// checkout, the asks' checkouts that ask-read pr fetches, and Whooper's schemas, unless
+/// checkout, the asks' checkouts that ask-read pr fetches, and Wooper's schemas, unless
 /// [agents.devin] review_allow_replace drops them; then the rules [agents.devin] review_allow adds.
 /// At ask the user chose to be asked, and at full nothing asks.
 fn review_allow(
-    whooper: &Whooper,
+    wooper: &Wooper,
     level: Level,
     head: &Path,
     run: &Path,
@@ -105,7 +105,7 @@ fn review_allow(
     if level != Level::Auto {
         return allow;
     }
-    if !whooper.agent_flag("devin", "review_allow_replace") {
+    if !wooper.agent_flag("devin", "review_allow_replace") {
         allow.extend(REVIEW_ALLOW.map(String::from));
         for folder in [head, run] {
             allow.push(format!("Write({}/**)", folder.display()));
@@ -114,7 +114,7 @@ fn review_allow(
             allow.push(format!("Read({}/**)", folder.display()));
         }
     }
-    allow.extend(whooper.agent_list("devin", "review_allow"));
+    allow.extend(wooper.agent_list("devin", "review_allow"));
     allow
 }
 
@@ -171,7 +171,7 @@ fn refuse_asking(settings: &mut Value) -> Result<()> {
         .and_then(Value::as_array_mut)
     else {
         crate::fail!(
-            "whooper: ~/.config/devin/config.json has hooks or hooks.PermissionRequest of the wrong kind, so Whooper can't add its own"
+            "wooper: ~/.config/devin/config.json has hooks or hooks.PermissionRequest of the wrong kind, so Wooper can't add its own"
         );
     };
     asks.push(json!({"matcher": "", "hooks": [{"type": "command", "command": REFUSE_ASKING}]}));
@@ -181,18 +181,18 @@ fn refuse_asking(settings: &mut Value) -> Result<()> {
 /// The variable that moves Devin's session store.
 pub(super) const SESSIONS_DIR: &str = "DEVIN_SESSIONS_DIR";
 
-/// Where Whooper's Devin runs keep their sessions, and whether Whooper deletes them once no run
+/// Where Wooper's Devin runs keep their sessions, and whether Wooper deletes them once no run
 /// needs them: [agents.devin] sessions, `separate` when left out.
 #[derive(Clone, Copy, PartialEq, Eq)]
 enum Sessions {
-    /// In Whooper's own store (store), which Devin Desktop does not list; deleted when done. A run
+    /// In Wooper's own store (store), which Devin Desktop does not list; deleted when done. A run
     /// stopped or past its limit before Devin exported its session leaves it there, since only the
     /// session an export names is deleted (finish, or eevee for a review or a poll), and nothing
     /// deletes those yet: about 20 of 440 reviews left one in the user's store by
     /// 2026-12-08, some 20 MB each. Sweep this store of sessions no conversation keeps once it holds
     /// more than a few GB.
     Separate,
-    /// In the user's store, which Desktop lists, until done, as Whooper kept them before `separate`.
+    /// In the user's store, which Desktop lists, until done, as Wooper kept them before `separate`.
     Delete,
     /// In the user's store, never deleted, so each run can be opened in Desktop.
     Keep,
@@ -201,25 +201,25 @@ enum Sessions {
 /// The values [agents.devin] sessions takes, which the config's check holds it to.
 pub const SESSIONS: [&str; 3] = ["separate", "delete", "keep"];
 
-fn sessions(whooper: &Whooper) -> Sessions {
-    match whooper.agent_setting("devin", "sessions").as_deref() {
+fn sessions(wooper: &Wooper) -> Sessions {
+    match wooper.agent_setting("devin", "sessions").as_deref() {
         Some("delete") => Sessions::Delete,
         Some("keep") => Sessions::Keep,
         _ => Sessions::Separate,
     }
 }
 
-/// Whether Whooper's runs keep their sessions in the user's store, with `delete` or `keep`.
-pub(super) fn uses_user_store(whooper: &Whooper) -> bool {
-    sessions(whooper) != Sessions::Separate
+/// Whether Wooper's runs keep their sessions in the user's store, with `delete` or `keep`.
+pub(super) fn uses_user_store(wooper: &Wooper) -> bool {
+    sessions(wooper) != Sessions::Separate
 }
 
-/// Whooper's own session store, which DEVIN_SESSIONS_DIR names to each of its runs with `separate`.
-fn store(whooper: &Whooper) -> PathBuf {
-    whooper.state.join("devin-sessions")
+/// Wooper's own session store, which DEVIN_SESSIONS_DIR names to each of its runs with `separate`.
+fn store(wooper: &Wooper) -> PathBuf {
+    wooper.state.join("devin-sessions")
 }
 
-/// The variables Devin Desktop sets in its shells, which no devin Whooper runs gets (see the module's
+/// The variables Devin Desktop sets in its shells, which no devin Wooper runs gets (see the module's
 /// comment).
 pub(super) const DESKTOP_ENV: [&str; 2] = ["ACP_BACKEND", "WINDSURF_EXT_HOST_PID"];
 
@@ -232,12 +232,12 @@ pub(super) fn cli() -> Command {
     command
 }
 
-/// The devin command a run of Whooper's starts, deletes its session with, or resumes it with: with
-/// `separate`, on Whooper's own store, where every run of a conversation finds its session.
-fn devin(whooper: &Whooper) -> Command {
+/// The devin command a run of Wooper's starts, deletes its session with, or resumes it with: with
+/// `separate`, on Wooper's own store, where every run of a conversation finds its session.
+fn devin(wooper: &Wooper) -> Command {
     let mut command = cli();
-    if sessions(whooper) == Sessions::Separate {
-        command.env(SESSIONS_DIR, store(whooper));
+    if sessions(wooper) == Sessions::Separate {
+        command.env(SESSIONS_DIR, store(wooper));
     }
     command
 }
@@ -255,23 +255,23 @@ fn mode(command: &mut Command, mode: &str, transcript: &Path) {
         .arg(transcript);
 }
 
-/// Where a run of Whooper's keeps its session, and whether it keeps it once it ends: with
-/// `separate`, in Whooper's own store; else in the user's, which DEVIN_SESSIONS_DIR may move; and
+/// Where a run of Wooper's keeps its session, and whether it keeps it once it ends: with
+/// `separate`, in Wooper's own store; else in the user's, which DEVIN_SESSIONS_DIR may move; and
 /// only with `keep` does it stay.
-fn session_store(whooper: &Whooper) -> (Option<PathBuf>, bool) {
-    let dir = match sessions(whooper) {
-        Sessions::Separate => Some(store(whooper)),
+fn session_store(wooper: &Wooper) -> (Option<PathBuf>, bool) {
+    let dir = match sessions(wooper) {
+        Sessions::Separate => Some(store(wooper)),
         Sessions::Delete | Sessions::Keep => std::env::var_os(SESSIONS_DIR)
             .filter(|dir| !dir.is_empty())
             .map(PathBuf::from),
     };
-    (dir, sessions(whooper) == Sessions::Keep)
+    (dir, sessions(wooper) == Sessions::Keep)
 }
 
 /// A review's, a judgment's, and an ask's `devin -p` run, as eevee runs it (super::once).
 pub(super) fn once(s: &mut Start, job: &Job, folder: Option<&Path>) -> Result<Once> {
-    let model = |key: &str| s.whooper.agent_required("devin", key);
-    let (sessions_dir, keep_session) = session_store(s.whooper);
+    let model = |key: &str| s.wooper.agent_required("devin", key);
+    let (sessions_dir, keep_session) = session_store(s.wooper);
     match *job {
         Job::Review {
             prompt,
@@ -293,13 +293,13 @@ pub(super) fn once(s: &mut Start, job: &Job, folder: Option<&Path>) -> Result<On
             // on, and the prompt names the rules. On a provider only the config's deny rules hold
             // (super::deny). The user's config is as it is otherwise.
             let model = model("review_model")?;
-            let (level, allow_full_locally) = super::once::review_level(s.whooper, "devin");
+            let (level, allow_full_locally) = super::once::review_level(s.wooper, "devin");
             s.path = Some(tools_path(review_work, s.env, &["ask-read"])?);
             let workdir = super::once::workdir(folder)?;
             let trees = crate::ask_trees::dir();
-            let allow = review_allow(s.whooper, level, &workdir, run, &[base, &trees, &s.schemas]);
+            let allow = review_allow(s.wooper, level, &workdir, run, &[base, &trees, &s.schemas]);
             let on_provider = place.is_some();
-            let mut rules = super::deny::devin(s.whooper, "review", on_provider);
+            let mut rules = super::deny::devin(s.wooper, "review", on_provider);
             if level == Level::Auto {
                 rules.reject.push(REVIEW_REJECT.to_string());
             }
@@ -332,7 +332,7 @@ pub(super) fn once(s: &mut Start, job: &Job, folder: Option<&Path>) -> Result<On
                 resume: None,
                 allow_full_locally,
                 prompt: fs::read_to_string(prompt)?
-                    + &super::deny::note(s.whooper, "devin", "review", on_provider),
+                    + &super::deny::note(s.wooper, "devin", "review", on_provider),
                 raw: Some(run.join("stdout.log")),
                 stderr: Some(run.join("stderr.log")),
                 export: Some(run.join("transcript.json")),
@@ -398,8 +398,7 @@ pub(super) fn once(s: &mut Start, job: &Job, folder: Option<&Path>) -> Result<On
             // Slack tool and the deny rules (super::deny), which its prompt names, the command and
             // path rules by eevee's reject hook. On a provider a swarm agent runs at review_level and
             // any other ask at full, denied what a review is there (once::ask_level).
-            let (level, allow_full_locally) =
-                super::once::ask_level(s.whooper, "devin", fix, place);
+            let (level, allow_full_locally) = super::once::ask_level(s.wooper, "devin", fix, place);
             let on_provider = place.is_some();
             let denied_as = match (fix, place) {
                 (true, _) => Some("fixes"),
@@ -407,7 +406,7 @@ pub(super) fn once(s: &mut Start, job: &Job, folder: Option<&Path>) -> Result<On
                 (false, None) => None,
             };
             let rules = denied_as.map_or_else(Default::default, |job| {
-                super::deny::devin(s.whooper, job, on_provider)
+                super::deny::devin(s.wooper, job, on_provider)
             });
             let deny: Vec<String> = match denied_as {
                 Some(_) => SLACK
@@ -420,12 +419,12 @@ pub(super) fn once(s: &mut Start, job: &Job, folder: Option<&Path>) -> Result<On
             let reject = rules.reject;
             let folder = s.empty_folder()?;
             let note = denied_as.map_or_else(String::new, |job| {
-                super::deny::note(s.whooper, "devin", job, on_provider)
+                super::deny::note(s.wooper, "devin", job, on_provider)
             });
             let asked = fs::read_to_string(prompt)? + &note;
             s.path = Some(tools_path(&folder, s.env, &ASK_TOOLS)?);
             let cwd = workspace.map_or(folder.clone(), |w| w.join("head"));
-            let model = s.whooper.ask_model("devin")?;
+            let model = s.wooper.ask_model("devin")?;
             let in_text = format!(
                 "{asked}\nGive your answer as the text of your last message, and write it to no file.\n"
             );
@@ -466,8 +465,8 @@ pub(super) fn once(s: &mut Start, job: &Job, folder: Option<&Path>) -> Result<On
 }
 
 pub(super) fn command(s: &mut Start, job: &Job) -> Result<Command> {
-    let model = |key: &str| s.whooper.agent_required("devin", key);
-    let mut command = devin(s.whooper);
+    let model = |key: &str| s.wooper.agent_required("devin", key);
+    let mut command = devin(s.wooper);
     match *job {
         Job::Resolve { prompt, prefix, .. } => {
             // None of the user's allow rules, only gh's read-only PR commands, and every Slack tool denied;
@@ -502,7 +501,7 @@ pub(super) fn command(s: &mut Start, job: &Job) -> Result<Command> {
         }
         Job::Read { prompt, prefix, .. } => {
             // None of the user's allow rules, any of which could approve a command or a write outside
-            // its folder; only gh's PR read commands, whooper ask-read, and web fetches allowed; and git,
+            // its folder; only gh's PR read commands, wooper ask-read, and web fetches allowed; and git,
             // as for Claude, and every Slack tool denied. git is denied through eevee's reject hook,
             // which refuses the call and lets the run go on, where a deny rule alone ends it; anything
             // else would wait for an approval, which refuse_asking refuses.
@@ -529,7 +528,7 @@ pub(super) fn command(s: &mut Start, job: &Job) -> Result<Command> {
                 .current_dir(&folder)
                 .args(["-p", "--prompt-file", "prompt.md", "--config"])
                 .arg(&config_file)
-                .args(["--model", &s.whooper.ask_model("devin")?]);
+                .args(["--model", &s.wooper.ask_model("devin")?]);
             mode(
                 &mut command,
                 "accept-edits",
@@ -551,9 +550,9 @@ pub(super) fn transcript_session(transcript: &Path) -> Option<String> {
 }
 
 /// Deletes the Devin session a transcript names.
-fn rm(whooper: &Whooper, transcript: &Path) {
+fn rm(wooper: &Wooper, transcript: &Path) {
     if let Some(id) = transcript_session(transcript) {
-        forget(whooper, &id);
+        forget(wooper, &id);
     }
 }
 
@@ -599,7 +598,7 @@ pub(super) fn log_cost(s: &Start, run: &Path) {
         (acu, turns)
     };
     eprintln!(
-        "whooper-review: {} ACU in {} minutes, {turns} turns",
+        "wooper-review: {} ACU in {} minutes, {turns} turns",
         fsx::number((acu * 1000.0).round() / 1000.0),
         s.started.elapsed().as_secs() / 60,
     );
@@ -625,7 +624,7 @@ pub(super) fn finish(s: &Start, job: &Job, status: i32) -> Result<Ended> {
             // An ask's session stays for its conversation's next ask; src/ask_workspace.rs deletes it
             // once the conversation lets its folder go.
             if !matches!(job, Job::Ask { .. }) {
-                rm(s.whooper, &with_suffix(prefix, ".transcript.json"));
+                rm(s.wooper, &with_suffix(prefix, ".transcript.json"));
             }
             if status != 0 {
                 return Ok(Ended::Exited(status));
@@ -650,18 +649,18 @@ pub(super) fn acp_session(transcript: &Path) -> Option<String> {
     })
 }
 
-/// Deletes a session from the store Whooper's runs use, but with `keep`.
-pub(super) fn forget(whooper: &Whooper, id: &str) {
-    if sessions(whooper) == Sessions::Keep {
+/// Deletes a session from the store Wooper's runs use, but with `keep`.
+pub(super) fn forget(wooper: &Wooper, id: &str) {
+    if sessions(wooper) == Sessions::Keep {
         return;
     }
-    let mut command = devin(whooper);
+    let mut command = devin(wooper);
     command
         .args(["rm", id, "--force"])
         .stdout(Stdio::null())
         .stderr(Stdio::null());
     // The environment an agent gets, without GitHub credentials, which deleting a session needs none of.
-    super::github::seal(&mut command, whooper, None);
+    super::github::seal(&mut command, wooper, None);
     let _ = command.status_locked();
 }
 
@@ -740,7 +739,7 @@ mod tests {
     /// Commands REVIEW_ALLOW must not cover, since an option of theirs writes a file, runs a
     /// command, or changes the shared clone, and Devin's rule matches any arguments; `echo`, which
     /// reads nothing; the builds and tests, which run the code the agent writes in its checkout
-    /// without smart mode's judgment; and `gh`, which only PATH makes Whooper's.
+    /// without smart mode's judgment; and `gh`, which only PATH makes Wooper's.
     const NEVER: [&str; 27] = [
         "echo",
         "find",

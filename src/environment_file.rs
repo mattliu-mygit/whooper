@@ -19,12 +19,12 @@
 //! `work_network` is the hosts a review's environments reach besides the agent's service, an
 //! allowlist, never `open`; `work_resources` the CPUs and memory of the review's sandbox, which the
 //! agent and the steps that run the PR's code share. A store may archive any plain folder under
-//! /workspace but the head's checkout, its `.git`, eevee's folders, and Whooper's own, which a
+//! /workspace but the head's checkout, its `.git`, eevee's folders, and Wooper's own, which a
 //! review's checkouts need left alone.
 //!
-//! A file Whooper wrote (src/env_init.rs) holds `generated`, notes saying so and what to check,
+//! A file Wooper wrote (src/env_init.rs) holds `generated`, notes saying so and what to check,
 //! which eevee-env takes out before it reads the rest. Its failures of setup name the file as one
-//! Whooper wrote until you delete the key.
+//! Wooper wrote until you delete the key.
 
 use std::path::{Path, PathBuf};
 
@@ -40,16 +40,16 @@ pub const FORMAT: eevee_env::Format = eevee_env::Format {
 };
 
 /// Whether a store may keep folder, under /workspace, as an archive: never the head's checkout or
-/// its repository, which a review checks out over, nor eevee's or Whooper's own folders.
+/// its repository, which a review checks out over, nor eevee's or Wooper's own folders.
 fn archive_allowed(folder: &str) -> bool {
-    eevee_env::stores::archive_allowed(folder) && !folder.starts_with(".whooper")
+    eevee_env::stores::archive_allowed(folder) && !folder.starts_with(".wooper")
 }
 
 /// Where eevee keeps repo's environment file (eevee-env's Stores::environment_path).
 pub fn path_of(repo: &str) -> Result<PathBuf> {
     crate::stores::shared()?
         .environment_path(repo)
-        .map_err(|e| Exit::new(1, format!("whooper: {e}")))
+        .map_err(|e| Exit::new(1, format!("wooper: {e}")))
 }
 
 /// An environment file, read, and where it was read from, which messages about it name.
@@ -57,14 +57,14 @@ pub fn path_of(repo: &str) -> Result<PathBuf> {
 pub struct EnvironmentFile {
     pub path: PathBuf,
     pub file: eevee_env::EnvironmentFile,
-    /// Whether it still holds `generated`: Whooper wrote it, and nobody said they checked it.
+    /// Whether it still holds `generated`: Wooper wrote it, and nobody said they checked it.
     pub generated: bool,
 }
 
 /// Reads the environment file at path, refusing one that isn't as eevee-env says.
 pub fn read(path: &Path) -> Result<EnvironmentFile> {
     let environment = eevee_env::shared::read_environment(path, &FORMAT)
-        .map_err(|e| Exit::new(1, format!("whooper: {e}")))?;
+        .map_err(|e| Exit::new(1, format!("wooper: {e}")))?;
     Ok(EnvironmentFile {
         path: path.to_path_buf(),
         file: environment.file,
@@ -84,7 +84,7 @@ mod tests {
     }
 
     #[test]
-    fn whoopers_generated_key_is_read_apart_from_eevee_envs() {
+    fn woopers_generated_key_is_read_apart_from_eevee_envs() {
         let env = read_text(r#"{"image": "i", "generated": {"note": "check it"}}"#).unwrap();
         assert!(env.generated);
         assert_eq!(env.file.image, "i");
@@ -95,8 +95,8 @@ mod tests {
     }
 
     #[test]
-    fn a_store_archives_neither_the_heads_repository_nor_whoopers_folders() {
-        for folder in ["head", "head/.git", "head/.git/objects", ".whooper-store"] {
+    fn a_store_archives_neither_the_heads_repository_nor_woopers_folders() {
+        for folder in ["head", "head/.git", "head/.git/objects", ".wooper-store"] {
             let e = read_text(&format!(
                 r#"{{"image": "i", "store": {{"lockfiles": ["a"], "archive": ["{folder}"]}}}}"#
             ))

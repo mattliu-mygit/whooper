@@ -9,7 +9,7 @@ import { renderWithFakeHost } from "./test/connect";
 const RUN = "20310727T010246Z-101";
 const SLOW = { timeout: 15_000 };
 const click = (element: Element) => (dom.click(element), flush());
-/** What whooper show gives a submit that pushed the fixes and then had the review refused. */
+/** What wooper show gives a submit that pushed the fixes and then had the review refused. */
 const UNPOSTED = { fixes: { head: "beef0000" }, error: "gh: Unprocessable Entity (HTTP 422)" };
 /** The banner that says so, once the review shows. */
 const banner = async () => (await screen.findByText("Fixes pushed, review not posted", {}, SLOW)).closest<HTMLElement>(".w-banner")!;
@@ -57,7 +57,7 @@ describe("a submit that pushed its fixes and then failed to post", () => {
     const banner = await screen.findByText("Fixes pushed, review not posted", {}, SLOW);
     const note = banner.closest<HTMLElement>(".w-banner")!;
     expect(note).toHaveAttribute("role", "alert");
-    expect(note).toHaveTextContent("Whooper pushed the fixes to the PR's branch, then GitHub refused the review:");
+    expect(note).toHaveTextContent("Wooper pushed the fixes to the PR's branch, then GitHub refused the review:");
     expect(note.querySelector("pre")).toHaveTextContent("Can not approve your own pull request");
     expect(note).toHaveTextContent("Post the review from here, or if you posted it on GitHub yourself, press I posted it.");
     expect(within(submit).getByRole("button", { name: "Submit review" })).toBeDisabled();
@@ -87,8 +87,8 @@ describe("a submit that pushed its fixes and then failed to post", () => {
     expect(within(submit).getByRole("button", { name: "Submit review" })).toBeDisabled();
   }, 30_000);
 
-  it("says why on the feedback line when Whooper refuses, and keeps the banner", async () => {
-    const why = "whooper-submit: pushed the fixes, but posting the review failed";
+  it("says why on the feedback line when Wooper refuses, and keeps the banner", async () => {
+    const why = "wooper-submit: pushed the fixes, but posting the review failed";
     const host = renderWithFakeHost({
       openOnReady: `/reviews/${RUN}`,
       shown: { [RUN]: { unposted: UNPOSTED } },

@@ -251,7 +251,7 @@ describe("fixes", () => {
     fireEvent.click(await enabled(() => within(screen.getByRole("group", { name: "Your decision" })).getByRole("button", { name: "Submit review" })));
     await waitFor(() => expect(host.refusals).toEqual([11]), SLOW);
     expect(shown).toEqual([]);
-    expect(await screen.findByText(/Whooper flagged a bug on this PR: The delay overflows/, {}, SLOW)).toBeInTheDocument();
+    expect(await screen.findByText(/Wooper flagged a bug on this PR: The delay overflows/, {}, SLOW)).toBeInTheDocument();
   }, 30_000);
 
   it("Approve with Commit 1 fix asks to approve anyway when a comment the fixes don't address is left, and Approve anyway sends both flags", async () => {
@@ -272,7 +272,7 @@ describe("fixes", () => {
     expect(within(bar()).getByRole("radio", { name: "Approve" })).toBeChecked();
     fireEvent.click(await enabled(() => within(bar()).getByRole("button", { name: "Submit review" })));
     // The page asks first, so Prompting Time's confirmation, whose only way past is Close, never shows.
-    expect(await screen.findByText(/Whooper flagged a question on this PR: Why retry forever\?/, {}, SLOW)).toBeInTheDocument();
+    expect(await screen.findByText(/Wooper flagged a question on this PR: Why retry forever\?/, {}, SLOW)).toBeInTheDocument();
     expect(host.calls("submit")).toEqual([]);
     fireEvent.click(await enabled(() => within(bar()).getByRole("button", { name: "Approve anyway" })));
     await waitFor(() => expect(host.calls("submit")).toEqual([[RUN, "--with-fixes", "--approve-anyway"]]), SLOW);
@@ -329,10 +329,10 @@ describe("fixes", () => {
 
   it("says why Include fix failed and keeps the box as the drafts have it", async () => {
     const fixes: Fixes = { jobs: [{ id: 1, chat: "0f", status: "done", problem: null }], comments: { "1": fixed } };
-    openReview(RUN, { findings: findings(), fixes }, { refuse: (action) => (action === "draft" ? "whooper-draft: the review was submitted" : null) });
+    openReview(RUN, { findings: findings(), fixes }, { refuse: (action) => (action === "draft" ? "wooper-draft: the review was submitted" : null) });
     await walkthrough();
     fireEvent.click(await includeBox(7));
-    expect(await within(await card()).findByRole("alert", {}, SLOW)).toHaveTextContent("Failed: whooper-draft: the review was submitted");
+    expect(await within(await card()).findByRole("alert", {}, SLOW)).toHaveTextContent("Failed: wooper-draft: the review was submitted");
     await waitFor(async () => expect(await includeBox(7)).toBeChecked(), SLOW);
   }, 30_000);
 

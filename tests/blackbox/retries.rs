@@ -13,7 +13,7 @@ use serde_json::{Value, json};
 const LISTED: &str = "rechecks/sample-org-plain-repo-12.json";
 
 struct Asked {
-    w: Whooper,
+    w: Wooper,
     ask: Value,
     item: PathBuf,
     polls: usize,
@@ -22,7 +22,7 @@ struct Asked {
 impl Asked {
     /// sample-org/plain-repo#12, asked for in Slack, as the newest poll lists it.
     fn new() -> Asked {
-        let w = Whooper::new();
+        let w = Wooper::new();
         let (item, _) = w.pull_request(&[("a.txt", "1\n")], &[("a.txt", "2\n")]);
         let mut ask = read_json(&item);
         ask["source"] = json!("slack_ask");
@@ -62,7 +62,7 @@ impl Asked {
         (items, String::from_utf8_lossy(&out.stderr).into_owned())
     }
 
-    /// Runs whooper review on the item, which fails, and returns its run directory.
+    /// Runs wooper review on the item, which fails, and returns its run directory.
     fn review_fails(&self, item: &Value) -> PathBuf {
         fs::write(&self.item, item.to_string()).unwrap();
         let out = self.w.run(&["review", self.item.to_str().unwrap()]);
@@ -76,7 +76,7 @@ impl Asked {
         self.w.state.join(LISTED).exists()
     }
 
-    /// The PR's newest review as whooper-status gives it, with its row's line.
+    /// The PR's newest review as wooper-status gives it, with its row's line.
     fn status(&self) -> (Value, String) {
         let status = self.w.status();
         let review = status["reviews"]
@@ -158,7 +158,7 @@ fn a_failed_review_parked_or_removed_is_not_retried() {
 #[test]
 fn a_review_parked_while_it_runs_does_not_go_on_the_recheck_list() {
     let a = Asked::new();
-    // The fake claude parks the PR, as whooper park does before its TERM, and fails.
+    // The fake claude parks the PR, as wooper park does before its TERM, and fails.
     let folder = a.w.state.join("prs/sample-org-plain-repo-12");
     a.w.fake(
         "claude",

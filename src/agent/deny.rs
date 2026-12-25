@@ -5,7 +5,7 @@
 //!
 //! The commands and the home folder's paths are eevee-chat's base deny list
 //! (eevee_chat::deny::COMMANDS and HOME), which an Ask conversation's agent is refused too, so a
-//! rule added there holds for every agent Whooper starts. On top of it, Whooper refuses its own
+//! rule added there holds for every agent Wooper starts. On top of it, Wooper refuses its own
 //! state, but `runs`, where the review's run folder is.
 //!
 //! The rules are of two kinds. A command is refused by the words it starts with, as each CLI's rules
@@ -13,7 +13,7 @@
 //! refused to the CLI's own file-editing tools (Devin's `Write(...)`, Claude Code's `Edit(...)`);
 //! neither CLI checks a shell command's paths against those rules, so a shell command such as
 //! `rm -rf ~/.ssh` is stopped only when its words match a command rule. Deny rules beat allow rules,
-//! so a folder holding the review's own run folder, as Whooper's state does, can't be denied whole:
+//! so a folder holding the review's own run folder, as Wooper's state does, can't be denied whole:
 //! each of the state's entries but `runs` is denied instead.
 //!
 //! A denied call ends a Devin run at once, exit 0 with no answer (seen with `pkill` on 2026-12-19),
@@ -21,9 +21,9 @@
 //! a reject rule (DevinRules), which tells the agent no and lets it go on; eevee keeps them as deny
 //! rules too, which still end the run on a call the hook lets through. The agent's prompt names the
 //! same list (note) for it to stay clear of. On a provider an agent gets only the config's own rules: the
-//! list guards this Mac's keys, settings, processes, and Whooper's state, none of which the
+//! list guards this Mac's keys, settings, processes, and Wooper's state, none of which the
 //! environment holds; it holds no GitHub login, and it reaches only work_network, so the
-//! environment itself is the boundary there. Whooper's gh only reads and the agent holds no GitHub
+//! environment itself is the boundary there. Wooper's gh only reads and the agent holds no GitHub
 //! login on this Mac either, so the list's pushes and GitHub writes fail anyway; they are refused
 //! in case either changes.
 
@@ -31,7 +31,7 @@ use std::path::Path;
 
 use eevee_chat::deny::{COMMANDS, HOME};
 
-use crate::config::Whooper;
+use crate::config::Wooper;
 
 /// A path whose writes are refused: `~/`-relative or absolute, and whether it is a folder.
 struct Denied {
@@ -39,7 +39,7 @@ struct Denied {
     folder: bool,
 }
 
-/// The paths of HOME, and each of Whooper's state's entries but `runs`, which holds the run folder
+/// The paths of HOME, and each of Wooper's state's entries but `runs`, which holds the run folder
 /// the agent writes in: its approvals and its chats, where a chat's approvals wait (each even
 /// before its folder exists), its sessions, locks, and records. A run folder of another review is
 /// not covered, since its folder sits beside this one's.
@@ -87,18 +87,18 @@ fn fs_entries(folder: &Path) -> Vec<(String, bool)> {
 #[derive(Debug, Default, PartialEq)]
 pub struct DevinRules {
     /// The rules eevee's hook rejects while the run goes on: `Exec`, `Write`, and `Read`, which
-    /// are all of Whooper's own.
+    /// are all of Wooper's own.
     pub reject: Vec<String>,
     /// The config's other rules, such as `mcp__x__*`: a call one names ends the run.
     pub deny: Vec<String>,
 }
 
-/// The rules a Devin review (job `review`) or fix agent (`fixes`) is refused: Whooper's, but on a
+/// The rules a Devin review (job `review`) or fix agent (`fixes`) is refused: Wooper's, but on a
 /// provider or when [agents.devin] <job>_deny_replace drops them, then [agents.devin] <job>_deny.
 /// A denied call ends a Devin run with no answer, so each rule eevee's hook can evaluate is
 /// rejected instead (DevinRules::reject): the agent is told no and goes on.
-pub fn devin(whooper: &Whooper, job: &str, on_provider: bool) -> DevinRules {
-    let (reject, deny) = devin_rules(whooper, job, on_provider)
+pub fn devin(wooper: &Wooper, job: &str, on_provider: bool) -> DevinRules {
+    let (reject, deny) = devin_rules(wooper, job, on_provider)
         .into_iter()
         .partition(|rule| rejectable(rule));
     DevinRules { reject, deny }
@@ -116,10 +116,10 @@ fn rejectable(rule: &str) -> bool {
 }
 
 /// devin's rules, in one list.
-fn devin_rules(whooper: &Whooper, job: &str, on_provider: bool) -> Vec<String> {
-    with_config(whooper, "devin", job, on_provider, || {
+fn devin_rules(wooper: &Wooper, job: &str, on_provider: bool) -> Vec<String> {
+    with_config(wooper, "devin", job, on_provider, || {
         let commands = COMMANDS.iter().map(|c| format!("Exec({c})"));
-        let paths = paths(&whooper.state).into_iter().map(|p| {
+        let paths = paths(&wooper.state).into_iter().map(|p| {
             if p.folder {
                 format!("Write({}/**)", p.path)
             } else {
@@ -134,12 +134,12 @@ fn devin_rules(whooper: &Whooper, job: &str, on_provider: bool) -> Vec<String> {
 /// refuses each command that starts with the word `sudo`, and Claude Code checks each command of a
 /// compound one, such as `cd x && sudo y`; `Bash(sudo)` refuses the word alone. An absolute path
 /// starts with `//` in Claude Code's rules.
-pub fn claude(whooper: &Whooper, on_provider: bool) -> Vec<String> {
-    with_config(whooper, "claude", "fixes", on_provider, || {
+pub fn claude(wooper: &Wooper, on_provider: bool) -> Vec<String> {
+    with_config(wooper, "claude", "fixes", on_provider, || {
         let commands = COMMANDS
             .iter()
             .flat_map(|c| [format!("Bash({c})"), format!("Bash({c} *)")]);
-        let paths = paths(&whooper.state).into_iter().map(|p| {
+        let paths = paths(&wooper.state).into_iter().map(|p| {
             let path = if p.path.starts_with('/') {
                 format!("/{}", p.path)
             } else {
@@ -158,8 +158,8 @@ pub fn claude(whooper: &Whooper, on_provider: bool) -> Vec<String> {
 /// What an agent's prompt says it is refused, as devin and claude deny it for agent's job (the same
 /// switches decide both), so it doesn't try them: a call they refuse ends a Devin run with no
 /// answer. Nothing when nothing is refused.
-pub fn note(whooper: &Whooper, agent: &str, job: &str, on_provider: bool) -> String {
-    let defaults = whoopers_rules(whooper, agent, job, on_provider);
+pub fn note(wooper: &Wooper, agent: &str, job: &str, on_provider: bool) -> String {
+    let defaults = woopers_rules(wooper, agent, job, on_provider);
     let mut refused = Vec::new();
     if defaults {
         refused.push(format!(
@@ -169,10 +169,10 @@ pub fn note(whooper: &Whooper, agent: &str, job: &str, on_provider: bool) -> Str
         refused.push(format!(
             "writes with your file-editing tools to {}, or to anything in `{}` but its `runs` folder",
             quoted(HOME.iter().map(|p| format!("~/{p}"))),
-            whooper.state.display()
+            wooper.state.display()
         ));
     }
-    let added = whooper.agent_list(agent, &format!("{job}_deny"));
+    let added = wooper.agent_list(agent, &format!("{job}_deny"));
     if !added.is_empty() {
         refused.push(format!("what these rules name: {}", quoted(added)));
     }
@@ -199,28 +199,28 @@ fn quoted(items: impl IntoIterator<Item = impl std::fmt::Display>) -> String {
         .join(", ")
 }
 
-/// Whooper's rules, unless the run is on a provider or [agents.<agent>] <job>_deny_replace drops
+/// Wooper's rules, unless the run is on a provider or [agents.<agent>] <job>_deny_replace drops
 /// them, then the config's <job>_deny.
 fn with_config(
-    whooper: &Whooper,
+    wooper: &Wooper,
     agent: &str,
     job: &str,
     on_provider: bool,
     defaults: impl FnOnce() -> Vec<String>,
 ) -> Vec<String> {
-    let mut rules = if whoopers_rules(whooper, agent, job, on_provider) {
+    let mut rules = if woopers_rules(wooper, agent, job, on_provider) {
         defaults()
     } else {
         Vec::new()
     };
-    rules.extend(whooper.agent_list(agent, &format!("{job}_deny")));
+    rules.extend(wooper.agent_list(agent, &format!("{job}_deny")));
     rules
 }
 
-/// Whether agent's job is denied Whooper's rules: on this Mac, unless [agents.<agent>]
+/// Whether agent's job is denied Wooper's rules: on this Mac, unless [agents.<agent>]
 /// <job>_deny_replace drops them.
-fn whoopers_rules(whooper: &Whooper, agent: &str, job: &str, on_provider: bool) -> bool {
-    !on_provider && !whooper.agent_flag(agent, &format!("{job}_deny_replace"))
+fn woopers_rules(wooper: &Wooper, agent: &str, job: &str, on_provider: bool) -> bool {
+    !on_provider && !wooper.agent_flag(agent, &format!("{job}_deny_replace"))
 }
 
 #[cfg(test)]
@@ -228,11 +228,11 @@ mod tests {
     use super::*;
     use serde_json::json;
 
-    /// A Whooper whose state is state and whose agents' tables are agents.
-    fn whooper(state: &Path, agents: serde_json::Value) -> Whooper {
+    /// A Wooper whose state is state and whose agents' tables are agents.
+    fn wooper(state: &Path, agents: serde_json::Value) -> Wooper {
         let values = json!({"review": {"timeout_minutes": 45}, "agents": agents});
         let values = values.as_object().unwrap().clone();
-        Whooper {
+        Wooper {
             limits: crate::config::check(&values).unwrap(),
             values,
             dir: state.to_path_buf(),
@@ -250,7 +250,7 @@ mod tests {
         std::fs::create_dir_all(state.path().join("locks")).unwrap();
         std::fs::write(state.path().join("rounds.jsonl"), "").unwrap();
         let s = state.path().display();
-        let rules = devin(&whooper(state.path(), json!({})), "review", false).reject;
+        let rules = devin(&wooper(state.path(), json!({})), "review", false).reject;
         for rule in [
             "Exec(sudo)".to_string(),
             "Exec(git push)".into(),
@@ -265,7 +265,7 @@ mod tests {
             "Write(~/Library/**)".into(),
             "Write(~/.zshrc)".into(),
             "Write(~/.gitconfig)".into(),
-            // eevee-chat's GitHub writes and agent config, which Whooper's own list lacked.
+            // eevee-chat's GitHub writes and agent config, which Wooper's own list lacked.
             "Exec(gh auth)".into(),
             "Exec(gh repo delete)".into(),
             "Exec(gh secret)".into(),
@@ -304,7 +304,7 @@ mod tests {
     fn claude_is_denied_the_same_in_its_own_syntax() {
         let state = tempfile::tempdir().unwrap();
         let s = state.path().display();
-        let rules = claude(&whooper(state.path(), json!({})), false);
+        let rules = claude(&wooper(state.path(), json!({})), false);
         for rule in [
             "Bash(sudo)".to_string(),
             "Bash(sudo *)".into(),
@@ -322,7 +322,7 @@ mod tests {
     #[test]
     fn the_config_adds_rules_and_replace_drops_the_defaults() {
         let state = tempfile::tempdir().unwrap();
-        let added = whooper(
+        let added = wooper(
             state.path(),
             json!({"devin": {"review_deny": ["Exec(terraform apply)"]}}),
         );
@@ -336,7 +336,7 @@ mod tests {
                 .iter()
                 .any(|r| r == "Exec(terraform apply)")
         );
-        let replaced = whooper(
+        let replaced = wooper(
             state.path(),
             json!({"devin": {"fixes_deny": ["Exec(make deploy)"], "fixes_deny_replace": true},
                    "claude": {"fixes_deny_replace": true}}),
@@ -351,7 +351,7 @@ mod tests {
     #[test]
     fn devins_rules_are_rejected_but_those_the_hook_cant_evaluate() {
         let state = tempfile::tempdir().unwrap();
-        let added = whooper(
+        let added = wooper(
             state.path(),
             json!({"devin": {"review_deny": ["Exec(terraform apply)", "mcp__deploy__*", "exec", "Exec()", "Edit(x)"]}}),
         );
@@ -368,10 +368,10 @@ mod tests {
     #[test]
     fn on_a_provider_only_the_configs_rules_are_denied() {
         let state = tempfile::tempdir().unwrap();
-        let plain = whooper(state.path(), json!({}));
+        let plain = wooper(state.path(), json!({}));
         assert_eq!(devin(&plain, "review", true), DevinRules::default());
         assert_eq!(claude(&plain, true), Vec::<String>::new());
-        let added = whooper(
+        let added = wooper(
             state.path(),
             json!({"devin": {"review_deny": ["Exec(terraform apply)"]}}),
         );
@@ -385,7 +385,7 @@ mod tests {
     fn the_note_names_what_is_denied_and_on_a_provider_only_the_configs_rules() {
         let state = tempfile::tempdir().unwrap();
         let s = state.path().display();
-        let added = whooper(
+        let added = wooper(
             state.path(),
             json!({"devin": {"fixes_deny": ["Exec(terraform apply)"]}}),
         );
@@ -411,12 +411,12 @@ mod tests {
         assert!(there.contains("`Exec(terraform apply)`"), "{there}");
         assert!(!there.contains("`pkill`"), "{there}");
         assert_eq!(
-            note(&whooper(state.path(), json!({})), "devin", "fixes", true),
+            note(&wooper(state.path(), json!({})), "devin", "fixes", true),
             ""
         );
         // The review's list leaves the fix agent's note alone.
         assert!(!note(&added, "devin", "review", false).contains("terraform"));
-        let replaced = whooper(
+        let replaced = wooper(
             state.path(),
             json!({"devin": {"fixes_deny": ["Exec(make deploy)"], "fixes_deny_replace": true},
                    "claude": {"fixes_deny_replace": true}}),

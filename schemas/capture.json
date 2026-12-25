@@ -1,7 +1,7 @@
 {
   "$schema": "https://json-schema.org/draft/2020-12/schema",
   "title": "A change capture",
-  "description": "What a capture agent (whooper capture) writes as captures/<n>/capture.json in a review's run folder: the frames that show what the change does, each the same thing at the merge base and at the head. Whooper draws red boxes around what differs between a frame's two sides.",
+  "description": "What a capture agent (wooper capture) writes as captures/<n>/capture.json in a review's run folder: the frames that show what the change does, each the same thing at the merge base and at the head. Wooper draws red boxes around what differs between a frame's two sides.",
   "type": "object",
   "required": ["status", "summary", "frames"],
   "additionalProperties": false,

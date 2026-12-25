@@ -2,10 +2,10 @@ import { createContext, createMemo, createSignal, For, Show, useContext } from "
 import manifest from "../../prompting-time-plugin.json";
 import type { Decision, Finding, Progress, ReviewScope, StatusReview, Verdict } from "./protocol";
 
-/** The page's name for Whooper in its sentences, from one place: the manifest's title. */
+/** The page's name for Wooper in its sentences, from one place: the manifest's title. */
 export const TITLE = manifest.title;
 
-/** The Conventional Comments word for a finding's kind, as whooper-submit labels a comment without one. */
+/** The Conventional Comments word for a finding's kind, as wooper-submit labels a comment without one. */
 export function kindLabel(kind: Finding["kind"]): string {
   return { caller_visible_bug: "issue", ci_failure: "issue", nit: "nit", question: "question", evidence: "evidence", other: "suggestion", comment: "comment", dropped: "suggestion" }[kind];
 }
@@ -22,11 +22,11 @@ export function verdictText(verdict: Verdict): string {
   return verdict === "approve_once_ci_passes" ? "approve once CI passes" : "look first";
 }
 
-/** The AI CLIs by the names whooper records them by, as the settings name them. */
+/** The AI CLIs by the names wooper records them by, as the settings name them. */
 const AI_NAMES: Record<string, string> = { claude: "Claude Code", devin: "Devin", codex: "Codex CLI" };
 
 /** "AI: Codex CLI", the small label that says which AI ran a review or answers an ask; null for a
- * record from before Whooper saved its AI. */
+ * record from before Wooper saved its AI. */
 export function aiLabel(name: string | null | undefined): string | null {
   return name ? `AI: ${AI_NAMES[name] ?? name}` : null;
 }
@@ -44,7 +44,7 @@ export function shortSha(sha: string | null): string | null {
   return sha ? sha.slice(0, 7) : null;
 }
 
-/** A time from Whooper as the page shows it: "3:12 PM" today, "Nov 24" this year, "Nov 24, 2025" before. */
+/** A time from Wooper as the page shows it: "3:12 PM" today, "Nov 24" this year, "Nov 24, 2025" before. */
 export function shortDate(iso: string, now = new Date()): string {
   const date = new Date(iso);
   if (Number.isNaN(date.getTime())) return iso;
@@ -78,7 +78,7 @@ export function spanWords(ms: number): string {
 }
 
 /** What a running review's or ask's progress says now (Progress): "Agent · 12 min · last activity
- * 20 s ago", and the step's last line of output when Whooper reads one, as a setup's on a provider;
+ * 20 s ago", and the step's last line of output when Wooper reads one, as a setup's on a provider;
  * once it stalled, "No progress for 12 min · waiting on git fetch --quiet origin", or with that line,
  * "No progress for 12 min · setup: Frontend: bun install", or for a step that waits on the provider's
  * own process, its step and the provider, "No progress for 12 min · test-gaps on coreweave", as
@@ -133,7 +133,7 @@ export function homePath(path: string, home: string | null | undefined): string 
   return path === top || path.startsWith(`${top}/`) ? `~${path.slice(top.length)}` : path;
 }
 
-/** A PR's size as a list row says it, "+78 −1 · 2 files", or null when Whooper gave none. */
+/** A PR's size as a list row says it, "+78 −1 · 2 files", or null when Wooper gave none. */
 export function sizeWords(pr: { additions?: number | null; deletions?: number | null; changed_files?: number | null }): string | null {
   if (typeof pr.additions !== "number" || typeof pr.deletions !== "number") return null;
   const lines = `+${pr.additions} −${pr.deletions}`;
@@ -144,7 +144,7 @@ export function sizeWords(pr: { additions?: number | null; deletions?: number | 
 export const plural = (count: number, word: string) => `${count} ${word}${count === 1 ? "" : "s"}`;
 
 /** "1 draft still applies", "8 drafts still apply": the drafts a re-review carried in from the PR's
- * earlier reviews that still apply, as whooper status counts them in carried_drafts. */
+ * earlier reviews that still apply, as wooper status counts them in carried_drafts. */
 export const draftsApply = (carried: number) => (carried === 1 ? "1 draft still applies" : `${carried} drafts still apply`);
 
 /** A review's comments in words, as src/status.rs's findings_words says them in its row: the draft
@@ -154,30 +154,30 @@ export const draftsApply = (carried: number) => (carried === 1 ? "1 draft still 
 export const commentsWords = (findings: number, carried: number) =>
   carried > 0 ? `${plural(findings, "new finding")} · ${draftsApply(carried)}` : plural(findings, "draft comment");
 
-/** How a row words a review the user queued, from how it starts, as Whooper's status does
+/** How a row words a review the user queued, from how it starts, as Wooper's status does
  * (start_words): "Rerun starting…", "Rerun queued · starts next", "Rerun queued · 2 ahead", "Rerun
- * queued · Whooper is paused", or "Rerun queued · Whooper isn't running", with word in place of Rerun. */
+ * queued · Wooper is paused", or "Rerun queued · Wooper isn't running", with word in place of Rerun. */
 export function startWords(word: string, start: "starting" | "waits" | "paused" | "stopped", ahead = 0): string {
   if (start === "waits") return `${word} queued · ${ahead > 0 ? `${ahead} ahead` : "starts next"}`;
-  if (start === "paused") return `${word} queued · Whooper is paused`;
-  if (start === "stopped") return `${word} queued · Whooper isn't running`;
+  if (start === "paused") return `${word} queued · Wooper is paused`;
+  if (start === "stopped") return `${word} queued · Wooper isn't running`;
   return `${word} starting…`;
 }
 
-/** How a review the user queued starts, as whooper rerun's line for it says: "started …", or "queued
- * …" with why it waits: Whooper is paused, whooper run is not running, or for a free slot. */
+/** How a review the user queued starts, as wooper rerun's line for it says: "started …", or "queued
+ * …" with why it waits: Wooper is paused, wooper run is not running, or for a free slot. */
 export type Started = "started" | "paused" | "stopped" | "queued";
 
 export function startOf(printed: string): Started {
   if (/^(unmarked \S+ as removed, and )?started /.test(printed)) return "started";
-  if (printed.includes("Whooper is paused")) return "paused";
-  if (printed.includes("whooper run is not running")) return "stopped";
+  if (printed.includes("Wooper is paused")) return "paused";
+  if (printed.includes("wooper run is not running")) return "stopped";
   return "queued";
 }
 
 /** What the page says once the user queued reviews, given how each starts, with noun, "rerun", "full
  * review", or "review", and for one review, `what`, its quoted title: "Started 2 reruns.", "Queued 2
- * reruns; they start as slots free.", "Queued a rerun of “Title”; Whooper is paused, and Resume starts
+ * reruns; they start as slots free.", "Queued a rerun of “Title”; Wooper is paused, and Resume starts
  * it.", or both sentences when some started and some wait. */
 export function startedText(starts: readonly Started[], noun: string, what?: string): string {
   const counted = (count: number) => (count === 1 ? `${/^[aeiou]/.test(noun) ? "an" : "a"} ${noun}${starts.length === 1 && what ? ` of ${what}` : ""}` : plural(count, noun));
@@ -188,9 +188,9 @@ export function startedText(starts: readonly Started[], noun: string, what?: str
   if (waiting > 0) {
     const one = waiting === 1;
     const why = starts.includes("paused")
-      ? `Whooper is paused, and Resume starts ${one ? "it" : "them"}`
+      ? `Wooper is paused, and Resume starts ${one ? "it" : "them"}`
       : starts.includes("stopped")
-        ? `Whooper isn't running, and starts ${one ? "it" : "them"} once it runs`
+        ? `Wooper isn't running, and starts ${one ? "it" : "them"} once it runs`
         : one
           ? "it starts as a slot frees"
           : "they start as slots free";
@@ -360,7 +360,7 @@ export function FirstSentence(props: { text: string }) {
 /** "at 3:12 PM" today, "on Nov 24" before. */
 export const whenText = (iso: string, now = new Date()) => `${shortDate(iso, now).includes(":") ? "at" : "on"} ${shortDate(iso, now)}`;
 
-/** The user's decision on GitHub as a row words it, as whooper status does. */
+/** The user's decision on GitHub as a row words it, as wooper status does. */
 const DECIDED: Record<Decision, string> = {
   APPROVE: "approved",
   COMMENT: "commented",
@@ -369,7 +369,7 @@ const DECIDED: Record<Decision, string> = {
 };
 
 /** What the user submitted, as it stands now: "approved at 3:12 PM", "commented on Nov 24", or after a
- * change from Whooper, "withdrew approval at 4:05 PM". */
+ * change from Wooper, "withdrew approval at 4:05 PM". */
 export const submittedText = (submitted: { event: Decision; at: string }, now = new Date()) => `${DECIDED[submitted.event] ?? "commented"} ${whenText(submitted.at, now)}`;
 
 /** The kinds of finding other than a nit, in the order the reasons name them, with the words for one and for several. */
@@ -382,7 +382,7 @@ const CONCERNS: ReadonlyArray<readonly [kind: Finding["kind"], one: string, seve
 ];
 
 /**
- * Why Whooper judges a review that says approve once CI passes not safe to approve, as whooper-submit
+ * Why Wooper judges a review that says approve once CI passes not safe to approve, as wooper-submit
  * does: the review skipped the change, so it didn't read the whole change, or it found more than
  * nits. A run with a nit and a question "has a question"; one with two questions and a bug "has a bug
  * and 2 questions".

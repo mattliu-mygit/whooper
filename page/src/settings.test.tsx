@@ -23,9 +23,9 @@ const TOTAL = leafFields(FIELDS).length;
 async function openSettings(settings?: Record<string, unknown>) {
   const host = renderWithFakeHost({ openOnReady: "/", settings });
   await screen.findByRole("list", { name: "Ready to approve" });
-  fireEvent.click(within(screen.getByRole("navigation", { name: "Whooper" })).getByRole("button", { name: "Settings" }));
+  fireEvent.click(within(screen.getByRole("navigation", { name: "Wooper" })).getByRole("button", { name: "Settings" }));
   expect(await screen.findByRole("heading", { name: "Settings" })).toBeInTheDocument();
-  await screen.findByRole("form", { name: "Whooper settings" });
+  await screen.findByRole("form", { name: "Wooper settings" });
   await waitFor(() => expect(field("Poll every")).toHaveValue(15));
   return host;
 }
@@ -33,7 +33,7 @@ async function openSettings(settings?: Record<string, unknown>) {
 describe("the Settings tab", () => {
   it("shows the settings get-settings prints, in the schema's groups, at /settings", async () => {
     const host = await openSettings();
-    expect(within(screen.getByRole("navigation", { name: "Whooper" })).getByRole("button", { name: "Settings" })).toHaveAttribute("aria-current", "page");
+    expect(within(screen.getByRole("navigation", { name: "Wooper" })).getByRole("button", { name: "Settings" })).toHaveAttribute("aria-current", "page");
     expect(field("Start")).toHaveValue("10:00");
     expect(field("Mon")).toBeChecked();
     expect(field("Sat")).not.toBeChecked();
@@ -76,8 +76,8 @@ describe("the Settings tab", () => {
     expect(host.calls("save-settings")).toEqual([]);
   });
 
-  it("refuses an answer limit of 0 or less inline, in whooper-settings set's words, and saves one above 0", async () => {
-    // schemas/settings.json gives [ask] timeout_minutes exclusiveMinimum 0, which whooper-settings set
+  it("refuses an answer limit of 0 or less inline, in wooper-settings set's words, and saves one above 0", async () => {
+    // schemas/settings.json gives [ask] timeout_minutes exclusiveMinimum 0, which wooper-settings set
     // refuses 0 by with "settings.ask.timeout_minutes is not above 0".
     const host = await openSettings();
     for (const value of ["0", "-1"]) {
@@ -94,7 +94,7 @@ describe("the Settings tab", () => {
     expect(host.calls("save-settings")).toEqual([[JSON.stringify({ ask: { timeout_minutes: 0.5 } })]]);
   });
 
-  it("words each bound a number setting may have as whooper-settings set refuses it", () => {
+  it("words each bound a number setting may have as wooper-settings set refuses it", () => {
     expect(boundsProblem(0, { minimum: 1 })).toBe("Enter 1 or more.");
     expect(boundsProblem(0, { exclusiveMinimum: 0 })).toBe("Enter a number above 0.");
     // The schema sets no maximum yet.
@@ -196,7 +196,7 @@ describe("the Settings tab", () => {
     expect(marks(".pt-field-hint")).toEqual(["script", "script"]);
     // The marks are drawn in the label and hint, so the control's name and description stay their text.
     expect(input).toHaveAccessibleName("Notification script");
-    expect(input).toHaveAccessibleDescription(/^A script whooper-round runs as <script> <title> <message>/);
+    expect(input).toHaveAccessibleDescription(/^A script wooper-round runs as <script> <title> <message>/);
   });
 
   it("marks the search's words in number and select fields' labels", async () => {
@@ -261,7 +261,7 @@ describe("the Settings tab", () => {
 
   it("words when each kind of change applies", () => {
     expect(appliesWhen({ ask: { timeout_minutes: 5 } }, null)).toBe("Saved. The next question you ask uses the new time limit.");
-    expect(appliesWhen({ schedule: { start: "09:00" } }, null)).toBe("Saved. The new schedule times the next round whooper-run sets.");
+    expect(appliesWhen({ schedule: { start: "09:00" } }, null)).toBe("Saved. The new schedule times the next round wooper-run sets.");
     expect(appliesWhen({ review: { timeout_minutes: 30, local_parallel: 2 } }, null)).toBe(
       "Saved. Each poll and review that starts from now on uses the new settings; one already running keeps the old ones. The next round on this Mac runs up to 2 reviews at once; a round already running keeps its number.",
     );

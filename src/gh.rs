@@ -1,4 +1,4 @@
-//! The gh calls Whooper makes, with the user's own GitHub login.
+//! The gh calls Wooper makes, with the user's own GitHub login.
 
 use std::io::Write;
 use std::process::{Command, Stdio};
@@ -30,7 +30,7 @@ pub fn head(repo: &str, pr: &str) -> Result<String> {
     Ok(String::from_utf8_lossy(&out.stdout).trim().to_string())
 }
 
-/// Where whooper submit --with-fixes pushes to repo's pull request pr, read now: {sha, branch, repo,
+/// Where wooper submit --with-fixes pushes to repo's pull request pr, read now: {sha, branch, repo,
 /// maintainer_can_modify, base, author}, its head commit and branch, the repository that holds the
 /// branch (null when GitHub no longer has it, as for a deleted fork), whether the author lets
 /// maintainers push to a fork's branch, the base branch, and the author's login, which submit checks

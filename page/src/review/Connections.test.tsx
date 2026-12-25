@@ -135,7 +135,7 @@ describe("how the changed code connects", () => {
     expect(within(legend()).getAllByRole("listitem").map((item) => item.textContent)).toContain("calls or uses");
   }, 30_000);
 
-  it("lists what the map may miss in Whooper's words", async () => {
+  it("lists what the map may miss in Wooper's words", async () => {
     await openMap();
     const limits = screen.getByRole("region", { name: "What this map may miss" });
     expect(within(limits).getAllByRole("listitem").map((item) => item.textContent)).toEqual(nameConnections().limits);

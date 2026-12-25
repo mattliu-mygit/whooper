@@ -1,20 +1,20 @@
-//! whooper clean --devin-sessions: the Devin sessions Whooper's runs left in the user's session store,
+//! wooper clean --devin-sessions: the Devin sessions Wooper's runs left in the user's session store,
 //! which Devin Desktop lists. Runs kept theirs there before [agents.devin] sessions = "separate", the
-//! default, moved them to Whooper's own store (devin.rs), and with `delete` a run that is stopped or
+//! default, moved them to Wooper's own store (devin.rs), and with `delete` a run that is stopped or
 //! passes its limit before Devin exported its session still leaves it there, since only the session
 //! an export names is deleted (devin::finish, or eevee for a review or a poll).
 //!
-//! A session is Whooper's when Whooper's records name it, or when its first prompt starts as one of
-//! Whooper's prompts does (OPENINGS). The records: the session_id of each transcript `devin -p`
+//! A session is Wooper's when Wooper's records name it, or when its first prompt starts as one of
+//! Wooper's prompts does (OPENINGS). The records: the session_id of each transcript `devin -p`
 //! exported and the session each ACP transcript prompted (devin::acp_session), in each run folder, its
 //! asks/ and code-explain/, poll/, and requests/<time>/. The first prompt: the first of the store's
 //! prompt_history rows for the session, which `devin -p` writes and the ACP server does not. A
-//! session that is neither stays, even in a folder of Whooper's, since the user may have started it.
+//! session that is neither stays, even in a folder of Wooper's, since the user may have started it.
 //!
 //! The devin CLI lists only one folder's sessions (devin list), so the store is read with sqlite3,
 //! read-only, and each session is deleted with devin rm. A session stays while a running devin holds
 //! it, as a running review's: session_locks/<id>.lock holds the process ID of the devin that has the
-//! session open. With `delete` or `keep`, where Whooper's runs use the user's store, a session an ask
+//! session open. With `delete` or `keep`, where Wooper's runs use the user's store, a session an ask
 //! conversation keeps for its next ask stays too.
 
 use std::collections::{BTreeMap, HashMap, HashSet};
@@ -24,11 +24,11 @@ use std::process::{Command, Stdio};
 use serde_json::Value;
 
 use super::devin::{self, SESSIONS_DIR};
-use crate::config::{self, Whooper};
+use crate::config::{self, Wooper};
 use crate::fsx::{self, Result};
 use eevee_os::spawn::Spawn;
 
-/// The opening words of each prompt Whooper starts a session with, by the job that sends it, before
+/// The opening words of each prompt Wooper starts a session with, by the job that sends it, before
 /// the first value it fills in.
 const OPENINGS: [(&str, &str); 5] = [
     ("review", "You review one pull request for the GitHub user "),
@@ -39,11 +39,11 @@ const OPENINGS: [(&str, &str); 5] = [
     ("ask", "You answer one question that "),
     (
         "explain-code",
-        "You explain one piece of changed code in a pull request that Whooper reviewed earlier.",
+        "You explain one piece of changed code in a pull request that Wooper reviewed earlier.",
     ),
     (
         "request",
-        "You find the GitHub pull requests that a request to Whooper",
+        "You find the GitHub pull requests that a request to Wooper",
     ),
 ];
 
@@ -62,7 +62,7 @@ fn user_store() -> PathBuf {
     .join("cli")
 }
 
-/// The sessions Whooper's records name, each with the job that ran it.
+/// The sessions Wooper's records name, each with the job that ran it.
 fn recorded(state: &Path) -> HashMap<String, &'static str> {
     let mut found = HashMap::new();
     let mut scan = |folder: &Path, kind: &dyn Fn(&str) -> &'static str| {
@@ -113,11 +113,11 @@ fn sessions(db: &Path) -> Result<Vec<Session>> {
     let out = match out {
         Ok(out) if out.status.success() => out,
         Ok(out) => crate::fail!(
-            "whooper: sqlite3 could not read {}: {}",
+            "wooper: sqlite3 could not read {}: {}",
             db.display(),
             String::from_utf8_lossy(&out.stderr).trim()
         ),
-        Err(e) => crate::fail!("whooper: could not run sqlite3: {e}"),
+        Err(e) => crate::fail!("wooper: could not run sqlite3: {e}"),
     };
     let text = String::from_utf8_lossy(&out.stdout);
     // sqlite3 prints nothing at all for no rows.
@@ -156,19 +156,19 @@ fn held(store: &Path, ids: &[&str]) -> HashSet<String> {
         .collect()
 }
 
-/// Lists the sessions Whooper's runs left in the user's Devin session store, and with yes deletes
+/// Lists the sessions Wooper's runs left in the user's Devin session store, and with yes deletes
 /// them with devin rm.
 pub fn clean(yes: bool) -> Result<()> {
-    let whooper = Whooper::load()?;
+    let wooper = Wooper::load()?;
     let store = user_store();
     let db = store.join("sessions.db");
     if !db.is_file() {
         println!("No Devin session store at {}.", db.display());
         return Ok(());
     }
-    let records = recorded(&whooper.state);
+    let records = recorded(&wooper.state);
     let all = sessions(&db)?;
-    let whoopers: Vec<(&Session, &str)> = all
+    let woopers: Vec<(&Session, &str)> = all
         .iter()
         .filter_map(|s| {
             let by_prompt = OPENINGS
@@ -178,9 +178,9 @@ pub fn clean(yes: bool) -> Result<()> {
             Some((s, records.get(&s.id).copied().or(by_prompt)?))
         })
         .collect();
-    let ids: Vec<&str> = whoopers.iter().map(|(s, _)| s.id.as_str()).collect();
+    let ids: Vec<&str> = woopers.iter().map(|(s, _)| s.id.as_str()).collect();
     let held = held(&store, &ids);
-    let kept: HashSet<String> = if devin::uses_user_store(&whooper) {
+    let kept: HashSet<String> = if devin::uses_user_store(&wooper) {
         crate::ask_workspace::kept_sessions("devin")
             .into_iter()
             .collect()
@@ -188,14 +188,14 @@ pub fn clean(yes: bool) -> Result<()> {
         HashSet::new()
     };
     let shown = crate::clean::shown(&db);
-    let (stay, go): (Vec<_>, Vec<_>) = whoopers
+    let (stay, go): (Vec<_>, Vec<_>) = woopers
         .into_iter()
         .partition(|(s, _)| held.contains(&s.id) || kept.contains(&s.id));
     if go.is_empty() {
-        println!("Devin's session list at {shown} holds no session Whooper left to delete.");
+        println!("Devin's session list at {shown} holds no session Wooper left to delete.");
     } else {
         println!(
-            "Devin's session list at {shown} holds {} that Whooper's runs left:",
+            "Devin's session list at {shown} holds {} that Wooper's runs left:",
             count(go.len())
         );
         for (s, kind) in &go {
@@ -223,7 +223,7 @@ pub fn clean(yes: bool) -> Result<()> {
         return Ok(());
     }
     if !yes {
-        println!("Run whooper clean --devin-sessions --yes to delete them.");
+        println!("Run wooper clean --devin-sessions --yes to delete them.");
         return Ok(());
     }
     let mut failed = vec![];
@@ -235,7 +235,7 @@ pub fn clean(yes: bool) -> Result<()> {
             .stdout(Stdio::null())
             .stderr(Stdio::null());
         // Without GitHub credentials, as an agent's environment.
-        super::github::seal(&mut command, &whooper, None);
+        super::github::seal(&mut command, &wooper, None);
         let removed = command.status_locked().is_ok_and(|status| status.success());
         if !removed {
             failed.push(s.id.as_str());
@@ -243,7 +243,7 @@ pub fn clean(yes: bool) -> Result<()> {
     }
     println!("Deleted {}.", count(go.len() - failed.len()));
     if !failed.is_empty() {
-        crate::fail!("whooper: devin rm could not delete {}", failed.join(", "));
+        crate::fail!("wooper: devin rm could not delete {}", failed.join(", "));
     }
     Ok(())
 }
@@ -259,7 +259,7 @@ mod tests {
     /// Each prompt a session starts with opens with the words OPENINGS has for it, so a session whose
     /// record is gone is still found by its prompt.
     #[test]
-    fn whoopers_first_prompts_open_as_openings_say() {
+    fn woopers_first_prompts_open_as_openings_say() {
         let prompts = config::root().join("prompts");
         for (kind, opening) in OPENINGS {
             let text = match kind {

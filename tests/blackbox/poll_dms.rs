@@ -16,7 +16,7 @@ fn ts_ago(seconds: i64) -> String {
 }
 
 /// Has the fake search find rows: (channel, channel name, ts, the match's DATA).
-fn search_finds(w: &Whooper, rows: &[(&str, &str, &str, Value)]) {
+fn search_finds(w: &Wooper, rows: &[(&str, &str, &str, Value)]) {
     let sql: String = rows
         .iter()
         .map(|(channel, name, ts, data)| {
@@ -33,7 +33,7 @@ fn dm(user: &str, text: &str) -> Value {
     json!({"type": "im", "user": user, "username": "alex", "text": text})
 }
 
-fn items_of(w: &Whooper) -> Vec<i64> {
+fn items_of(w: &Wooper) -> Vec<i64> {
     let path = w.ok(&["poll"]);
     read_json(Path::new(path.trim()))["items"]
         .as_array()
@@ -43,7 +43,7 @@ fn items_of(w: &Whooper) -> Vec<i64> {
         .collect()
 }
 
-fn prompt_of(w: &Whooper) -> String {
+fn prompt_of(w: &Wooper) -> String {
     let prompt = fs::read_dir(w.state.join("poll"))
         .unwrap()
         .map(|e| e.unwrap().path())
@@ -52,13 +52,13 @@ fn prompt_of(w: &Whooper) -> String {
     fs::read_to_string(prompt).unwrap()
 }
 
-fn calls(w: &Whooper) -> String {
+fn calls(w: &Wooper) -> String {
     fs::read_to_string(w.fakes.join("slackdump-calls")).unwrap()
 }
 
 #[test]
 fn a_dm_from_a_person_that_links_a_pr_is_an_ask_without_a_mention() {
-    let w = Whooper::new();
+    let w = Wooper::new();
     let ts = ts_ago(60);
     let url = "https://github.com/example-org/example-repo/pull/7";
     let answer = json!({"asks": [{"ts": ts, "pr_urls": [url], "reason": "Alex asked in a DM."}], "not_asks": []});
@@ -101,7 +101,7 @@ fn a_dm_from_a_person_that_links_a_pr_is_an_ask_without_a_mention() {
 
 #[test]
 fn bots_the_users_own_posts_older_dms_and_channels_never_reach_the_agent() {
-    let w = Whooper::new();
+    let w = Wooper::new();
     let pr_text = "https://github.com/example-org/example-repo/pull/7";
     fake_github_and_slack(
         &w,
@@ -136,7 +136,7 @@ fn bots_the_users_own_posts_older_dms_and_channels_never_reach_the_agent() {
 
 #[test]
 fn a_stack_link_queues_each_pr_of_the_stack() {
-    let w = Whooper::new();
+    let w = Wooper::new();
     let ts = ts_ago(60);
     let stack = "https://github.com/example-org/example-repo/stack/5";
     let answer = json!({"asks": [{"ts": ts, "pr_urls": [stack], "reason": "Alex asked for the stack."}], "not_asks": []});
@@ -169,7 +169,7 @@ fn a_stack_link_queues_each_pr_of_the_stack() {
 
 #[test]
 fn a_linked_slack_message_in_the_workspace_is_read_for_its_prs() {
-    let w = Whooper::new();
+    let w = Wooper::new();
     let ts = ts_ago(60);
     let linked = "1900000000.000200";
     let link = format!(
@@ -211,7 +211,7 @@ fn a_linked_slack_message_in_the_workspace_is_read_for_its_prs() {
 fn a_linked_thread_reply_is_read_from_a_dump_of_its_thread() {
     // A dump of the channel for a span of time holds only the replies sent within it, so a reply days
     // after its thread's first post is read from a dump of the thread.
-    let w = Whooper::new();
+    let w = Wooper::new();
     let ts = ts_ago(60);
     let (thread, reply) = ("1900000000.000200", "1900400000.000300");
     let link = format!(
@@ -251,7 +251,7 @@ fn a_linked_thread_reply_is_read_from_a_dump_of_its_thread() {
 
 #[test]
 fn a_link_to_a_message_in_another_workspace_is_ignored() {
-    let w = Whooper::new();
+    let w = Wooper::new();
     let ts = ts_ago(60);
     fake_github_and_slack(&w, &[], json!([]), json!({"asks": [], "not_asks": []}));
     search_finds(
@@ -274,7 +274,7 @@ fn a_link_to_a_message_in_another_workspace_is_ignored() {
 
 #[test]
 fn a_failed_search_fails_the_poll_and_keeps_the_cursor() {
-    let w = Whooper::new();
+    let w = Wooper::new();
     fake_github_and_slack(&w, &[], json!([]), json!({"asks": [], "not_asks": []}));
     w.fake(
         "slackdump",
@@ -300,7 +300,7 @@ fn a_failed_search_fails_the_poll_and_keeps_the_cursor() {
 
 #[test]
 fn a_dm_from_a_bot_user_never_reaches_the_agent_and_the_bot_list_is_read_once_a_day() {
-    let w = Whooper::new();
+    let w = Wooper::new();
     let pr_text = "https://github.com/example-org/example-repo/pull/7";
     fake_github_and_slack(
         &w,
@@ -331,7 +331,7 @@ fn a_dm_from_a_bot_user_never_reaches_the_agent_and_the_bot_list_is_read_once_a_
     assert!(!prompt_of(&w).contains(&ts));
     // A second poll the same day reads the saved list.
     assert!(items_of(&w).is_empty());
-    let lists = |w: &Whooper| {
+    let lists = |w: &Wooper| {
         calls(w)
             .lines()
             .filter(|l| l.starts_with("list users"))

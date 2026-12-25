@@ -1,12 +1,12 @@
 //! No-op rebases. When a PR's head moves, as a poll, the recheck list, or a sync finds it, and the PR's
 //! own change at the new head is the change its newest review read, the review carries forward to the
 //! new head instead of a new review starting: rebased.json in the run folder names the new head, and
-//! rebased.patch holds the PR's change there, the diff whooper-review would save as diff.patch. The
+//! rebased.patch holds the PR's change there, the diff wooper-review would save as diff.patch. The
 //! run keeps its findings and drafts, whose lines stay counted in diff.patch, as the page shows them,
-//! and whooper-submit posts them on the new head, each on the same line of the same hunk there
+//! and wooper-submit posts them on the new head, each on the same line of the same hunk there
 //! (diff::remap_line). The record at the new head says done, with carried_from naming the run, so
-//! whooper-select starts no review of that head. A head the user asked to review, with Rerun or a
-//! request, goes through the same check in select and sync, and whooper-review makes it again as it
+//! wooper-select starts no review of that head. A head the user asked to review, with Rerun or a
+//! request, goes through the same check in select and sync, and wooper-review makes it again as it
 //! starts (carry_asked) for a review that reaches it another way; only Review anyway's full review, or
 //! a follow-up of new replies the PR's newest review hasn't read (candidate), reviews such a head.
 //!
@@ -102,7 +102,7 @@ pub fn candidate(state: &Path, item: &Object) -> Option<Move> {
 }
 
 /// git in clone, without an external diff tool or context lines from the environment, as
-/// whooper-review runs it; what it printed, or its error output.
+/// wooper-review runs it; what it printed, or its error output.
 pub(crate) fn git(clone: &Path, args: &[&str]) -> std::result::Result<String, String> {
     let out = Command::new("git")
         .arg("-C")
@@ -125,14 +125,14 @@ pub(crate) fn git(clone: &Path, args: &[&str]) -> std::result::Result<String, St
 type Changes = std::result::Result<Vec<Option<(String, String)>>, String>;
 
 /// The merge base and the PR's change at each move's new head, all of one repo, from one fetch into
-/// the repo's clone under its flock, as whooper-review fetches; None for a move git could not diff.
+/// the repo's clone under its flock, as wooper-review fetches; None for a move git could not diff.
 fn changes(repo: &str, moves: &[&Move]) -> Result<Changes> {
     let clone = repo_clone(repo);
     if !clone.join(".git").is_dir() {
         return Ok(Err(format!("no clone of {repo} at {}", clone.display())));
     }
     let _held = crate::lock::clone_write(&clone.join(".git"))?;
-    let refs = |i: usize, end: &str| format!("refs/whooper/rebase/{i}/{end}");
+    let refs = |i: usize, end: &str| format!("refs/wooper/rebase/{i}/{end}");
     let mut fetch = vec![
         "fetch".to_string(),
         "--quiet".into(),
@@ -140,7 +140,7 @@ fn changes(repo: &str, moves: &[&Move]) -> Result<Changes> {
         "origin".into(),
     ];
     for (i, m) in moves.iter().enumerate() {
-        // As whooper-review does: a stacked PR's request names its parent's head, which holds at the
+        // As wooper-review does: a stacked PR's request names its parent's head, which holds at the
         // head it was asked at; any other item diffs against the base branch.
         let base = str_of(&m.item, "base_sha")
             .filter(|b| is_sha(b))
@@ -164,7 +164,7 @@ fn changes(repo: &str, moves: &[&Move]) -> Result<Changes> {
             let change =
                 git(&clone, &["merge-base", &refs(i, "head"), &refs(i, "base")]).and_then(|base| {
                     let base = base.trim().to_string();
-                    // The head's own .gitattributes, as whooper-review's diff in the head worktree reads them.
+                    // The head's own .gitattributes, as wooper-review's diff in the head worktree reads them.
                     let attributes = format!("attr.tree={head}");
                     let mut args = vec!["-c", &attributes];
                     args.extend(crate::review::PLAIN_DIFF);
@@ -253,7 +253,7 @@ pub fn carry_forward(state: &Path, moves: &[Move], by: &str) -> Result<Vec<Optio
             Ok(found) => found,
             Err(why) => {
                 eprintln!(
-                    "whooper-{by}: could not compare the new heads of {repo}'s PRs with their reviews, so they get new reviews: {}",
+                    "wooper-{by}: could not compare the new heads of {repo}'s PRs with their reviews, so they get new reviews: {}",
                     why.lines().next().unwrap_or_default()
                 );
                 continue;
@@ -274,7 +274,7 @@ pub fn carry_forward(state: &Path, moves: &[Move], by: &str) -> Result<Vec<Optio
     Ok(results)
 }
 
-/// For whooper-review, holding the PR's lock before it makes a run folder: carries item's PR's newest
+/// For wooper-review, holding the PR's lock before it makes a run folder: carries item's PR's newest
 /// review forward to item's head when the head only rebased, as select carries one (candidate,
 /// carry_forward, by review), also for a head the user asked to review with Rerun or a request.
 /// Returns the run whose review now applies at the head, or None when item gets a review.
@@ -293,17 +293,17 @@ pub fn carry_asked(state: &Path, item: &Object) -> Result<Option<PathBuf>> {
     Ok((carried == [Some(true)]).then_some(m.run))
 }
 
-/// rebased.json's by when whooper-review carried the review (carry_asked).
+/// rebased.json's by when wooper-review carried the review (carry_asked).
 pub const BY_REVIEW: &str = "review";
 
-/// Whether run is one whooper-review carried forward rather than a review it ran: its rebased.json
+/// Whether run is one wooper-review carried forward rather than a review it ran: its rebased.json
 /// says by review. A review's own run has no rebased.json when it ends, since only a later move adds
 /// one.
 pub fn carried_by_review(run: &Path) -> bool {
     read_object(&run.join(REBASED)).is_some_and(|r| str_of(&r, "by") == Some(BY_REVIEW))
 }
 
-/// The words select and whooper-review say for a head whose rebase kept run's review.
+/// The words select and wooper-review say for a head whose rebase kept run's review.
 pub fn still_applies(run: &Path) -> String {
     format!(
         "rebased with no change to the PR's own lines; review {} still applies",

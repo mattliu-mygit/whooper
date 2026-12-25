@@ -5,8 +5,8 @@ import type { AskChat } from "../protocol";
 import { fireEvent, openReview, walkthrough } from "../test/review";
 
 // The Ask panel's conversations, every one the user starts: Ask conversations on eevee-chat
-// (src/ask_chat.rs), which AgentChat draws from the chat whooper show reads, and whose actions are
-// whooper ask --chat, with answers to what the agent asks confirmed (answer-approval --chat).
+// (src/ask_chat.rs), which AgentChat draws from the chat wooper show reads, and whose actions are
+// wooper ask --chat, with answers to what the agent asks confirmed (answer-approval --chat).
 
 const RUN = NAME_RUN;
 const panel = () => screen.queryByRole("complementary", { name: "Ask about this PR" });
@@ -61,7 +61,7 @@ describe("an Ask conversation on eevee-chat", () => {
     fireEvent.click(allow);
     await waitFor(() => expect(confirmApproval).toHaveBeenCalledTimes(1));
     const shown = JSON.parse(confirmApproval.mock.calls[0][0] as string) as { chat: string };
-    expect(shown.chat).toMatch(/^Whooper review: /);
+    expect(shown.chat).toMatch(/^Wooper review: /);
     const answered = host.calls("answer-approval")[0];
     expect([answered[0], answered[2], answered[3]]).toEqual([RUN, "allow", "--chat"]);
     await within(panel()!).findByText("Tests pass.", undefined, { timeout: 15_000 });
@@ -76,7 +76,7 @@ describe("an Ask conversation on eevee-chat", () => {
       from: null,
       finding: null,
       started_at: "2031-07-27T01:00:00Z",
-      context: "Whooper review: example-org/widgets#133",
+      context: "Wooper review: example-org/widgets#133",
       chat: { format: 1, id, status, items: [{ kind: "user", id: "u", text, at: 0 }], queue: [], queue_held: false, context: null },
     });
     openReview(RUN, { chats: [chat("a".repeat(32), "An old question", "idle"), chat("b".repeat(32), "Still running", "running")] });
@@ -103,13 +103,13 @@ describe("an Ask conversation on eevee-chat", () => {
       from: null,
       finding: null,
       started_at: "2031-07-27T01:00:00Z",
-      context: "Whooper review: example-org/widgets#133",
+      context: "Wooper review: example-org/widgets#133",
       chat: { format: 1, id, status: "running", items, queue: [], queue_held: false, context: null },
     };
     const host = openReview(RUN, { chats: [long] });
     await walkthrough();
     await waitFor(() => expect(panel()).toHaveTextContent("Question 60"), { timeout: 15_000 });
-    // Whooper sent the newest 80 of its 120 items, from Question 21's.
+    // Wooper sent the newest 80 of its 120 items, from Question 21's.
     const question = (n: number) => within(panel()!).queryByText(`Question ${n}`);
     await waitFor(() => expect(question(21)).not.toBeNull());
     expect(question(20)).toBeNull();

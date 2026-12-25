@@ -1,4 +1,4 @@
-//! Black-box tests of whooper step connections on a throwaway origin's PR: name search for Go without
+//! Black-box tests of wooper step connections on a throwaway origin's PR: name search for Go without
 //! gopls, moved code, the 40-node cap, the time limit with a gopls that never answers, the language
 //! server's children, and TypeScript 5 and 6 through lib/ts-callers.mjs with the TypeScript page/
 //! installs.
@@ -15,13 +15,13 @@ use serde_json::{Value, json};
 
 const ONE_LEVEL: &str =
     "Callers are one level up only: the code that calls those callers is not shown.";
-const NO_GOPLS: &str = "Whooper found no gopls on PATH or where go install puts it, go env GOBIN or GOPATH/bin, so the Go links come from name search.";
+const NO_GOPLS: &str = "Wooper found no gopls on PATH or where go install puts it, go env GOBIN or GOPATH/bin, so the Go links come from name search.";
 const NAME_SEARCH: &str = "Name search links every whole-word match of a name, so a link can join code that only shares the name, and it misses calls that do not spell the name out.";
-const PATTERNS: &str = "Where neither gopls nor TypeScript read a file, Whooper finds its definitions by a pattern per language and counts each changed line toward the nearest definition above it, so a change between two definitions can count toward the wrong one.";
+const PATTERNS: &str = "Where neither gopls nor TypeScript read a file, Wooper finds its definitions by a pattern per language and counts each changed line toward the nearest definition above it, so a change between two definitions can count toward the wrong one.";
 const REMOVED: &str = "Removed code shows the callers it had at the merge base.";
 const TYPESCRIPT_MISSES: &str = "TypeScript leaves out dynamic calls, such as calls through a function value, a value typed any, or a module import() loads at run time, and links a function only to code that calls it, not to code that only names it, such as a list of handlers.";
 const JS_METHODS: &str = "In the JavaScript and TypeScript files TypeScript did not read, a change to a method of a class counts toward the class.";
-const NO_TYPESCRIPT: &str = "Whooper found no node_modules/typescript in its package or a folder above it, which the repo's setup script would install";
+const NO_TYPESCRIPT: &str = "Wooper found no node_modules/typescript in its package or a folder above it, which the repo's setup script would install";
 
 const SHOP: &[(&str, &str)] = &[
     ("go.mod", "module example.com/shop\n\ngo 1.21\n"),
@@ -78,7 +78,7 @@ fn link(from: &str, to: &str, kind: &str, found_by: &str) -> Value {
 
 /// The environment of a step that finds no gopls: none on PATH, and go install puts tools in an empty
 /// folder.
-fn without_gopls(w: &Whooper) -> Vec<(&'static str, String)> {
+fn without_gopls(w: &Wooper) -> Vec<(&'static str, String)> {
     let gobin = w.root().join("gobin");
     fs::create_dir_all(&gobin).unwrap();
     vec![
@@ -90,7 +90,7 @@ fn without_gopls(w: &Whooper) -> Vec<(&'static str, String)> {
     ]
 }
 
-fn connections(w: &Whooper, run: &Path, seconds: Option<f64>, env: &[(&str, String)]) -> Value {
+fn connections(w: &Wooper, run: &Path, seconds: Option<f64>, env: &[(&str, String)]) -> Value {
     let env: Vec<(&str, &str)> = env.iter().map(|(k, v)| (*k, v.as_str())).collect();
     w.step_file("connections", run, "connections.json", seconds, &env)
         .unwrap()
@@ -98,7 +98,7 @@ fn connections(w: &Whooper, run: &Path, seconds: Option<f64>, env: &[(&str, Stri
 
 #[test]
 fn without_gopls_go_files_link_by_name_search_too() {
-    let w = Whooper::new();
+    let w = Wooper::new();
     let run = w.run_dir(SHOP, &shop_pr());
     // Name search spans Total to the line before Discount's comment, a removed blank line, so it counts
     // 7 of its lines. Discount is where it was at the merge base, and its caller is the merge base's
@@ -125,7 +125,7 @@ fn without_gopls_go_files_link_by_name_search_too() {
 
 #[test]
 fn moved_code_is_removed_and_added_and_code_the_diff_leaves_alone_shows_where_it_is_in_the_head() {
-    let w = Whooper::new();
+    let w = Wooper::new();
     // move goes from a.py to b.py, and x, which calls it, moves down 2 lines as w above it grows.
     let base = [
         (
@@ -163,7 +163,7 @@ fn moved_code_is_removed_and_added_and_code_the_diff_leaves_alone_shows_where_it
 
 #[test]
 fn the_graph_holds_at_most_40_nodes_the_changed_code_first_then_each_ones_callers_in_turn() {
-    let w = Whooper::new();
+    let w = Wooper::new();
     // a has 50 callers and b 2. After a and b come a's first caller, b's first, a's second, b's second,
     // and then a's next ones, up to 40 nodes. Name search stops at a's 40th caller.
     let mut callers: String = (0..50)
@@ -214,13 +214,13 @@ fn the_graph_holds_at_most_40_nodes_the_changed_code_first_then_each_ones_caller
     );
     assert_eq!(edges.len(), 38);
     assert!(graph["limits"].as_array().unwrap().contains(&json!(
-        "Whooper shows 40 of the 44 or more declarations it found, the changed code first, and leaves out the rest and their links."
+        "Wooper shows 40 of the 44 or more declarations it found, the changed code first, and leaves out the rest and their links."
     )));
 }
 
 #[test]
 fn more_than_40_changed_declarations_show_the_first_40_without_callers() {
-    let w = Whooper::new();
+    let w = Wooper::new();
     let lib: String = (0..45)
         .map(|i| format!("def f{i}():\n    return {i}\n\n\n"))
         .collect();
@@ -247,12 +247,12 @@ fn more_than_40_changed_declarations_show_the_first_40_without_callers() {
     );
     assert_eq!(graph["edges"], json!([]));
     assert!(graph["limits"].as_array().unwrap().contains(&json!(
-        "Whooper shows 40 of the 46 declarations it found, the changed code first, and leaves out the rest and their links."
+        "Wooper shows 40 of the 46 declarations it found, the changed code first, and leaves out the rest and their links."
     )));
 }
 
 /// The environment of a step that finds the fakes' gopls first.
-fn with_fake_gopls(w: &Whooper, body: &str) -> Vec<(&'static str, String)> {
+fn with_fake_gopls(w: &Wooper, body: &str) -> Vec<(&'static str, String)> {
     w.fake("gopls", body);
     vec![(
         "PATH",
@@ -280,7 +280,7 @@ const SPLIT_HEAD: &[(&str, &str)] = &[
 
 #[test]
 fn the_step_stops_at_its_time_limit_and_keeps_what_it_found() {
-    let w = Whooper::new();
+    let w = Wooper::new();
     // A gopls that reads the step's first request, writes its process ID, and never answers. report.py
     // comes first in the diff, so the step has read it by the limit; gopls never started, so total.go's
     // declarations come from patterns, and the step stops before it looks for callers.
@@ -302,7 +302,7 @@ fn the_step_stops_at_its_time_limit_and_keeps_what_it_found() {
             "nodes": [node("a/report.py", "summarize", "func", 1, "changed", 2),
                       node("b/total.go", "Total", "func", 3, "changed", 2)],
             "edges": [],
-            "limits": [ONE_LEVEL, PATTERNS, "Whooper stopped looking at its 3-second limit, so changed code and callers may be missing."],
+            "limits": [ONE_LEVEL, PATTERNS, "Wooper stopped looking at its 3-second limit, so changed code and callers may be missing."],
         })
     );
     // The step stopped the gopls it started.
@@ -315,7 +315,7 @@ fn the_step_stops_at_its_time_limit_and_keeps_what_it_found() {
 /// waits, or answers every request with an empty result when it answers. Returns the step's
 /// environment, the file the child writes its process ID to, and the file it writes.
 fn gopls_with_a_child(
-    w: &Whooper,
+    w: &Wooper,
     answers: bool,
 ) -> (Vec<(&'static str, String)>, PathBuf, PathBuf) {
     let (child, written) = (w.root().join("child.pid"), w.root().join("written"));
@@ -366,7 +366,7 @@ fn check_stopped(child: &Path, written: &Path) {
 
 #[test]
 fn a_language_server_that_runs_out_of_time_leaves_nothing_it_started_running() {
-    let w = Whooper::new();
+    let w = Wooper::new();
     let (env, child, written) = gopls_with_a_child(&w, false);
     let run = w.run_dir(SPLIT_BASE, SPLIT_HEAD);
     connections(&w, &run, Some(3.0), &env);
@@ -375,7 +375,7 @@ fn a_language_server_that_runs_out_of_time_leaves_nothing_it_started_running() {
 
 #[test]
 fn a_closed_language_server_leaves_nothing_it_started_running() {
-    let w = Whooper::new();
+    let w = Wooper::new();
     let (env, child, written) = gopls_with_a_child(&w, true);
     let run = w.run_dir(SPLIT_BASE, SPLIT_HEAD);
     let started = Instant::now();
@@ -532,7 +532,7 @@ fn leave_a_probe_and_an_edit(head: &Path) {
 #[test]
 fn typescript_5_and_6_link_through_ts_callers_to_the_code_that_calls_them() {
     let modules = page_modules();
-    let w = Whooper::new();
+    let w = Wooper::new();
     let run = w.run_dir(TS_SHOP, &ts_shop_pr());
     install_typescript(&run.join("head/shop"), &modules);
     leave_a_probe_and_an_edit(&run.join("head"));
@@ -541,7 +541,7 @@ fn typescript_5_and_6_link_through_ts_callers_to_the_code_that_calls_them() {
 
 #[test]
 fn a_package_without_typescript_links_by_name_search_and_says_so() {
-    let w = Whooper::new();
+    let w = Wooper::new();
     let run = w.run_dir(TS_SHOP, &ts_shop_pr());
     assert_eq!(
         connections(&w, &run, None, &[]),
@@ -551,13 +551,13 @@ fn a_package_without_typescript_links_by_name_search_and_says_so() {
 
 #[test]
 fn typescript_7_links_by_name_search_and_says_why() {
-    let w = Whooper::new();
+    let w = Wooper::new();
     let run = w.run_dir(TS_SHOP, &ts_shop_pr());
     fake_typescript(&run.join("head/shop"), None, "7.1.0-beta");
     assert_eq!(
         connections(&w, &run, None, &[]),
         ts_shop_by_name_search(
-            "its TypeScript has no lib/typescript.js, the JavaScript API Whooper asks, as TypeScript 7 does not"
+            "its TypeScript has no lib/typescript.js, the JavaScript API Wooper asks, as TypeScript 7 does not"
         )
     );
 }
@@ -565,7 +565,7 @@ fn typescript_7_links_by_name_search_and_says_why() {
 #[test]
 fn typescript_stops_at_its_share_of_the_time_limit_and_name_search_finds_the_rest() {
     let modules = page_modules();
-    let w = Whooper::new();
+    let w = Wooper::new();
     let run = w.run_dir(TS_SHOP, &ts_shop_pr());
     // A TypeScript that lists declarations, and that waits for ever once asked to load a project.
     let pid = w.root().join("typescript.pid");
@@ -609,7 +609,7 @@ fn typescript_stops_at_its_share_of_the_time_limit_and_name_search_finds_the_res
 #[test]
 fn moved_typescript_code_shows_the_callers_typescript_finds_at_each_commit() {
     let modules = page_modules();
-    let w = Whooper::new();
+    let w = Wooper::new();
     // discount moves from prices.ts to deals.ts, so checkout.ts imports it from there, and checkout,
     // which calls it and does not change, moves down a line. unrelated.ts has a discount of its own.
     // The package's tsconfig.json only references the project of its code, as a solution does.
@@ -666,7 +666,7 @@ fn moved_typescript_code_shows_the_callers_typescript_finds_at_each_commit() {
 #[test]
 fn a_stopped_step_leaves_no_typescript_running() {
     page_modules();
-    let w = Whooper::new();
+    let w = Wooper::new();
     let run = w.run_dir(TS_SHOP, &ts_shop_pr());
     let pid = w.root().join("typescript.pid");
     fake_typescript(&run.join("head/shop"), Some(&block_once(&pid)), "5.9.3");

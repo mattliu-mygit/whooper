@@ -1,4 +1,4 @@
-//! The approvals an agent Whooper starts waits on, and `whooper approval`, which answers them.
+//! The approvals an agent Wooper starts waits on, and `wooper approval`, which answers them.
 //!
 //! An Ask conversation's agent, a fix agent's among them, is a chat's: what its mode asks about
 //! waits in the chat, in eevee-chat's store, `<state>/chats/<id>/` (src/ask_chat.rs). A review's
@@ -10,10 +10,10 @@
 //! confirms the answer as a text naming the chat or the review's run, its context, what the agent
 //! asks, and the answer, guidance included; and the process running the agent sends an answer only
 //! when its fingerprint is that of the text it makes again from the request it holds in memory.
-//! Both folders are in Whooper's state, which deny.rs refuses every agent writes to.
+//! Both folders are in Wooper's state, which deny.rs refuses every agent writes to.
 //!
-//! whooper status lists a job's approvals (waiting) in the running review's progress, for the queue
-//! and the review's page; whooper show --asks lists a chat's in the chat.
+//! wooper status lists a job's approvals (waiting) in the running review's progress, for the queue
+//! and the review's page; wooper show --asks lists a chat's in the chat.
 
 use std::path::{Path, PathBuf};
 
@@ -26,16 +26,16 @@ use serde_json::{Value, json};
 use crate::fail;
 use crate::fsx::{Exit, Result};
 
-const COMMAND: &str = "whooper approval";
+const COMMAND: &str = "wooper approval";
 
 /// Where the approvals of a review's agent wait, and how they are named: the review's run, the line
 /// the confirmation names the job by, and the command the session's log lines name.
 pub struct Place {
     pub state: PathBuf,
     pub run_id: String,
-    /// "Whooper review: owner/repo#12".
+    /// "Wooper review: owner/repo#12".
     pub context: String,
-    /// whooper-review, or whooper-ask for a fix agent.
+    /// wooper-review, or wooper-ask for a fix agent.
     pub command: &'static str,
 }
 
@@ -121,7 +121,7 @@ pub fn waiting(state: &Path, run_id: &str) -> Vec<Value> {
     };
     let pending = folder.waiting().unwrap_or_else(|e| {
         eprintln!(
-            "whooper: can't read the approvals of {run_id}: {}",
+            "wooper: can't read the approvals of {run_id}: {}",
             e.message
         );
         Vec::new()
@@ -160,7 +160,7 @@ enum Asker {
     Job(Folder),
 }
 
-/// whooper approval <run-id> <request> <option> [--chat <id>] [--guide <text>] [--answer <text>]...
+/// wooper approval <run-id> <request> <option> [--chat <id>] [--guide <text>] [--answer <text>]...
 /// [--print | --expect <sha256>]: answers the approval or question `request` that review run-id's
 /// agent or fix agent waits on, or with --chat, the one an Ask conversation of the review waits on.
 /// --guide answers with the option that rejects the call once and gives the agent the text as its
@@ -272,7 +272,7 @@ pub fn command(
     Ok(())
 }
 
-/// Where --print writes the text the confirmation shows: in Whooper's approvals folder, which
+/// Where --print writes the text the confirmation shows: in Wooper's approvals folder, which
 /// every agent is refused, beside the jobs' folders, under a name no job's id takes (eevee-chat
 /// refuses one starting with `.`), one folder per review.
 fn shown_file(state: &Path, run_id: &str, chat: Option<&str>, request: &str) -> PathBuf {
@@ -302,8 +302,8 @@ mod tests {
         let place = Place::new(
             state.path(),
             "run-1",
-            "Whooper review: o/r#1".into(),
-            "whooper-review",
+            "Wooper review: o/r#1".into(),
+            "wooper-review",
         );
         let own = shown_file(state.path(), "run-1", None, "abc");
         let chat = shown_file(state.path(), "run-1", Some("c1"), "def");
@@ -324,8 +324,8 @@ mod tests {
         let place = Place::new(
             state.path(),
             "run-1",
-            "Whooper review: o/r#1".into(),
-            "whooper-review",
+            "Wooper review: o/r#1".into(),
+            "wooper-review",
         );
         let mine = shown_file(state.path(), "run-1", None, "abc");
         let another = shown_file(state.path(), "run-1", None, "def");

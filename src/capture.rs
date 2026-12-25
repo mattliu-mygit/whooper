@@ -1,8 +1,8 @@
-//! whooper capture: shows what a review's change does by running it. An agent, a chat in a swarm
+//! wooper capture: shows what a review's change does by running it. An agent, a chat in a swarm
 //! checkout of its own (ask_workspace::Pool::Swarm) on the swarm's AI and model, runs the same
 //! scenarios at the merge base and at the head, saves each pair of screenshots or outputs as a frame
 //! in captures/<n>/ in the run folder, and lists them in captures/<n>/capture.json
-//! (schemas/capture.json). Whooper reads the frames for the page and draws red boxes around what
+//! (schemas/capture.json). Wooper reads the frames for the page and draws red boxes around what
 //! differs between each frame's two sides: the regions of pixels that changed in a screenshot, and
 //! the lines that changed in an output. It does not judge whether a difference matters; the frame's
 //! note and the review do.
@@ -13,7 +13,7 @@ use std::path::{Path, PathBuf};
 use eevee::events::EndReason;
 use serde_json::{Value, json};
 
-use crate::config::Whooper;
+use crate::config::Wooper;
 use crate::fsx::{self, Exit, Result};
 
 /// The folder of a run's captures, each in a numbered folder of its own.
@@ -23,12 +23,12 @@ pub const FILE: &str = "capture.json";
 /// Where a capture's agent saves its frames: a folder in its working directory, the head checkout of
 /// its workspace, the only place its mode lets it write. As its chat's session closes after each
 /// turn, collect moves what it saved there into the capture's folder in the run.
-pub const OUT: &str = ".whooper-capture";
+pub const OUT: &str = ".wooper-capture";
 /// The most a capture's agent may save, so a runaway one cannot fill the disk with the run.
 const MAX_SAVED_BYTES: u64 = 200 * 1024 * 1024;
-/// Whooper's boxes for a capture's frames, kept beside capture.json until it changes.
+/// Wooper's boxes for a capture's frames, kept beside capture.json until it changes.
 const BOXES: &str = "boxes.json";
-/// The largest screenshot and output Whooper reads, so one huge file cannot stall the page.
+/// The largest screenshot and output Wooper reads, so one huge file cannot stall the page.
 const MAX_IMAGE_BYTES: u64 = 8 * 1024 * 1024;
 const MAX_TEXT_BYTES: u64 = 256 * 1024;
 const MAX_PIXELS: u64 = 40_000_000;
@@ -44,7 +44,7 @@ const MAX_BOXES: usize = 40;
 const MAX_DIFF_CELLS: usize = 4_000_000;
 
 fn die(message: impl Into<String>) -> Exit {
-    Exit::new(1, format!("whooper-capture: {}", message.into()))
+    Exit::new(1, format!("wooper-capture: {}", message.into()))
 }
 
 /// The folder of capture n of run.
@@ -73,19 +73,19 @@ pub fn brief() -> String {
 1. Decide what the change does that running code can show: a page or component that renders differently, a command's output, an API response, a generated file, an error message, a log line, a number. Pick at most 8 scenarios that show it, most telling first. If running code shows nothing the change does, as for a pure refactor or a docs change, write capture.json with status not_showable and say why in summary, and stop.
 2. For each scenario, make the same thing at the merge base and at the head: the same command, inputs, data, URL, window size, and seed, so the only difference is the change. Start the repo's services with ask-setup when a scenario needs them. Replace what differs on every run, such as timestamps, IDs, ports, and temp paths, with fixed text, so only the change shows as a difference.
 3. Save each pair in {OUT}/ in your working directory, the head checkout (make the folder): base/<k>.png and head/<k>.png for a screenshot, both the same size; base/<k>.txt and head/<k>.txt for text. A scenario the change adds has no base file, and one it removes has no head file. {browser} Prefer text for anything that is text: a terminal, JSON, a log.
-4. Write {OUT}/capture.json last, as schemas/capture.json in Whooper's folder says, with each frame's files relative to {OUT}: {{\"status\": \"captured\", \"summary\": \"…\", \"frames\": [{{\"title\": \"…\", \"kind\": \"image\" or \"text\", \"base\": \"base/1.png\" or null, \"head\": \"head/1.png\" or null, \"how\": \"the command or URL and inputs\", \"note\": \"what to look at\"}}]}}. Whooper draws red boxes around what differs between each frame's two sides, and moves {OUT} into the review's record when you finish.
+4. Write {OUT}/capture.json last, as schemas/capture.json in Wooper's folder says, with each frame's files relative to {OUT}: {{\"status\": \"captured\", \"summary\": \"…\", \"frames\": [{{\"title\": \"…\", \"kind\": \"image\" or \"text\", \"base\": \"base/1.png\" or null, \"head\": \"head/1.png\" or null, \"how\": \"the command or URL and inputs\", \"note\": \"what to look at\"}}]}}. Wooper draws red boxes around what differs between each frame's two sides, and moves {OUT} into the review's record when you finish.
 
 Your answer: the summary, and for each frame what it shows and how you made it. Change nothing outside your workspace; push, post, and comment nowhere."
     )
 }
 
-/// whooper capture <run-id> [--ai AI] [--model M] [--timeout MIN] [--json]: starts a capture agent
+/// wooper capture <run-id> [--ai AI] [--model M] [--timeout MIN] [--json]: starts a capture agent
 /// on the review, a chat whose brief a host runs after this command ends (ask_chat::start_job),
 /// saying which chat and capture it is. --ai, --model, and --timeout replace the swarm's, which it
 /// runs on otherwise (swarm::Options::job).
 pub fn capture(args: &[String]) -> Result<()> {
     let usage =
-        || die("usage: whooper capture <run-id> [--ai AI] [--model M] [--timeout MIN] [--json]");
+        || die("usage: wooper capture <run-id> [--ai AI] [--model M] [--timeout MIN] [--json]");
     let (mut run_id, mut options, mut as_json) = (None, crate::swarm::Options::default(), false);
     let mut rest = args.iter();
     while let Some(arg) = rest.next() {
@@ -98,9 +98,9 @@ pub fn capture(args: &[String]) -> Result<()> {
         }
     }
     let run_id = run_id.ok_or_else(usage)?;
-    let whooper = Whooper::load()?;
-    let run = crate::status::run_dir(&whooper.state, &run_id, "whooper-capture")?;
-    let (n, chat) = start(&whooper, &run, &run_id, &options)?;
+    let wooper = Wooper::load()?;
+    let run = crate::status::run_dir(&wooper.state, &run_id, "wooper-capture")?;
+    let (n, chat) = start(&wooper, &run, &run_id, &options)?;
     if as_json {
         println!(
             "{}",
@@ -114,10 +114,10 @@ pub fn capture(args: &[String]) -> Result<()> {
     Ok(())
 }
 
-/// Starts a capture of run's change (whooper capture): makes the capture's folder, under the next free
+/// Starts a capture of run's change (wooper capture): makes the capture's folder, under the next free
 /// number, and starts its chat with options' settings; returns the capture's number and the chat's id.
 pub fn start(
-    whooper: &Whooper,
+    wooper: &Wooper,
     run: &Path,
     run_id: &str,
     options: &crate::swarm::Options,
@@ -131,14 +131,14 @@ pub fn start(
         }
         n += 1;
     }
-    let job = options.job(whooper, crate::ask_chat::Kind::Capture { n });
-    match crate::ask_chat::start_job(&whooper.state, run, run_id, job, &brief()) {
+    let job = options.job(wooper, crate::ask_chat::Kind::Capture { n });
+    match crate::ask_chat::start_job(&wooper.state, run, run_id, job, &brief()) {
         Ok(chat) => Ok((n, chat)),
         Err(e) => {
             let _ = fs::remove_dir_all(folder(run, n));
             Err(Exit::new(
                 e.code,
-                e.message.replacen("whooper-ask:", "whooper-capture:", 1),
+                e.message.replacen("wooper-ask:", "wooper-capture:", 1),
             ))
         }
     }
@@ -172,7 +172,7 @@ pub fn collect(head: &Path, folder: &Path) -> std::result::Result<usize, String>
         .sum();
     if total > MAX_SAVED_BYTES {
         return Err(format!(
-            "it saved {} MB, over Whooper's {} MB",
+            "it saved {} MB, over Wooper's {} MB",
             total / 1024 / 1024,
             MAX_SAVED_BYTES / 1024 / 1024
         ));
@@ -211,7 +211,7 @@ fn decode(path: &Path) -> std::result::Result<Image, String> {
     let size = fs::metadata(path).map_err(|e| e.to_string())?.len();
     if size > MAX_IMAGE_BYTES {
         return Err(format!(
-            "it is {} MB, over Whooper's {} MB",
+            "it is {} MB, over Wooper's {} MB",
             size / 1024 / 1024,
             MAX_IMAGE_BYTES / 1024 / 1024
         ));
@@ -382,7 +382,7 @@ fn read_text(path: &Path) -> std::result::Result<String, String> {
     let size = fs::metadata(path).map_err(|e| e.to_string())?.len();
     if size > MAX_TEXT_BYTES {
         return Err(format!(
-            "it is {} KB, over Whooper's {} KB",
+            "it is {} KB, over Wooper's {} KB",
             size / 1024,
             MAX_TEXT_BYTES / 1024
         ));
@@ -390,7 +390,7 @@ fn read_text(path: &Path) -> std::result::Result<String, String> {
     fsx::read_text(path).ok_or_else(|| "it is not UTF-8 text".to_string())
 }
 
-/// What Whooper says of one frame for the page: its size and boxes for a screenshot, its changed
+/// What Wooper says of one frame for the page: its size and boxes for a screenshot, its changed
 /// lines for text, or the problem that keeps it from showing.
 fn compare(folder: &Path, frame: &Value) -> Value {
     let (base, head) = match (
@@ -462,7 +462,7 @@ fn stamp(path: &Path) -> Value {
         .unwrap_or(Value::Null)
 }
 
-/// The frames of a capture with what Whooper says of each (compare), from boxes.json while it is
+/// The frames of a capture with what Wooper says of each (compare), from boxes.json while it is
 /// current, else compared now and saved there.
 fn compared(folder: &Path, frames: &[Value]) -> Vec<Value> {
     let file = folder.join(FILE);
@@ -483,9 +483,9 @@ fn compared(folder: &Path, frames: &[Value]) -> Vec<Value> {
     list
 }
 
-/// The run's captures for whooper show, oldest first: each one's number, the chat that makes it, and
+/// The run's captures for wooper show, oldest first: each one's number, the chat that makes it, and
 /// its status: capturing while the chat is busy (ask_chat::jobs); captured or not_showable once its
-/// capture.json fits schemas/capture.json, with its summary and frames, each frame with Whooper's
+/// capture.json fits schemas/capture.json, with its summary and frames, each frame with Wooper's
 /// boxes or changed lines (compare); failed, with why, when the chat's turn ended without a
 /// capture.json that fits; and its agent's last answer.
 pub fn read_all(run: &Path) -> Value {
@@ -565,16 +565,16 @@ pub fn read_all(run: &Path) -> Value {
     Value::Array(captures)
 }
 
-/// whooper show <run-id> --capture <n> <frame> <side>: one side, base or head, of a capture's
+/// wooper show <run-id> --capture <n> <frame> <side>: one side, base or head, of a capture's
 /// frame, counted from 0: a screenshot as a data URL, with its file's absolute path for Preview, or
 /// an output's text.
 pub fn show_frame(state: &Path, run_id: &str, n: u64, frame: usize, side: &str) -> Result<Value> {
-    let run = crate::status::run_dir(state, run_id, "whooper-show")?;
+    let run = crate::status::run_dir(state, run_id, "wooper-show")?;
     let folder = folder(&run, n);
     let missing = || {
         crate::fsx::Exit::new(
             1,
-            format!("whooper-show: capture {n} has no {side} side of frame {frame}"),
+            format!("wooper-show: capture {n} has no {side} side of frame {frame}"),
         )
     };
     if side != "base" && side != "head" {
@@ -583,26 +583,26 @@ pub fn show_frame(state: &Path, run_id: &str, n: u64, frame: usize, side: &str) 
     let listed = fsx::read_json(&folder.join(FILE)).ok_or_else(missing)?;
     let entry = listed["frames"].get(frame).ok_or_else(missing)?;
     let path = frame_file(&folder, entry, side)
-        .map_err(|why| Exit::new(1, format!("whooper-show: {why}")))?
+        .map_err(|why| Exit::new(1, format!("wooper-show: {why}")))?
         .ok_or_else(missing)?;
     if entry["kind"] == "image" {
         let size = fs::metadata(&path)?.len();
         if size > MAX_IMAGE_BYTES {
             crate::fail!(
-                "whooper-show: that screenshot is over Whooper's {} MB",
+                "wooper-show: that screenshot is over Wooper's {} MB",
                 MAX_IMAGE_BYTES / 1024 / 1024
             );
         }
         let bytes = fs::read(&path)?;
         if !bytes.starts_with(b"\x89PNG\r\n\x1a\n") {
-            crate::fail!("whooper-show: that screenshot is not a PNG");
+            crate::fail!("wooper-show: that screenshot is not a PNG");
         }
         Ok(json!({
             "data_url": format!("data:image/png;base64,{}", crate::description::base64(&bytes)),
             "path": std::path::absolute(&path)?,
         }))
     } else {
-        let text = read_text(&path).map_err(|why| Exit::new(1, format!("whooper-show: {why}")))?;
+        let text = read_text(&path).map_err(|why| Exit::new(1, format!("wooper-show: {why}")))?;
         Ok(json!({"text": text, "path": std::path::absolute(&path)?}))
     }
 }

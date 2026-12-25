@@ -28,10 +28,10 @@ export type DiffLines = { path: string; start: number; end: number; old?: boolea
 const NARROW_REVIEW_REM = 48;
 
 /**
- * A review run as the agreed mock draws it: the PR's diff, one file at a time, with Whooper's
+ * A review run as the agreed mock draws it: the PR's diff, one file at a time, with Wooper's
  * findings as draft comments under their lines, and one bar that submits them as one GitHub review.
  * For a review with an overview, this is its Diff, with `top`, the verdict banner and the since
- * notice, in place of the line that says Whooper's reason. The list of files folds to a rail while the
+ * notice, in place of the line that says Wooper's reason. The list of files folds to a rail while the
  * review is too narrow for it beside the diff, as with the Ask panel open in a small window.
  */
 export function ReviewScreen(props: { store: PageStore; top?: JSX.Element; openAt?: DiffLines | null }) {
@@ -97,7 +97,7 @@ export function ReviewScreen(props: { store: PageStore; top?: JSX.Element; openA
       <header class="w-header">
         {/* The PR's title, link, author, and size head the review's header (ReviewHeader's TitleRow). */}
         <p class="w-meta w-title">
-          <Show when={!props.top}>Whooper suggests: {verdictText(review().findings.approval.verdict)}</Show>
+          <Show when={!props.top}>Wooper suggests: {verdictText(review().findings.approval.verdict)}</Show>
         </p>
         <div class="w-segmented" role="group" aria-label="Diff layout">
           <Button aria-pressed={layout() === "split" ? "true" : "false"} onClick={() => setLayout("split")}>
@@ -112,14 +112,14 @@ export function ReviewScreen(props: { store: PageStore; top?: JSX.Element; openA
         when={props.top}
         fallback={
           <p class="w-summary">
-            <strong>Whooper</strong>{" "}
+            <strong>Wooper</strong>{" "}
             {review().findings.status === "skipped" ? `skipped this review: ${review().findings.skip_reason}` : review().findings.approval.reason}
           </p>
         }
       >
         {props.top}
       </Show>
-      {/* A review whose overview Whooper dropped whole opens here, not on a walkthrough: say why. */}
+      {/* A review whose overview Wooper dropped whole opens here, not on a walkthrough: say why. */}
       <Show when={props.top ? null : review().overview_dropped}>
         {(why) => (
           <p class="w-hint" role="note">
@@ -127,7 +127,7 @@ export function ReviewScreen(props: { store: PageStore; top?: JSX.Element; openA
           </p>
         )}
       </Show>
-      {/* Each candidate the review left out that Whooper skipped, as it broke the schema; the walkthrough says it too. */}
+      {/* Each candidate the review left out that Wooper skipped, as it broke the schema; the walkthrough says it too. */}
       <Show when={!props.top}>
         <OverviewProblems problems={review().dropped_problems} />
       </Show>
@@ -327,7 +327,7 @@ function FileCard(props: { store: PageStore; file: PatchFile; findings: Finding[
 const errorText = (error: unknown) => (error instanceof Error ? error.message : String(error));
 
 /**
- * Says why the diff can't show the patch, or part of it, and shows the patch as Whooper saved it, in place of a blank diff.
+ * Says why the diff can't show the patch, or part of it, and shows the patch as Wooper saved it, in place of a blank diff.
  * With `reload`, for a page whose files changed since it opened, it offers to load the page again.
  */
 function DiffProblem(props: { problem: string; patch: string; reload?: boolean }) {
@@ -341,7 +341,7 @@ function DiffProblem(props: { problem: string; patch: string; reload?: boolean }
         </p>
       </Show>
       <Show when={props.patch.trim() !== ""} fallback={<p class="w-hint">The patch is empty.</p>}>
-        <p class="w-hint">The patch as Whooper saved it:</p>
+        <p class="w-hint">The patch as Wooper saved it:</p>
         <pre class="w-log w-raw-patch" tabindex="0" aria-label="The raw patch">
           {props.patch}
         </pre>

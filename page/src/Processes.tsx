@@ -9,20 +9,20 @@ import { TabHeader } from "./TabHeader";
 import { plural, shortDate, spanWords } from "./text";
 
 /**
- * The Processes tab, at /processes (whooper processes), always in the sidebar with how much is stuck,
+ * The Processes tab, at /processes (wooper processes), always in the sidebar with how much is stuck,
  * in three sections:
  * - Stuck: work that waits on the user, newest first, one card each with the buttons that unstick it:
  *   a review whose fixes pushed but whose post failed (Post review… while its PR is open, and I posted
  *   it), a teardown script that failed (Clean up, which runs it again with the variables it ran with)
  *   or that nothing will run (Run teardown now), and a stalled review (Stop…). One that succeeds
  *   leaves the list.
- * - Running: each live Whooper process, with what it does, where, and how long it has run, or, for a
- *   helper that ends on its own, when it ends. Work the user started or Whooper starts again has
+ * - Running: each live Wooper process, with what it does, where, and how long it has run, or, for a
+ *   helper that ends on its own, when it ends. Work the user started or Wooper starts again has
  *   Stop…, a kept sandbox's keeper Delete sandbox…, and the rest no button.
  * - Left behind: what stopped reviews left that the next round removes, with each one's size, and
  *   Clear all, which removes it now.
  * Stop…, Delete sandbox…, and Clear all ask first in the page; Post review… gets Prompting Time's
- * confirmation. Each button's line says what it did or why Whooper refused, and the tab reads the
+ * confirmation. Each button's line says what it did or why Wooper refused, and the tab reads the
  * list again after it. It reads the list as it opens and again while it shows, as files change.
  */
 export function ProcessesTab(props: { store: PageStore }) {
@@ -46,14 +46,14 @@ export function ProcessesTab(props: { store: PageStore }) {
                 </Show>
               </Section>
               <Section id="running" dot="running" title="Running" count={listed().running.length}>
-                <Show when={listed().running.length > 0} fallback={<p class="w-empty">No Whooper process runs.</p>}>
+                <Show when={listed().running.length > 0} fallback={<p class="w-empty">No Wooper process runs.</p>}>
                   <ul class="w-rows" aria-label="Running">
                     <For each={listed().running} keyed={(item) => item.id}>
                       {(item) => <Running store={store} item={item()} now={now()} />}
                     </For>
                   </ul>
                 </Show>
-                <p class="w-tab-hint">Pause stops new rounds. Prompting Time starts and stops whooper run.</p>
+                <p class="w-tab-hint">Pause stops new rounds. Prompting Time starts and stops wooper run.</p>
               </Section>
               <LeftBehind store={store} items={listed().left_behind} />
             </div>
@@ -91,32 +91,32 @@ const STOPS: Record<RunningItem["kind"], { button: string; question: string; con
     button: "Stop…",
     question: "Stop this review?",
     confirm: "Stop review",
-    does: "Whooper stops the review and the processes it started, as Stop on its page does. Rerun starts it again.",
+    does: "Wooper stops the review and the processes it started, as Stop on its page does. Rerun starts it again.",
   },
   ask: {
     button: "Stop…",
     question: "Stop this ask?",
     confirm: "Stop ask",
-    does: "Whooper stops the ask's answer and the processes it started, as Stop in its conversation does.",
+    does: "Wooper stops the ask's answer and the processes it started, as Stop in its conversation does.",
   },
   fix: {
     button: "Stop…",
     question: "Stop this fix agent?",
     confirm: "Stop fix agent",
-    does: "Whooper stops the fix agent and the processes it started, as Stop in its conversation does.",
+    does: "Wooper stops the fix agent and the processes it started, as Stop in its conversation does.",
   },
-  sync: { button: "Stop…", question: "Stop this sync?", confirm: "Stop sync", does: "Whooper stops the sync and the processes it started." },
+  sync: { button: "Stop…", question: "Stop this sync?", confirm: "Stop sync", does: "Wooper stops the sync and the processes it started." },
   sandbox_run: {
     button: "Stop…",
     question: "Stop this sandbox run?",
     confirm: "Stop sandbox run",
-    does: "Whooper stops the command that runs in the sandbox and the processes it started.",
+    does: "Wooper stops the command that runs in the sandbox and the processes it started.",
   },
   keeper: {
     button: "Delete sandbox…",
     question: "Delete this sandbox now?",
     confirm: "Delete sandbox",
-    does: "Whooper deletes the kept sandbox now rather than when its keeper would, running the repo's teardown command first. It refuses while a check or follow-up still uses it.",
+    does: "Wooper deletes the kept sandbox now rather than when its keeper would, running the repo's teardown command first. It refuses while a check or follow-up still uses it.",
   },
   run: null,
   round: null,
@@ -300,7 +300,7 @@ function Running(props: { store: PageStore; item: RunningItem; now: Date }) {
   );
 }
 
-/** bytes as whooper clean says them: 840 MB, 1.2 GB, or 24 KB. */
+/** bytes as wooper clean says them: 840 MB, 1.2 GB, or 24 KB. */
 function size(bytes: number): string {
   const mb = 1024 * 1024;
   if (bytes >= 1024 * mb) return `${(bytes / (1024 * mb)).toFixed(1)} GB`;
@@ -317,7 +317,7 @@ const LEFT_WORDS: Record<LeftItem["kind"], string> = {
 };
 
 /** The Left behind section: each thing left and its size, and Clear all, which asks first with the
- * same list and then removes them (whooper processes --clear). */
+ * same list and then removes them (wooper processes --clear). */
 function LeftBehind(props: { store: PageStore; items: LeftItem[] }) {
   const feedback = createFeedback();
   const [asking, setAsking] = createSignal(false);
@@ -353,7 +353,7 @@ function LeftBehind(props: { store: PageStore; items: LeftItem[] }) {
         }}
         onCancel={() => setAsking(false)}
       >
-        <p>Whooper clears these now rather than at the next round, and starts a keeper for a kept sandbox that has none:</p>
+        <p>Wooper clears these now rather than at the next round, and starts a keeper for a kept sandbox that has none:</p>
         <ul aria-label="What Clear all removes">
           <For each={props.items} keyed={(item) => item.id}>
             {(item) => <li>{[item().title, item().bytes === undefined ? null : size(item().bytes!)].filter(Boolean).join(" · ")}</li>}

@@ -1,5 +1,5 @@
-//! Black-box tests of a review's PR details (src/details.rs): whooper details <run-id> reads them with
-//! one GraphQL read, saves pr-details.json in the run folder, and prints it; whooper show gives them
+//! Black-box tests of a review's PR details (src/details.rs): wooper details <run-id> reads them with
+//! one GraphQL read, saves pr-details.json in the run folder, and prints it; wooper show gives them
 //! to the page with the description; a review saves them as it starts. gh is a fake that saves each
 //! call's arguments in calls and answers a details read with reply.json and the exit code in code.
 
@@ -46,13 +46,13 @@ fn answer() -> Value {
 }
 
 struct Details {
-    w: Whooper,
+    w: Wooper,
     run: PathBuf,
 }
 
 impl Details {
     fn new() -> Details {
-        let w = Whooper::new();
+        let w = Wooper::new();
         let run = w.finished_run(RUN_ID, REPO, 12, findings(vec![], "look_first"));
         w.fake("gh", GH);
         Details { w, run }
@@ -149,7 +149,7 @@ fn a_failed_read_says_why_and_keeps_the_details_saved_before() {
     assert_eq!(out.status.code(), Some(1));
     assert_eq!(
         String::from_utf8_lossy(&out.stderr).trim(),
-        "whooper-details: couldn't read example-org/example-repo#12: Could not resolve to a PullRequest with the number of 12."
+        "wooper-details: couldn't read example-org/example-repo#12: Could not resolve to a PullRequest with the number of 12."
     );
     assert_eq!(
         fs::read_to_string(d.run.join("pr-details.json")).unwrap(),
@@ -164,7 +164,7 @@ fn a_failed_read_says_why_and_keeps_the_details_saved_before() {
 
 #[test]
 fn a_review_saves_the_prs_details_as_it_starts_and_goes_on_when_the_read_fails() {
-    let w = Whooper::new();
+    let w = Wooper::new();
     let (item, _) = w.pull_request(&[("a.txt", "1\n")], &[("a.txt", "2\n")]);
     w.fake_claude("");
     w.fake("gh", GH);
@@ -213,7 +213,7 @@ fn details_saves_the_description_github_drew_with_each_image_downloaded_for_the_
     d.w.fake("curl", FAKE_CURL);
     // A screenshot in a link to itself, a badge, an attachment that is no image, one GitHub lost, one
     // past the size cap, an image not on GitHub, the screenshot again, and 17 more screenshots, so 22
-    // of GitHub's images for the 20 Whooper saves.
+    // of GitHub's images for the 20 Wooper saves.
     let shot = attachment("shot");
     let mut html = format!(
         r#"<p dir="auto">Before:</p><a target="_blank" rel="noopener noreferrer" href="{shot}"><img alt="a > b" src="{shot}" style="max-width: 100%;"></a>
@@ -272,7 +272,7 @@ fn details_saves_the_description_github_drew_with_each_image_downloaded_for_the_
     for late in &images[21..] {
         assert_eq!(
             late,
-            &json!({"error": "Whooper saves at most 20 images of a description"})
+            &json!({"error": "Wooper saves at most 20 images of a description"})
         );
     }
     let files: Vec<String> = {
@@ -304,12 +304,12 @@ fn details_saves_the_description_github_drew_with_each_image_downloaded_for_the_
     // The saved HTML names each image, and the link around one, by its place; no signed address stays.
     let saved_html = saved["html"].as_str().unwrap();
     assert!(
-        saved_html.contains(r#"href="whooper-image:0"><img alt="a > b" src="whooper-image:0""#),
+        saved_html.contains(r#"href="wooper-image:0"><img alt="a > b" src="wooper-image:0""#),
         "{saved_html}"
     );
-    assert!(saved_html.contains(r#"<img src="whooper-image:1" data-canonical-src="https://img.shields.io/badge/ci-passing-green">"#), "{saved_html}");
+    assert!(saved_html.contains(r#"<img src="wooper-image:1" data-canonical-src="https://img.shields.io/badge/ci-passing-green">"#), "{saved_html}");
     assert!(
-        saved_html.contains(r#"<img src="whooper-image:5">"#),
+        saved_html.contains(r#"<img src="wooper-image:5">"#),
         "{saved_html}"
     );
     assert!(!saved_html.contains("jwt="), "{saved_html}");
@@ -335,7 +335,7 @@ fn details_saves_the_description_github_drew_with_each_image_downloaded_for_the_
         assert_eq!(out.status.code(), Some(1));
         assert_eq!(
             String::from_utf8_lossy(&out.stderr).trim(),
-            format!("whooper-show: the review's description has no saved image {missing}")
+            format!("wooper-show: the review's description has no saved image {missing}")
         );
     }
 
@@ -352,7 +352,7 @@ fn details_saves_the_description_github_drew_with_each_image_downloaded_for_the_
 #[test]
 fn an_image_download_that_fails_leaves_the_image_out_and_saves_the_rest() {
     let d = Details::new();
-    // The fake curl from Whooper::new fails at once and says nothing.
+    // The fake curl from Wooper::new fails at once and says nothing.
     let mut reply = answer();
     reply["data"]["p0"]["pullRequest"]["bodyHTML"] =
         json!(format!(r#"<p>Look:</p><img src="{}">"#, attachment("shot")));
@@ -360,7 +360,7 @@ fn an_image_download_that_fails_leaves_the_image_out_and_saves_the_rest() {
     d.w.ok(&["details", RUN_ID]);
     let saved = read_json(&d.run.join("description/description.json"));
     assert_eq!(saved["images"], json!([{"error": "the download failed"}]));
-    assert_eq!(saved["html"], r#"<p>Look:</p><img src="whooper-image:0">"#);
+    assert_eq!(saved["html"], r#"<p>Look:</p><img src="wooper-image:0">"#);
     assert_eq!(
         read_json(&d.run.join("pr-details.json"))["labels"],
         json!(["backend", "needs-qa"])

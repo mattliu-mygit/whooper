@@ -1,6 +1,6 @@
 {
   "type": "object",
-  "description": "The example inputs a review run chooses for Go functions the PR changes, which it writes as examples.json in its run directory beside whooper_examples_test.go, the test that prints what each function returns for each input. As soon as the run ends, whooper-review moves the file to examples.request.json, runs the test once at the head and twice at the merge base, and writes what the test printed as examples.json.",
+  "description": "The example inputs a review run chooses for Go functions the PR changes, which it writes as examples.json in its run directory beside wooper_examples_test.go, the test that prints what each function returns for each input. As soon as the run ends, wooper-review moves the file to examples.request.json, runs the test once at the head and twice at the merge base, and writes what the test printed as examples.json.",
   "required": ["package", "functions", "inputs"],
   "additionalProperties": false,
   "properties": {

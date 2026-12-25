@@ -72,7 +72,7 @@ pub fn check(values: &Object) -> Result<()> {
     });
     if !fits {
         fail!(
-            "whooper: each [[review.skill_sets]] takes paths, a list of path globs such as [\"frontends/**\"], and skills, a list of skill names; see {}",
+            "wooper: each [[review.skill_sets]] takes paths, a list of path globs such as [\"frontends/**\"], and skills, a list of skill names; see {}",
             config_path().display()
         )
     }
@@ -220,7 +220,7 @@ impl Selection {
 pub const RECORD: &str = "review_skills";
 
 /// The skills an ask about the review in run loads: those run.json says the review loaded, else, for
-/// a review from before Whooper recorded them or one stopped before run.json, [review] skills.
+/// a review from before Wooper recorded them or one stopped before run.json, [review] skills.
 pub fn of_run(values: &Object, run: &std::path::Path) -> Vec<String> {
     crate::fsx::read_object(&run.join("run.json"))
         .and_then(|r| strings(r.get(RECORD)))

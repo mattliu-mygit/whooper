@@ -1,8 +1,8 @@
 //! Black-box tests of a review's stack (src/stack.rs), which the walkthrough's stack map draws: a
 //! review saves stack.json, the PRs below its PR down to the trunk and those built on it, and names it
-//! in the prompt; whooper show gives it to the page; a sync reads it again for each review in a stack,
+//! in the prompt; wooper show gives it to the page; a sync reads it again for each review in a stack,
 //! one read per stack, and reads it once for a review that saved none; a read stops at 40 PRs; and
-//! whooper reviews takes each listed stack's positions, size, and PRs from the stacks saved. gh is
+//! wooper reviews takes each listed stack's positions, size, and PRs from the stacks saved. gh is
 //! common.rs's fake_github.
 
 use std::fs;
@@ -24,7 +24,7 @@ fn saved(run: &Path) -> Vec<i64> {
 }
 
 /// The lookups by number fake_github answered, as "a<i>:<n>" for a request's read of PR n.
-fn number_lookups(w: &Whooper) -> Vec<i64> {
+fn number_lookups(w: &Wooper) -> Vec<i64> {
     let log = fs::read_to_string(w.fakes.join("github/reads.log")).unwrap_or_default();
     let re = regex::Regex::new(
         r"(?m)^  a[0-9]+: repository\([^)]*\) \{ pullRequest\(number: ([0-9]+)\)",
@@ -37,7 +37,7 @@ fn number_lookups(w: &Whooper) -> Vec<i64> {
 
 #[test]
 fn a_review_saves_its_whole_stack_names_it_in_the_prompt_and_show_gives_it_to_the_page() {
-    let w = Whooper::new();
+    let w = Wooper::new();
     let (item, _) = w.pull_request(&[("a.txt", "1\n")], &[("a.txt", "2\n")]);
     w.fake_claude("");
     fake_github(&w);
@@ -112,12 +112,12 @@ fn a_review_saves_its_whole_stack_names_it_in_the_prompt_and_show_gives_it_to_th
         ),
         "search the 2 later PRs in the stack (#13 and #14) for it. When one of them adds it,".into(),
         "\"None of the 2 later PRs in the stack (#13 and #14) add it.\" Don't list every PR number;".into(),
-        "which may lack the heads above: Whooper could not fetch them".into(),
+        "which may lack the heads above: Wooper could not fetch them".into(),
     ] {
         assert!(prompt.contains(&line), "{line}\n---\n{prompt}");
     }
     assert!(String::from_utf8_lossy(&out.stderr).contains(
-        "whooper-review: couldn't fetch the heads of the stack's other PRs, so the run fetches each it reads with ask-read pr"
+        "wooper-review: couldn't fetch the heads of the stack's other PRs, so the run fetches each it reads with ask-read pr"
     ));
     let run_id = run.file_name().unwrap().to_str().unwrap();
     let shown: Value = serde_json::from_str(&w.ok(&["show", run_id])).unwrap();
@@ -154,7 +154,7 @@ fn run_id(pr: i64) -> String {
 
 /// Has each PR file in fake_github give the head every finished_run reviewed, so a sync finds no new
 /// commits.
-fn reviewed_heads(w: &Whooper) {
+fn reviewed_heads(w: &Wooper) {
     for entry in fs::read_dir(w.fakes.join("github/pr")).unwrap() {
         let path = entry.unwrap().path();
         let mut pr = read_json(&path);
@@ -165,7 +165,7 @@ fn reviewed_heads(w: &Whooper) {
 
 #[test]
 fn a_sync_reads_again_each_stack_its_reviews_are_in_once_and_a_lone_pr_once() {
-    let w = Whooper::new();
+    let w = Wooper::new();
     let runs: Vec<PathBuf> = [11, 12, 30]
         .iter()
         .map(|&pr| w.finished_run(&run_id(pr), REPO, pr, findings(vec![], "look_first")))
@@ -232,7 +232,7 @@ fn a_sync_reads_again_each_stack_its_reviews_are_in_once_and_a_lone_pr_once() {
 
 #[test]
 fn a_stack_read_stops_at_40_prs_and_says_so() {
-    let w = Whooper::new();
+    let w = Wooper::new();
     let run = w.finished_run(&run_id(120), REPO, 120, findings(vec![], "look_first"));
     fake_github(&w);
     // A chain of 60, 101 on main up to 160, with the reviewed 120 in it.
@@ -263,7 +263,7 @@ fn a_stack_read_stops_at_40_prs_and_says_so() {
 
 #[test]
 fn a_sync_reads_the_stacks_of_reviews_that_saved_none_once_a_stack_and_at_most_10_reads() {
-    let w = Whooper::new();
+    let w = Wooper::new();
     // 60 <- 61 <- 62 by branch with 60 and 62 reviewed, which the lists can't link without 61; and
     // twelve reviewed PRs alone on main, 70 to 81. No review saved a stack.
     let alone: Vec<i64> = (70..82).collect();
@@ -319,7 +319,7 @@ fn a_sync_reads_the_stacks_of_reviews_that_saved_none_once_a_stack_and_at_most_1
 
 #[test]
 fn the_lists_take_positions_size_and_prs_from_a_saved_stack_with_prs_they_leave_out() {
-    let w = Whooper::new();
+    let w = Wooper::new();
     // 10 <- 11 <- ... <- 15 by branch; 11, 13, and 15 reviewed, 15 then removed to Past reviews; only
     // 13's review saved the stack, and no sync read any branches.
     for pr in [11, 13, 15] {
@@ -398,7 +398,7 @@ fn the_lists_take_positions_size_and_prs_from_a_saved_stack_with_prs_they_leave_
         listed["stacks"]["reviews"][format!("{REPO}#10")]["prs"][0]["repo"],
         REPO
     );
-    // whooper status gives each PR's newest review the same place.
+    // wooper status gives each PR's newest review the same place.
     let status = w.status();
     let thirteen = status["reviews"]
         .as_array()
@@ -459,7 +459,7 @@ fn the_lists_take_positions_size_and_prs_from_a_saved_stack_with_prs_they_leave_
 
 /// Makes branch in the test's origin from from, with files written, and returns its commit; GitHub's
 /// refs/pull/<pr>/head names it too, as ask-read pr fetches it.
-fn branch(w: &Whooper, from: &str, branch: &str, pr: i64, files: &[(&str, &str)]) -> String {
+fn branch(w: &Wooper, from: &str, branch: &str, pr: i64, files: &[(&str, &str)]) -> String {
     let origin = w.root().join("origin");
     w.git(&origin, &["checkout", "--quiet", "-b", branch, from]);
     for (name, text) in files {
@@ -477,7 +477,7 @@ fn branch(w: &Whooper, from: &str, branch: &str, pr: i64, files: &[(&str, &str)]
 }
 
 /// Gives fake_github's PR pr of sample-org/plain-repo the head sha.
-fn set_head(w: &Whooper, pr: i64, sha: &str) {
+fn set_head(w: &Wooper, pr: i64, sha: &str) {
     let path = w
         .fakes
         .join(format!("github/pr/sample-org-plain-repo-{pr}.json"));
@@ -497,7 +497,7 @@ fn read_the_stack(agent: &str, head_13: &str) -> String {
 
 #[test]
 fn a_review_in_a_stack_reads_its_other_prs_with_ask_read_on_any_ai_and_its_prompt_lists_them() {
-    let w = Whooper::new();
+    let w = Wooper::new();
     let (item, _) = w.pull_request(&[("a.txt", "1\n")], &[("a.txt", "2\n")]);
     let origin = w.root().join("origin");
     let head_12 = w.git(&origin, &["rev-parse", "pr-12"]);
@@ -510,8 +510,8 @@ fn a_review_in_a_stack_reads_its_other_prs_with_ask_read_on_any_ai_and_its_promp
     );
     set_head(&w, 12, &head_12);
     set_head(&w, 13, &head_13);
-    let whooper = fs::canonicalize(env!("CARGO_BIN_EXE_whooper")).unwrap();
-    let trees = w.root().join("cache/whooper/ask-trees");
+    let wooper = fs::canonicalize(env!("CARGO_BIN_EXE_wooper")).unwrap();
+    let trees = w.root().join("cache/wooper/ask-trees");
     let checked_out = |agent: &str| {
         let printed = fs::read_to_string(w.fakes.join(format!("{agent}-pr"))).unwrap();
         let lines: Vec<&str> = printed.lines().collect();
@@ -557,11 +557,11 @@ fn a_review_in_a_stack_reads_its_other_prs_with_ask_read_on_any_ai_and_its_promp
             "\n--add-dir\n{}\n{}\n{}\n{}\n--allowedTools\nBash(ask-read *)\nBash({} ask-read *)\n--disallowedTools\nmcp__claude_ai_Slack__*\n",
             run.display(),
             w.root()
-                .join("cache/whooper/checkouts/sample-org-plain-repo/0/base")
+                .join("cache/wooper/checkouts/sample-org-plain-repo/0/base")
                 .display(),
             trees.display(),
             w.home.join(".claude/skills").display(),
-            whooper.display()
+            wooper.display()
         )),
         "{args}"
     );
@@ -571,7 +571,7 @@ fn a_review_in_a_stack_reads_its_other_prs_with_ask_read_on_any_ai_and_its_promp
         "This PR is 1 of 2 in a stack".into(),
         format!("1. #12 “Change 12”, head `{}`, open ← this PR", &head_12[..12]),
         format!("2. #13 “Change 13”, head `{}`, open\n", &head_13[..12]),
-        "in Whooper's clone of the repo, which holds each head above.".into(),
+        "in Wooper's clone of the repo, which holds each head above.".into(),
         format!("`ask-read git sample-org/plain-repo diff --stat {} <later head>`", &head_12[..12]),
         "search the later PR in the stack (#13) for it".into(),
         "put it in `dropped`, with a reason that names that PR and file, such as \"#13 adds it in `src/routes.py`\"".into(),
@@ -626,7 +626,7 @@ fn a_review_in_a_stack_reads_its_other_prs_with_ask_read_on_any_ai_and_its_promp
 printf '%s\n' "$@" > "$f/codex-args"
 cat > "$f/codex-stdin"
 {}
-cp "$f/findings.json" "$WHOOPER_RUN/findings.json"
+cp "$f/findings.json" "$WOOPER_RUN/findings.json"
 echo '{{"type":"thread.started","thread_id":"t"}}'
 echo '{{"type":"turn.completed","usage":{{"input_tokens":10,"output_tokens":2}}}}'"#,
             read_the_stack("codex", &head_13)
@@ -636,7 +636,7 @@ echo '{{"type":"turn.completed","usage":{{"input_tokens":10,"output_tokens":2}}}
     let stderr = String::from_utf8_lossy(&out.stderr);
     assert!(out.status.success(), "{stderr}");
     assert!(
-        stderr.contains("whooper-review: 10 input and 2 output tokens in 0 minutes, 0 commands"),
+        stderr.contains("wooper-review: 10 input and 2 output tokens in 0 minutes, 0 commands"),
         "{stderr}"
     );
     checked_out("codex");
@@ -651,7 +651,7 @@ echo '{{"type":"turn.completed","usage":{{"input_tokens":10,"output_tokens":2}}}
         .filter(|pair| pair[0] == "--add-dir")
         .map(|pair| pair[1].as_str())
         .collect();
-    let cache = w.root().join("cache/whooper");
+    let cache = w.root().join("cache/wooper");
     assert_eq!(added.len(), 5, "{args:?}");
     assert_eq!(added[0], run.to_str().unwrap());
     assert!(added[1].ends_with("/base"), "{args:?}");
@@ -696,10 +696,10 @@ echo '{{"type":"turn.completed","usage":{{"input_tokens":10,"output_tokens":2}}}
 #[test]
 fn the_lists_give_each_stack_pr_the_users_github_review_and_the_newest_review_of_one_they_leave_out()
  {
-    let w = Whooper::new();
+    let w = Wooper::new();
     // 10 <- 11 <- ... <- 14 by branch. 13 was reviewed in the span; 11 a week before, approved with
-    // whooper submit, then removed; 14 before the span too, approved, then the approval dismissed; 10
-    // and 12 never reviewed by Whooper, though the user approved 12 on GitHub.
+    // wooper submit, then removed; 14 before the span too, approved, then the approval dismissed; 10
+    // and 12 never reviewed by Wooper, though the user approved 12 on GitHub.
     let (a, c, d) = ("a".repeat(40), "c".repeat(40), "d".repeat(40));
     let old = |pr: i64| format!("20310720T010000Z-{pr}");
     let run11 = w.finished_run(&old(11), REPO, 11, findings(vec![], "safe"));
@@ -784,7 +784,7 @@ fn the_lists_give_each_stack_pr_the_users_github_review_and_the_newest_review_of
     assert_eq!(
         github(12),
         json!({"state": "approved", "commit": c, "head_moved": false, "new_commits": null}),
-        "approved on GitHub without a Whooper review"
+        "approved on GitHub without a Wooper review"
     );
     assert_eq!(
         github(13),

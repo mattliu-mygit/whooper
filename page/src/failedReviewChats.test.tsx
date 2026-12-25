@@ -21,7 +21,7 @@ function chat(id: string, items: AskChat["chat"]["items"]): AskChat {
     from: null,
     finding: null,
     started_at: "2031-07-27T01:00:00Z",
-    context: "Whooper review: sample-org/gadgets#109",
+    context: "Wooper review: sample-org/gadgets#109",
     chat: { format: 1, id, status: "idle", items, queue: [], queue_held: false, context: null },
   };
 }
@@ -52,7 +52,7 @@ describe("Ask why on a failed review", () => {
   }, 30_000);
 
   it("names a long Ask why by its first question, which the page's newest items no longer hold", async () => {
-    // 41 questions and answers, 123 items: whooper show sends the newest 80, and the first question beside them.
+    // 41 questions and answers, 123 items: wooper show sends the newest 80, and the first question beside them.
     const items = Array.from({ length: 41 }, (_, i) => answered(i === 0 ? "Did it run out of time?" : `And then ${i}?`, `Answer ${i}.`)).flatMap((turn, i) =>
       turn.map((item) => ({ ...item, id: `${item.id}-${i}` })),
     );
@@ -61,8 +61,8 @@ describe("Ask why on a failed review", () => {
     expect(await screen.findByRole("region", { name: "Conversation: Did it run out of time?" }, SLOW)).toHaveTextContent("Answer 40.");
   }, 30_000);
 
-  it("shows an Ask why that whooper run converted from the old format, with its note", async () => {
-    const note = "Converted from Whooper's earlier format for Ask conversations; the original is in asks.bak-20311201-101500/ of the review's folder.";
+  it("shows an Ask why that wooper run converted from the old format, with its note", async () => {
+    const note = "Converted from Wooper's earlier format for Ask conversations; the original is in asks.bak-20311201-101500/ of the review's folder.";
     renderWithFakeHost({
       openOnReady: `/reviews/${FAILED}`,
       shown: { [FAILED]: { chats: [chat("2".repeat(32), answered("Why did this review fail?", "The fetch failed.", note))] } },

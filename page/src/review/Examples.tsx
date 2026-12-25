@@ -69,7 +69,7 @@ function Value(props: { text: string | null }) {
  * Example inputs, before and after, in full, in the walkthrough's place: a table per function, with
  * each input, what it gave at the base (before) and at the head (after), whether the two are the
  * same, changed (in orange), vary between runs, or a run failed, and how it ran, in words, with
- * Whooper's note; the rows whose result changed come first. Only rows that say how they ran show,
+ * Wooper's note; the rows whose result changed come first. Only rows that say how they ran show,
  * so nothing here is predicted. Last, what the runs may miss. j and k step through the inputs;
  * Escape clears the current one, then goes back. Nothing moves on a key.
  */

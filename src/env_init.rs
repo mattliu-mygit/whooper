@@ -1,6 +1,6 @@
 //! A repo's starter environment file (src/environment_file.rs), from the lockfiles on the default
-//! branch of Whooper's clone of it, as eevee's environments/<owner>/<name>.json, which every product
-//! on this Mac shares, never replacing one that is there. `whooper env init <owner/name>` writes it;
+//! branch of Wooper's clone of it, as eevee's environments/<owner>/<name>.json, which every product
+//! on this Mac shares, never replacing one that is there. `wooper env init <owner/name>` writes it;
 //! so does a review on a provider of a repo that has no environment file, while [review]
 //! default_image names the image (ensure), which also clones the repo and adds its [repos] table
 //! when it has none.
@@ -16,33 +16,33 @@ use std::process::{Command, Stdio};
 use eevee_env::Tool;
 use eevee_env::starter::{self, Starter};
 
-use crate::config::{self, Whooper};
+use crate::config::{self, Wooper};
 use crate::fsx::{self, Result};
 use eevee_os::spawn::Spawn;
 
 /// Who a starter file's `generated` note says wrote it.
-const WRITER: &str = "Whooper";
+const WRITER: &str = "Wooper";
 
-/// whooper env init <owner/name>.
+/// wooper env init <owner/name>.
 pub fn command(args: &[String]) -> Result<()> {
     let [action, repo] = args else {
-        crate::fail!("usage: whooper env init <owner/name>")
+        crate::fail!("usage: wooper env init <owner/name>")
     };
     if action != "init" {
-        crate::fail!("usage: whooper env init <owner/name>")
+        crate::fail!("usage: wooper env init <owner/name>")
     }
     check_name(repo)?;
     let clone = config::repo_clone(repo);
     if !clone.join(".git").is_dir() {
         crate::fail!(
-            "whooper: Whooper has no clone of {repo} at {} yet; make one as README.md's Set it up says",
+            "wooper: Wooper has no clone of {repo} at {} yet; make one as README.md's Set it up says",
             clone.display()
         )
     }
     let path = crate::environment_file::path_of(repo)?;
     if path.exists() {
         crate::fail!(
-            "whooper: {} exists already; env init writes a new file only, so move it aside first to start over",
+            "wooper: {} exists already; env init writes a new file only, so move it aside first to start over",
             path.display()
         )
     }
@@ -57,7 +57,7 @@ pub fn command(args: &[String]) -> Result<()> {
     );
     if made.tools.is_empty() {
         crate::fail!(
-            "whooper: found no lockfile Whooper's setup steps install from in {repo}'s default branch ({}), so there is nothing to start the file from",
+            "wooper: found no lockfile Wooper's setup steps install from in {repo}'s default branch ({}), so there is nothing to start the file from",
             Tool::ALL
                 .iter()
                 .flat_map(|t| t.lockfiles().iter().copied())
@@ -84,11 +84,11 @@ pub struct Generated {
     pub repo: String,
     /// The environment file.
     pub path: PathBuf,
-    /// Whether Whooper wrote the file, rather than finding one there, which it names as it is.
+    /// Whether Wooper wrote the file, rather than finding one there, which it names as it is.
     pub wrote: bool,
-    /// The clone Whooper made of the repo, which had none.
+    /// The clone Wooper made of the repo, which had none.
     pub cloned: Option<PathBuf>,
-    /// Whether Whooper added the repo's [repos] table, rather than the key to the table there.
+    /// Whether Wooper added the repo's [repos] table, rather than the key to the table there.
     pub table_added: bool,
 }
 
@@ -109,7 +109,7 @@ impl Generated {
         };
         if self.table_added {
             note += &format!(
-                ". Whooper added [repos.\"{}\"] to {}",
+                ". Wooper added [repos.\"{}\"] to {}",
                 self.repo,
                 config::config_path().display()
             );
@@ -123,16 +123,16 @@ impl Generated {
 
 /// For a review of repo on a provider that has no environment file, while [review] default_image
 /// names an image: writes the repo's starter file with that image to eevee's folder, unless a file is
-/// there already, and adds the repo's table to the config when there is none, after making Whooper's
-/// clone of the repo when it has none. A later review reads that file, so Whooper writes it once and
+/// there already, and adds the repo's table to the config when there is none, after making Wooper's
+/// clone of the repo when it has none. A later review reads that file, so Wooper writes it once and
 /// never over an edit. None when there was nothing to do: reviews run on this Mac, the config names no
 /// default image, or the repo has a file, such as one another review of the repo wrote meanwhile.
-pub fn ensure(whooper: &Whooper, repo: &str) -> Result<Option<Generated>> {
-    let named = |w: &Whooper| w.repo(repo).is_ok_and(|r| r.environment.is_some());
-    let Some(image) = config::default_image(&whooper.values) else {
+pub fn ensure(wooper: &Wooper, repo: &str) -> Result<Option<Generated>> {
+    let named = |w: &Wooper| w.repo(repo).is_ok_and(|r| r.environment.is_some());
+    let Some(image) = config::default_image(&wooper.values) else {
         return Ok(None);
     };
-    if named(whooper) || config::provider_for("review")?.is_none() {
+    if named(wooper) || config::provider_for("review")?.is_none() {
         return Ok(None);
     }
     check_name(repo)?;
@@ -141,7 +141,7 @@ pub fn ensure(whooper: &Whooper, repo: &str) -> Result<Option<Generated>> {
     let clones = config::repos_dir();
     std::fs::create_dir_all(&clones)?;
     let _lock = crate::lock::folder(&clones)?;
-    if named(&Whooper::load()?) {
+    if named(&Wooper::load()?) {
         return Ok(None);
     }
     let clone = config::repo_clone(repo);
@@ -179,12 +179,12 @@ fn check_name(repo: &str) -> Result<()> {
         })
     });
     if !valid {
-        crate::fail!("whooper: {repo} is not a repo's owner/name")
+        crate::fail!("wooper: {repo} is not a repo's owner/name")
     }
     Ok(())
 }
 
-/// Whooper's partial clone of repo from GitHub, as README.md's Set it up makes one by hand, made
+/// Wooper's partial clone of repo from GitHub, as README.md's Set it up makes one by hand, made
 /// beside where it goes and moved there once whole.
 fn make_clone(repo: &str, clone: &Path) -> Result<()> {
     let parent = clone.parent().unwrap_or(Path::new("."));
@@ -201,7 +201,7 @@ fn make_clone(repo: &str, clone: &Path) -> Result<()> {
         .output_locked()?;
     if !out.status.success() {
         crate::fail!(
-            "whooper: couldn't clone {repo} from GitHub to {}: {}",
+            "wooper: couldn't clone {repo} from GitHub to {}: {}",
             clone.display(),
             String::from_utf8_lossy(&out.stderr).trim()
         )
@@ -215,7 +215,7 @@ fn default_branch_files(clone: &Path) -> Result<Vec<String>> {
     starter::default_branch_files(&crate::stores::git(clone)).map_err(|why| {
         fsx::Exit::new(
             1,
-            format!("whooper: couldn't list the default branch's files: {why}"),
+            format!("wooper: couldn't list the default branch's files: {why}"),
         )
     })
 }
@@ -223,5 +223,5 @@ fn default_branch_files(clone: &Path) -> Result<Vec<String>> {
 /// Writes made at path, failing when a file is there.
 fn write_new(path: &Path, made: &Starter) -> Result<()> {
     made.write_new(path)
-        .map_err(|why| fsx::Exit::new(1, format!("whooper: {why}")))
+        .map_err(|why| fsx::Exit::new(1, format!("wooper: {why}")))
 }

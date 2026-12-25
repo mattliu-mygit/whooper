@@ -10,7 +10,7 @@ use crate::common::*;
 use eevee_os::spawn::Spawn;
 use serde_json::{Value, json};
 
-fn review(w: &Whooper, item: &std::path::Path) -> (std::process::Output, PathBuf) {
+fn review(w: &Wooper, item: &std::path::Path) -> (std::process::Output, PathBuf) {
     let out = w.run(&["review", item.to_str().unwrap()]);
     let run = PathBuf::from(String::from_utf8_lossy(&out.stdout).trim());
     (out, run)
@@ -25,7 +25,7 @@ fn err(out: &std::process::Output) -> String {
 /// which list goes with which files.
 #[test]
 fn a_review_loads_the_skills_its_changed_files_take_and_records_them() {
-    let w = Whooper::new();
+    let w = Wooper::new();
     w.set_config(
         "[schedule]",
         "[[review.skill_sets]]\npaths = [\"web/**\"]\nskills = [\"frontend-review\"]\n\n[schedule]",
@@ -34,7 +34,7 @@ fn a_review_loads_the_skills_its_changed_files_take_and_records_them() {
         &[("app.py", "x = 1\n"), ("web/a.ts", "export const a = 1;\n")],
         &[("app.py", "x = 2\n"), ("web/a.ts", "export const a = 2;\n")],
     );
-    w.fake_claude("echo '# log' > \"$WHOOPER_RUN/log.md\";");
+    w.fake_claude("echo '# log' > \"$WOOPER_RUN/log.md\";");
     let (out, run) = review(&w, &item);
     assert!(out.status.success(), "{}", err(&out));
     assert_eq!(
@@ -50,7 +50,7 @@ fn a_review_loads_the_skills_its_changed_files_take_and_records_them() {
 
 #[test]
 fn a_review_keeps_its_diff_findings_and_connections_and_cleans_up() {
-    let w = Whooper::new();
+    let w = Wooper::new();
     let (item, merge_base) = w.pull_request(
         &[(
             "app.py",
@@ -61,7 +61,7 @@ fn a_review_keeps_its_diff_findings_and_connections_and_cleans_up() {
             "def total(cart):\n    return 2\n\n\ndef caller():\n    return total(None)\n",
         )],
     );
-    w.fake_claude("echo '# log' > \"$WHOOPER_RUN/log.md\"; [ -z \"$GH_TOKEN\" ] && [ \"$GIT_SSH_COMMAND\" = false ] && pwd > \"$WHOOPER_RUN/cwd.txt\";");
+    w.fake_claude("echo '# log' > \"$WOOPER_RUN/log.md\"; [ -z \"$GH_TOKEN\" ] && [ \"$GIT_SSH_COMMAND\" = false ] && pwd > \"$WOOPER_RUN/cwd.txt\";");
     let (out, run) = review(&w, &item);
     assert!(out.status.success(), "{}", err(&out));
     assert!(
@@ -111,7 +111,7 @@ fn a_review_keeps_its_diff_findings_and_connections_and_cleans_up() {
 
 #[test]
 fn a_review_saves_the_files_its_places_name_with_6_lines_around_each_change_as_places_patch() {
-    let w = Whooper::new();
+    let w = Wooper::new();
     let lines = |changed: usize, to: &str| {
         (1..=30)
             .map(|n| {
@@ -138,7 +138,7 @@ fn a_review_saves_the_files_its_places_name_with_6_lines_around_each_change_as_p
         "layers": [{"id": "l1", "title": "All", "intent": "i", "read_hint": "read",
                     "ranges": [range("a.txt", 12, 18), range("b.txt", 1, 1)]}]});
     fs::write(w.fakes.join("overview.json"), overview.to_string()).unwrap();
-    w.fake_claude("cp \"${0%/*}/overview.json\" \"$WHOOPER_RUN/overview.json\";");
+    w.fake_claude("cp \"${0%/*}/overview.json\" \"$WOOPER_RUN/overview.json\";");
     let (out, run) = review(&w, &item);
     assert!(out.status.success(), "{}", err(&out));
     assert!(run.join("overview.json").exists(), "{}", err(&out));
@@ -165,7 +165,7 @@ fn a_review_saves_the_files_its_places_name_with_6_lines_around_each_change_as_p
 #[test]
 fn a_setup_script_that_cannot_reach_docker_stops_the_review_names_the_cause_and_the_teardown_runs()
 {
-    let w = Whooper::new();
+    let w = Wooper::new();
     let (item, _) = w.pull_request(&[("a.txt", "1\n")], &[("a.txt", "2\n")]);
     w.set_config(
         "[repos.\"sample-org/plain-repo\"]\n",
@@ -178,7 +178,7 @@ fn a_setup_script_that_cannot_reach_docker_stops_the_review_names_the_cause_and_
     let torn = w.root().join("torn");
     script(
         &w.config.parent().unwrap().join("teardown.sh"),
-        &format!("echo \"$WHOOPER_RUN_ID\" > '{}'", torn.display()),
+        &format!("echo \"$WOOPER_RUN_ID\" > '{}'", torn.display()),
     );
     let (out, run) = review(&w, &item);
     assert_eq!(out.status.code(), Some(1));
@@ -202,7 +202,7 @@ fn a_setup_script_that_cannot_reach_docker_stops_the_review_names_the_cause_and_
 #[test]
 fn the_run_keeps_what_the_setup_and_teardown_scripts_print_and_a_failed_setup_shows_its_last_lines()
 {
-    let w = Whooper::new();
+    let w = Wooper::new();
     let (item, _) = w.pull_request(&[("a.txt", "1\n")], &[("a.txt", "2\n")]);
     w.set_config(
         "[repos.\"sample-org/plain-repo\"]\n",
@@ -268,7 +268,7 @@ fn the_run_keeps_what_the_setup_and_teardown_scripts_print_and_a_failed_setup_sh
         &setup,
         "echo 'checking the tools' >&2\necho 'Databases: none.'",
     );
-    w.fake_claude("echo '# log' > \"$WHOOPER_RUN/log.md\";");
+    w.fake_claude("echo '# log' > \"$WOOPER_RUN/log.md\";");
     let (out, run) = review(&w, &item);
     assert!(out.status.success(), "{}", err(&out));
     assert_eq!(
@@ -290,7 +290,7 @@ fn the_run_keeps_what_the_setup_and_teardown_scripts_print_and_a_failed_setup_sh
 
 #[test]
 fn a_review_of_a_repo_without_a_clone_or_table_fails_with_its_cause() {
-    let w = Whooper::new();
+    let w = Wooper::new();
     let item = w.root().join("item.json");
     fs::write(
         &item,
@@ -316,7 +316,7 @@ fn a_review_of_a_repo_without_a_clone_or_table_fails_with_its_cause() {
 
 #[test]
 fn findings_that_do_not_fit_move_aside_and_an_overview_in_findings_moves_to_overview_json() {
-    let w = Whooper::new();
+    let w = Wooper::new();
     let (item, _) = w.pull_request(&[("a.txt", "1\n")], &[("a.txt", "2\n")]);
     w.fake_claude("");
     fs::write(
@@ -341,7 +341,7 @@ fn findings_that_do_not_fit_move_aside_and_an_overview_in_findings_moves_to_over
 /// one bad part of an overview never drops the rest.
 #[test]
 fn a_bad_left_out_candidate_is_skipped_and_the_review_still_finishes() {
-    let w = Whooper::new();
+    let w = Wooper::new();
     let (item, _) = w.pull_request(&[("a.txt", "1\n")], &[("a.txt", "2\n")]);
     w.fake_claude("");
     let good = json!({"id": "d1", "path": "a.txt", "line": 1, "side": "RIGHT", "title": "Maybe rename",
@@ -374,10 +374,10 @@ fn a_bad_left_out_candidate_is_skipped_and_the_review_still_finishes() {
 
 #[test]
 fn a_review_refuses_a_pr_a_live_review_holds_and_takes_over_a_stale_lock() {
-    let w = Whooper::new();
+    let w = Wooper::new();
     let (item, _) = w.pull_request(&[("a.txt", "1\n")], &[("a.txt", "2\n")]);
     let lock = w.state.join("locks/sample-org-plain-repo-12");
-    let mut holder = w.holder("whooper-review");
+    let mut holder = w.holder("wooper-review");
     w.hold(&lock, holder.id());
     let out = w.run(&["review", item.to_str().unwrap()]);
     assert!(err(&out).contains(&format!(
@@ -402,9 +402,9 @@ fn a_review_refuses_a_pr_a_live_review_holds_and_takes_over_a_stale_lock() {
 
 #[test]
 fn a_review_of_a_repo_with_no_clone_says_so_and_no_wait_for_the_clones_lock() {
-    let w = Whooper::new();
+    let w = Wooper::new();
     let (item, _) = w.pull_request(&[("a.txt", "1\n")], &[("a.txt", "2\n")]);
-    fs::remove_dir_all(w.root().join("cache/whooper/repos/sample-org-plain-repo")).unwrap();
+    fs::remove_dir_all(w.root().join("cache/wooper/repos/sample-org-plain-repo")).unwrap();
     let out = w.run(&["review", item.to_str().unwrap()]);
     let err = String::from_utf8_lossy(&out.stderr);
     assert!(!out.status.success());
@@ -414,7 +414,7 @@ fn a_review_of_a_repo_with_no_clone_says_so_and_no_wait_for_the_clones_lock() {
 
 #[test]
 fn a_review_counts_as_reviewed_once_its_findings_are_written_while_its_teardown_runs() {
-    let w = Whooper::new();
+    let w = Wooper::new();
     let (item, _) = w.pull_request(&[("a.txt", "1\n")], &[("a.txt", "2\n")]);
     w.fake_claude("");
     let (tearing, gate) = (w.root().join("tearing"), w.root().join("gate"));
@@ -464,7 +464,7 @@ fn a_review_counts_as_reviewed_once_its_findings_are_written_while_its_teardown_
 }
 
 /// A PR that adds a branch to a Go function whose test runs only the other one.
-fn go_pr_with_an_untested_line(w: &Whooper) -> PathBuf {
+fn go_pr_with_an_untested_line(w: &Wooper) -> PathBuf {
     let base = [
         ("go.mod", "module example.com/p\n\ngo 1.21\n"),
         (
@@ -485,7 +485,7 @@ fn go_pr_with_an_untested_line(w: &Whooper) -> PathBuf {
 
 #[test]
 fn a_pr_review_leaves_out_test_gaps_and_mutation_unless_review_skip_says_otherwise() {
-    let w = Whooper::new();
+    let w = Wooper::new();
     let item = go_pr_with_an_untested_line(&w);
     w.fake_claude("");
     let (out, run) = review(&w, &item);
@@ -502,7 +502,7 @@ fn a_pr_review_leaves_out_test_gaps_and_mutation_unless_review_skip_says_otherwi
 
 #[test]
 fn a_go_review_starts_its_run_at_once_and_the_run_reads_test_gaps_json_once_it_appears() {
-    let w = Whooper::new();
+    let w = Wooper::new();
     w.set_config("sessions = 1\n", "sessions = 1\nskip = []\n");
     // The PR's test waits until the run started, so the test-gaps step can't end before it.
     let started = w.root().join("run-started");
@@ -528,7 +528,7 @@ fn a_go_review_starts_its_run_at_once_and_the_run_reads_test_gaps_json_once_it_a
     // The run notes whether test_gaps.json was there as it started, waits for it as the prompt says
     // to look again, keeps what it read, and changes it.
     w.fake_claude(&format!(
-        "[ -e \"$WHOOPER_RUN/test_gaps.json\" ] && touch \"$WHOOPER_RUN/early\"; touch '{}'; i=0; while [ ! -e \"$WHOOPER_RUN/test_gaps.json\" ] && [ $i -lt 6000 ]; do sleep 0.1; i=$((i+1)); done; cp \"$WHOOPER_RUN/test_gaps.json\" \"$WHOOPER_RUN/seen.json\"; echo changed > \"$WHOOPER_RUN/test_gaps.json\";",
+        "[ -e \"$WOOPER_RUN/test_gaps.json\" ] && touch \"$WOOPER_RUN/early\"; touch '{}'; i=0; while [ ! -e \"$WOOPER_RUN/test_gaps.json\" ] && [ $i -lt 6000 ]; do sleep 0.1; i=$((i+1)); done; cp \"$WOOPER_RUN/test_gaps.json\" \"$WOOPER_RUN/seen.json\"; echo changed > \"$WOOPER_RUN/test_gaps.json\";",
         started.display()
     ));
     let (out, run) = review(&w, &item);
@@ -553,7 +553,7 @@ fn a_go_review_starts_its_run_at_once_and_the_run_reads_test_gaps_json_once_it_a
     let prompt = fs::read_to_string(run.join("prompt.md")).unwrap();
     assert!(
         prompt.contains(&format!(
-            "\n- test_gaps.json: {}, the changed Go, JavaScript, and TypeScript lines no test ran. Whooper measures them while you review, within its 10-minute limit, and the file appears there once it is done. Read it before you write your final findings: if it isn't there yet, go on with the review and look again just before you finish; if it still isn't there, finish without it rather than wait for it. Whooper runs the tests in the head worktree, so until the file is there, don't edit or add files in the head worktree.\n",
+            "\n- test_gaps.json: {}, the changed Go, JavaScript, and TypeScript lines no test ran. Wooper measures them while you review, within its 10-minute limit, and the file appears there once it is done. Read it before you write your final findings: if it isn't there yet, go on with the review and look again just before you finish; if it still isn't there, finish without it rather than wait for it. Wooper runs the tests in the head worktree, so until the file is there, don't edit or add files in the head worktree.\n",
             run.join("test_gaps.json").display()
         )),
         "{prompt}"
@@ -562,7 +562,7 @@ fn a_go_review_starts_its_run_at_once_and_the_run_reads_test_gaps_json_once_it_a
 
 #[test]
 fn a_review_of_a_diff_test_gaps_measures_nothing_of_names_no_test_gaps_json() {
-    let w = Whooper::new();
+    let w = Wooper::new();
     w.set_config("sessions = 1\n", "sessions = 1\nskip = []\n");
     let item = w
         .pull_request(
@@ -581,7 +581,7 @@ fn a_review_of_a_diff_test_gaps_measures_nothing_of_names_no_test_gaps_json() {
 
 #[test]
 fn a_reviews_test_gaps_step_stops_at_review_test_gaps_minutes() {
-    let w = Whooper::new();
+    let w = Wooper::new();
     // 3 seconds, which the PR's test, sleeping a minute, runs past.
     w.set_config(
         "sessions = 1\n",
@@ -613,7 +613,7 @@ fn a_reviews_test_gaps_step_stops_at_review_test_gaps_minutes() {
         (&gaps["measured"], &gaps["reason"]),
         (
             &json!(false),
-            &json!("The tests ran past Whooper's 3-second limit.")
+            &json!("The tests ran past Wooper's 3-second limit.")
         ),
         "{gaps}"
     );
@@ -621,7 +621,7 @@ fn a_reviews_test_gaps_step_stops_at_review_test_gaps_minutes() {
 
 #[test]
 fn an_ask_starts_a_conversation_and_refuses_what_it_cannot_ask_about() {
-    let w = Whooper::new();
+    let w = Wooper::new();
     let id = "20310727T010246Z-12";
     w.finished_run(
         id,
@@ -629,7 +629,7 @@ fn an_ask_starts_a_conversation_and_refuses_what_it_cannot_ask_about() {
         12,
         findings(vec![finding("1", "**nit:** x")], "look_first"),
     );
-    // A question about a review that ran on this Mac starts an Ask conversation, which whooper run's
+    // A question about a review that ran on this Mac starts an Ask conversation, which wooper run's
     // host answers (tests/blackbox/ask_chat.rs, which also has the time limit of each turn); each is
     // listed with what it is about.
     w.ok(&["ask", id, "Why?"]);
@@ -648,7 +648,7 @@ fn an_ask_starts_a_conversation_and_refuses_what_it_cannot_ask_about() {
     );
     let out = w.run(&["ask", id, "Q", "--finding", "9"]);
     assert!(err(&out).contains("the run has no finding 9; its findings are 1"));
-    let mut holder = w.holder("whooper-review");
+    let mut holder = w.holder("wooper-review");
     let lock = w.state.join("locks/sample-org-plain-repo-12");
     w.hold(&lock, holder.id());
     fs::write(lock.join("run_id"), id).unwrap();
@@ -658,7 +658,7 @@ fn an_ask_starts_a_conversation_and_refuses_what_it_cannot_ask_about() {
     assert_eq!(chats().len(), 2);
 }
 
-pub(crate) fn fake_github_and_slack(w: &Whooper, prs: &[Value], posts: Value, answer: Value) {
+pub(crate) fn fake_github_and_slack(w: &Wooper, prs: &[Value], posts: Value, answer: Value) {
     for p in prs {
         let name = p["url"]
             .as_str()
@@ -690,7 +690,7 @@ pub(crate) fn fake_github_and_slack(w: &Whooper, prs: &[Value], posts: Value, an
 
 #[test]
 fn fetch_and_poll_list_review_requests_and_slack_asks() {
-    let w = Whooper::new();
+    let w = Wooper::new();
     let ts = format!("{}.000100", jiff::Timestamp::now().as_second());
     let posts = json!([{"ts": ts, "user": "U1", "text": "<@U0000000000> please look at https://github.com/example-org/example-repo/pull/7"}]);
     let answer = json!({"asks": [{"ts": ts, "pr_urls": ["https://github.com/example-org/example-repo/pull/7"], "reason": "asked"}], "not_asks": []});
@@ -732,7 +732,7 @@ fn fetch_and_poll_list_review_requests_and_slack_asks() {
 
 #[test]
 fn a_config_without_slack_polls_github_requests_alone_and_needs_no_slackdump() {
-    let w = Whooper::new();
+    let w = Wooper::new();
     fake_github_and_slack(
         &w,
         &[pr(3, &[LOGIN], vec![]), pr(7, &[], vec![])],
@@ -761,7 +761,7 @@ fn a_config_without_slack_polls_github_requests_alone_and_needs_no_slackdump() {
 
 #[test]
 fn a_codex_poll_reads_only_its_prompt_in_the_read_only_sandbox_and_answers_with_its_last_message() {
-    let w = Whooper::new();
+    let w = Wooper::new();
     w.set_config("poll = \"claude\"", "poll = \"codex\"");
     let ts = format!("{}.000100", jiff::Timestamp::now().as_second());
     let posts = json!([{"ts": ts, "user": "U1", "text": "<@U0000000000> please look at https://github.com/example-org/example-repo/pull/7"}]);
@@ -797,7 +797,7 @@ echo '{"type":"turn.completed","usage":{"input_tokens":10,"output_tokens":2}}'"#
 fn a_codex_poll_thinks_at_minimal_or_ultra_effort_when_its_effort_says_so() {
     // Codex's lowest and highest, which only Codex takes.
     for effort in ["minimal", "ultra"] {
-        let w = Whooper::new();
+        let w = Wooper::new();
         w.set_config("poll = \"claude\"", "poll = \"codex\"");
         w.set_config(
             "[agents.devin]",
@@ -831,7 +831,7 @@ echo '{"type":"turn.completed","usage":{"input_tokens":10,"output_tokens":2}}'"#
 
 #[test]
 fn a_poll_answer_that_leaves_out_a_post_asking_the_user_fails() {
-    let w = Whooper::new();
+    let w = Wooper::new();
     let ts = format!("{}.000100", jiff::Timestamp::now().as_second());
     let posts = json!([{"ts": ts, "user": "U1", "text": "<@U0000000000> https://github.com/example-org/example-repo/pull/7"}]);
     fake_github_and_slack(&w, &[], posts, json!({"asks": [], "not_asks": []}));
@@ -846,7 +846,7 @@ fn a_poll_answer_that_leaves_out_a_post_asking_the_user_fails() {
 
 #[test]
 fn a_round_reviews_each_selected_item_waits_after_a_cause_that_stops_every_review_and_reports() {
-    let w = Whooper::new();
+    let w = Wooper::new();
     let (item, _) = w.pull_request(&[("a.txt", "1\n")], &[("a.txt", "2\n")]);
     let head = read_json(&item)["head_sha"].clone();
     w.set_config(
@@ -897,7 +897,7 @@ fn a_round_reviews_each_selected_item_waits_after_a_cause_that_stops_every_revie
     assert!(
         fs::read_to_string(w.root().join("notifications.log"))
             .unwrap()
-            .contains("Whooper: sample-org/plain-repo#12 review failed")
+            .contains("Wooper: sample-org/plain-repo#12 review failed")
     );
     assert!(
         w.state
@@ -909,16 +909,16 @@ fn a_round_reviews_each_selected_item_waits_after_a_cause_that_stops_every_revie
 
 #[test]
 fn a_round_or_run_refuses_while_a_live_copy_holds_its_lock() {
-    let w = Whooper::new();
+    let w = Wooper::new();
     for (command, lock, says) in [
         (
             "round",
             "round.lock",
             "a round is already running, in process",
         ),
-        ("run", "run.lock", "is already running Whooper"),
+        ("run", "run.lock", "is already running Wooper"),
     ] {
-        let mut holder = w.holder(&format!("whooper-{command}"));
+        let mut holder = w.holder(&format!("wooper-{command}"));
         w.hold(&w.state.join(lock), holder.id());
         let out = w.run(&[command]);
         assert_eq!(out.status.code(), Some(1));
@@ -930,7 +930,7 @@ fn a_round_or_run_refuses_while_a_live_copy_holds_its_lock() {
 
 #[test]
 fn a_paused_run_skips_rounds_and_a_stop_ends_it_and_removes_its_lock() {
-    let w = Whooper::new();
+    let w = Wooper::new();
     let mut run = Started::spawn(
         w.command(&["run"])
             .stdout(Stdio::null())

@@ -8,7 +8,7 @@ import { getStatus } from "../test/status";
 
 const RUN = RETRY_RUN;
 
-/** What whooper show says the commits since the retry review change: of its places p1 and p2, its
+/** What wooper show says the commits since the retry review change: of its places p1 and p2, its
  * layers l1 and l2, and its one draft comment, finding 1 on src/retry.rs line 7, those `changed` names. */
 function impact(changed: { places?: string[]; layers?: string[]; drafts?: string[] } = {}, base: SinceImpact["base"] = "same_base"): SinceImpact {
   return {
@@ -93,7 +93,7 @@ describe("what the new commits change of a review", () => {
     await waitFor(async () => expect(getStatus(await notice())).toHaveTextContent("Queued a rerun"), SLOW);
   }, 30_000);
 
-  it("says nothing of what the commits change before Whooper worked it out", async () => {
+  it("says nothing of what the commits change before Wooper worked it out", async () => {
     openReview(RUN);
     await walkthrough();
     await notice();
@@ -146,7 +146,7 @@ describe("the page's check of a review's PR head", () => {
   }, 30_000);
 
   it("shows nothing new when the check fails", async () => {
-    const host = openReview(RUN, {}, { refuse: (action) => (action === "sync" ? "whooper-sync: couldn't read example-org/widgets#131: HTTP 502" : null) });
+    const host = openReview(RUN, {}, { refuse: (action) => (action === "sync" ? "wooper-sync: couldn't read example-org/widgets#131: HTTP 502" : null) });
     await walkthrough();
     await waitFor(() => expect(host.calls("sync")).toHaveLength(1));
     await notice();

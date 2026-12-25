@@ -1,4 +1,4 @@
-//! Black-box tests of findings and drafts carried into a later review: when whooper-review reviews a PR
+//! Black-box tests of findings and drafts carried into a later review: when wooper-review reviews a PR
 //! again, the findings and the user's drafts of its newest earlier review they did not submit come
 //! along, placed where the review's agent says (findings.json's carried) or moved by line, with the
 //! user's text. The PR lives in a local origin (rebases::Rebases); claude is a fake whose structured
@@ -76,7 +76,7 @@ fn carried<'a>(shown: &'a Value, from: &str) -> &'a Value {
 }
 
 #[test]
-fn the_review_places_each_draft_and_whooper_copies_the_users_text_and_choice() {
+fn the_review_places_each_draft_and_wooper_copies_the_users_text_and_choice() {
     let (r, _, second) = pr_with_drafts(two_on_top);
     let carried_entries = json!({"carried": [
         {"from": "1", "status": "still_applies", "path": "a.txt", "side": "RIGHT", "line": 18},
@@ -139,7 +139,7 @@ fn the_review_places_each_draft_and_whooper_copies_the_users_text_and_choice() {
     assert_eq!(shown["safe_to_approve"], false);
     assert_eq!(shown["drafts"]["event"], "COMMENT");
 
-    // whooper draft changes a carried comment as it does one the user added, and submit posts the
+    // wooper draft changes a carried comment as it does one the user added, and submit posts the
     // question as the finding would have, with the AI line and its label, and the user's own as written.
     let run_id = run.file_name().unwrap().to_string_lossy().to_string();
     r.w.ok(&["draft", &run_id, "text", "carried-2", "Rename it, please."]);
@@ -154,7 +154,7 @@ fn the_review_places_each_draft_and_whooper_copies_the_users_text_and_choice() {
     );
 }
 
-/// The run's review as whooper status lists it.
+/// The run's review as wooper status lists it.
 fn listed(r: &Rebases, run: &Path) -> (Value, Value) {
     let status = r.w.status();
     let id = run.file_name().unwrap().to_string_lossy().to_string();
@@ -199,7 +199,7 @@ fn status_counts_a_rereviews_carried_drafts_that_still_apply_beside_its_new_find
         "{detail}"
     );
 
-    // Including the question Whooper left out counts it too, and leaving both out counts none.
+    // Including the question Wooper left out counts it too, and leaving both out counts none.
     r.w.ok(&["draft", &id, "include", "carried-1"]);
     let (listed_review, item) = listed(&r, &run);
     assert_eq!(listed_review["carried_drafts"], 2);
@@ -232,7 +232,7 @@ fn a_draft_the_review_calls_fixed_starts_left_out_with_why() {
         question["carried"]["reason"],
         "Fixed in a1b2c3d: 15b is explained"
     );
-    // Whooper left it out, so the drafts don't name it, as they don't name a candidate the review left out.
+    // Wooper left it out, so the drafts don't name it, as they don't name a candidate the review left out.
     assert_eq!(shown["drafts"]["findings"].get("carried-1"), None);
     // With the question left out, only the user's own comment is included, which argues for nothing.
     assert_eq!(shown["safe_to_approve"], true);
@@ -248,7 +248,7 @@ fn without_an_entry_it_keeps_a_draft_moves_by_line_or_starts_left_out_when_its_l
         .as_str()
         .unwrap()
         .to_string();
-    // The entry for 1 tries to change the text, which the schema has no room for, so Whooper drops it;
+    // The entry for 1 tries to change the text, which the schema has no room for, so Wooper drops it;
     // the one for you-1 names a line outside the diff. While the run works, the user edits the
     // question again in the earlier review, which the carry picks up.
     let entries = json!({"carried": [
@@ -273,7 +273,7 @@ fn without_an_entry_it_keeps_a_draft_moves_by_line_or_starts_left_out_when_its_l
         (
             &json!("unchecked"),
             &json!("line"),
-            &json!("Whooper carried this by line; the review didn't check it")
+            &json!("Wooper carried this by line; the review didn't check it")
         )
     );
     assert_eq!(
@@ -292,7 +292,7 @@ fn without_an_entry_it_keeps_a_draft_moves_by_line_or_starts_left_out_when_its_l
         )
     );
     assert_eq!(shown["drafts"]["findings"].get("carried-2"), None);
-    // Each entry Whooper dropped is listed with the left-out candidates it skipped.
+    // Each entry Wooper dropped is listed with the left-out candidates it skipped.
     let problems: Vec<(&str, &str)> = shown["dropped_problems"]
         .as_array()
         .unwrap()
@@ -380,7 +380,7 @@ fn drafts_come_from_the_newest_review_and_none_past_a_submitted_one() {
 
 #[test]
 fn every_finding_of_the_earlier_review_is_judged_again_and_one_that_doesnt_hold_starts_left_out() {
-    // The user never opened the earlier review, so its question on line 16 is as Whooper drafted it.
+    // The user never opened the earlier review, so its question on line 16 is as Wooper drafted it.
     let (r, earlier, second) = pr_with_drafts(two_on_top);
     fs::remove_file(earlier.join("drafts.json")).unwrap();
     let entries = json!({"carried": [
@@ -452,7 +452,7 @@ fn a_point_the_user_already_makes_stays_the_users_and_the_reviews_own_goes_left_
 }
 
 #[test]
-fn a_carried_comment_the_user_changes_carries_again_and_one_whooper_left_out_does_not() {
+fn a_carried_comment_the_user_changes_carries_again_and_one_wooper_left_out_does_not() {
     let (r, earlier, second) = pr_with_drafts(two_on_top);
     let entries = json!({"carried": [
         {"from": "1", "status": "fixed", "path": "a.txt", "side": "RIGHT", "reason": "Fixed in a1b2c3d: gone"},

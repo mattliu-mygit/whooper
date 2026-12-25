@@ -1,6 +1,6 @@
-//! Whooper's tools for an Ask conversation's agent (src/ask_chat.rs), served over MCP by
-//! `whooper mcp --state <state>`, which the agent's CLI starts for each session with the chat's id in
-//! eevee-chat's EEVEE_CHAT_ID. Each tool is one of whooper ask-read's reads (src/ask_read.rs), sent to
+//! Wooper's tools for an Ask conversation's agent (src/ask_chat.rs), served over MCP by
+//! `wooper mcp --state <state>`, which the agent's CLI starts for each session with the chat's id in
+//! eevee-chat's EEVEE_CHAT_ID. Each tool is one of wooper ask-read's reads (src/ask_read.rs), sent to
 //! the chat's GitHub reader, the broker its session started (src/agent/broker.rs), which runs it with
 //! the user's gh login for the config's repos only: the tool server holds no login, as the agent
 //! doesn't. The agent calls them without asking (eevee-chat pre-allows a product's tools), as it may
@@ -21,16 +21,16 @@ static READER: OnceLock<String> = OnceLock::new();
 /// The most of a read's output a tool returns: about 25,000 tokens.
 const MOST: usize = 100_000;
 
-/// whooper mcp --state <state>: serves the tools to the CLI on stdin and stdout until it closes them.
+/// wooper mcp --state <state>: serves the tools to the CLI on stdin and stdout until it closes them.
 pub fn mcp(args: &[String]) -> Result<()> {
     let [flag, state] = args else {
-        crate::fail!("usage: whooper mcp --state <state folder>")
+        crate::fail!("usage: wooper mcp --state <state folder>")
     };
     if flag != "--state" {
-        crate::fail!("usage: whooper mcp --state <state folder>")
+        crate::fail!("usage: wooper mcp --state <state folder>")
     }
     let state = Path::new(state);
-    let failed = |e: eevee_chat::Error| fsx::Exit::new(1, format!("whooper-mcp: {}", e.message));
+    let failed = |e: eevee_chat::Error| fsx::Exit::new(1, format!("wooper-mcp: {}", e.message));
     let store = eevee_chat::store::FileStore::new(state).map_err(failed)?;
     let chat = tools::chat_from_env().map_err(failed)?;
     let reader = std::env::var(crate::agent::broker::VAR)
@@ -52,7 +52,7 @@ pub fn all() -> Vec<Tool> {
     vec![
         Tool {
             name: "github_read",
-            description: "Reads GitHub, read-only, for a repo Whooper reviews, as `ask-read github` does: one of gh's read commands, such as [\"pr\", \"view\", \"12\", \"-R\", \"owner/repo\", \"--comments\"], [\"pr\", \"diff\", \"12\", \"-R\", \"owner/repo\"], [\"pr\", \"list\", \"-R\", \"owner/repo\", \"--search\", \"words\"], [\"search\", \"prs\", \"words\"], or a REST endpoint read with GET, such as [\"repos/owner/repo/pulls/12/files\", \"--jq\", \".[].filename\"]. Returns what gh prints.",
+            description: "Reads GitHub, read-only, for a repo Wooper reviews, as `ask-read github` does: one of gh's read commands, such as [\"pr\", \"view\", \"12\", \"-R\", \"owner/repo\", \"--comments\"], [\"pr\", \"diff\", \"12\", \"-R\", \"owner/repo\"], [\"pr\", \"list\", \"-R\", \"owner/repo\", \"--search\", \"words\"], [\"search\", \"prs\", \"words\"], or a REST endpoint read with GET, such as [\"repos/owner/repo/pulls/12/files\", \"--jq\", \".[].filename\"]. Returns what gh prints.",
             input_schema: json!({
                 "type": "object",
                 "properties": {"args": {"type": "array", "items": {"type": "string"}, "minItems": 1}},
@@ -63,7 +63,7 @@ pub fn all() -> Vec<Tool> {
         },
         Tool {
             name: "pr_checkout",
-            description: "Fetches pull request `number`'s head into Whooper's clone of `repo` (owner/repo), a repo Whooper reviews, and checks every file of it out read-only, as `ask-read pr` does. Returns the head's commit on its first line and the folder on its second.",
+            description: "Fetches pull request `number`'s head into Wooper's clone of `repo` (owner/repo), a repo Wooper reviews, and checks every file of it out read-only, as `ask-read pr` does. Returns the head's commit on its first line and the folder on its second.",
             input_schema: json!({
                 "type": "object",
                 "properties": {
@@ -77,7 +77,7 @@ pub fn all() -> Vec<Tool> {
         },
         Tool {
             name: "git_read",
-            description: "Runs one of git's read commands in Whooper's clone of `repo` (owner/repo), as `ask-read git` does: `subcommand` is log, show, diff, grep, ls-tree, blame, merge-base, or rev-parse, and `args` its arguments, such as [\"--oneline\", \"-n\", \"20\", \"--\", \"src/app.ts\"]. The clone holds the default branch's recent history; bound `-S` and `-G` with `--since` and a path.",
+            description: "Runs one of git's read commands in Wooper's clone of `repo` (owner/repo), as `ask-read git` does: `subcommand` is log, show, diff, grep, ls-tree, blame, merge-base, or rev-parse, and `args` its arguments, such as [\"--oneline\", \"-n\", \"20\", \"--\", \"src/app.ts\"]. The clone holds the default branch's recent history; bound `-S` and `-G` with `--since` and a path.",
             input_schema: json!({
                 "type": "object",
                 "properties": {

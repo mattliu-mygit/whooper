@@ -46,7 +46,7 @@ settled, from every round, and judges whether the change since fixed it{{and_rev
      above, `problem` for `fixed_incorrectly`, and, when the evidence points at code, `path` and
      `line` at the head. No entry for a settled finding, unless it no longer holds.
 
-   Whooper leaves out an entry that names no finding above, names one a second time, does not fit
+   Wooper leaves out an entry that names no finding above, names one a second time, does not fit
    the schema, or has `fixed_incorrectly` without `problem`, counts a settled finding without an
    entry by the status that settled it, and counts any other finding without an entry as not
    addressed. Write no `thread_replies`: local work has no threads to reply in.

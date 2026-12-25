@@ -4,7 +4,7 @@ import type { StatusReview } from "../protocol";
 /** The review version the user last opened, the pull request's head then, and when. */
 export type LastLook = { run: string; head: string | null; at: string };
 
-/** A review as whooper-status lists it, with what the memory keys it by. */
+/** A review as wooper-status lists it, with what the memory keys it by. */
 type Reviewed = Pick<StatusReview, "run_id" | "repo" | "pr" | "pr_head_sha">;
 
 /** The pull request a review belongs to, such as "example-org/widgets#101"; a review of local work
@@ -24,12 +24,12 @@ export type ReviewMemory = ReturnType<typeof createReviewMemory>;
  * notice they hid, and, per run, the walkthrough's layers they marked read and whether its decision
  * bar opened; whether they hid the decision bar, which keeps it folded to its Decide button in every
  * review until they open it again; whether the walkthrough's navigator is folded; and which of the
- * walkthrough's sections are open, the same for every review: each starts open but "What Whooper
+ * walkthrough's sections are open, the same for every review: each starts open but "What Wooper
  * checked and didn't", which starts folded.
  *
  * Only in memory, so a reload, such as when Prompting Time restarts, forgets it all. Prompting Time
  * sandboxes the page to scripts only, which gives it an opaque origin, and an opaque origin has no
- * localStorage: reading it throws a SecurityError. Keeping it across reloads would take a Whooper
+ * localStorage: reading it throws a SecurityError. Keeping it across reloads would take a Wooper
  * action that saves it in the state folder.
  */
 export function createReviewMemory() {

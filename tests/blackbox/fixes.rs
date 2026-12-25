@@ -1,6 +1,6 @@
-//! Black-box tests of whooper fixes on a finished review of sample-org/plain-repo#12, with a fake
+//! Black-box tests of wooper fixes on a finished review of sample-org/plain-repo#12, with a fake
 //! claude that, as the fix agent, commits fixes in its working directory and writes
-//! .whooper-fixes/fixes.json there; and of whooper submit --with-fixes, which pushes them to a bare
+//! .wooper-fixes/fixes.json there; and of wooper submit --with-fixes, which pushes them to a bare
 //! repository standing in for GitHub's.
 
 use std::fs;
@@ -13,9 +13,9 @@ use serde_json::{Value, json};
 pub const RUN_ID: &str = "20310727T010246Z-12";
 
 /// A finished review whose head changes a.txt to eight lines, with five comments on it, each included:
-/// 1 and 3 nits, 2 a bug, 4 a question, 5 a design change; returns the Whooper and the run folder.
-pub fn review() -> (Whooper, PathBuf) {
-    let w = Whooper::new();
+/// 1 and 3 nits, 2 a bug, 4 a question, 5 a design change; returns the Wooper and the run folder.
+pub fn review() -> (Wooper, PathBuf) {
+    let w = Wooper::new();
     // The one-shot `claude -p` below, which runs a fix agent at auto; fixes_level full, Claude's
     // default, and ask run it as a session (fixes_level.rs).
     w.set_config(
@@ -67,11 +67,11 @@ pub fn review() -> (Whooper, PathBuf) {
         "claude",
         r#"fakes="${0%/*}"
 pwd >> "$fakes/cwds"
-if [ ! -f .whooper-fixes/fixes.json ]; then
+if [ ! -f .wooper-fixes/fixes.json ]; then
   fix() { perl -pi -e "s/^$1\$/$2/" a.txt; git -c user.name=t -c user.email=t@example.com commit -qam "Fix: $1" -m "Capitalized $1."; git rev-parse HEAD; }
   c1=$(fix one ONE); c2=$(fix eight EIGHT); c3=$(fix two TWO)
-  mkdir -p .whooper-fixes
-  cat > .whooper-fixes/fixes.json <<EOF
+  mkdir -p .wooper-fixes
+  cat > .wooper-fixes/fixes.json <<EOF
 [{"comment": "1", "status": "fixed", "reason": "Capitalized it.", "commit": "$c1", "tests_run": ["make test: passed"]},
  {"comment": "2", "status": "fixed", "reason": "Capitalized it.", "commit": "$c2", "tests_run": []},
  {"comment": "3", "status": "fixed", "reason": "Capitalized it.", "commit": "$c3"},
@@ -84,13 +84,13 @@ fi"#,
     (w, run)
 }
 
-/// The review's fix agent chat, as whooper show --asks lists it.
-pub fn fixer(w: &Whooper) -> Value {
+/// The review's fix agent chat, as wooper show --asks lists it.
+pub fn fixer(w: &Wooper) -> Value {
     fixer_in(w, RUN_ID)
 }
 
 /// Run run_id's fix agent chat, as fixer finds it.
-pub fn fixer_in(w: &Whooper, run_id: &str) -> Value {
+pub fn fixer_in(w: &Wooper, run_id: &str) -> Value {
     let shown: Value = serde_json::from_str(&w.ok(&["show", run_id, "--asks"])).unwrap();
     shown["chats"]
         .as_array()
@@ -112,13 +112,13 @@ pub fn sent(chat: &Value) -> Vec<String> {
         .collect()
 }
 
-/// The review's fixes, as whooper show lists them, once a generation is listed and none is fixing.
-pub fn fixed(w: &Whooper) -> Value {
+/// The review's fixes, as wooper show lists them, once a generation is listed and none is fixing.
+pub fn fixed(w: &Wooper) -> Value {
     fixed_in(w, RUN_ID)
 }
 
 /// Run run_id's fixes, as fixed waits for them.
-pub fn fixed_in(w: &Whooper, run_id: &str) -> Value {
+pub fn fixed_in(w: &Wooper, run_id: &str) -> Value {
     let mut fixes = Value::Null;
     wait_for("the fix agent to end its turn", || {
         let shown: Value = serde_json::from_str(&w.ok(&["show", run_id])).unwrap();
@@ -269,9 +269,9 @@ fn fixes_refuses_a_review_with_nothing_to_fix_and_one_submitted() {
 /// and its diff saved; the PR's branch on GitHub a bare copy of origin that git reaches at
 /// https://github.com/sample-org/plain-repo.git (url.insteadOf in the tests' git config, which also
 /// gives the user's identity); and a fake gh that reads the PR from pr.json, the base branch's rules
-/// from rules, after it runs on-rules when a test wrote one, and saves each review it posts as posted-<n>.json. Returns the Whooper, the run, the
+/// from rules, after it runs on-rules when a test wrote one, and saves each review it posts as posted-<n>.json. Returns the Wooper, the run, the
 /// bare repository, and the PR's head.
-fn generated() -> (Whooper, PathBuf, PathBuf, String) {
+fn generated() -> (Wooper, PathBuf, PathBuf, String) {
     let (w, run) = review();
     w.ok(&["fixes", RUN_ID, "--json"]);
     fixed(&w);
@@ -290,7 +290,7 @@ fn generated() -> (Whooper, PathBuf, PathBuf, String) {
 /// A bare repository standing in for GitHub's, cloned from the PR's origin, with the user's git
 /// identity, and a fake gh that reads the PR at head and takes the review's post. Returns the bare
 /// repository.
-pub fn github(w: &Whooper, head: &str) -> PathBuf {
+pub fn github(w: &Wooper, head: &str) -> PathBuf {
     let origin = w.root().join("origin");
     let github = w.root().join("github");
     let bare = github.join("sample-org/plain-repo.git");
@@ -370,13 +370,13 @@ esac"#,
     bare
 }
 
-/// whooper submit with args, as the user runs it: git's identity from the tests' git config alone.
-fn submit(w: &Whooper, args: &[&str]) -> std::process::Output {
+/// wooper submit with args, as the user runs it: git's identity from the tests' git config alone.
+fn submit(w: &Wooper, args: &[&str]) -> std::process::Output {
     submit_run(w, RUN_ID, args)
 }
 
-/// whooper submit of run_id with args, as submit runs it.
-pub fn submit_run(w: &Whooper, run_id: &str, args: &[&str]) -> std::process::Output {
+/// wooper submit of run_id with args, as submit runs it.
+pub fn submit_run(w: &Wooper, run_id: &str, args: &[&str]) -> std::process::Output {
     let mut command = w.command(&[&["submit", run_id][..], args].concat());
     for name in [
         "GIT_AUTHOR_NAME",
@@ -389,7 +389,7 @@ pub fn submit_run(w: &Whooper, run_id: &str, args: &[&str]) -> std::process::Out
     command.output_locked().unwrap()
 }
 
-/// The fingerprint whooper submit --print printed last, after what it printed before it.
+/// The fingerprint wooper submit --print printed last, after what it printed before it.
 pub fn printed(out: &std::process::Output) -> (String, String) {
     assert!(
         out.status.success(),
@@ -412,7 +412,7 @@ pub fn printed(out: &std::process::Output) -> (String, String) {
 fn submit_with_fixes_pushes_one_commit_per_fix_as_the_user_and_posts_at_the_new_head() {
     let (w, run, bare, head) = generated();
     w.ok(&["draft", RUN_ID, "leave-out-fix", "3"]);
-    let clone = w.root().join("cache/whooper/repos/sample-org-plain-repo");
+    let clone = w.root().join("cache/wooper/repos/sample-org-plain-repo");
     let branches = w.git(&clone, &["for-each-ref", "refs/heads"]);
     let worktrees = w.git(&clone, &["worktree", "list"]);
     let (said, fingerprint) = printed(&submit(&w, &["--with-fixes", "--print"]));
@@ -492,7 +492,7 @@ fn submit_with_fixes_pushes_one_commit_per_fix_as_the_user_and_posts_at_the_new_
 #[test]
 fn submit_with_fixes_signs_the_fix_commits_when_the_user_signs_commits() {
     let (w, _run, bare, head) = generated();
-    let clone = w.root().join("cache/whooper/repos/sample-org-plain-repo");
+    let clone = w.root().join("cache/wooper/repos/sample-org-plain-repo");
     // A stand-in gpg that signs anything, as git calls it: the signature on stdout, the status on fd 2.
     let gpg = w.root().join("fake-gpg");
     std::fs::write(
@@ -524,7 +524,7 @@ fn submit_with_fixes_signs_the_fix_commits_when_the_user_signs_commits() {
     // A revert after a refused post is signed too.
     let fresh = generated();
     let (w2, bare2) = (fresh.0, fresh.2);
-    let clone2 = w2.root().join("cache/whooper/repos/sample-org-plain-repo");
+    let clone2 = w2.root().join("cache/wooper/repos/sample-org-plain-repo");
     let gpg2 = w2.root().join("fake-gpg");
     std::fs::copy(&gpg, &gpg2).unwrap();
     w2.git(&clone2, &["config", "commit.gpgSign", "true"]);
@@ -536,7 +536,7 @@ fn submit_with_fixes_signs_the_fix_commits_when_the_user_signs_commits() {
     assert_eq!(submit(&w2, &["--with-fixes"]).status.code(), Some(1));
     let revert = w2.git(&bare2, &["cat-file", "commit", "pr-12"]);
     assert!(
-        revert.contains("Revert the fixes Whooper pushed"),
+        revert.contains("Revert the fixes Wooper pushed"),
         "{revert}"
     );
     assert!(
@@ -737,16 +737,16 @@ fn approving_the_users_own_pr_without_an_author_in_github_json_takes_the_pushs_r
 }
 
 /// GitHub refusing the review after the push leaves submit.json saying posting, so no second submit
-/// pushes the fixes again, now with GitHub's answer, which whooper show gives the page as unposted.
+/// pushes the fixes again, now with GitHub's answer, which wooper show gives the page as unposted.
 /// Has the fake GitHub refuse the review's post, as it can refuse one its check took: why is GitHub's
 /// error.
-fn refuse_posts(w: &Whooper, why: &str) {
+fn refuse_posts(w: &Wooper, why: &str) {
     fs::write(w.fakes.join("refuse-post"), why).unwrap();
 }
 
 /// Has the PR's author push a commit to its branch while the review posts, made by change in their
 /// clone of it.
-fn author_pushes_while_posting(w: &Whooper, bare: &std::path::Path, change: &str) {
+fn author_pushes_while_posting(w: &Wooper, bare: &std::path::Path, change: &str) {
     let author = w.root().join("author");
     fs::write(
         w.fakes.join("on-post"),
@@ -772,7 +772,7 @@ fn a_review_github_refuses_after_the_push_reverts_the_fixes_and_can_be_submitted
     assert!(stderr.contains("Line could not be resolved"), "{stderr}");
     let subjects = w.git(&bare, &["log", "--format=%s", &format!("{head}..pr-12")]);
     let mut subjects: Vec<&str> = subjects.lines().collect();
-    assert_eq!(subjects.remove(0), "Revert the fixes Whooper pushed");
+    assert_eq!(subjects.remove(0), "Revert the fixes Wooper pushed");
     assert!(
         !subjects.is_empty() && subjects.iter().all(|s| s.starts_with("Fix: ")),
         "{subjects:?}"
@@ -830,7 +830,7 @@ fn a_revert_goes_on_top_of_a_commit_the_author_pushed_meanwhile() {
     let out = submit(&w, &["--with-fixes"]);
     assert_eq!(out.status.code(), Some(1));
     let subjects = w.git(&bare, &["log", "--format=%s", "-2", "pr-12"]);
-    assert_eq!(subjects, "Revert the fixes Whooper pushed\nAuthor's change");
+    assert_eq!(subjects, "Revert the fixes Wooper pushed\nAuthor's change");
     // Only the author's change stays.
     assert_eq!(
         w.git(&bare, &["diff", "--name-only", &head, "pr-12"]),
@@ -952,7 +952,7 @@ fn a_check_whose_draft_cannot_be_deleted_pushes_nothing_and_says_the_draft_stays
 }
 
 /// A submit that pushed the fixes of the user's own PR and then had its approval refused, as an older
-/// Whooper's could, posts with --post-only as a comment at the head the push made, as the submit would
+/// Wooper's could, posts with --post-only as a comment at the head the push made, as the submit would
 /// have posted it: the other comments moved past the fixes' lines, and the message listing the commits.
 /// It fetches the fix commits again once git pruned them from the clone, which keeps them on no branch.
 #[test]
@@ -975,7 +975,7 @@ fn post_only_posts_the_users_own_pr_review_as_a_comment_at_the_pushed_head() {
     fs::remove_file(w.fakes.join("refuse-post")).unwrap();
     fs::remove_file(w.fakes.join("on-post")).unwrap();
     written_by(&run, "sam-example");
-    let clone = w.root().join("cache/whooper/repos/sample-org-plain-repo");
+    let clone = w.root().join("cache/wooper/repos/sample-org-plain-repo");
     w.git(
         &clone,
         &[
@@ -1088,13 +1088,13 @@ fn submit_with_fixes_pushes_and_posts_nothing_when_a_fix_does_not_apply() {
             fs::write(&path, text.replace("-one", "-uno")).unwrap();
         }
     }
-    let clone = w.root().join("cache/whooper/repos/sample-org-plain-repo");
+    let clone = w.root().join("cache/wooper/repos/sample-org-plain-repo");
     let worktrees = w.git(&clone, &["worktree", "list"]);
     let out = submit(&w, &["--with-fixes"]);
     assert_eq!(out.status.code(), Some(1));
     let stderr = String::from_utf8_lossy(&out.stderr);
     assert!(
-        stderr.contains("whooper-submit: nothing pushed or posted: ")
+        stderr.contains("wooper-submit: nothing pushed or posted: ")
             && stderr.contains(".patch does not apply on the PR's head"),
         "{stderr}"
     );
@@ -1143,8 +1143,8 @@ fn a_follow_up_in_the_fix_conversation_shows_its_generation_fixing_until_it_ends
 if [ -f "$fakes/asked-once" ]; then
   while [ -f "{gate}" ]; do sleep 0.1; done
   perl -pi -e 's/^one$/ONE/' a.txt; git -c user.name=t -c user.email=t@example.com commit -qam "Fix: one"
-  mkdir -p .whooper-fixes
-  printf '[{{"comment": "1", "status": "fixed", "reason": "Capitalized it.", "commit": "%s"}}]' "$(git rev-parse HEAD)" > .whooper-fixes/fixes.json
+  mkdir -p .wooper-fixes
+  printf '[{{"comment": "1", "status": "fixed", "reason": "Capitalized it.", "commit": "%s"}}]' "$(git rev-parse HEAD)" > .wooper-fixes/fixes.json
 fi
 touch "$fakes/asked-once""#,
             gate = gate.display()
@@ -1152,7 +1152,7 @@ touch "$fakes/asked-once""#,
     );
     let first: Value = serde_json::from_str(&w.ok(&["fixes", RUN_ID, "--json"])).unwrap();
     fixed(&w);
-    let job = |w: &Whooper| {
+    let job = |w: &Wooper| {
         let shown: Value = serde_json::from_str(&w.ok(&["show", RUN_ID])).unwrap();
         shown["fixes"]["jobs"][0].clone()
     };
@@ -1262,15 +1262,15 @@ fn submit_with_fixes_says_each_step_in_prompting_times_progress_file() {
 }
 
 /// A review's checkout folder of the review() fixture, its head with installed packages, handed to
-/// the conversation of the run's first fix generation by the hidden whooper hand-over, with env as the
-/// environment its setup script ran with, whose WHOOPER_HEAD names the review's folder; returns the
+/// the conversation of the run's first fix generation by the hidden wooper hand-over, with env as the
+/// environment its setup script ran with, whose WOOPER_HEAD names the review's folder; returns the
 /// swarm folder it went to.
-fn handed_over(w: &Whooper, env: &[&str]) -> PathBuf {
-    let clone = w.root().join("cache/whooper/repos/sample-org-plain-repo");
+fn handed_over(w: &Wooper, env: &[&str]) -> PathBuf {
+    let clone = w.root().join("cache/wooper/repos/sample-org-plain-repo");
     let head = w.git(&w.root().join("origin"), &["rev-parse", "pr-12"]);
     let tree = w
         .root()
-        .join("cache/whooper/checkouts/sample-org-plain-repo/0/head");
+        .join("cache/wooper/checkouts/sample-org-plain-repo/0/head");
     w.git(
         &clone,
         &[
@@ -1293,7 +1293,7 @@ fn handed_over(w: &Whooper, env: &[&str]) -> PathBuf {
 
 /// Sets the plain repo's setup and teardown scripts; the teardown script appends its run ID, head,
 /// and DB_URL to the returned log.
-fn with_teardown(w: &Whooper) -> PathBuf {
+fn with_teardown(w: &Wooper) -> PathBuf {
     w.set_config(
         "[repos.\"sample-org/plain-repo\"]\n",
         "[repos.\"sample-org/plain-repo\"]\nsetup = \"setup.sh\"\nteardown = \"teardown.sh\"\n",
@@ -1303,7 +1303,7 @@ fn with_teardown(w: &Whooper) -> PathBuf {
     script(
         &w.config.with_file_name("teardown.sh"),
         &format!(
-            "echo \"teardown $WHOOPER_RUN_ID $WHOOPER_HEAD $DB_URL\" >> '{}'",
+            "echo \"teardown $WOOPER_RUN_ID $WOOPER_HEAD $DB_URL\" >> '{}'",
             log.display()
         ),
     );
@@ -1326,9 +1326,9 @@ fn hand_over_moves_the_worktrees_and_the_fix_agents_chat_claims_them() {
     assert!(name.starts_with("swarm-"), "{name}");
     let slot = w
         .root()
-        .join("cache/whooper/checkouts/sample-org-plain-repo/0");
+        .join("cache/wooper/checkouts/sample-org-plain-repo/0");
     assert!(!slot.join("head").exists() && !slot.join("base").exists());
-    let clone = w.root().join("cache/whooper/repos/sample-org-plain-repo");
+    let clone = w.root().join("cache/wooper/repos/sample-org-plain-repo");
     let listed = w.git(&clone, &["worktree", "list", "--porcelain"]);
     for side in ["head", "base"] {
         let path = format!("worktree {}\n", folder.join(side).display());
@@ -1362,8 +1362,8 @@ fn a_handed_over_folder_runs_teardown_when_let_go() {
     let folder = handed_over(
         &w,
         &[
-            &format!("WHOOPER_RUN_ID={RUN_ID}"),
-            "WHOOPER_HEAD=/review/head",
+            &format!("WOOPER_RUN_ID={RUN_ID}"),
+            "WOOPER_HEAD=/review/head",
             "DB_URL=postgres://x",
         ],
     );
@@ -1388,7 +1388,7 @@ ask-setup > "$fakes/setup" 2>&1"#,
         "{setup}"
     );
     assert_eq!(
-        read_json(&folder.join("ask.json"))["setup"]["env"]["WHOOPER_HEAD"],
+        read_json(&folder.join("ask.json"))["setup"]["env"]["WOOPER_HEAD"],
         json!(folder.join("head"))
     );
     assert!(!log.exists());
@@ -1412,8 +1412,8 @@ fn an_unclaimed_reservation_is_let_go_once_idle() {
     let folder = handed_over(
         &w,
         &[
-            &format!("WHOOPER_RUN_ID={RUN_ID}"),
-            "WHOOPER_HEAD=/review/head",
+            &format!("WOOPER_RUN_ID={RUN_ID}"),
+            "WOOPER_HEAD=/review/head",
             "DB_URL=postgres://x",
         ],
     );
@@ -1455,7 +1455,7 @@ fn a_follow_up_after_the_folder_was_let_go_sees_the_fixes() {
     fixed(&w);
     let head = w.git(&w.root().join("origin"), &["rev-parse", "pr-12"]);
     // A user who signs commits: the restore makes its commits unsigned rather than failing.
-    let clone = w.root().join("cache/whooper/repos/sample-org-plain-repo");
+    let clone = w.root().join("cache/wooper/repos/sample-org-plain-repo");
     w.git(&clone, &["config", "commit.gpgsign", "true"]);
     w.git(&clone, &["config", "gpg.program", "false"]);
     // Each follow-up's agent records the commits on top of the review's head in its checkout.
@@ -1468,7 +1468,7 @@ git log --format=%s {head}..HEAD >> "$fakes/log"
 echo -- >> "$fakes/log""#
         ),
     );
-    let folder = |w: &Whooper| {
+    let folder = |w: &Wooper| {
         let cwds = fs::read_to_string(w.fakes.join("cwds")).unwrap();
         PathBuf::from(cwds.lines().last().unwrap())
             .parent()
@@ -1521,7 +1521,7 @@ echo -- >> "$fakes/log""#
 
 /// Two fix generations of the review() fixture: the first fixes 1, 2, and 3, the second declines 5.
 /// Returns the fix agent's chat.
-fn two_generations(w: &Whooper) -> String {
+fn two_generations(w: &Wooper) -> String {
     let first: Value = serde_json::from_str(&w.ok(&["fixes", RUN_ID, "--json"])).unwrap();
     let n = first["chat"].as_str().unwrap().to_string();
     fixed(w);
@@ -1530,7 +1530,7 @@ fn two_generations(w: &Whooper) -> String {
         "claude",
         r#"fakes="${0%/*}"
 pwd >> "$fakes/cwds"
-echo '[{"comment": "5", "status": "declined", "reason": "still a schema change"}]' > .whooper-fixes/fixes.json"#,
+echo '[{"comment": "5", "status": "declined", "reason": "still a schema change"}]' > .wooper-fixes/fixes.json"#,
     );
     let again: Value = serde_json::from_str(&w.ok(&["fixes", RUN_ID, "--json"])).unwrap();
     assert_eq!(again["fixes"], 2);
@@ -1543,12 +1543,12 @@ echo '[{"comment": "5", "status": "declined", "reason": "still a schema change"}
 
 /// Has the fix conversation's folder let go once idle and asks a follow-up, whose agent copies the
 /// fixes.json its new checkout came with to the fakes' restored.json; returns that list's comments.
-fn follow_up_after_let_go(w: &Whooper, n: &str) -> Value {
+fn follow_up_after_let_go(w: &Wooper, n: &str) -> Value {
     w.session_stand_in(
         "claude",
         r#"fakes="${0%/*}"
 pwd >> "$fakes/cwds"
-cp .whooper-fixes/fixes.json "$fakes/restored.json""#,
+cp .wooper-fixes/fixes.json "$fakes/restored.json""#,
     );
     let cwds = fs::read_to_string(w.fakes.join("cwds")).unwrap();
     age(PathBuf::from(cwds.lines().last().unwrap())

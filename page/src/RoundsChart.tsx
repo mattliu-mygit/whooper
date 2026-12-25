@@ -4,7 +4,7 @@ import { plural } from "./text";
 
 /** How a round ended, in the order the bars stack them from the baseline up and the legend lists them, each
  * with its word: red for a poll that failed, orange for a round stopped partway, gray for a round that
- * finished, so that a normal strip stays calm, and an outline for one whooper-run skipped while Whooper was
+ * finished, so that a normal strip stays calm, and an outline for one wooper-run skipped while Wooper was
  * paused. app.css gives each its color. */
 const RESULTS = [
   { id: "poll_failed", word: "Poll failed" },
@@ -39,7 +39,7 @@ function dayText(day: RoundsOfDay): { label: string; line: string } {
 const shortDay = (day: RoundsOfDay) => dateOf(day).toLocaleDateString([], { month: "short", day: "numeric" });
 
 /**
- * Whooper's rounds per day, from whooper-status's rounds_by_day, below the causes on the Causes tab: one bar
+ * Wooper's rounds per day, from wooper-status's rounds_by_day, below the causes on the Causes tab: one bar
  * per day, oldest first, stacked by how the day's rounds ended, under a legend that names each color with
  * its total over the days. A click on a bar shows that day's counts in the line below the strip, and so does
  * Enter on the bar j and k move to once the strip has the focus; the same bar again, or Escape, hides them.

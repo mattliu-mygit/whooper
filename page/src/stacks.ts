@@ -1,7 +1,7 @@
 import type { GithubReview, ListedReview, ListStacks, QueuedRequest } from "./protocol";
 import { plural } from "./text";
 
-/** The list a stack is in: Reviews', with the reviews whooper request queued, or Past reviews'. */
+/** The list a stack is in: Reviews', with the reviews wooper request queued, or Past reviews'. */
 export type StackList = "reviews" | "past";
 
 /** What a list read gives a stack panel: the list's rows, its stacks and the reviews of their PRs the
@@ -9,8 +9,8 @@ export type StackList = "reviews" | "past";
 export type ListData = ListStacks & { reviews: ListedReview[]; requests?: QueuedRequest[] };
 
 /** One PR of a whole stack as a list sees it: its place, bottom first; the title and draft its saved
- * stack gives, null without one; where Whooper has it, if anywhere: review, its newest review in
- * this list; request, a review whooper request queued for it (Reviews' only); elsewhere, its newest
+ * stack gives, null without one; where Wooper has it, if anywhere: review, its newest review in
+ * this list; request, a review wooper request queued for it (Reviews' only); elsewhere, its newest
  * review in the other list; outside, its newest review, which neither list holds, as one from before
  * the span; and github, the user's own review of it on GitHub, null without one. A PR with none of
  * these is one nobody reviewed. */
@@ -27,7 +27,7 @@ export interface StackPr {
   github: GithubReview | null;
 }
 
-/** Whether neither Whooper nor the user reviewed the PR: Whooper has no review of it, in the lists
+/** Whether neither Wooper nor the user reviewed the PR: Wooper has no review of it, in the lists
  * or before their span, nor one queued, and the user has no review of it on GitHub. */
 export const notReviewed = (p: StackPr) => !p.review && !p.request && !p.elsewhere && !p.outside && !p.github;
 
@@ -58,9 +58,9 @@ export function githubOf(lists: readonly (ListData | null)[], repo: string, pr: 
   return null;
 }
 
-/** The PRs of stack `id` in `list`, bottom first, as whooper reviews gives them (`stacks`): every one
- * the reviews' saved stacks know, whether the list's rows show it or not, each where whooper reviews
- * says its newest review is (stack_reviews' list); null from an older Whooper, which gives only the
+/** The PRs of stack `id` in `list`, bottom first, as wooper reviews gives them (`stacks`): every one
+ * the reviews' saved stacks know, whether the list's rows show it or not, each where wooper reviews
+ * says its newest review is (stack_reviews' list); null from an older Wooper, which gives only the
  * list's own PRs their places. A review of the list that the rows leave out, as one the search or a
  * page of Past reviews not read yet holds, counts as the list's. */
 export function wholeStack(data: ListData, list: StackList, id: string): StackPr[] | null {

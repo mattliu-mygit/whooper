@@ -7,7 +7,7 @@ import { openReview, SLOW } from "./test/review";
 
 // A review whose agent waits on the user's approval (src/answer.rs), at [agents.<agent>]
 // review_level ask or at auto on Devin: the queue's row says so, and the review's header shows the
-// request with Approve, Reject, and Guide, which answer it with whooper approval once Prompting Time
+// request with Approve, Reject, and Guide, which answer it with wooper approval once Prompting Time
 // confirms the answer.
 
 const NOW = new Date("2031-07-27T03:10:00Z");
@@ -52,7 +52,7 @@ describe("a review that waits on an approval", () => {
     await waitFor(() => expect(confirmApproval).toHaveBeenCalledTimes(1));
     expect(JSON.parse(confirmApproval.mock.calls[0][0] as string)).toEqual({
       job: NAME_RUN,
-      context: "Whooper review: example-org/widgets#133",
+      context: "Wooper review: example-org/widgets#133",
       request: "1",
       agent_asks: "Run make test",
       detail: "make test",
@@ -101,7 +101,7 @@ describe("a review that waits on an approval", () => {
     await waitFor(() => expect(confirmApproval).toHaveBeenCalledTimes(1));
     expect(JSON.parse(confirmApproval.mock.calls[0][0] as string)).toEqual({
       job: NAME_RUN,
-      context: "Whooper review: example-org/widgets#133",
+      context: "Wooper review: example-org/widgets#133",
       request: "1",
       agent_asks: "Run make test",
       detail: "make test",

@@ -45,7 +45,7 @@ function highlighterFiles(bundle: Rollup.OutputBundle): string[] {
 }
 
 const preloadHighlighter: Plugin = {
-  name: "whooper-preload-highlighter",
+  name: "wooper-preload-highlighter",
   apply: "build",
   transformIndexHtml: {
     order: "post",

@@ -1,6 +1,6 @@
-//! Black-box tests of what the commits since a review change of it: whooper sync, and whooper sync
+//! Black-box tests of what the commits since a review change of it: wooper sync, and wooper sync
 //! --run as the page runs it when a review opens, fetch the PR's new head into the cache's clone and
-//! save since.json, which whooper show gives as since_impact: which places, layers, and draft comments
+//! save since.json, which wooper show gives as since_impact: which places, layers, and draft comments
 //! sit on lines the author's new commits change, leaving out what the base branch brought. The PR lives
 //! in rebases.rs's local origin, with gh's GraphQL read answered from graphql.json.
 
@@ -18,7 +18,7 @@ fn changed_a() -> String {
 }
 
 /// PR 12 changes a.txt and adds b.txt; its review at that head has places on a.txt lines 12-13 (p1)
-/// and 15-16 (p2) and on b.txt (p3), a layer for each file, Whooper's question on a.txt line 16, and the
+/// and 15-16 (p2) and on b.txt (p3), a layer for each file, Wooper's question on a.txt line 16, and the
 /// user's comment on line 13. Returns the Rebases, the run, and the reviewed head.
 fn reviewed_pr() -> (Rebases, PathBuf, String) {
     let r = Rebases::new();
@@ -91,8 +91,8 @@ fn a_sync_saves_which_places_layers_and_drafts_the_new_commits_change() {
     assert_eq!(impact["drafts"]["ids"], json!(["1", "you-1"]));
     assert_eq!(changed(&impact, "drafts"), json!(["1"]));
     // The fetch left no ref in the clone.
-    let clone = r.w.root().join("cache/whooper/repos/sample-org-plain-repo");
-    assert_eq!(r.w.git(&clone, &["for-each-ref", "refs/whooper"]), "");
+    let clone = r.w.root().join("cache/wooper/repos/sample-org-plain-repo");
+    assert_eq!(r.w.git(&clone, &["for-each-ref", "refs/wooper"]), "");
 }
 
 #[test]

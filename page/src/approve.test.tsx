@@ -73,7 +73,7 @@ describe("an approval", () => {
   it("goes back to the list once confirmed, which says it posts and then that it approved, as the list was, with the focus on the next row", async () => {
     const github = deferred();
     const host = await approveFromTheList({ confirmSubmit: () => true, post: () => github.promise });
-    // whooper-submit claimed submit.json and posts: the page is back on the list already.
+    // wooper-submit claimed submit.json and posts: the page is back on the list already.
     expect(await screen.findByText("Posting approval for example-org/widgets#131…", {}, SLOW)).toBeInTheDocument();
     expect(back()).not.toBeInTheDocument();
     await list("Ready to approve");
@@ -112,7 +112,7 @@ describe("an approval", () => {
     github.reject(new Error("gh: HTTP 502"));
     // The review opens again where the user left it, saying why, with the approval still chosen.
     const bar = await screen.findByRole("group", { name: "Your decision" }, SLOW);
-    expect(await within(bar).findByRole("alert")).toHaveTextContent(/whooper-submit: posting failed; .*gh: HTTP 502/s);
+    expect(await within(bar).findByRole("alert")).toHaveTextContent(/wooper-submit: posting failed; .*gh: HTTP 502/s);
     expect(within(bar).getByRole("radio", { name: "Approve" })).toBeChecked();
     expect(back()).toBeInTheDocument();
     expect(host.calls("draft").filter((args) => args.length > 2)).toEqual([]);
@@ -140,7 +140,7 @@ describe("an approval", () => {
     expect(screen.getByRole("heading", { name: CACHE })).toBeInTheDocument();
     click(back()!);
     const failed = await screen.findByRole("alert", {}, SLOW);
-    expect(failed).toHaveTextContent(/Failed: whooper-submit: posting failed; .*gh: HTTP 502$/s);
+    expect(failed).toHaveTextContent(/Failed: wooper-submit: posting failed; .*gh: HTTP 502$/s);
     expect(failed.closest("[data-failed]")?.querySelector("strong")).toHaveTextContent("Failed:");
     expect(rowOf(UPLOAD)).not.toHaveTextContent("Sending…");
   }, 30_000);

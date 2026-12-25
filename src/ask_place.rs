@@ -3,7 +3,7 @@
 //! An Ask conversation the user starts about a review whose agent ran on a provider (run.json's
 //! place.ran.agent) is a chat that runs there too (src/ask_chat.rs): its settings name the provider
 //! as it starts (review_provider), and each time its session opens `on` says whether it still can.
-//! A swarm agent's chat runs where `[whooper] swarm` says (src/swarm_place.rs), its follow-ups too.
+//! A swarm agent's chat runs where `[wooper] swarm` says (src/swarm_place.rs), its follow-ups too.
 //! The fix agent's and a capture's chats run on this Mac: the fix agent's commits are pushed with
 //! the user's git login, which never goes into a provider's environment, and a capture's frames are
 //! read from the Mac's checkout.
@@ -17,7 +17,7 @@
 //! the repo's start command runs again.
 //!
 //! The review's own snapshot goes as the review ends (a near miss's or a miss's; a hit's review
-//! made none), and Remove, whooper clean, and eviction delete what is kept: the conversation's first
+//! made none), and Remove, wooper clean, and eviction delete what is kept: the conversation's first
 //! message then sets up there again, from a dependency store that fits, topping the newest up, or
 //! from the image, and keeps that snapshot for the run's later asks (src/swarm_place.rs). When the
 //! conversation can't go on there, as when eevee's config no longer names the provider, the message
@@ -25,7 +25,7 @@
 
 use std::path::Path;
 
-use crate::config::{ReviewPlace, Whooper};
+use crate::config::{ReviewPlace, Wooper};
 use crate::fsx::{self, Result};
 
 /// Where an ask runs: on provider, or, with None, on this Mac, and why on this Mac when its
@@ -48,7 +48,7 @@ pub fn review_provider(run: &Path) -> Option<String> {
 /// Where a message of a conversation about the review in run that runs on provider name goes:
 /// there, or this Mac, saying why, when it no longer can; later says the conversation ran there
 /// before, whose edits then don't carry.
-pub fn on(whooper: &Whooper, run: &Path, name: &str, later: bool) -> Result<Where> {
+pub fn on(wooper: &Wooper, run: &Path, name: &str, later: bool) -> Result<Where> {
     let ran = fsx::read_json(&run.join("run.json")).unwrap_or_default();
     let away = |why: String| {
         Ok(Where {
@@ -64,12 +64,12 @@ pub fn on(whooper: &Whooper, run: &Path, name: &str, later: bool) -> Result<Wher
     let Some(repo) = ran["repo"].as_str() else {
         return away("the review's run.json names no repo".into());
     };
-    let Some(path) = whooper.repo(repo)?.environment else {
+    let Some(path) = wooper.repo(repo)?.environment else {
         return away(format!("eevee has no environment file for {repo}"));
     };
     let environment = match crate::environment_file::read(&path) {
         Ok(environment) => environment,
-        Err(e) => return away(e.message.trim_start_matches("whooper: ").to_string()),
+        Err(e) => return away(e.message.trim_start_matches("wooper: ").to_string()),
     };
     // The review's snapshot, or the dependency store it started from, may be gone: the ask then
     // sets up there again (src/swarm_place.rs).

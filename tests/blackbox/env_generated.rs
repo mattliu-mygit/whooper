@@ -1,5 +1,5 @@
 //! A review on a provider of a repo that has no environment file, while [review] default_image names
-//! an image (src/env_init.rs): the review clones the repo when Whooper has no clone, writes its
+//! an image (src/env_init.rs): the review clones the repo when Wooper has no clone, writes its
 //! starter environment file to eevee's folder, adds the repo's table when it has none, and sets up by
 //! it; a later review reads the file as the user left it.
 
@@ -13,10 +13,10 @@ use crate::env_reviews::{OnProvider, agent, reviewed};
 use eevee_os::spawn::Spawn;
 
 const REPO: &str = "sample-org/plain-repo";
-const IMAGE: &str = "registry.example.com/whooper-review:1";
+const IMAGE: &str = "registry.example.com/wooper-review:1";
 
 /// Reviews on the fake provider of PR 12 of a repo with a lockfile its PR doesn't change, with
-/// [review] default_image set, the repo's table taken out of the config, and Whooper's clone of it
+/// [review] default_image set, the repo's table taken out of the config, and Wooper's clone of it
 /// deleted, which GitHub's address, through the tests' git config, clones again from origin.
 fn new_repo() -> OnProvider {
     let p = known_repo();
@@ -33,7 +33,7 @@ fn new_repo() -> OnProvider {
     p
 }
 
-/// new_repo, keeping Whooper's clone of the repo.
+/// new_repo, keeping Wooper's clone of the repo.
 fn known_repo() -> OnProvider {
     let p = OnProvider::of(
         &[("a.txt", "1\n"), ("web/package-lock.json", "{}\n")],
@@ -49,11 +49,11 @@ fn known_repo() -> OnProvider {
     p
 }
 
-fn clone(w: &Whooper) -> PathBuf {
-    w.root().join("cache/whooper/repos/sample-org-plain-repo")
+fn clone(w: &Wooper) -> PathBuf {
+    w.root().join("cache/wooper/repos/sample-org-plain-repo")
 }
 
-fn environment_file(w: &Whooper) -> PathBuf {
+fn environment_file(w: &Wooper) -> PathBuf {
     w.root().join("environments/sample-org/plain-repo.json")
 }
 
@@ -72,7 +72,7 @@ fn a_review_on_a_provider_of_a_repo_without_a_table_writes_its_environment_and_t
     let run = reviewed(&out);
     let path = environment_file(&p.w);
 
-    // The file names the config's image and says Whooper wrote it, with what to check.
+    // The file names the config's image and says Wooper wrote it, with what to check.
     let file: Value = serde_json::from_str(&fs::read_to_string(&path).unwrap()).unwrap();
     assert_eq!(file["image"], IMAGE, "{file}");
     assert_eq!(file["setup"]["steps"][0]["uses"], "npm", "{file}");
@@ -87,17 +87,14 @@ fn a_review_on_a_provider_of_a_repo_without_a_table_writes_its_environment_and_t
             .contains("setup_secrets"),
         "{file}"
     );
-    // Whooper added the repo's table, saying so, which names no file: eevee's folder holds it.
+    // Wooper added the repo's table, saying so, which names no file: eevee's folder holds it.
     let config = fs::read_to_string(&p.w.config).unwrap();
     assert!(
         config.contains(&format!("[repos.\"{REPO}\"]\n")),
         "{config}"
     );
     assert!(!config.contains("environment ="), "{config}");
-    assert!(
-        config.contains("# Whooper added this table on "),
-        "{config}"
-    );
+    assert!(config.contains("# Wooper added this table on "), "{config}");
     assert!(clone(&p.w).join(".git").is_dir());
 
     // The review's log and run.json, which the page reads, say it.
@@ -106,7 +103,7 @@ fn a_review_on_a_provider_of_a_repo_without_a_table_writes_its_environment_and_t
         path.display()
     );
     assert!(
-        err(&out).contains(&format!("whooper-review: {note}")),
+        err(&out).contains(&format!("wooper-review: {note}")),
         "{}",
         err(&out)
     );
@@ -150,7 +147,7 @@ fn a_review_on_a_provider_of_a_repo_without_a_table_writes_its_environment_and_t
 }
 
 #[test]
-fn a_failed_setup_by_a_file_whooper_wrote_names_it_until_its_generated_key_goes() {
+fn a_failed_setup_by_a_file_wooper_wrote_names_it_until_its_generated_key_goes() {
     let p = new_repo();
     reviewed(&p.review());
     let path = environment_file(&p.w);
@@ -162,7 +159,7 @@ fn a_failed_setup_by_a_file_whooper_wrote_names_it_until_its_generated_key_goes(
     assert_eq!(out.status.code(), Some(1), "{}", err(&out));
     let run = only_failed(&p.w);
     let said = format!(
-        "Whooper generated the environment file it set up by, {}",
+        "Wooper generated the environment file it set up by, {}",
         path.display()
     );
     assert!(failure(&run).contains(&said), "{}", failure(&run));
@@ -183,7 +180,7 @@ fn a_failed_setup_by_a_file_whooper_wrote_names_it_until_its_generated_key_goes(
     assert_eq!(out.status.code(), Some(1), "{}", err(&out));
     let run = only_failed(&p.w);
     assert!(
-        !failure(&run).contains("Whooper generated"),
+        !failure(&run).contains("Wooper generated"),
         "{}",
         failure(&run)
     );
@@ -205,7 +202,7 @@ fn without_a_default_image_a_repo_without_an_environment_file_is_refused_as_befo
 }
 
 /// The one run folder of a review that failed.
-fn only_failed(w: &Whooper) -> PathBuf {
+fn only_failed(w: &Wooper) -> PathBuf {
     let failed: Vec<PathBuf> = fs::read_dir(w.state.join("runs"))
         .unwrap()
         .map(|e| e.unwrap().path())
@@ -236,7 +233,7 @@ fn a_table_without_an_environment_file_is_left_as_it_is() {
         )),
         "{config}"
     );
-    assert!(!config.contains("# Whooper added"), "{config}");
+    assert!(!config.contains("# Wooper added"), "{config}");
     let note = read_json(&run.join("run.json"))["environment_generated"]["note"]
         .as_str()
         .unwrap()
@@ -254,7 +251,7 @@ fn a_table_without_an_environment_file_is_left_as_it_is() {
 fn a_review_that_waited_while_another_wrote_the_repos_file_sets_up_by_it() {
     let p = known_repo();
     // Another review of the repo holds the lock as it writes the file and the table.
-    let clones = p.w.root().join("cache/whooper/repos");
+    let clones = p.w.root().join("cache/wooper/repos");
     let held = fs::File::open(&clones).unwrap();
     assert_eq!(
         unsafe { libc::flock(std::os::fd::AsRawFd::as_raw_fd(&held), libc::LOCK_EX) },
@@ -287,9 +284,9 @@ fn a_review_that_waited_while_another_wrote_the_repos_file_sets_up_by_it() {
     assert_eq!(fs::read_to_string(environment_file(&p.w)).unwrap(), theirs);
 }
 
-/// The PRs whooper select picks, in order, as a round with p's provider would.
+/// The PRs wooper select picks, in order, as a round with p's provider would.
 fn selected(p: &OnProvider) -> Vec<i64> {
-    let out = p.whooper(&["select"]).output_locked().unwrap();
+    let out = p.wooper(&["select"]).output_locked().unwrap();
     assert!(out.status.success(), "{}", err(&out));
     String::from_utf8_lossy(&out.stdout)
         .lines()
@@ -302,7 +299,7 @@ fn selected(p: &OnProvider) -> Vec<i64> {
 }
 
 /// new_repo, with the newest poll listing a GitHub review request of PR 13 and a Slack ask about
-/// PR 12, and the recheck list a whooper request of PR 14, all of the repo without a table.
+/// PR 12, and the recheck list a wooper request of PR 14, all of the repo without a table.
 fn polled_new_repo() -> OnProvider {
     let p = new_repo();
     let mut asked = read_json(&p.item);
@@ -331,7 +328,7 @@ fn polled_new_repo() -> OnProvider {
 #[test]
 fn a_repo_without_a_table_is_set_up_for_a_review_someone_asked_for_not_a_plain_request() {
     let p = polled_new_repo();
-    // The whooper request and the Slack ask are taken; the GitHub review request is dropped.
+    // The wooper request and the Slack ask are taken; the GitHub review request is dropped.
     assert_eq!(selected(&p), [14, 12]);
 
     // The Slack ask's review sets the repo up, and the repo's PRs are reviewed from then on.
@@ -355,11 +352,11 @@ fn with_auto_environment_all_a_plain_request_takes_a_repo_without_a_table_too() 
     assert_eq!(selected(&p), [14, 13, 12]);
 }
 
-/// `whooper env init` writes the starter file without the archive folder of a lockfile whose path
+/// `wooper env init` writes the starter file without the archive folder of a lockfile whose path
 /// holds a control character, which git allows and an environment file can't name.
 #[test]
 fn env_init_leaves_out_a_folder_whose_name_holds_a_control_character() {
-    let w = Whooper::new();
+    let w = Wooper::new();
     w.pull_request(
         &[
             ("web/package-lock.json", "{}\n"),

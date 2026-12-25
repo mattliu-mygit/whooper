@@ -12,8 +12,8 @@ const fireEvent = {
 };
 
 const CACHE_RUN = "20310727T010246Z-101";
-/** What whooper check prints while whooper-run isn't running. */
-const NOT_RUNNING = "whooper-check: whooper run is not running, so no round starts; Start in Prompting Time, or bin/whooper run, starts it";
+/** What wooper check prints while wooper-run isn't running. */
+const NOT_RUNNING = "wooper-check: wooper run is not running, so no round starts; Start in Prompting Time, or bin/wooper run, starts it";
 const CACHE = "refactor(cache): separate the cache configuration";
 /** The line that says when the last sync ran, or null when there is none. */
 const syncLine = () => document.querySelector(".w-sync-line");
@@ -75,7 +75,7 @@ describe("Check now in the tab header", () => {
 
   it("shows the step of a round that already runs, and says so when pressed", async () => {
     const running = { running: true, started_at: minutesAgo(1), step: "poll" as const, reviewing: [] };
-    // whooper check starts no other round and says what the one that runs started.
+    // wooper check starts no other round and says what the one that runs started.
     const host = renderWithFakeHost({ openOnReady: "/", status: { round: running }, checked: "A round was already running: 1 review started" });
     await screen.findByRole("list", { name: "Ready to approve" });
     const button = await screen.findByRole("button", { name: "Reading Slack…" });
@@ -114,23 +114,23 @@ describe("Check now in the tab header", () => {
   it("says Failed and why when the check fails, and a PR's new commits show in its row", async () => {
     renderWithFakeHost({
       openOnReady: "/",
-      refuse: (action) => (action === "check" ? "whooper-check: the Slack poll failed; whooper run tries again next round" : null),
+      refuse: (action) => (action === "check" ? "wooper-check: the Slack poll failed; wooper run tries again next round" : null),
     });
     const look = await screen.findByRole("list", { name: "Needs a look" });
     expect(rowDetails(look)).toContainEqual(expect.stringMatching(/^widgets#107 · @jordan · 2 findings · 3 new commits since review( · .*)?$/));
     fireEvent.click(screen.getByRole("button", { name: "Check now" }));
     const failed = await screen.findByRole("alert");
-    expect(failed).toHaveTextContent("Failed: whooper-check: the Slack poll failed; whooper run tries again next round");
+    expect(failed).toHaveTextContent("Failed: wooper-check: the Slack poll failed; wooper run tries again next round");
     expect(screen.getByRole("button", { name: "Check now" })).toBeEnabled();
   });
 
-  it("says Whooper isn't running with Start, which asks Prompting Time to start it and checks once it runs", async () => {
+  it("says Wooper isn't running with Start, which asks Prompting Time to start it and checks once it runs", async () => {
     let running = false;
     const host = renderWithFakeHost({
       openOnReady: "/",
       checked: "2 reviews started",
       refuse: (action) => (action === "check" && !running ? NOT_RUNNING : null),
-      // whooper-run takes run.lock a moment after Prompting Time starts it, so a check at once still
+      // wooper-run takes run.lock a moment after Prompting Time starts it, so a check at once still
       // finds it not running.
       start: () => {
         setTimeout(() => (running = true), 400);
@@ -139,29 +139,29 @@ describe("Check now in the tab header", () => {
     });
     await screen.findByRole("list", { name: "Needs a look" });
     fireEvent.click(screen.getByRole("button", { name: "Check now" }));
-    expect(await screen.findByText("Whooper isn't running.")).toBeInTheDocument();
+    expect(await screen.findByText("Wooper isn't running.")).toBeInTheDocument();
     expect(screen.queryByRole("alert")).toBeNull();
     expect(host.starts()).toBe(0);
     fireEvent.click(screen.getByRole("button", { name: "Start" }));
-    expect(screen.getByRole("button", { name: "Starting Whooper…" })).toBeDisabled();
+    expect(screen.getByRole("button", { name: "Starting Wooper…" })).toBeDisabled();
     expect(await screen.findByText("2 reviews started", undefined, { timeout: 3000 })).toBeInTheDocument();
     expect(host.starts()).toBe(1);
-    // The first check, then at least one while whooper-run had not taken run.lock, then the one that ran.
+    // The first check, then at least one while wooper-run had not taken run.lock, then the one that ran.
     expect(host.calls("check").length).toBeGreaterThanOrEqual(3);
     expect(screen.queryByRole("button", { name: "Start" })).toBeNull();
     expect(screen.getByRole("button", { name: "Check now" })).toBeEnabled();
   });
 
-  it("says Failed and why when Prompting Time does not start Whooper, and checks nothing more", async () => {
+  it("says Failed and why when Prompting Time does not start Wooper, and checks nothing more", async () => {
     const host = renderWithFakeHost({
       openOnReady: "/",
       refuse: (action) => (action === "check" ? NOT_RUNNING : null),
-      start: () => "Prompting Time did not start Whooper: Missing gh.",
+      start: () => "Prompting Time did not start Wooper: Missing gh.",
     });
     await screen.findByRole("list", { name: "Needs a look" });
     fireEvent.click(screen.getByRole("button", { name: "Check now" }));
     fireEvent.click(await screen.findByRole("button", { name: "Start" }));
-    expect(await screen.findByRole("alert")).toHaveTextContent("Failed: Prompting Time did not start Whooper: Missing gh.");
+    expect(await screen.findByRole("alert")).toHaveTextContent("Failed: Prompting Time did not start Wooper: Missing gh.");
     expect(host.starts()).toBe(1);
     expect(host.calls("check")).toEqual([[]]);
     expect(screen.getByRole("button", { name: "Check now" })).toBeEnabled();
@@ -172,7 +172,7 @@ describe("Check now in the tab header", () => {
     const run = "20310727T011502Z-107";
     const rebased = { head_sha: "c83d20e7f6a1", reviewed_head: "f1abd4c90b2e", merge_base: "9e0d1c2b3a4f", at: "2031-07-26T19:00:00-07:00", by: "sync" as const };
     const reviews = status.reviews.map((review) => (review.run_id === run ? { ...review, new_commits: 3, rebased } : review));
-    // whooper-status words the row's line.
+    // wooper-status words the row's line.
     const items = status.items!.map((item) =>
       item.id === run ? { ...item, detail: "widgets#107 · @jordan · 2 findings · rebased, no code change" } : item
     );
@@ -209,10 +209,10 @@ describe("Check now in the tab header", () => {
 
   it("says on a review that it wrote its repo's environment file, and where", async () => {
     const run = "20310727T011502Z-107";
-    const note = "Generated an environment for sample-org/widgets: check it, /home/user/.config/whooper/sample-org-widgets-environment.json.";
+    const note = "Generated an environment for sample-org/widgets: check it, /home/user/.config/wooper/sample-org-widgets-environment.json.";
     renderWithFakeHost({
       openOnReady: `/reviews/${run}`,
-      shown: { [run]: { run: { repo: "sample-org/widgets", pr: 107, environment_generated: { note, path: "/home/user/.config/whooper/sample-org-widgets-environment.json" } } } },
+      shown: { [run]: { run: { repo: "sample-org/widgets", pr: 107, environment_generated: { note, path: "/home/user/.config/wooper/sample-org-widgets-environment.json" } } } },
     });
     expect((await screen.findByText(note)).closest("[role=note]")).toBeInTheDocument();
   });
@@ -223,7 +223,7 @@ describe("Check now in the tab header", () => {
     expect(syncLine()).toHaveTextContent("Not synced yet");
   });
 
-  it("says nothing of the last sync for an older Whooper, whose status has no sync", async () => {
+  it("says nothing of the last sync for an older Wooper, whose status has no sync", async () => {
     renderWithFakeHost({ openOnReady: "/", status: { sync: undefined } });
     await screen.findByRole("list", { name: "Ready to approve" });
     expect(syncLine()).toBeNull();
@@ -232,7 +232,7 @@ describe("Check now in the tab header", () => {
 
   it("edits the sync settings in the Settings tab", async () => {
     const host = renderWithFakeHost({ openOnReady: "/settings" });
-    const form = await screen.findByRole("form", { name: "Whooper settings" });
+    const form = await screen.findByRole("form", { name: "Wooper settings" });
     const group = await within(form).findByRole("group", { name: "Sync with GitHub" });
     const every = await waitFor(() => {
       const field = within(group).getByLabelText(/^Sync every/);

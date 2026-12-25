@@ -1,4 +1,4 @@
-//! Black-box tests of whooper park: a parked PR's review sits in Parked, waits on no one, and gets no
+//! Black-box tests of wooper park: a parked PR's review sits in Parked, waits on no one, and gets no
 //! review at any head until the user unparks it. The PR lives in a local origin (rebases::Rebases),
 //! and the helpers come from follow_ups.rs.
 
@@ -45,12 +45,12 @@ fn a_parked_review_stays_parked_across_new_commits_and_unparked_its_new_head_is_
 
 #[test]
 fn a_parked_request_with_no_review_shows_in_parked_until_unparked_or_rerun() {
-    use crate::common::{Whooper, head_of};
-    let w = Whooper::new();
+    use crate::common::{Wooper, head_of};
+    let w = Wooper::new();
     crate::request::four(&w);
     crate::request::request(&w, &["#102", "--queue"]);
     let pr = "example-org/example-repo#102";
-    let request = |w: &Whooper| {
+    let request = |w: &Wooper| {
         let listed: Value = serde_json::from_str(&w.ok(&["reviews"])).unwrap();
         let found = listed["requests"]
             .as_array()

@@ -1,10 +1,10 @@
 //! A review's whole stack, which the walkthrough's Stack section draws: the PRs below the review's PR
 //! down to the trunk and the PRs built on it, each with its number, title, state, branches, and each
 //! reviewer's newest review, from which the stack panel takes the user's (status::github_review), read
-//! from GitHub as whooper request reads a stack (request::tree_of), at most 40 PRs, and saved as
-//! stack.json in the run folder. whooper review saves it as it fetches the PR's details, and whooper
+//! from GitHub as wooper request reads a stack (request::tree_of), at most 40 PRs, and saved as
+//! stack.json in the run folder. wooper review saves it as it fetches the PR's details, and wooper
 //! sync reads it again for each newest review in a stack, and for a few open PRs' newest reviews that
-//! have none, such as those from before Whooper saved stacks. Each reads GitHub with the user's gh login
+//! have none, such as those from before Wooper saved stacks. Each reads GitHub with the user's gh login
 //! and posts nothing.
 
 use std::path::{Path, PathBuf};
@@ -16,7 +16,7 @@ use crate::fsx::{self, Result, read_json};
 /// The file in a run folder that holds the PR's stack.
 pub const FILE: &str = "stack.json";
 
-/// The stack saved in run, or None before Whooper saved one.
+/// The stack saved in run, or None before Wooper saved one.
 pub fn read(run: &Path) -> Option<Value> {
     read_json(&run.join(FILE)).filter(Value::is_object)
 }
@@ -64,7 +64,7 @@ pub fn save_all(targets: &[Target], max_reads: usize) -> Result<Vec<String>> {
             Ok(tree) => tree,
             Err(e) => {
                 crate::proc::check()?;
-                let why = e.message.trim_start_matches("whooper-request: ");
+                let why = e.message.trim_start_matches("wooper-request: ");
                 failed.push(format!("{}#{}: {why}", target.repo, target.pr));
                 continue;
             }

@@ -99,17 +99,17 @@ describe("Not reviewed in the Reviews tab", () => {
     const host = renderWithFakeHost({
       openOnReady: "/",
       status: statusOf(declined(3), declined(4), declined(5)),
-      refuse: (action, args) => (action === "review-anyway" && args[0].endsWith("Z-4") ? "whooper-rerun: gh: could not read the PR's head" : null),
+      refuse: (action, args) => (action === "review-anyway" && args[0].endsWith("Z-4") ? "wooper-rerun: gh: could not read the PR's head" : null),
     });
     await screen.findByRole("list", { name: "Not reviewed" });
     click(await enabled(() => link("not-reviewed")!));
     const asked = await screen.findByRole("alertdialog", { name: "Review anyway 3 reviews?" });
-    expect(asked).toHaveTextContent("Whooper reviews each of their pull requests in full now");
+    expect(asked).toHaveTextContent("Wooper reviews each of their pull requests in full now");
     click(within(asked).getByRole("button", { name: "Review anyway 3 reviews" }));
     // At once, the line says what runs, and each row says it is being queued.
     expect(getStatus()).toHaveTextContent("Starting 3 full reviews…");
     await said(/^Queued 2 full reviews; they start as slots free\.$/);
-    expect(screen.getByRole("alert")).toHaveTextContent("Failed: “Change number 4”: whooper-rerun: gh: could not read the PR's head");
+    expect(screen.getByRole("alert")).toHaveTextContent("Failed: “Change number 4”: wooper-rerun: gh: could not read the PR's head");
     expect(host.calls("review-anyway")).toEqual([
       ["--item", expect.stringMatching(/Z-5$/), "--item", expect.stringMatching(/Z-4$/), "--item", expect.stringMatching(/Z-3$/)],
     ]);

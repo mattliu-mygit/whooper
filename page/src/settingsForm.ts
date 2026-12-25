@@ -2,13 +2,13 @@ import { changedSettings, fieldKey, leafFields, settingFields, settingValue, val
 import schema from "../../schemas/settings.json";
 
 // The Settings tab's fields, drawn from schemas/settings.json, the schema Prompting Time's settings
-// form and whooper-settings read too, by the same settings-form logic Prompting Time's form uses, so
+// form and wooper-settings read too, by the same settings-form logic Prompting Time's form uses, so
 // the tab, that form, and the prerequisites Prompting Time checks against the CLI each job runs on
 // (the settings' runs_on) all read and write the same values. Like Prompting Time's form, the tab sends only the settings it
-// changed, nested as the settings nest, and whooper-settings set checks them again and rewrites only
-// those lines of config.toml. What stays here is what Whooper checks beyond the schema.
+// changed, nested as the settings nest, and wooper-settings set checks them again and rewrites only
+// those lines of config.toml. What stays here is what Wooper checks beyond the schema.
 
-/** The settings as whooper-settings get prints them. */
+/** The settings as wooper-settings get prints them. */
 export type Settings = Record<string, unknown>;
 
 /** The tab's top-level fields, one group per table of config.toml. */
@@ -31,8 +31,8 @@ type SchemaNode = Bounds & { properties?: Record<string, SchemaNode> };
 const boundsAt = (path: readonly string[]): Bounds => path.reduce<SchemaNode>((node, key) => node.properties?.[key] ?? {}, schema as SchemaNode);
 
 /**
- * Why number breaks bounds, or null, in the words of the refusal whooper-settings set prints
- * (check_schema in lib/whooper.py): where it says "is below 1", this asks for 1 or more, and where it
+ * Why number breaks bounds, or null, in the words of the refusal wooper-settings set prints
+ * (check_schema in lib/wooper.py): where it says "is below 1", this asks for 1 or more, and where it
  * says "is not above 0", for a number above 0. check_schema has no maximum or exclusiveMaximum yet;
  * for those of 60, this asks for 60 or less, or for a number below 60.
  */
@@ -44,7 +44,7 @@ export function boundsProblem(number: number, bounds: Bounds): string | null {
   return null;
 }
 
-/** A 24-hour time as whooper-run reads [schedule] start and end (strptime's %H:%M), in minutes. */
+/** A 24-hour time as wooper-run reads [schedule] start and end (strptime's %H:%M), in minutes. */
 function minutesOf(text: string): number | null {
   const match = /^(\d{1,2}):(\d{1,2})$/.exec(text.trim());
   if (!match || Number(match[1]) > 23 || Number(match[2]) > 59) return null;
@@ -53,9 +53,9 @@ function minutesOf(text: string): number | null {
 
 /**
  * Why each field's value would be refused, by field key, before anything is sent: what the schema
- * says, a number's bounds included, and what whooper-settings set checks beyond it before it saves
- * (read_schedule in lib/whooper.py): start and end as 24-hour times with the end after the start,
- * and at least one day. whooper-settings set can't take a setting out of config.toml, so an emptied
+ * says, a number's bounds included, and what wooper-settings set checks beyond it before it saves
+ * (read_schedule in lib/wooper.py): start and end as 24-hour times with the end after the start,
+ * and at least one day. wooper-settings set can't take a setting out of config.toml, so an emptied
  * field that config.toml gives a value is refused too.
  */
 export function problems(saved: Settings, value: (field: LeafField) => FormValue): Record<string, string> {
@@ -86,7 +86,7 @@ export function problems(saved: Settings, value: (field: LeafField) => FormValue
 
 /**
  * Only the settings the form changed, as Prompting Time's form sends them, with the spaces around
- * each value dropped first, since whooper-settings set saves text as it comes and read_schedule
+ * each value dropped first, since wooper-settings set saves text as it comes and read_schedule
  * would refuse " 18:00".
  */
 export function toSave(saved: Settings, draft: Readonly<Record<string, FormValue>>): Settings {

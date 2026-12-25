@@ -58,8 +58,8 @@ export type StackPanelState = ReturnType<typeof createStackPanel>;
 
 /** One PR of a stack, as its panel shows it. */
 interface Member {
-  /** The review's run ID; for a PR whooper request queued with no review yet, request:owner/repo#123;
-   * for a PR Whooper never reviewed, pr:owner/repo#123. */
+  /** The review's run ID; for a PR wooper request queued with no review yet, request:owner/repo#123;
+   * for a PR Wooper never reviewed, pr:owner/repo#123. */
   key: string;
   /** Its place in the stack, bottom first, and the stack's size. */
   position: number;
@@ -150,21 +150,21 @@ function requestMember(request: QueuedRequest, position: number, size: number): 
 }
 
 /** A member of a whole stack's PR: its review in the list, a queued request, its review in the other
- * list or before the list's span, which opens but takes no action of this list's, or a PR Whooper
+ * list or before the list's span, which opens but takes no action of this list's, or a PR Wooper
  * never reviewed. Its status is the user's own review on GitHub when they have one, "Approved · 2 new
- * commits since", except while Whooper reviews it; a PR nobody reviewed is "Not reviewed", which
+ * commits since", except while Wooper reviews it; a PR nobody reviewed is "Not reviewed", which
  * alone offers Request review. */
 function memberOf(p: StackPr, list: StackList, size: number): Member {
   const github = p.github ? githubWords(p.github) : null;
   const other = p.elsewhere ?? p.outside;
-  const whooper = p.review
+  const wooper = p.review
     ? reviewMember(p.review, true, list, p.position, size)
     : p.request
       ? requestMember(p.request, p.position, size)
       : other
         ? reviewMember(other, false, list, p.position, size)
         : null;
-  if (whooper) return github && !p.request && !whooper.running ? { ...whooper, status: github } : whooper;
+  if (wooper) return github && !p.request && !wooper.running ? { ...wooper, status: github } : wooper;
   const ref = `${p.repo}#${p.pr}`;
   return {
     key: `pr:${ref}`,
@@ -189,9 +189,9 @@ function memberOf(p: StackPr, list: StackList, size: number): Member {
   };
 }
 
-/** The PRs of stack `id` in `list`, bottom first: every PR of the whole stack whooper reviews gives,
- * whatever the list's search and span show, those of the other list and those Whooper never reviewed
- * too; from an older Whooper, the list's own PRs of the stack. */
+/** The PRs of stack `id` in `list`, bottom first: every PR of the whole stack wooper reviews gives,
+ * whatever the list's search and span show, those of the other list and those Wooper never reviewed
+ * too; from an older Wooper, the list's own PRs of the stack. */
 function membersOf(store: PageStore, list: StackList, id: string): Member[] {
   const listed = store.listData(list);
   if (!listed) return [];
@@ -326,11 +326,11 @@ export function StackPanel(props: { store: PageStore; panel: StackPanelState; fi
     const size = members()[0]?.size;
     return size ? ["Stack", plural(size, "PR"), base()].filter(Boolean).join(" · ") : "Stack";
   };
-  /** How many of the stack's PRs Whooper or the user reviewed, when nobody reviewed some: "28 reviewed · 12 not reviewed". */
+  /** How many of the stack's PRs Wooper or the user reviewed, when nobody reviewed some: "28 reviewed · 12 not reviewed". */
   const counts = () => (unreviewed() > 0 ? `${members().length - unreviewed()} reviewed · ${unreviewed()} not reviewed` : null);
 
-  /** Queues a review of a PR Whooper never reviewed with whooper request, which reads its stack again
-   * and asks whooper run to start it now, and to review it again after new commits, as the request
+  /** Queues a review of a PR Wooper never reviewed with wooper request, which reads its stack again
+   * and asks wooper run to start it now, and to review it again after new commits, as the request
    * box does by default, and says whether it started. */
   async function requestReview(member: Member) {
     const ref = member.request;
@@ -436,7 +436,7 @@ export function StackPanel(props: { store: PageStore; panel: StackPanelState; fi
             </For>
           </ol>
           <Show when={cut()}>
-            <p class="w-hint">Whooper read the first 40 PRs of the stack and stopped, so it may have more.</p>
+            <p class="w-hint">Wooper read the first 40 PRs of the stack and stopped, so it may have more.</p>
           </Show>
         </Show>
       </div>

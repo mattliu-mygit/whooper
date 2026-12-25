@@ -1,4 +1,4 @@
-//! Black-box tests of the races around Whooper's locks: run.lock, round.lock, and a PR's lock under
+//! Black-box tests of the races around Wooper's locks: run.lock, round.lock, and a PR's lock under
 //! locks/. Each command makes or takes over a lock under an exclusive flock on <state>/locks, which the
 //! test holds itself to stand for a copy that is still making its lock, so the race happens every time.
 
@@ -15,7 +15,7 @@ use eevee_os::spawn::Spawn;
 /// makes its lock.
 struct Making(#[allow(dead_code)] fs::File);
 
-fn making(w: &Whooper) -> Making {
+fn making(w: &Wooper) -> Making {
     let locks = w.state.join("locks");
     fs::create_dir_all(&locks).unwrap();
     let file = fs::File::open(&locks).unwrap();
@@ -25,13 +25,13 @@ fn making(w: &Whooper) -> Making {
 
 /// Each command that takes a lock: its arguments, its lock, and the refusal it prints while the
 /// process whose ID fills the braces holds it.
-fn lock_takers(w: &Whooper, item: &Path) -> Vec<(Vec<String>, PathBuf, String)> {
+fn lock_takers(w: &Wooper, item: &Path) -> Vec<(Vec<String>, PathBuf, String)> {
     vec![
         (
             vec!["run".into()],
             w.state.join("run.lock"),
             format!(
-                "whooper-run: process {{}} is already running Whooper; see {}/pid",
+                "wooper-run: process {{}} is already running Wooper; see {}/pid",
                 w.state.join("run.lock").display()
             ),
         ),
@@ -39,29 +39,29 @@ fn lock_takers(w: &Whooper, item: &Path) -> Vec<(Vec<String>, PathBuf, String)> 
             vec!["round".into()],
             w.state.join("round.lock"),
             format!(
-                "whooper-round: a round is already running, in process {{}}; see {}/pid",
+                "wooper-round: a round is already running, in process {{}}; see {}/pid",
                 w.state.join("round.lock").display()
             ),
         ),
         (
             vec!["review".into(), item.display().to_string()],
             w.state.join("locks/sample-org-plain-repo-12"),
-            "whooper-review: process {} is already reviewing sample-org/plain-repo#12".into(),
+            "wooper-review: process {} is already reviewing sample-org/plain-repo#12".into(),
         ),
     ]
 }
 
-/// A Whooper whose commands, once they hold their lock, wait until the test stops them: gh, which a
+/// A Wooper whose commands, once they hold their lock, wait until the test stops them: gh, which a
 /// round's fetch runs, and claude, which a review runs, wait; and the work item of PR 12.
-fn waiting_whooper() -> (Whooper, PathBuf) {
-    let w = Whooper::new();
+fn waiting_wooper() -> (Wooper, PathBuf) {
+    let w = Wooper::new();
     let (item, _) = w.pull_request(&[("a.txt", "1\n")], &[("a.txt", "2\n")]);
     w.fake("gh", "exec sleep 600");
     w.fake("claude", "exec sleep 600");
     (w, item)
 }
 
-fn start(w: &Whooper, args: &[String]) -> Started {
+fn start(w: &Wooper, args: &[String]) -> Started {
     let args: Vec<&str> = args.iter().map(String::as_str).collect();
     Started::spawn(
         w.command(&args)
@@ -95,9 +95,9 @@ fn pid_file(lock: &Path) -> Option<String> {
 
 #[test]
 fn a_copy_that_comes_while_another_makes_the_lock_waits_for_it_and_refuses() {
-    let (w, item) = waiting_whooper();
+    let (w, item) = waiting_wooper();
     for (args, lock, refusal) in lock_takers(&w, &item) {
-        let mut holder = w.holder(&format!("whooper-{}", args[0]));
+        let mut holder = w.holder(&format!("wooper-{}", args[0]));
         // Another copy has made the lock and not yet written its process ID there.
         let flock = making(&w);
         fs::create_dir_all(&lock).unwrap();
@@ -126,7 +126,7 @@ fn a_copy_that_comes_while_another_makes_the_lock_waits_for_it_and_refuses() {
 
 #[test]
 fn of_two_copies_that_find_the_same_stale_lock_one_takes_it_over_and_the_other_refuses() {
-    let (w, item) = waiting_whooper();
+    let (w, item) = waiting_wooper();
     let mut gone = std::process::Command::new("true").spawn_locked().unwrap();
     let gone = {
         gone.wait().unwrap();
@@ -164,7 +164,7 @@ fn of_two_copies_that_find_the_same_stale_lock_one_takes_it_over_and_the_other_r
 fn takes_over_a_lock_without_a_process_id_that_no_copy_is_making() {
     // A copy killed with kill -9 after it made its lock, before it wrote its process ID there, leaves
     // the lock without one, while its flock on <state>/locks ends with it.
-    let (w, item) = waiting_whooper();
+    let (w, item) = waiting_wooper();
     for (args, lock, _) in lock_takers(&w, &item) {
         fs::create_dir_all(&lock).unwrap();
         let mut copy = start(&w, &args);
@@ -181,9 +181,9 @@ fn takes_over_a_lock_without_a_process_id_that_no_copy_is_making() {
 
 #[test]
 fn status_reads_a_lock_another_command_is_making_once_it_is_made() {
-    let w = Whooper::new();
+    let w = Wooper::new();
     let lock = w.state.join("round.lock");
-    let mut holder = w.holder("whooper-round");
+    let mut holder = w.holder("wooper-round");
     let flock = making(&w);
     fs::create_dir_all(&lock).unwrap();
     fs::write(

@@ -66,11 +66,11 @@ describe("the walkthrough's links", () => {
 // measures nothing, so this checks the rules that keep it in its column: the columns stack once
 // both don't fit at 16rem, each column and item may shrink below its longest word, and the words
 // and the code break anywhere.
-describe("what Whooper checked and didn't", () => {
+describe("what Wooper checked and didn't", () => {
   it("wraps a long command in its own column", async () => {
     openReview(NAME_RUN);
     await walkthrough();
-    const section = screen.getByRole("region", { name: "What Whooper checked and didn't" });
+    const section = screen.getByRole("region", { name: "What Wooper checked and didn't" });
     const command = within(section).getByText(/^go test -race \.\/internal\/projects -run/);
     const columns = section.querySelector(".walk-checks")!;
     expect(getComputedStyle(columns).gridTemplateColumns).toBe("repeat(auto-fit, minmax(min(16rem, 100%), 1fr))");
@@ -358,7 +358,7 @@ describe("the walkthrough's sections", () => {
       expect.stringMatching(/^Description/),
       expect.stringMatching(/^Places to look/),
       expect.stringMatching(/^Calls before and after/),
-      expect.stringMatching(/^What Whooper checked and didn't/),
+      expect.stringMatching(/^What Wooper checked and didn't/),
       expect.stringMatching(/^Files that usually change with these/),
       expect.stringMatching(/^The change, layer by layer/),
     ]);

@@ -6,9 +6,9 @@ import { renderWithFakeHost } from "./test/connect";
 
 // The reviews that wait to start in Reviewing move in the queue: a drag by a row's handle, with a line
 // where it would go, Alt+↑ and Alt+↓ on the row, and Move to top, up, and down in its ⋯ menu, each
-// within its round, and a later round's up into the running round's, which Whooper pulls it into. The
-// list shows the move at once, then whooper queue move saves it; a move that fails puts the row back
-// and says why, on the row when Whooper held it out of the running round. A running review has no
+// within its round, and a later round's up into the running round's, which Wooper pulls it into. The
+// list shows the move at once, then wooper queue move saves it; a move that fails puts the row back
+// and says why, on the row when Wooper held it out of the running round. A running review has no
 // handle: it finishes first.
 
 const click = (element: Element) => (dom.click(element), flush());
@@ -157,10 +157,10 @@ describe("moving reviews in the queue", () => {
     expect(titles(reviewing)).toHaveLength(4);
   });
 
-  it("puts a row back and says why when Whooper refuses the move", async () => {
+  it("puts a row back and says why when Wooper refuses the move", async () => {
     let release!: () => void;
     const { reviewing } = await open({
-      refuse: (action) => (action === "queue-move" ? "whooper queue move: example-org/widgets#152 has no review waiting to start" : null),
+      refuse: (action) => (action === "queue-move" ? "wooper queue move: example-org/widgets#152 has no review waiting to start" : null),
       wait: (action) => (action === "queue-move" ? new Promise<void>((go) => (release = go)) : undefined),
     });
     const button = rowOf(reviewing, 152).querySelector(".w-row-open") as HTMLButtonElement;
@@ -172,7 +172,7 @@ describe("moving reviews in the queue", () => {
     release();
     await waitFor(() => expect(titles(reviewing).slice(1)).toEqual(["PR 150", "PR 151", "PR 152", "PR 160"]));
     expect(await screen.findByRole("alert")).toHaveTextContent(
-      "Failed: “PR 152” stays where it was: whooper queue move: example-org/widgets#152 has no review waiting to start",
+      "Failed: “PR 152” stays where it was: wooper queue move: example-org/widgets#152 has no review waiting to start",
     );
   });
 
@@ -197,7 +197,7 @@ describe("moving reviews in the queue", () => {
     flush();
     expect(titles(reviewing).slice(1)).toEqual(["PR 150", "PR 160", "PR 151", "PR 152"]);
     await waitFor(() => expect(host.calls("queue-move")).toEqual([[PR(160), "--before", PR(151), "--json"]]));
-    // Whooper's queue, read again, holds it in the running round, where it now moves like the rest.
+    // Wooper's queue, read again, holds it in the running round, where it now moves like the rest.
     await waitFor(() => expect(within(rowOf(reviewing, 160)).getByText(/starts next/)).toBeInTheDocument());
     expect(titles(reviewing).slice(1)).toEqual(["PR 150", "PR 160", "PR 151", "PR 152"]);
     click(within(rowOf(reviewing, 160)).getByRole("button", { name: "Actions for PR 160" }));
@@ -237,11 +237,11 @@ describe("moving reviews in the queue", () => {
     await waitFor(() => expect(host.calls("queue-move")).toEqual([[PR(160), "--before", PR(150), "--json"]]));
   });
 
-  it("puts a next round's row back and says on it why Whooper kept it out of the running round", async () => {
+  it("puts a next round's row back and says on it why Wooper kept it out of the running round", async () => {
     const { host, reviewing } = await open({
       refuse: (action, args) =>
         action === "queue-move" && args.includes("--after")
-          ? "whooper queue move: example-org/widgets#160 can't start this round: outside review hours (10:00–18:00)"
+          ? "wooper queue move: example-org/widgets#160 can't start this round: outside review hours (10:00–18:00)"
           : null,
     });
     const button = rowOf(reviewing, 160).querySelector(".w-row-open") as HTMLButtonElement;

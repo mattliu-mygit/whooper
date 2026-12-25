@@ -27,7 +27,7 @@ impl Exit {
 
 impl<E: std::fmt::Display> From<E> for Exit {
     fn from(e: E) -> Self {
-        Exit::new(1, format!("whooper: {e}"))
+        Exit::new(1, format!("wooper: {e}"))
     }
 }
 
@@ -60,7 +60,7 @@ pub fn read_json(path: &Path) -> Option<Value> {
 }
 
 /// The JSON object in the file at path, or None when the file is missing or holds no JSON object,
-/// such as a run.json that whooper-review left empty or one cut short.
+/// such as a run.json that wooper-review left empty or one cut short.
 pub fn read_object(path: &Path) -> Option<Object> {
     match read_json(path)? {
         Value::Object(map) => Some(map),
@@ -68,7 +68,7 @@ pub fn read_object(path: &Path) -> Option<Object> {
     }
 }
 
-/// JSON as Whooper writes its files and prints its answers: indented by two spaces.
+/// JSON as Wooper writes its files and prints its answers: indented by two spaces.
 pub fn pretty(value: &Value) -> String {
     serde_json::to_string_pretty(value).expect("JSON values always encode")
 }
@@ -78,7 +78,7 @@ pub fn str_of<'a>(object: &'a Object, key: &str) -> Option<&'a str> {
     object.get(key).and_then(Value::as_str)
 }
 
-/// A Unix time as whooper-status and whooper-show print times: local, in ISO 8601 with the offset,
+/// A Unix time as wooper-status and wooper-show print times: local, in ISO 8601 with the offset,
 /// such as 2031-07-26T18:02:46-07:00, as Python's isoformat writes it, so old readers keep reading it.
 pub fn local_time(unix: i64) -> String {
     iso(&Timestamp::from_second(unix)
@@ -228,7 +228,7 @@ pub fn limit_text(seconds: f64) -> String {
     }
 }
 
-/// A number as Python's :g format writes one in Whooper's texts: whole numbers without a fraction.
+/// A number as Python's :g format writes one in Wooper's texts: whole numbers without a fraction.
 pub fn number(value: f64) -> String {
     if value.fract() == 0.0 && value.abs() < 1e15 {
         format!("{}", value as i64)
@@ -237,13 +237,13 @@ pub fn number(value: f64) -> String {
     }
 }
 
-/// This program, bin/whooper, with links resolved, for the children it starts.
+/// This program, bin/wooper, with links resolved, for the children it starts.
 pub fn me() -> std::io::Result<PathBuf> {
     fs::canonicalize(std::env::current_exe()?)
 }
 
 /// Writes text to file, readable and writable by the user alone, in a folder only the user may open,
-/// such as what a confirmation shows in Whooper's approvals folder.
+/// such as what a confirmation shows in Wooper's approvals folder.
 pub fn write_private(file: &Path, text: &str) -> Result<()> {
     use std::os::unix::fs::DirBuilderExt;
     let folder = file.parent().unwrap_or(Path::new("."));

@@ -4,7 +4,7 @@ import type { RoundStep } from "./protocol";
 import { notRunning, type PageStore } from "./store";
 import { ago } from "./text";
 
-/** What Check now says while the round is at each step, as whooper check says it. */
+/** What Check now says while the round is at each step, as wooper check says it. */
 const STEP_WORDS: Record<Exclude<RoundStep, "reviews">, string> = {
   sync: "Checking GitHub…",
   fetch: "Fetching requests…",
@@ -13,9 +13,9 @@ const STEP_WORDS: Record<Exclude<RoundStep, "reviews">, string> = {
 };
 
 /**
- * The header of one of the page's tabs: its title, one line about it, and Whooper's own controls:
+ * The header of one of the page's tabs: its title, one line about it, and Wooper's own controls:
  * when the last sync ran, Pause or Resume, and Check now, the manifest's pause, resume, and check
- * actions. Prompting Time starts and stops bin/whooper-run, so while whooper-run isn't running, Check
+ * actions. Prompting Time starts and stops bin/wooper-run, so while wooper-run isn't running, Check
  * now says so with Start, which asks Prompting Time to start it and then checks once it runs.
  * Under the bar, a line says at once what the pressed control does, "Pausing the scheduled rounds…",
  * then what it did or "Failed:" and why. Check now runs a whole round's checking steps now, whatever
@@ -53,11 +53,11 @@ export function TabHeader(props: { store: PageStore; title: string; words: strin
     if (words && checking.busy()) setStepped(true);
   });
   /** What Check now says while its call runs: the round's step, else its first step until
-   * whooper-status reports one, as while a round that runs its reviews takes the ask, or its last once
+   * wooper-status reports one, as while a round that runs its reviews takes the ask, or its last once
    * the round started what may start. */
   const [starting, setStarting] = createSignal(false);
-  const checkingWords = () => stepWords() ?? (starting() ? "Starting Whooper…" : stepped() ? STEP_WORDS.start : STEP_WORDS.sync);
-  // The pending line follows the round's steps as whooper-status reports them.
+  const checkingWords = () => stepWords() ?? (starting() ? "Starting Wooper…" : stepped() ? STEP_WORDS.start : STEP_WORDS.sync);
+  // The pending line follows the round's steps as wooper-status reports them.
   createEffect(checkingWords, (words) => checking.progress(words));
 
   function check() {
@@ -66,13 +66,13 @@ export function TabHeader(props: { store: PageStore; title: string; words: strin
       try {
         return { text: await store.check() };
       } catch (e) {
-        if (notRunning(e)) return { text: "Whooper isn't running.", follow: { label: "Start", run: start } };
+        if (notRunning(e)) return { text: "Wooper isn't running.", follow: { label: "Start", run: start } };
         throw e;
       }
     });
   }
 
-  /** Start: asks Prompting Time to start whooper-run, then runs Check now once it runs. */
+  /** Start: asks Prompting Time to start wooper-run, then runs Check now once it runs. */
   function start() {
     setStepped(false);
     setStarting(true);
@@ -86,7 +86,7 @@ export function TabHeader(props: { store: PageStore; title: string; words: strin
     });
   }
 
-  /** When the last sync ran, or null for an older Whooper, whose status has no sync. */
+  /** When the last sync ran, or null for an older Wooper, whose status has no sync. */
   const lastSync = () => {
     const sync = store.state.status?.sync;
     if (!sync) return null;

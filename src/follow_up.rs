@@ -1,5 +1,5 @@
-//! Follow-up reviews. After the user posts a review with comments (whooper submit, event COMMENT) and
-//! the author pushes commits that change the PR's code, whooper sync puts a follow-up on the recheck
+//! Follow-up reviews. After the user posts a review with comments (wooper submit, event COMMENT) and
+//! the author pushes commits that change the PR's code, wooper sync puts a follow-up on the recheck
 //! list: a work item of kind follow_up at the new head, naming the posted review. So does each later
 //! push that changes the code while the newest review the user posted is that comment, as when the
 //! user did not post a follow-up. Removing the posted review means done for now, not never again: its
@@ -7,18 +7,18 @@
 //! code, a later posted approval, a review the user skipped, a newest review they removed without
 //! posting it (sync does not read its PR), and a merged or closed PR get none.
 //!
-//! Before the run starts, whooper-review saves what the follow-up checks: follow-up.json, and
+//! Before the run starts, wooper-review saves what the follow-up checks: follow-up.json, and
 //! follow-up.patch, what the author changed since the PR's newest review, the posted one or a follow-up
 //! of it (incremental_diff). follow-up.json holds every round of the user's reviews of the PR, not
 //! only the newest: each review of theirs that is no approval and starts a thread or has a message,
-//! from the run's github.json, posted with Whooper or not. Each round's message is item r<n>-m and
+//! from the run's github.json, posted with Wooper or not. Each round's message is item r<n>-m and
 //! each thread it started r<n>-c1, r<n>-c2, ..., with the thread's replies, whether GitHub shows the
 //! thread resolved or outdated, and what the newest earlier follow-up said of it (judgments, by GitHub
 //! ID). An item an earlier follow-up found fixed or answered, or a message asking nothing, is settled
 //! while no one replied in its thread since, GitHub did not reopen it, and the PR did not change its
 //! file since that follow-up's head (settle): the prompt lists it in a line without asking for a new
 //! judgment. Every other item is checked again: one still open or whose fix or answer did not hold,
-//! one never checked, as a comment of an earlier round the user posted outside Whooper, and one that
+//! one never checked, as a comment of an earlier round the user posted outside Wooper, and one that
 //! something unsettled. prompts/review-follow-up.md shows them to the agent, which says in the
 //! overview's follow_up whether each was fixed, answered in its thread, or is still open, whether a fix
 //! or an answer holds, and reviews what changed since (src/rereview.rs). The walkthrough's Your
@@ -33,9 +33,9 @@
 //! record is named by the newest such reply too (crate::work::record_path), so a later reply queues
 //! another; a code change and replies at once queue one follow-up (queue). The agent judges whether
 //! each answer and fix holds, and for one that does not, drafts a reply in its thread (findings.json's
-//! thread_replies), which whooper submit posts as a reply there, whatever its round. For a comment the
-//! agent finds was wrong itself (doesnt_hold), Whooper drafts a retraction from the evidence
-//! (submit::thread_replies), which whooper submit posts in its thread before it resolves the thread
+//! thread_replies), which wooper submit posts as a reply there, whatever its round. For a comment the
+//! agent finds was wrong itself (doesnt_hold), Wooper drafts a retraction from the evidence
+//! (submit::thread_replies), which wooper submit posts in its thread before it resolves the thread
 //! by the GraphQL node ID saved with the item. Later follow-ups draft it again while the comment
 //! stays settled, until the user submits one that drafted it (retracted).
 //!
@@ -46,7 +46,7 @@
 //! conversation that quotes the message. A follow-up from before rounds named the newest review's
 //! comments c1, c2, ... and its message m; items reads it in the same form, and it still shows.
 //!
-//! Local work gets follow-ups too, only when asked (whooper review-local-work --follow-up RUN,
+//! Local work gets follow-ups too, only when asked (wooper review-local-work --follow-up RUN,
 //! src/local.rs): a work item of kind follow_up with a local table, whose follow_up names RUN as both
 //! run_id and since_run, at RUN's head. Its rounds are the chain of local reviews RUN builds on,
 //! oldest first (local_chain), and its items each round's findings, r<n>-c1, r<n>-c2, ...
@@ -71,7 +71,7 @@ pub const KIND: &str = "follow_up";
 pub const FILE: &str = "follow-up.json";
 /// What the author changed since the posted review, in its run folder.
 pub const PATCH: &str = "follow-up.patch";
-/// The ref a follow-up's review fetches the head its diff starts at into, under refs/whooper/<run-id>/.
+/// The ref a follow-up's review fetches the head its diff starts at into, under refs/wooper/<run-id>/.
 pub const REF: &str = "reviewed";
 
 /// The head the user posted run's review on as a comment, from its submit.json: the head the review
@@ -86,8 +86,8 @@ pub fn commented_head(run: &Path) -> Option<String> {
         .flatten()
 }
 
-/// The run of repo's PR pr whose posted review the user decided on last, with whooper submit, as an
-/// approval or a comment, or since with whooper review-decision (crate::review_decision::decided_at),
+/// The run of repo's PR pr whose posted review the user decided on last, with wooper submit, as an
+/// approval or a comment, or since with wooper review-decision (crate::review_decision::decided_at),
 /// so a newer decision on an older run's review, such as an approval of the first review after a
 /// follow-up posted, counts; a run whose time is unknown counts at the time its review started, and
 /// of two at one time the newer run ID wins. A submit that posted only replies in threads
@@ -185,7 +185,7 @@ fn message_of(submit: &Object) -> Option<&str> {
     crate::review_message::message_now(submit).filter(|m| !m.trim().is_empty())
 }
 
-/// Each PR, as (repo, pr), that the user posted a review of with whooper submit, from one look at every
+/// Each PR, as (repo, pr), that the user posted a review of with wooper submit, from one look at every
 /// run folder's submit.json, so a sync calls watches only for those PRs and lists the run folders once.
 pub fn posted_prs(state: &Path) -> HashSet<(String, i64)> {
     fsx::entries(&state.join("runs"))
@@ -215,7 +215,7 @@ fn review_id(run: &Path) -> Option<i64> {
 
 /// The replies, in pr, a pullRequest of REPLY_FIELDS, that queue a follow-up of newest's PR, in any
 /// round of the user's reviews: those in a thread the user started, by login or in a review they
-/// posted with whooper submit, in a review that is no approval, by anyone but the thread's first
+/// posted with wooper submit, in a review that is no approval, by anyone but the thread's first
 /// commenter and a bot (is_bot); and the PR's conversation comments written after the user's first
 /// review with a message that is no approval, by anyone but login and a bot. Each counts when newest,
 /// the PR's newest review, has not seen it: not in its github.json, and written after it started. None
@@ -288,7 +288,7 @@ pub fn new_replies(
     }
     // A comment in the conversation answers a review's message, which has no thread, so it counts only
     // once the user posted a review with one, after the first such review: of the PR's reviews and
-    // those whooper submit posted, whose submit.json may hold the time GitHub's newest 100 reviews no
+    // those wooper submit posted, whose submit.json may hold the time GitHub's newest 100 reviews no
     // longer do. With no time known, every comment counts.
     let on_github = pr["reviews"]["nodes"]
         .as_array()
@@ -341,7 +341,7 @@ const CODE_REASON: &str = "The author pushed code changes after you posted your 
 const BOTH_REASON: &str = "The author pushed code changes after you posted your review's comments, and there are new replies to your review, so this run follows up on them.";
 const REPLIES_REASON: &str = "There are new replies to your review since its last review, so this run checks whether they answer it.";
 
-/// For whooper sync: puts a follow-up on the recheck list when the newest review the user posted of
+/// For wooper sync: puts a follow-up on the recheck list when the newest review the user posted of
 /// the PR of newest, its newest review, is a comment (posted_comment), and the PR's code changed since
 /// newest, at head_now, whose base branch is base_ref. The caller found the change, and the new replies
 /// in the posted review's threads, if any (new_replies), which the follow-up checks too. The follow-up
@@ -375,7 +375,7 @@ pub fn queue(
     list(state, &posted, head_now, base_ref, reason, follow)
 }
 
-/// For whooper sync: puts a follow-up on the recheck list at head_now, the PR's head, whose base branch
+/// For wooper sync: puts a follow-up on the recheck list at head_now, the PR's head, whose base branch
 /// is base_ref, for replies, the new replies in the threads of the comment the user posted last of the
 /// PR of newest (new_replies), when the code did not change or queue listed none. Its record is named
 /// by the newest reply (crate::work::record_path), so each further reply queues another, and the
@@ -493,7 +493,7 @@ impl Since {
     }
 }
 
-/// For whooper-review, while it holds the clone's lock after its fetch: saves in run as patch, PATCH for
+/// For wooper-review, while it holds the clone's lock after its fetch: saves in run as patch, PATCH for
 /// a follow-up or rereview::PATCH for a re-review, what the author changed in the PR since `since`, the
 /// head the PR's newest review applied to (since_head), as
 /// git diff from that head to head with diff.patch's settings. When the PR's merge base moved from
@@ -502,7 +502,7 @@ impl Since {
 /// base brought. When that replay kept since's side of conflicts (Since::Resolved), BASE_EDITS holds
 /// the base's own changes to those files between the two merge bases, which the prompt points the
 /// agent to; when git cannot write it, the diff is the plain one (Since::BaseChanges). since is
-/// fetched into refs/whooper/<run-id>/reviewed when the clone lacks it; the review's cleanup deletes
+/// fetched into refs/wooper/<run-id>/reviewed when the clone lacks it; the review's cleanup deletes
 /// that ref.
 #[allow(clippy::too_many_arguments)]
 pub fn incremental_diff(
@@ -517,7 +517,7 @@ pub fn incremental_diff(
 ) -> Since {
     let commit = format!("{since}^{{commit}}");
     if git(clone, &["cat-file", "-e", &commit]).is_none() {
-        let refspec = format!("{since}:refs/whooper/{}/{REF}", fsx::name_of(run));
+        let refspec = format!("{since}:refs/wooper/{}/{REF}", fsx::name_of(run));
         let fetch = [
             "fetch",
             "--quiet",
@@ -632,7 +632,7 @@ pub fn replayed_from(
 }
 
 /// The head a follow-up's work item diffs from (incremental_diff): the head its PR's newest review
-/// applied to when sync listed it, else, for an item listed before Whooper saved that, the posted head.
+/// applied to when sync listed it, else, for an item listed before Wooper saved that, the posted head.
 pub fn since_head(follow_up: &Value) -> Option<&str> {
     follow_up["since_head"]
         .as_str()
@@ -645,7 +645,7 @@ pub fn is_message(id: &str) -> bool {
     id == REVIEW_MESSAGE || id.ends_with("-m")
 }
 
-/// How Whooper's messages name item id: "your comment c1" and "your review message" in a follow-up
+/// How Wooper's messages name item id: "your comment c1" and "your review message" in a follow-up
 /// from before rounds, "your round 1 comment c2" and "your round 2 review message" since.
 pub fn named(id: &str) -> String {
     let (round, rest) = match id.split_once('-') {
@@ -714,7 +714,7 @@ fn key_of(state: &Path, saved: &Object, item: &Value) -> Option<Key> {
     Some(format!("message {id}"))
 }
 
-/// Whether item, a work item, is of local work (whooper review-local-work), which names its checkout
+/// Whether item, a work item, is of local work (wooper review-local-work), which names its checkout
 /// in a local table.
 fn is_local(item: &Object) -> bool {
     item.get("local").is_some_and(Value::is_object)
@@ -722,7 +722,7 @@ fn is_local(item: &Object) -> bool {
 
 /// The local reviews a follow-up of local work that names from checks the findings of, oldest first:
 /// from, and before it, for each that is itself a follow-up of local work, the review it named
-/// (whooper review-local-work --follow-up), so round 1 is the first review of the chain and each
+/// (wooper review-local-work --follow-up), so round 1 is the first review of the chain and each
 /// later round the follow-up that reviewed what changed since. A name that loops back stops it.
 fn local_chain(state: &Path, from: &Path) -> Vec<PathBuf> {
     let mut chain: Vec<PathBuf> = vec![];
@@ -811,7 +811,7 @@ fn judging_runs(state: &Path, item: &Object) -> Vec<PathBuf> {
 }
 
 /// What the follow-ups among runs (judging_runs), oldest first, other than the run this, which starts
-/// now, said of each item, by its key: the newest overview Whooper keeps with an entry for it, by run
+/// now, said of each item, by its key: the newest overview Wooper keeps with an entry for it, by run
 /// ID. A follow-up leaves settled items out of its overview, so the judgment of a settled item stays
 /// the one that settled it.
 fn judgments(state: &Path, runs: &[PathBuf], this: &str) -> HashMap<Key, Judgment> {
@@ -951,7 +951,7 @@ fn settle(item: &mut Value, judgment: Option<&Judgment>, changed: &Changed) {
                 return;
             }
             Ok(Some(what)) => format!("{what} changed since the last check"),
-            Err(()) => "Whooper couldn't tell what changed since the last check".to_string(),
+            Err(()) => "Wooper couldn't tell what changed since the last check".to_string(),
         }
     };
     item["why"] = json!(why);
@@ -1045,7 +1045,7 @@ fn body_changed(then: Option<&Value>, now: Option<&Value>) -> Value {
     }
 }
 
-/// The review IDs of the reviews posted from repo's PR pr's runs with whooper submit, each with its
+/// The review IDs of the reviews posted from repo's PR pr's runs with wooper submit, each with its
 /// run folder.
 fn posted_runs(state: &Path, repo: &str, pr: i64) -> HashMap<i64, PathBuf> {
     runs_of(state, repo, pr)
@@ -1058,9 +1058,9 @@ fn posted_runs(state: &Path, repo: &str, pr: i64) -> HashMap<i64, PathBuf> {
 /// (user_reviews) is a round, r1 the oldest, with its message as item r<n>-m when it has one, its
 /// replies the comments in the PR's conversation since (message_replies), and each thread it started
 /// as r<n>-c1, r<n>-c2, ..., in the order GitHub lists them, with the thread's replies oldest first,
-/// whether GitHub shows the thread resolved and outdated, and its GraphQL node ID, which whooper submit
+/// whether GitHub shows the thread resolved and outdated, and its GraphQL node ID, which wooper submit
 /// resolves a retracted comment's thread by (null when unknown). posted maps the
-/// reviews posted with whooper submit to their runs, whose github.json tells whether the PR's body
+/// reviews posted with wooper submit to their runs, whose github.json tells whether the PR's body
 /// changed since; a message names that run (posted_run), whose github.json the prompt points at.
 fn from_github(
     github: &Value,
@@ -1123,7 +1123,7 @@ fn from_github(
 }
 
 /// The rounds and items of a follow-up when github, this run's github.json, lacks the review posted
-/// from the run `from` (submit, its submit.json): only that review, from what Whooper posted, as round
+/// from the run `from` (submit, its submit.json): only that review, from what Wooper posted, as round
 /// n, its place among the reviews the user posted as comments from the PR's runs, with no thread
 /// replies or links; its message's replies come from github when there is one.
 fn from_submit(
@@ -1183,7 +1183,7 @@ fn from_submit(
     (rounds, items)
 }
 
-/// For whooper-review, once it saved github.json: saves FILE in run, what item's follow-up checks: the
+/// For wooper-review, once it saved github.json: saves FILE in run, what item's follow-up checks: the
 /// review it follows up on, the head the user posted it on, the head its diff starts at (since_head),
 /// every round of the user's reviews of the PR with their items (from_github, or from_submit when
 /// github.json lacks the posted review), each with what the newest earlier follow-up said of it and
@@ -1352,7 +1352,7 @@ fn item_status<'a>(entries: &'a [Value], item: &'a Value) -> Option<&'a str> {
     }
 }
 
-/// What run, a follow-up, found of the items it checks, as whooper review-local-work --json prints it:
+/// What run, a follow-up, found of the items it checks, as wooper review-local-work --json prints it:
 /// the review it follows up on (of_run), the head its diff starts at, the overview's summary, the
 /// counts (addressed, with the words the lists say), and each item, every round's, with its ID, round,
 /// the run and finding it came from (local work's), where it is, its title, its status (item_status,
@@ -1474,7 +1474,7 @@ fn offered(run: &Path, item: &Value) -> bool {
         })
 }
 
-/// What the overview Whooper keeps (diff::read_overview) says of a follow-up's items, every round's:
+/// What the overview Wooper keeps (diff::read_overview) says of a follow-up's items, every round's:
 /// each item's status is its entry's, else for a settled item the one that settled it, else none.
 /// How many were fixed or answered and hold, how many there are to address (a message that asks
 /// nothing, no_ask, and a comment that was wrong itself, doesnt_hold, are none), how many the author fixed or answered in a way that doesn't hold
@@ -1577,7 +1577,7 @@ impl Addressed {
         }
     }
 
-    /// The counts as whooper show gives them to the lists (status::follow_up_counts).
+    /// The counts as wooper show gives them to the lists (status::follow_up_counts).
     pub fn to_json(&self) -> Value {
         json!({"addressed": self.done, "total": self.total, "wrong": self.wrong,
                "message_open": self.message_open, "earlier_open": self.earlier_open,
@@ -1800,7 +1800,7 @@ mod tests {
             ),
             (
                 false,
-                Some("Whooper couldn't tell what changed since the last check".into())
+                Some("Wooper couldn't tell what changed since the last check".into())
             )
         );
         assert_eq!(
@@ -2134,7 +2134,7 @@ mod tests {
         assert_eq!(body_changed(None, Some(&github)), Value::Null);
     }
 
-    /// Without the posted review in github.json, the follow-up lists what Whooper posted as its round,
+    /// Without the posted review in github.json, the follow-up lists what Wooper posted as its round,
     /// counted among the reviews the user posted as comments, with no replies or links.
     #[test]
     fn without_the_review_in_the_conversation_the_posted_comments_come_from_submit_json() {

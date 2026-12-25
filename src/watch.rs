@@ -50,7 +50,7 @@ const TOOL_AFTER: Duration = Duration::from_secs(30);
 /// The programs that only start another, such as a shell running a script, which the command a step
 /// waits on goes through to the program they start (waiting_on).
 const WRAPPERS: [&str; 10] = [
-    "sh", "bash", "zsh", "dash", "fish", "env", "nice", "timeout", "xargs", "whooper",
+    "sh", "bash", "zsh", "dash", "fish", "env", "nice", "timeout", "xargs", "wooper",
 ];
 
 /// The interpreters whose script names the program, as `node /opt/homebrew/bin/pnpm install` is
@@ -112,7 +112,7 @@ impl Settings {
     }
 }
 
-/// Whom a watchdog's notification is about: its title, "Whooper: review stalled", and the name of
+/// Whom a watchdog's notification is about: its title, "Wooper: review stalled", and the name of
 /// the review, "plain-repo#12".
 pub struct Notice {
     pub title: String,
@@ -132,7 +132,7 @@ struct State {
     /// Whether the watchdog may stop and restart the step: only an agent's.
     recoverable: bool,
     command: Option<String>,
-    /// The newest line the step printed, for a step whose output Whooper reads as it runs, as a
+    /// The newest line the step printed, for a step whose output Wooper reads as it runs, as a
     /// setup's on a provider (Watch::output).
     last_output: Option<String>,
     /// The provider the review's steps run on, by its name in eevee's config and the program it
@@ -535,9 +535,9 @@ fn waiting_on(all: &[Process], top: &Process) -> String {
 }
 
 /// Whether this Mac reaches every host, by a HEAD request each with a 5-second limit, or by the
-/// program WHOOPER_NET_CHECK names, which the tests use, exiting 0 when online.
+/// program WOOPER_NET_CHECK names, which the tests use, exiting 0 when online.
 fn online(hosts: &[String]) -> bool {
-    if let Some(check) = std::env::var_os("WHOOPER_NET_CHECK").filter(|c| !c.is_empty()) {
+    if let Some(check) = std::env::var_os("WOOPER_NET_CHECK").filter(|c| !c.is_empty()) {
         return Command::new(check)
             .stdin(std::process::Stdio::null())
             .stdout(std::process::Stdio::null())
@@ -709,7 +709,7 @@ impl Inner {
                 if let Some(script) = &self.notify
                     && !crate::round::run_notify(script, &self.notice.title, &message)
                 {
-                    eprintln!("whooper: notify failed: {}", self.notice.title);
+                    eprintln!("wooper: notify failed: {}", self.notice.title);
                 }
             }
             // The recovery: once stalled while online, when the connection dropped meanwhile or the
@@ -793,7 +793,7 @@ impl Inner {
     }
 }
 
-/// What a stalled step last did, after "no progress": the step's last line of output when Whooper
+/// What a stalled step last did, after "no progress": the step's last line of output when Wooper
 /// read one, " · setup: Go: downloaded the modules.", else, for a step that waits on the provider's
 /// process (provider), the step and the provider, " · test-gaps on coreweave", else the command it
 /// waits on, " · waiting on git fetch", else nothing. The command this Mac runs for a step on a
@@ -882,7 +882,7 @@ mod tests {
     #[test]
     fn a_step_waits_on_the_program_its_shells_start() {
         let all = [
-            process(10, 1, 100, "/bin/bash /Users/sam/.config/whooper/setup.sh"),
+            process(10, 1, 100, "/bin/bash /Users/sam/.config/wooper/setup.sh"),
             process(11, 10, 90, "git fetch --quiet origin"),
             process(
                 12,
@@ -898,7 +898,7 @@ mod tests {
                 20,
                 1,
                 50,
-                "/Users/sam/whooper/bin/whooper step test-gaps /run",
+                "/Users/sam/wooper/bin/wooper step test-gaps /run",
             ),
             process(21, 20, 40, "/bin/zsh -c go test ./..."),
             process(22, 21, 39, "go test ./..."),

@@ -1,13 +1,13 @@
-//! whooper swarm: starts several agents on a review at once, each a chat (src/ask_chat.rs) that tries
+//! wooper swarm: starts several agents on a review at once, each a chat (src/ask_chat.rs) that tries
 //! to break the PR from one angle, in a checkout of its own (ask_workspace::Pool::Swarm) or on the
-//! provider eevee's config names for `[whooper] swarm` (src/swarm_place.rs).
+//! provider eevee's config names for `[wooper] swarm` (src/swarm_place.rs).
 
 use std::path::Path;
 
 use serde_json::{Value, json};
 
 use crate::ask_chat::{Job, Kind};
-use crate::config::Whooper;
+use crate::config::Wooper;
 use crate::fsx::{self, Exit, Result};
 
 /// One way a swarm's agent attacks the PR: its name in records and on the command line, its title on
@@ -73,10 +73,10 @@ pub fn brief(angle: &Angle) -> String {
 }
 
 fn die(message: impl Into<String>) -> Exit {
-    Exit::new(1, format!("whooper-swarm: {}", message.into()))
+    Exit::new(1, format!("wooper-swarm: {}", message.into()))
 }
 
-/// The options of whooper swarm, which whooper review-local-work passes on for its --swarm.
+/// The options of wooper swarm, which wooper review-local-work passes on for its --swarm.
 #[derive(Default)]
 pub struct Options {
     pub agents: Option<usize>,
@@ -161,18 +161,18 @@ impl Options {
     /// The job of kind these options start: on their AI, model, and time limit, else the swarm's,
     /// [jobs] swarm's AI with its swarm_model and [swarm] timeout_minutes. The fix agent has its own
     /// model and limit (fixes::launch).
-    pub fn job(&self, whooper: &Whooper, kind: Kind) -> Job {
-        let agent = self.ai.clone().unwrap_or_else(|| whooper.agent("swarm"));
+    pub fn job(&self, wooper: &Wooper, kind: Kind) -> Job {
+        let agent = self.ai.clone().unwrap_or_else(|| wooper.agent("swarm"));
         Job {
             kind,
-            model: self.model.clone().or_else(|| whooper.swarm_model(&agent)),
-            minutes: self.minutes.or(whooper.limits.swarm_timeout),
+            model: self.model.clone().or_else(|| wooper.swarm_model(&agent)),
+            minutes: self.minutes.or(wooper.limits.swarm_timeout),
             agent,
         }
     }
 }
 
-/// whooper swarm <run-id> [--agents N] [--angles a,b] [--ai AI] [--model M] [--timeout MIN] [--json]:
+/// wooper swarm <run-id> [--agents N] [--angles a,b] [--ai AI] [--model M] [--timeout MIN] [--json]:
 /// starts N agents on the review, [swarm] agents unless N says, one for each of the first N angles,
 /// [swarm] angles unless --angles says, each a chat whose brief a host runs after this command ends
 /// (ask_chat::start_job), saying which chat each is. --ai, --model, and --timeout replace the
@@ -181,7 +181,7 @@ impl Options {
 pub fn swarm(args: &[String]) -> Result<()> {
     let usage = || {
         die(
-            "usage: whooper swarm <run-id> [--agents N] [--angles a,b] [--ai AI] [--model M] [--timeout MIN] [--json]",
+            "usage: wooper swarm <run-id> [--agents N] [--angles a,b] [--ai AI] [--model M] [--timeout MIN] [--json]",
         )
     };
     let (mut run_id, mut options, mut as_json) = (None, Options::default(), false);
@@ -195,12 +195,12 @@ pub fn swarm(args: &[String]) -> Result<()> {
         }
     }
     let run_id = run_id.ok_or_else(usage)?;
-    let whooper = Whooper::load()?;
-    let run = crate::status::run_dir(&whooper.state, &run_id, "whooper-swarm")?;
+    let wooper = Wooper::load()?;
+    let run = crate::status::run_dir(&wooper.state, &run_id, "wooper-swarm")?;
     // A swarm on a provider that can't run there is refused before any agent starts.
-    let agent = options.ai.clone().unwrap_or_else(|| whooper.agent("swarm"));
-    crate::swarm_place::place(&whooper, &run, &agent)?;
-    let started = start(&whooper, &run, &run_id, &options)?;
+    let agent = options.ai.clone().unwrap_or_else(|| wooper.agent("swarm"));
+    crate::swarm_place::place(&wooper, &run, &agent)?;
+    let started = start(&wooper, &run, &run_id, &options)?;
     if as_json {
         println!(
             "{}",
@@ -229,14 +229,14 @@ pub fn swarm(args: &[String]) -> Result<()> {
 /// How many agents a swarm on options starts and the angles they take, from options or else the
 /// [swarm] settings, refusing more agents than angles, since each agent takes an angle of its own;
 /// without a number of agents, fewer angles start one agent each.
-pub fn agents_and_angles(whooper: &Whooper, options: &Options) -> Result<(usize, Vec<String>)> {
+pub fn agents_and_angles(wooper: &Wooper, options: &Options) -> Result<(usize, Vec<String>)> {
     let angles = options
         .angles
         .clone()
-        .unwrap_or_else(|| whooper.limits.swarm_angles.clone());
+        .unwrap_or_else(|| wooper.limits.swarm_angles.clone());
     let agents = options
         .agents
-        .unwrap_or(whooper.limits.swarm_agents.min(angles.len()));
+        .unwrap_or(wooper.limits.swarm_agents.min(angles.len()));
     if agents > angles.len() {
         return Err(die(format!(
             "{agents} agents need {agents} angles, and only {} are chosen: {}",
@@ -247,25 +247,25 @@ pub fn agents_and_angles(whooper: &Whooper, options: &Options) -> Result<(usize,
     Ok((agents, angles))
 }
 
-/// Starts the swarm's agents on run (whooper swarm), returning {chat, angle, title} of each.
-pub fn start(whooper: &Whooper, run: &Path, run_id: &str, options: &Options) -> Result<Vec<Value>> {
-    let (agents, angles) = agents_and_angles(whooper, options)?;
+/// Starts the swarm's agents on run (wooper swarm), returning {chat, angle, title} of each.
+pub fn start(wooper: &Wooper, run: &Path, run_id: &str, options: &Options) -> Result<Vec<Value>> {
+    let (agents, angles) = agents_and_angles(wooper, options)?;
     let mut started = Vec::new();
     for angle in angles[..agents].iter().filter_map(|id| angle(id)) {
         let kind = Kind::Swarm {
             angle: angle.id.to_string(),
         };
         let chat = crate::ask_chat::start_job(
-            &whooper.state,
+            &wooper.state,
             run,
             run_id,
-            options.job(whooper, kind),
+            options.job(wooper, kind),
             &brief(angle),
         )
         .map_err(|e| {
             Exit::new(
                 e.code,
-                e.message.replacen("whooper-ask:", "whooper-swarm:", 1),
+                e.message.replacen("wooper-ask:", "wooper-swarm:", 1),
             )
         })?;
         started.push(json!({"chat": chat.as_str(), "angle": angle.id, "title": angle.title}));

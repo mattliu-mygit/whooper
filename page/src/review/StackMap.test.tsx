@@ -81,7 +81,7 @@ describe("the walkthrough's stack map", () => {
     withStack({ overview: retryOverview(), stack: { ...widgetsStack(), cut: true } });
     await walkthrough();
     expect(box(101)).toHaveTextContent("1 · #101Separate the cache configuration");
-    expect(map()).toHaveTextContent("Whooper read the first 40 PRs of the stack and stopped, so it may have more.");
+    expect(map()).toHaveTextContent("Wooper read the first 40 PRs of the stack and stopped, so it may have more.");
   }, 30_000);
 
   it.each([

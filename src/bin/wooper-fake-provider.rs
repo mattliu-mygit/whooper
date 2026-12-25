@@ -1,10 +1,10 @@
-//! `whooper-fake-provider serve`: eevee-sandbox's fake provider, which the black-box tests name as a
+//! `wooper-fake-provider serve`: eevee-sandbox's fake provider, which the black-box tests name as a
 //! provider's command in eevee's config, with its state in `$FAKE_PROVIDER_STATE`. It serves the
 //! contract with each environment as a folder on the Mac. `scripts/build-release` ships only
-//! `whooper`, never this.
+//! `wooper`, never this.
 //!
 //! With `$FAKE_PROVIDER_LOG` set, it records every message: it serves through a copy of itself, and
-//! appends each line Whooper sends to the log as `> <line>` and each line the provider sends as
+//! appends each line Wooper sends to the log as `> <line>` and each line the provider sends as
 //! `< <line>`, so a test can read what was created and check that no message held a secret. With
 //! `$FAKE_PROVIDER_DELETE_SECONDS` set too, it holds back each delete that many seconds, as a slow
 //! provider's. With `$FAKE_PROVIDER_QUOTA` set to a file's path too, it answers each `create`
@@ -28,11 +28,11 @@ fn main() -> ExitCode {
         Some(log) if serving => match recorded(Path::new(&log)) {
             Ok(code) => code,
             Err(e) => {
-                eprintln!("whooper-fake-provider: {e}");
+                eprintln!("wooper-fake-provider: {e}");
                 ExitCode::FAILURE
             }
         },
-        _ => eevee_sandbox::fake::serve_main("whooper-fake-provider"),
+        _ => eevee_sandbox::fake::serve_main("wooper-fake-provider"),
     }
 }
 

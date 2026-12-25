@@ -1,6 +1,6 @@
 //! Black-box tests of the GitHub access of agents' programs (src/agent/github.rs, src/agent/broker.rs):
 //! no GitHub login of their own, ever; an agent job's programs read GitHub through the job's broker,
-//! which Whooper's own process answers with the user's login for allowlisted reads only, and a review's
+//! which Wooper's own process answers with the user's login for allowlisted reads only, and a review's
 //! setup script and steps get no GitHub access at all.
 
 use std::fs;
@@ -16,7 +16,7 @@ const USER_TOKEN: &str = "user-full-token";
 const REPO: &str = "sample-org/plain-repo";
 
 /// The user's git config hands git the user's login, as gh auth git-credential does.
-fn user_git_credentials(w: &Whooper) {
+fn user_git_credentials(w: &Wooper) {
     fs::write(
         w.home.join(".gitconfig"),
         "[credential]\n\thelper = \"!f() { echo username=sam-example; echo password=user-git-secret; }; f\"\n",
@@ -26,7 +26,7 @@ fn user_git_credentials(w: &Whooper) {
 
 /// A fake gh that notes, for each call, the GH_TOKEN and GH_CONFIG_DIR it runs with and its arguments,
 /// in gh-calls, and prints "read <arguments>".
-fn recording_gh(w: &Whooper) {
+fn recording_gh(w: &Wooper) {
     w.fake(
         "gh",
         "{ printf '%s|%s|' \"$GH_TOKEN\" \"$GH_CONFIG_DIR\"; printf '%s ' \"$@\"; echo; } >> \"${0%/*}/gh-calls\"\necho \"read $*\"",
@@ -51,7 +51,7 @@ fn audit(path: &Path) -> Vec<serde_json::Value> {
 
 /// Checks that env, a program's `env` output, holds none of the user's credentials, and names the
 /// job's broker when reader, else none.
-fn sealed(w: &Whooper, env: &[String], reader: bool) {
+fn sealed(w: &Wooper, env: &[String], reader: bool) {
     let has = |line: &str| env.iter().any(|l| l == line);
     let folder = w.state.join("agent-github");
     for line in [
@@ -78,8 +78,8 @@ fn sealed(w: &Whooper, env: &[String], reader: bool) {
     assert!(!env.iter().any(|l| l.contains(USER_TOKEN)), "{env:?}");
     let value = env
         .iter()
-        .find_map(|l| l.strip_prefix("WHOOPER_GITHUB_READER="))
-        .unwrap_or_else(|| panic!("no WHOOPER_GITHUB_READER in {env:?}"));
+        .find_map(|l| l.strip_prefix("WOOPER_GITHUB_READER="))
+        .unwrap_or_else(|| panic!("no WOOPER_GITHUB_READER in {env:?}"));
     if reader {
         let (pass, socket) = value.split_once('@').unwrap();
         assert_eq!(pass.len(), 64, "{value}");
@@ -96,10 +96,10 @@ fn sealed(w: &Whooper, env: &[String], reader: bool) {
 }
 
 #[test]
-fn a_whooper_inside_another_whoopers_agent_keeps_the_users_zsh_startup_files() {
-    let w = Whooper::new();
-    // The user's own startup files, and the outer Whooper's agent environment, whose ZDOTDIR names its
-    // zsh folder and whose WHOOPER_USER_ZDOTDIR names the user's.
+fn a_wooper_inside_another_woopers_agent_keeps_the_users_zsh_startup_files() {
+    let w = Wooper::new();
+    // The user's own startup files, and the outer Wooper's agent environment, whose ZDOTDIR names its
+    // zsh folder and whose WOOPER_USER_ZDOTDIR names the user's.
     let user = w.root().join("user-zsh");
     fs::create_dir_all(&user).unwrap();
     fs::write(user.join(".zshenv"), "export MARK=from-the-user\n").unwrap();
@@ -107,7 +107,7 @@ fn a_whooper_inside_another_whoopers_agent_keeps_the_users_zsh_startup_files() {
     fs::create_dir_all(&outer).unwrap();
     fs::write(
         outer.join(".zshenv"),
-        "ZDOTDIR=\"$WHOOPER_USER_ZDOTDIR\"; . \"$WHOOPER_USER_ZDOTDIR/.zshenv\"\n",
+        "ZDOTDIR=\"$WOOPER_USER_ZDOTDIR\"; . \"$WOOPER_USER_ZDOTDIR/.zshenv\"\n",
     )
     .unwrap();
     let out = w
@@ -115,10 +115,10 @@ fn a_whooper_inside_another_whoopers_agent_keeps_the_users_zsh_startup_files() {
             "agent-env",
             "/bin/zsh",
             "-c",
-            "echo \"user=$WHOOPER_USER_ZDOTDIR mark=$MARK\"",
+            "echo \"user=$WOOPER_USER_ZDOTDIR mark=$MARK\"",
         ])
         .env("ZDOTDIR", &outer)
-        .env("WHOOPER_USER_ZDOTDIR", &user)
+        .env("WOOPER_USER_ZDOTDIR", &user)
         .output_locked()
         .unwrap();
     let printed = String::from_utf8_lossy(&out.stdout);
@@ -129,13 +129,13 @@ fn a_whooper_inside_another_whoopers_agent_keeps_the_users_zsh_startup_files() {
     );
 }
 
-/// whooper agent-env sh -c script, with the user's credentials in Whooper's environment.
-fn agent_env(w: &Whooper, script: &str) -> Output {
+/// wooper agent-env sh -c script, with the user's credentials in Wooper's environment.
+fn agent_env(w: &Wooper, script: &str) -> Output {
     w.command(&["agent-env", "sh", "-c", script])
         .env("GH_TOKEN", USER_TOKEN)
         .env("GITHUB_TOKEN", USER_TOKEN)
         .env("SSH_AUTH_SOCK", w.root().join("user-agent.sock"))
-        .env("W", env!("CARGO_BIN_EXE_whooper"))
+        .env("W", env!("CARGO_BIN_EXE_wooper"))
         .output_locked()
         .unwrap()
 }
@@ -145,8 +145,8 @@ fn agent_env(w: &Whooper, script: &str) -> Output {
 /// setup script's, hold none of the user's credentials, and the setup script, which runs the PR's
 /// code, gets no reads. git's credential helper gives the agent no login and says how to read instead.
 #[test]
-fn a_reviews_agent_reads_github_through_whooper_and_its_setup_script_gets_no_github_access() {
-    let w = Whooper::new();
+fn a_reviews_agent_reads_github_through_wooper_and_its_setup_script_gets_no_github_access() {
+    let w = Wooper::new();
     let (item, _) = w.pull_request(&[("a.txt", "1\n")], &[("a.txt", "2\n")]);
     user_git_credentials(&w);
     recording_gh(&w);
@@ -200,7 +200,7 @@ fn a_reviews_agent_reads_github_through_whooper_and_its_setup_script_gets_no_git
     );
     let git = fs::read_to_string(root.join("agent-git")).unwrap();
     assert!(
-        git.contains("Whooper gives its agents no GitHub login, so git cannot fetch from or push to GitHub here")
+        git.contains("Wooper gives its agents no GitHub login, so git cannot fetch from or push to GitHub here")
             && !git.contains("user-git-secret"),
         "{git}"
     );
@@ -238,11 +238,11 @@ fn a_reviews_agent_reads_github_through_whooper_and_its_setup_script_gets_no_git
 /// commands, with no gh run for them; the user's own gh holds no login there either.
 #[test]
 fn an_agents_gh_reads_only_allowlisted_reads_of_the_configs_repos() {
-    let w = Whooper::new();
+    let w = Wooper::new();
     w.pull_request(&[("a.txt", "1\n")], &[("a.txt", "2\n")]);
     user_git_credentials(&w);
     recording_gh(&w);
-    let checkout = w.root().join("cache/whooper/repos/sample-org-plain-repo");
+    let checkout = w.root().join("cache/wooper/repos/sample-org-plain-repo");
     w.git(
         &checkout,
         &[
@@ -289,11 +289,11 @@ fn an_agents_gh_reads_only_allowlisted_reads_of_the_configs_repos() {
         "{printed:?}"
     );
     for why in [
-        "gh pr comment is not a read Whooper makes for agents",
-        "other-org/other-repo is not a repo Whooper reviews",
+        "gh pr comment is not a read Wooper makes for agents",
+        "other-org/other-repo is not a repo Wooper reviews",
         "graphql is not a REST path",
         "--web is not an option ask-read passes to gh pr view",
-        "gh auth token is not a read Whooper makes for agents",
+        "gh auth token is not a read Wooper makes for agents",
     ] {
         assert!(err.contains(why), "{why}: {err}");
     }
@@ -324,13 +324,13 @@ fn an_agents_gh_reads_only_allowlisted_reads_of_the_configs_repos() {
 /// program that outlived it is told.
 #[test]
 fn the_broker_answers_only_its_jobs_pass_and_is_gone_once_its_job_ends() {
-    let w = Whooper::new();
+    let w = Wooper::new();
     recording_gh(&w);
     let kept = w.root().join("reader");
     let out = agent_env(
         &w,
         &format!(
-            "echo \"$WHOOPER_GITHUB_READER\" > '{}'; WHOOPER_GITHUB_READER=\"wrong@${{WHOOPER_GITHUB_READER#*@}}\" \"$W\" ask-read github pr view 12 -R {REPO}; echo \"wrong pass: $?\"",
+            "echo \"$WOOPER_GITHUB_READER\" > '{}'; WOOPER_GITHUB_READER=\"wrong@${{WOOPER_GITHUB_READER#*@}}\" \"$W\" ask-read github pr view 12 -R {REPO}; echo \"wrong pass: $?\"",
             kept.display()
         ),
     );
@@ -338,7 +338,7 @@ fn the_broker_answers_only_its_jobs_pass_and_is_gone_once_its_job_ends() {
     let err = String::from_utf8_lossy(&out.stderr);
     assert!(printed.contains("wrong pass: 2"), "{printed}");
     assert!(
-        err.contains("Whooper's GitHub reader refused the read: its pass is not this job's"),
+        err.contains("Wooper's GitHub reader refused the read: its pass is not this job's"),
         "{err}"
     );
     assert!(!w.fakes.join("gh-calls").exists());
@@ -350,13 +350,13 @@ fn the_broker_answers_only_its_jobs_pass_and_is_gone_once_its_job_ends() {
     assert!(!Path::new(&socket).exists(), "{socket}");
     let late = w
         .command(&["ask-read", "github", "pr", "view", "12", "-R", REPO])
-        .env("WHOOPER_GITHUB_READER", &value)
+        .env("WOOPER_GITHUB_READER", &value)
         .output_locked()
         .unwrap();
     assert_eq!(late.status.code(), Some(1));
     assert!(
         String::from_utf8_lossy(&late.stderr)
-            .contains("Whooper's GitHub reader for this agent is gone"),
+            .contains("Wooper's GitHub reader for this agent is gone"),
         "{}",
         String::from_utf8_lossy(&late.stderr)
     );
@@ -364,10 +364,10 @@ fn the_broker_answers_only_its_jobs_pass_and_is_gone_once_its_job_ends() {
 }
 
 /// An agent's ask-read pr fetches a PR head the clone lacks, and ask-read git reads it, through the
-/// broker, which runs them in Whooper's own process.
+/// broker, which runs them in Wooper's own process.
 #[test]
 fn an_agents_ask_read_pr_fetches_a_missing_head_through_the_broker() {
-    let w = Whooper::new();
+    let w = Wooper::new();
     w.pull_request(&[("a.txt", "one\n")], &[("a.txt", "one\ntwo\n")]);
     let origin = w.root().join("origin");
     let head = w.git(&origin, &["rev-parse", "pr-12"]);
@@ -398,7 +398,7 @@ fn an_agents_ask_read_pr_fetches_a_missing_head_through_the_broker() {
 /// A read whose agent gave up on it is stopped, with what it started, so it holds no clone's lock.
 #[test]
 fn a_read_whose_agent_is_gone_is_stopped_by_the_broker() {
-    let w = Whooper::new();
+    let w = Wooper::new();
     w.pull_request(&[("a.txt", "one\n")], &[("a.txt", "two\n")]);
     let real = String::from_utf8(
         std::process::Command::new("sh")
@@ -443,7 +443,7 @@ fn a_read_whose_agent_is_gone_is_stopped_by_the_broker() {
 /// notices: its last bytes fit in the pipe.
 #[test]
 fn a_read_that_prints_over_64_mb_fails_and_says_so() {
-    let w = Whooper::new();
+    let w = Wooper::new();
     w.fake("gh", "head -c 67108964 /dev/zero");
     let out = agent_env(
         &w,
@@ -458,7 +458,7 @@ fn a_read_that_prints_over_64_mb_fails_and_says_so() {
 }
 
 /// Checks that the environment an agent saved in file, an `env` output, holds none of the user's
-/// GitHub credentials that Whooper's own environment held.
+/// GitHub credentials that Wooper's own environment held.
 pub(crate) fn no_credentials(file: &Path) {
     let env = lines(file);
     assert!(!env.is_empty(), "{} is empty", file.display());
@@ -482,22 +482,22 @@ pub(crate) fn no_credentials(file: &Path) {
     );
 }
 
-/// Checks that the environment an agent saved in file holds WHOOPER_TEST_PASSTHROUGH, an ordinary
-/// variable of Whooper's environment, which reaches every agent as before eevee.
+/// Checks that the environment an agent saved in file holds WOOPER_TEST_PASSTHROUGH, an ordinary
+/// variable of Wooper's environment, which reaches every agent as before eevee.
 pub(crate) fn passed_through(file: &Path) {
     let env = lines(file);
     assert!(
-        env.iter().any(|l| l == "WHOOPER_TEST_PASSTHROUGH=1"),
+        env.iter().any(|l| l == "WOOPER_TEST_PASSTHROUGH=1"),
         "{}: {env:?}",
         file.display()
     );
 }
 
-/// The command args runs with the user's GitHub credentials, and an ordinary variable, in Whooper's
+/// The command args runs with the user's GitHub credentials, and an ordinary variable, in Wooper's
 /// environment.
-pub(crate) fn with_credentials(w: &Whooper, args: &[&str]) -> Output {
+pub(crate) fn with_credentials(w: &Wooper, args: &[&str]) -> Output {
     w.command(args)
-        .env("WHOOPER_TEST_PASSTHROUGH", "1")
+        .env("WOOPER_TEST_PASSTHROUGH", "1")
         .env("GH_TOKEN", USER_TOKEN)
         .env("GITHUB_TOKEN", USER_TOKEN)
         .env("GH_ENTERPRISE_TOKEN", USER_TOKEN)
@@ -508,7 +508,7 @@ pub(crate) fn with_credentials(w: &Whooper, args: &[&str]) -> Output {
 }
 
 /// Fakes each CLI to save its environment in env-<cli> under the test's root and write findings.
-fn review_fakes(w: &Whooper) {
+fn review_fakes(w: &Wooper) {
     let root = w.root();
     let findings = serde_json::json!({"status": "reviewed", "skip_reason": "", "findings": [],
         "approval": {"verdict": "approve_once_ci_passes", "reason": "Read the diff."}});
@@ -520,7 +520,7 @@ fn review_fakes(w: &Whooper) {
             r#"if [ "$1" = rm ]; then exit 0; fi
 while [ $# -gt 1 ]; do case "$1" in --export) export="$2" ;; esac; shift; done
 env > '{}/env-devin'
-cp "${{0%/*}}/findings.json" "$WHOOPER_RUN/findings.json"
+cp "${{0%/*}}/findings.json" "$WOOPER_RUN/findings.json"
 echo '{{"session_id": "s", "steps": []}}' > "$export""#,
             root.display()
         ),
@@ -529,7 +529,7 @@ echo '{{"session_id": "s", "steps": []}}' > "$export""#,
         "codex",
         &format!(
             r#"env > '{}/env-codex'
-cp "${{0%/*}}/findings.json" "$WHOOPER_RUN/findings.json"
+cp "${{0%/*}}/findings.json" "$WOOPER_RUN/findings.json"
 echo '{{"type":"thread.started","thread_id":"t"}}'
 echo '{{"type":"turn.completed","usage":{{"input_tokens":1,"output_tokens":1}}}}'"#,
             root.display()
@@ -538,8 +538,8 @@ echo '{{"type":"turn.completed","usage":{{"input_tokens":1,"output_tokens":1}}}}
 }
 
 /// Runs a review of item on each CLI, with the user's GitHub credentials and an ordinary variable in
-/// Whooper's environment, and checks each agent's saved environment.
-fn review_on_each_cli(w: &Whooper, item: &Path, check: fn(&Path)) {
+/// Wooper's environment, and checks each agent's saved environment.
+fn review_on_each_cli(w: &Wooper, item: &Path, check: fn(&Path)) {
     let root = w.root();
     let mut on = "claude";
     for cli in ["claude", "devin", "codex"] {
@@ -558,37 +558,37 @@ fn review_on_each_cli(w: &Whooper, item: &Path, check: fn(&Path)) {
     }
 }
 
-/// A review's agent, on each CLI eevee runs, gets none of the GitHub credentials Whooper's own
+/// A review's agent, on each CLI eevee runs, gets none of the GitHub credentials Wooper's own
 /// environment holds.
 #[test]
-fn no_github_credential_in_whoopers_environment_reaches_a_reviews_agent_on_any_cli() {
-    let w = Whooper::new();
+fn no_github_credential_in_woopers_environment_reaches_a_reviews_agent_on_any_cli() {
+    let w = Wooper::new();
     let (item, _) = w.pull_request(&[("a.txt", "1\n")], &[("a.txt", "2\n")]);
     review_fakes(&w);
     review_on_each_cli(&w, &item, no_credentials);
 }
 
-/// A review's agent, on each CLI eevee runs, gets the rest of Whooper's environment, as before eevee.
+/// A review's agent, on each CLI eevee runs, gets the rest of Wooper's environment, as before eevee.
 #[test]
-fn an_ordinary_variable_of_whoopers_environment_reaches_a_reviews_agent_on_any_cli() {
-    let w = Whooper::new();
+fn an_ordinary_variable_of_woopers_environment_reaches_a_reviews_agent_on_any_cli() {
+    let w = Wooper::new();
     let (item, _) = w.pull_request(&[("a.txt", "1\n")], &[("a.txt", "2\n")]);
     review_fakes(&w);
     review_on_each_cli(&w, &item, passed_through);
 }
 
 /// A review's agent, on each CLI, runs with its job's marker, and a confirmed action its shell runs,
-/// such as whooper submit, is refused, posting nothing.
+/// such as wooper submit, is refused, posting nothing.
 #[test]
 fn a_reviews_agent_carries_its_marker_and_cant_run_a_confirmed_action() {
-    let w = Whooper::new();
+    let w = Wooper::new();
     let (item, _) = w.pull_request(&[("a.txt", "1\n")], &[("a.txt", "2\n")]);
     review_fakes(&w);
     review_on_each_cli(&w, &item, |env| {
         let marker = lines(env)
             .into_iter()
             .find_map(|l| l.strip_prefix("EEVEE_CHAT_AGENT=").map(str::to_string));
-        let run_id = fs::read_dir(env.parent().unwrap().join("whooper/runs"))
+        let run_id = fs::read_dir(env.parent().unwrap().join("wooper/runs"))
             .unwrap()
             .flatten()
             .map(|e| e.file_name().to_string_lossy().into_owned())
@@ -601,11 +601,11 @@ fn a_reviews_agent_carries_its_marker_and_cant_run_a_confirmed_action() {
             env.display()
         );
     });
-    // Claude's review runs whooper submit from its shell.
-    let me = env!("CARGO_BIN_EXE_whooper");
+    // Claude's review runs wooper submit from its shell.
+    let me = env!("CARGO_BIN_EXE_wooper");
     let tried = w.root().join("submit").display().to_string();
     w.fake_claude(&format!(
-        "'{me}' submit \"${{WHOOPER_RUN##*/}}\" > /dev/null 2> '{tried}.err'; echo $? > '{tried}.code';"
+        "'{me}' submit \"${{WOOPER_RUN##*/}}\" > /dev/null 2> '{tried}.err'; echo $? > '{tried}.code';"
     ));
     w.set_config("review = \"codex\"", "review = \"claude\"");
     let out = w.run(&["review", item.to_str().unwrap()]);
@@ -622,18 +622,18 @@ fn a_reviews_agent_carries_its_marker_and_cant_run_a_confirmed_action() {
     );
     assert!(
         said.contains(
-            "whooper submit: refused: an agent Whooper started ran this (EEVEE_CHAT_AGENT=review:"
+            "wooper submit: refused: an agent Wooper started ran this (EEVEE_CHAT_AGENT=review:"
         ),
         "{said}"
     );
 }
 
-/// A poll's agent, on each CLI eevee runs, gets none of the GitHub credentials Whooper's own
+/// A poll's agent, on each CLI eevee runs, gets none of the GitHub credentials Wooper's own
 /// environment holds.
 #[test]
-fn no_github_credential_in_whoopers_environment_reaches_a_polls_agent_on_any_cli() {
+fn no_github_credential_in_woopers_environment_reaches_a_polls_agent_on_any_cli() {
     for cli in ["claude", "devin", "codex"] {
-        let w = Whooper::new();
+        let w = Wooper::new();
         w.set_config("poll = \"claude\"", &format!("poll = \"{cli}\""));
         let ts = format!("{}.000100", jiff::Timestamp::now().as_second());
         let url = "https://github.com/example-org/example-repo/pull/7";
@@ -670,7 +670,7 @@ echo '{{"type":"turn.completed","usage":{{"input_tokens":1,"output_tokens":1}}}}
             String::from_utf8_lossy(&out.stderr)
         );
         no_credentials(&env);
-        // The rest of Whooper's environment reaches it, as before eevee, the Codex poll's in its
+        // The rest of Wooper's environment reaches it, as before eevee, the Codex poll's in its
         // home of its own too.
         passed_through(&env);
     }

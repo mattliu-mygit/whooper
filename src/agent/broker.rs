@@ -1,15 +1,15 @@
-//! The GitHub reader of an agent job: Whooper reads GitHub for its agents, which hold no GitHub
+//! The GitHub reader of an agent job: Wooper reads GitHub for its agents, which hold no GitHub
 //! credential (github::seal).
 //!
-//! The job's own whooper process, which runs with the user's environment and gh login, starts a
+//! The job's own wooper process, which runs with the user's environment and gh login, starts a
 //! Broker before the agent and stops it once the agent ends. The broker listens on a Unix socket in
-//! whooper-readers in the user's temporary folder, a folder only the user may open (the state folder's
+//! wooper-readers in the user's temporary folder, a folder only the user may open (the state folder's
 //! path can pass the 104 bytes macOS lets a socket's path hold), and answers only a request that
 //! carries the job's random
-//! pass. The agent's programs get both in WHOOPER_GITHUB_READER, as <pass>@<socket>; a variable whose
+//! pass. The agent's programs get both in WOOPER_GITHUB_READER, as <pass>@<socket>; a variable whose
 //! name holds no TOKEN or KEY, which Codex would drop from its shells. `ask-read` and the agents' `gh`,
-//! which runs `whooper ask-read github` (github::seal), send their arguments there (forward). The
-//! broker runs `whooper ask-read <arguments>` in the user's environment, which refuses all but its
+//! which runs `wooper ask-read github` (github::seal), send their arguments there (forward). The
+//! broker runs `wooper ask-read <arguments>` in the user's environment, which refuses all but its
 //! allowlisted reads (src/ask_read.rs, src/gh_reads.rs), and sends back its output and exit code as it
 //! runs: frames of a tag byte, o for output, e for error output, or x for the exit code, a 4-byte
 //! big-endian length, and the bytes. Each request goes on a line of the job's audit log.
@@ -39,7 +39,7 @@ use crate::proc;
 
 /// The variable that hands an agent's programs the job's broker: <pass>@<socket>, or empty for a
 /// program that gets no GitHub reads, as a review's setup script and steps, which run the PR's code.
-pub const VAR: &str = "WHOOPER_GITHUB_READER";
+pub const VAR: &str = "WOOPER_GITHUB_READER";
 
 /// The ask-read actions the broker runs.
 const ACTIONS: [&str; 3] = ["github", "pr", "git"];
@@ -88,7 +88,7 @@ impl Broker {
     }
 
     fn start_as(log: PathBuf, bridged: bool) -> std::io::Result<Broker> {
-        let (listener, socket) = private_socket("whooper-readers", true)?;
+        let (listener, socket) = private_socket("wooper-readers", true)?;
         let pass = random_hex(32)?;
         let stop = Arc::new(AtomicBool::new(false));
         let thread = {
@@ -278,8 +278,7 @@ fn answer(stream: UnixStream, pass: &str, log: &Mutex<PathBuf>, stop: &AtomicBoo
     let given = request["pass"].as_str().unwrap_or_default();
     let stream = Mutex::new(stream);
     let refuse = |why: &str| {
-        let message =
-            format!("whooper-ask-read: Whooper's GitHub reader refused the read: {why}\n");
+        let message = format!("wooper-ask-read: Wooper's GitHub reader refused the read: {why}\n");
         let _ = frame(&stream, b'e', message.as_bytes());
         let _ = frame(&stream, b'x', &REFUSED.to_be_bytes());
         audit(
@@ -312,7 +311,7 @@ fn answer(stream: UnixStream, pass: &str, log: &Mutex<PathBuf>, stop: &AtomicBoo
     }
     let me = match fsx::me() {
         Ok(me) => me,
-        Err(e) => return refuse(&format!("could not find whooper: {e}")),
+        Err(e) => return refuse(&format!("could not find wooper: {e}")),
     };
     let mut command = Command::new(me);
     command
@@ -326,7 +325,7 @@ fn answer(stream: UnixStream, pass: &str, log: &Mutex<PathBuf>, stop: &AtomicBoo
     let started = eevee_os::process::spawn_in_session(&mut command);
     let mut child = match started {
         Ok(child) => child,
-        Err(e) => return refuse(&format!("could not start whooper ask-read: {e}")),
+        Err(e) => return refuse(&format!("could not start wooper ask-read: {e}")),
     };
     let sent = Arc::new(AtomicUsize::new(0));
     let gone = Arc::new(AtomicBool::new(false));
@@ -403,18 +402,18 @@ fn answer(stream: UnixStream, pass: &str, log: &Mutex<PathBuf>, stop: &AtomicBoo
     };
     let said = match cut {
         Some("too large") => format!(
-            "printed over {} MB, so Whooper stopped it: read less at a time, such as one file or --name-only",
+            "printed over {} MB, so Wooper stopped it: read less at a time, such as one file or --name-only",
             MOST_OUTPUT >> 20
         ),
         Some("timed out") => format!(
-            "ran over {} minutes, so Whooper stopped it",
+            "ran over {} minutes, so Wooper stopped it",
             LIMIT.as_secs() / 60
         ),
         Some("stopped") => "stopped, since the job that started this agent is ending".into(),
         _ => String::new(),
     };
     if !said.is_empty() {
-        let message = format!("whooper-ask-read: the read {said}\n");
+        let message = format!("wooper-ask-read: the read {said}\n");
         counts[1].fetch_add(message.len(), Ordering::SeqCst);
         if frame(&stream, b'e', message.as_bytes()).is_err() {
             code = 1;
@@ -450,7 +449,7 @@ pub fn forward(value: &str, args: &[String]) -> Result<()> {
     }
 }
 
-/// forward, writing what the read prints to out and err, and returning its exit code, as Whooper's
+/// forward, writing what the read prints to out and err, and returning its exit code, as Wooper's
 /// tools do for a chat's agent (src/ask_tools.rs).
 pub fn forward_to(
     value: &str,
@@ -461,14 +460,14 @@ pub fn forward_to(
     let Some((pass, socket)) = value.split_once('@') else {
         return Err(Exit::new(
             1,
-            "whooper-ask-read: Whooper reads GitHub for its agents, and this program gets no such reads: a review's setup and teardown scripts and its steps run the PR's code and get no GitHub access",
+            "wooper-ask-read: Wooper reads GitHub for its agents, and this program gets no such reads: a review's setup and teardown scripts and its steps run the PR's code and get no GitHub access",
         ));
     };
     let mut stream = UnixStream::connect(Path::new(socket)).map_err(|e| {
         Exit::new(
             1,
             format!(
-                "whooper-ask-read: Whooper's GitHub reader for this agent is gone ({e}): it runs only while the job that started the agent runs, so this program outlived its job, or the job stopped"
+                "wooper-ask-read: Wooper's GitHub reader for this agent is gone ({e}): it runs only while the job that started the agent runs, so this program outlived its job, or the job stopped"
             ),
         )
     })?;
@@ -478,7 +477,7 @@ pub fn forward_to(
         if stream.read_exact(&mut head).is_err() {
             return Err(Exit::new(
                 1,
-                "whooper-ask-read: Whooper's GitHub reader stopped before the read ended, as when the job that started this agent ends",
+                "wooper-ask-read: Wooper's GitHub reader stopped before the read ended, as when the job that started this agent ends",
             ));
         }
         let mut bytes =

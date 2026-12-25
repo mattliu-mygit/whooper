@@ -10,7 +10,7 @@ const current = () =>
   null;
 const codeOf = (layer: string) => [...document.querySelectorAll(`[data-layer="${layer}"] diffs-container`)].map((host) => host.shadowRoot?.textContent ?? "").join("");
 
-describe("a review whose diff whooper show leaves out as too big", () => {
+describe("a review whose diff wooper show leaves out as too big", () => {
   it("reads its files' parts with --diff and draws the walkthrough, the Diff, and find from them", async () => {
     const host = openReview(RETRY_RUN, {}, { splitDiffs: true });
     await walkthrough();

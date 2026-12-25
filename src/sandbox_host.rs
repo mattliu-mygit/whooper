@@ -1,12 +1,12 @@
-//! `whooper sandbox` for an agent that has no Forge key: whooper run runs it for the agent.
+//! `wooper sandbox` for an agent that has no Forge key: wooper run runs it for the agent.
 //!
 //! No agent, setup script, or step on this machine gets WANDB_API_KEY (agent::github::seal), which
 //! eevee's CoreWeave provider reads its Forge key from, else from the macOS Keychain. So when an
-//! agent's command runs `whooper sandbox` and finds neither (key_reachable), it sends its arguments
-//! and folder over a socket whooper run serves, in a folder of the user's temporary folder only the
-//! user can open, named in <state>/SOCKET_FILE. whooper run, whose own environment holds the key,
-//! runs `whooper sandbox` with them in that folder, as sandbox_check.rs runs it for anyone else, and
-//! sends back what it prints and its exit code; the key stays in whooper run and the provider it
+//! agent's command runs `wooper sandbox` and finds neither (key_reachable), it sends its arguments
+//! and folder over a socket wooper run serves, in a folder of the user's temporary folder only the
+//! user can open, named in <state>/SOCKET_FILE. wooper run, whose own environment holds the key,
+//! runs `wooper sandbox` with them in that folder, as sandbox_check.rs runs it for anyone else, and
+//! sends back what it prints and its exit code; the key stays in wooper run and the provider it
 //! starts, and never reaches the agent. One request per connection, a line of JSON each way:
 //!
 //! ```text
@@ -59,7 +59,7 @@ fn send(stream: &mut UnixStream, value: &Value) -> std::io::Result<()> {
     stream.write_all(line.as_bytes())
 }
 
-/// The file in Whooper's state naming the socket whooper run serves.
+/// The file in Wooper's state naming the socket wooper run serves.
 const SOCKET_FILE: &str = "sandbox-host.json";
 /// How often a side looks for a stop.
 const LOOK: Duration = Duration::from_millis(50);
@@ -79,18 +79,18 @@ pub fn key_reachable() -> bool {
                 .is_ok_and(|s| s.success())
 }
 
-/// Whether this `whooper sandbox` goes to whooper run: an agent started it, and it finds no key.
+/// Whether this `wooper sandbox` goes to wooper run: an agent started it, and it finds no key.
 pub fn relayed() -> bool {
     eevee_os::agent::started_by_agent() && !key_reachable()
 }
 
-/// Has whooper run run `whooper sandbox` with args in this folder, printing what it prints and
+/// Has wooper run run `wooper sandbox` with args in this folder, printing what it prints and
 /// exiting with its exit code.
 pub fn relay(state: &Path, args: &[String]) -> Result<()> {
     let not_running = || {
         Exit::new(
             1,
-            "whooper sandbox: an agent's commands get no Forge key, so whooper run starts the sandbox for them, and whooper run isn't running; Start in Prompting Time, or bin/whooper run, starts it",
+            "wooper sandbox: an agent's commands get no Forge key, so wooper run starts the sandbox for them, and wooper run isn't running; Start in Prompting Time, or bin/wooper run, starts it",
         )
     };
     let socket = fsx::read_json(&state.join(SOCKET_FILE))
@@ -109,7 +109,7 @@ pub fn relay(state: &Path, args: &[String]) -> Result<()> {
                 continue;
             }
             Err(RecvTimeoutError::Disconnected) => {
-                crate::fail!("whooper sandbox: whooper run ended before the command did")
+                crate::fail!("wooper sandbox: wooper run ended before the command did")
             }
         };
         if let Some(text) = line["out"].as_str() {
@@ -124,19 +124,19 @@ pub fn relay(state: &Path, args: &[String]) -> Result<()> {
             };
         } else {
             crate::fail!(
-                "whooper sandbox: {}",
+                "wooper sandbox: {}",
                 line["error"]
                     .as_str()
-                    .unwrap_or("whooper run sent nothing it knows")
+                    .unwrap_or("wooper run sent nothing it knows")
             )
         }
     }
 }
 
-/// Serves `whooper sandbox` for agents on a thread of whooper run's own, until it exits.
+/// Serves `wooper sandbox` for agents on a thread of wooper run's own, until it exits.
 pub fn serve(state: &Path) {
     let served =
-        crate::agent::broker::private_socket("whooper-sandbox", true).and_then(|(l, socket)| {
+        crate::agent::broker::private_socket("wooper-sandbox", true).and_then(|(l, socket)| {
             let named = json!({"pid": std::process::id(), "socket": socket});
             eevee_os::fs::write_atomic(
                 &state.join(SOCKET_FILE),
@@ -148,7 +148,7 @@ pub fn serve(state: &Path) {
     let listener: UnixListener = match served {
         Ok(listener) => listener,
         Err(e) => {
-            eprintln!("whooper-run: agents can't run whooper sandbox through it: {e}");
+            eprintln!("wooper-run: agents can't run wooper sandbox through it: {e}");
             return;
         }
     };
@@ -181,11 +181,11 @@ fn answer(stream: UnixStream) {
         .collect();
     let cwd = request["sandbox"]["cwd"].as_str().unwrap_or_default();
     if args.is_empty() || !Path::new(cwd).is_absolute() {
-        return say(json!({"error": "whooper run takes a whooper sandbox command and its folder"}));
+        return say(json!({"error": "wooper run takes a wooper sandbox command and its folder"}));
     }
     if !key_reachable() {
         return say(
-            json!({"error": "whooper run has no Forge key either. Allow Whooper your Forge key in Prompting Time → Settings → Access"}),
+            json!({"error": "wooper run has no Forge key either. Allow Wooper your Forge key in Prompting Time → Settings → Access"}),
         );
     }
     let child = fsx::me().and_then(|me| {
@@ -201,7 +201,7 @@ fn answer(stream: UnixStream) {
     });
     let mut child = match child {
         Ok(child) => child,
-        Err(e) => return say(json!({"error": format!("whooper sandbox didn't start: {e}")})),
+        Err(e) => return say(json!({"error": format!("wooper sandbox didn't start: {e}")})),
     };
     // The connection's end, before the command's, stops it.
     let gone = Arc::new(AtomicBool::new(false));

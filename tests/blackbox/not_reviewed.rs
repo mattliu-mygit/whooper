@@ -1,5 +1,5 @@
 //! Black-box tests of reviews the review agent declined, which status lists as Not reviewed, of
-//! Review anyway (whooper rerun --full), which queues the full review they lack, and of the
+//! Review anyway (wooper rerun --full), which queues the full review they lack, and of the
 //! review prompt, which no longer lets the agent decline an untagged team ask for its size.
 
 use std::fs;
@@ -33,13 +33,13 @@ fn item_of(status: &Value, run_id: &str) -> Value {
         .unwrap_or(Value::Null)
 }
 
-fn read_status(w: &Whooper) -> Value {
+fn read_status(w: &Wooper) -> Value {
     serde_json::from_str(&w.ok(&["status", "--reviews"])).unwrap()
 }
 
 #[test]
 fn a_review_the_agent_skipped_is_not_reviewed_with_its_reason_and_waits_on_no_one() {
-    let w = Whooper::new();
+    let w = Wooper::new();
     let id = recent_id(12);
     w.finished_run(&id, "example-org/example-repo", 12, declined());
     let status = read_status(&w);
@@ -70,7 +70,7 @@ fn a_review_the_agent_skipped_is_not_reviewed_with_its_reason_and_waits_on_no_on
             &json!(["review-anyway", "park", "done", "remove"]),
         )
     );
-    // Not waiting on you: whooper reviews leaves it out once it is older than the span.
+    // Not waiting on you: wooper reviews leaves it out once it is older than the span.
     let listed: Value = serde_json::from_str(&w.ok(&["reviews", "--since", "2099-01-01"])).unwrap();
     assert_eq!(listed["reviews"], json!([]));
     // A park moves it to Parked, as for any review.
@@ -79,7 +79,7 @@ fn a_review_the_agent_skipped_is_not_reviewed_with_its_reason_and_waits_on_no_on
 }
 
 /// A declined review of sample-org/plain-repo#12 at the PR's head, with gh reporting that head.
-fn declined_pull_request(w: &Whooper) -> (String, String) {
+fn declined_pull_request(w: &Wooper) -> (String, String) {
     let (item, _) = w.pull_request(&[("app.py", "x = 1\n")], &[("app.py", "x = 2\n")]);
     let head = read_json(&item)["head_sha"].as_str().unwrap().to_string();
     w.fake(
@@ -104,13 +104,13 @@ esac"#
 
 #[test]
 fn review_anyway_queues_a_full_review_whose_prompt_says_the_user_asked_for_it() {
-    let w = Whooper::new();
+    let w = Wooper::new();
     let (id, head) = declined_pull_request(&w);
     // As Prompting Time runs the manifest's review-anyway action for a row.
     assert_eq!(
         w.ok(&["rerun", "--full", "--item", &id]),
         format!(
-            "queued a full review of sample-org/plain-repo#12 at {}; whooper run is not running, and starts it once it runs\n",
+            "queued a full review of sample-org/plain-repo#12 at {}; wooper run is not running, and starts it once it runs\n",
             &head[..12]
         )
     );
@@ -125,7 +125,7 @@ fn review_anyway_queues_a_full_review_whose_prompt_says_the_user_asked_for_it() 
         (&item["group"], &item["detail"]),
         (
             &json!("reviewing"),
-            &json!("plain-repo#12 · Full review queued · Whooper isn't running")
+            &json!("plain-repo#12 · Full review queued · Wooper isn't running")
         )
     );
     // The round's select passes the item on with force_full, and the review's prompt honors it.
@@ -144,7 +144,7 @@ fn review_anyway_queues_a_full_review_whose_prompt_says_the_user_asked_for_it() 
     assert_eq!(selected[0]["force_full"], true);
     let work = w.root().join("forced.json");
     fs::write(&work, selected[0].to_string()).unwrap();
-    w.fake_claude("echo '# log' > \"$WHOOPER_RUN/log.md\";");
+    w.fake_claude("echo '# log' > \"$WOOPER_RUN/log.md\";");
     let out = w.run(&["review", work.to_str().unwrap()]);
     assert!(
         out.status.success(),
@@ -161,7 +161,7 @@ fn review_anyway_queues_a_full_review_whose_prompt_says_the_user_asked_for_it() 
 
 #[test]
 fn a_plain_rerun_asks_for_no_full_review_and_new_commits_drop_it() {
-    let w = Whooper::new();
+    let w = Wooper::new();
     let (id, head) = declined_pull_request(&w);
     w.ok(&["rerun", "--full", &id]);
     // A plain rerun replaces the forced item with one that asks for nothing more.

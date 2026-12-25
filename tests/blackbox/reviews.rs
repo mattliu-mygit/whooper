@@ -1,4 +1,4 @@
-//! Black-box tests of the reviews whooper status lists and whooper show prints, read from review runs
+//! Black-box tests of the reviews wooper status lists and wooper show prints, read from review runs
 //! of example-org/example-repo in a throwaway state folder, with times in Los Angeles, and of park and
 //! remove, which mark them.
 
@@ -41,7 +41,7 @@ fn bug() -> Value {
     finding_of("1", "caller_visible_bug")
 }
 
-/// finding as whooper-show prints it, which adds whether its line is in the diff.
+/// finding as wooper-show prints it, which adds whether its line is in the diff.
 fn shown_finding(mut finding: Value, in_diff: bool) -> Value {
     finding["in_diff"] = json!(in_diff);
     finding
@@ -53,7 +53,7 @@ fn findings_json(verdict: &str, findings: Vec<Value>, skip_reason: &str) -> Valu
 }
 
 struct Reviews {
-    w: Whooper,
+    w: Wooper,
     now: i64,
     holders: std::cell::RefCell<Vec<Holder>>,
 }
@@ -87,7 +87,7 @@ fn pr_of(run: &Path) -> i64 {
 impl Reviews {
     fn new() -> Reviews {
         Reviews {
-            w: Whooper::new(),
+            w: Wooper::new(),
             now: Timestamp::now().as_second(),
             holders: Default::default(),
         }
@@ -155,7 +155,7 @@ impl Reviews {
 
     fn hold(&self, run: &Path, pid: Option<u32>) {
         let pid = pid.unwrap_or_else(|| {
-            let h = self.w.holder("whooper-review");
+            let h = self.w.holder("wooper-review");
             let id = h.id();
             self.holders.borrow_mut().push(h);
             id
@@ -175,7 +175,7 @@ impl Reviews {
     fn stopped(&self, ago: i64, pr: i64, id: &str) -> PathBuf {
         let run = self.run(ago, pr);
         self.fetched(&run);
-        self.write(&run, "failure.txt", "the reason whooper review gave\n", 2);
+        self.write(&run, "failure.txt", "the reason wooper review gave\n", 2);
         self.write(&run, "failure.json", &cause(id).to_string(), 2);
         run
     }
@@ -625,7 +625,7 @@ fn a_newer_run_of_a_pr_supersedes_its_older_runs() {
 }
 
 #[test]
-fn a_run_directory_whooper_cannot_read_lists_as_a_failed_review() {
+fn a_run_directory_wooper_cannot_read_lists_as_a_failed_review() {
     let r = Reviews::new();
     let mut unreadable = vec![];
     for (hours, run_json) in [
@@ -694,7 +694,7 @@ fn a_run_directory_whooper_cannot_read_lists_as_a_failed_review() {
 
 /// A submit that pushed its fixes and then failed to post the review leaves submit.json saying
 /// posting, with the fixes, so no second submit pushes them again. The review still waits on the
-/// user, who posts it on GitHub by hand and marks it done, but it can't be approved from Whooper, so
+/// user, who posts it on GitHub by hand and marks it done, but it can't be approved from Wooper, so
 /// it is in Needs a look whatever its verdict, and its row says why.
 #[test]
 fn a_review_whose_fixes_pushed_but_whose_post_failed_waits_in_needs_a_look_and_says_so() {
@@ -844,7 +844,7 @@ fn status_and_show_name_what_stopped_each_failed_review_and_why_one_waits() {
     r.write(
         &older,
         "failure.txt",
-        "/Users/sam/.config/whooper/setup.sh failed\n",
+        "/Users/sam/.config/wooper/setup.sh failed\n",
         2,
     );
     let cut = r.run(10 * HOUR, 30);
@@ -896,7 +896,7 @@ fn status_and_show_name_what_stopped_each_failed_review_and_why_one_waits() {
 }
 
 #[test]
-fn whooper_is_blocked_by_a_failure_that_stops_every_review_until_a_review_does_not_stop_there() {
+fn wooper_is_blocked_by_a_failure_that_stops_every_review_until_a_review_does_not_stop_there() {
     let r = Reviews::new();
     assert!(r.status()["blocked"].is_null());
     r.finish(&r.run(9 * HOUR, 11), "look_first", vec![], "");
@@ -967,7 +967,7 @@ fn a_removed_or_parked_review_that_waits_no_longer_counts_as_waiting() {
 }
 
 #[test]
-fn status_gives_the_head_each_review_read_and_the_newest_head_whooper_knows_of_its_pr() {
+fn status_gives_the_head_each_review_read_and_the_newest_head_wooper_knows_of_its_pr() {
     let r = Reviews::new();
     let record = |pr: i64, head: &str, at: i64, status: &str| {
         let path = r.w.state.join(format!(
@@ -1110,7 +1110,7 @@ fn show_prints_a_finished_review() {
     r.finish(&run, "look_first", vec![bug(), far.clone()], "");
     let shown = r.shown(&run);
     let findings = vec![shown_finding(bug(), true), shown_finding(far, false)];
-    // Past json!'s limit of keys in one object, as in whooper show itself.
+    // Past json!'s limit of keys in one object, as in wooper show itself.
     let mut rest = shown.clone();
     assert_eq!(
         rest.as_object_mut().unwrap().remove("captures"),
@@ -1266,7 +1266,7 @@ fn show_gives_the_overview_connections_test_gaps_examples_and_places_patch_once_
     r.write(&run, "connections.json", r#"{"nodes": ["#, 19);
     assert!(r.shown(&run)["connections"].is_null());
     // An overview.json with a bad part, as an interrupted review can leave, comes without that part,
-    // with what Whooper left out or trimmed and why; one without a top-level field or that is not JSON
+    // with what Wooper left out or trimmed and why; one without a top-level field or that is not JSON
     // is no overview, with why; one that keeps every rule still comes, though the review failed.
     let interrupted = r.stopped(2 * HOUR, 13, "unknown");
     let mut bad_place = kept.clone();
@@ -1311,8 +1311,8 @@ fn show_gives_the_overview_connections_test_gaps_examples_and_places_patch_once_
             .unwrap()
             .starts_with("overview.json is not JSON: ")
     );
-    // A review from before Whooper kept the rest of an overview moved one with a bad place aside
-    // whole; Whooper checks it again by today's rules and shows the rest.
+    // A review from before Wooper kept the rest of an overview moved one with a bad place aside
+    // whole; Wooper checks it again by today's rules and shows the rest.
     let older = r.stopped(3 * HOUR, 15, "unknown");
     r.write(
         &older,
@@ -1377,7 +1377,7 @@ fn status_gives_the_verdict_reason_the_review_page_shows() {
                     "ranges": [{"path": "README.md", "start_line": 3, "end_line": 3}]}]});
     r.write(&run, "overview.json", &kept.to_string(), 21);
     assert_eq!(reason(), json!("Only a word changes."));
-    // An overview Whooper drops, as one without layers, gives the approval reason again.
+    // An overview Wooper drops, as one without layers, gives the approval reason again.
     kept.as_object_mut().unwrap().remove("layers");
     r.write(&run, "overview.json", &kept.to_string(), 22);
     assert_eq!(reason(), json!("Ran the orders tests."));
@@ -1421,7 +1421,7 @@ fn parking_a_review_moves_its_pr_to_parked_without_submitting_it_until_unparked(
     r.finish(&run, "look_first", vec![bug()], "");
     let id = Reviews::name(&run);
     let pr = "example-org/example-repo#12";
-    let undo = format!("Whooper starts no review of it until bin/whooper park {id} --undo");
+    let undo = format!("Wooper starts no review of it until bin/wooper park {id} --undo");
     assert_eq!(
         text(&r.command(&["park", &id])),
         (Some(0), format!("parked {pr}; {undo}\n"), String::new())
@@ -1496,7 +1496,7 @@ fn parking_a_review_still_running_stops_its_review() {
     let id = Reviews::name(&run);
     let root = r.w.root();
     let term = root.join("term");
-    let stand_in = root.join("review/whooper");
+    let stand_in = root.join("review/wooper");
     script(
         &stand_in,
         &format!(
@@ -1521,7 +1521,7 @@ fn parking_a_review_still_running_stops_its_review() {
         (
             Some(0),
             format!(
-                "parked example-org/example-repo#12, and stopped its review; Whooper starts no review of it until bin/whooper park {id} --undo\n"
+                "parked example-org/example-repo#12, and stopped its review; Wooper starts no review of it until bin/wooper park {id} --undo\n"
             ),
             String::new()
         )
@@ -1544,7 +1544,7 @@ fn park_refuses_an_unknown_run_and_signals_no_other_program() {
     for bad in [
         "20310101T000000Z-1".to_string(),
         "..".into(),
-        "../whooper".into(),
+        "../wooper".into(),
         format!("../runs/{id}"),
     ] {
         assert_eq!(
@@ -1552,11 +1552,11 @@ fn park_refuses_an_unknown_run_and_signals_no_other_program() {
             (
                 Some(1),
                 String::new(),
-                format!("whooper-park: no run {bad} in {}\n", runs.display())
+                format!("wooper-park: no run {bad} in {}\n", runs.display())
             )
         );
     }
-    // The lock names the run and a process that is no whooper review: the PR is parked, and the process
+    // The lock names the run and a process that is no wooper review: the PR is parked, and the process
     // gets no signal.
     let mut other = std::process::Command::new("sleep")
         .arg("30")
@@ -1569,7 +1569,7 @@ fn park_refuses_an_unknown_run_and_signals_no_other_program() {
         (
             Some(0),
             format!(
-                "parked {pr}; Whooper starts no review of it until bin/whooper park {id} --undo\n"
+                "parked {pr}; Wooper starts no review of it until bin/wooper park {id} --undo\n"
             ),
             String::new()
         )
@@ -1596,7 +1596,7 @@ fn park_refuses_an_unknown_run_and_signals_no_other_program() {
             (
                 Some(1),
                 String::new(),
-                "usage: whooper park (<ref> | --item <ref>...) [--undo], a ref being a run ID or owner/repo#123\n".into()
+                "usage: wooper park (<ref> | --item <ref>...) [--undo], a ref being a run ID or owner/repo#123\n".into()
             ),
             "{all:?}"
         );
@@ -1612,7 +1612,7 @@ fn removing_a_review_takes_it_out_of_the_lists_until_undone() {
     let id = Reviews::name(&run);
     let name = "example-org/example-repo#12";
     let marked = format!(
-        "removed {name} from the list at h1; its files stay, and bin/whooper remove {id} --undo puts it back\n"
+        "removed {name} from the list at h1; its files stay, and bin/wooper remove {id} --undo puts it back\n"
     );
     assert_eq!(
         text(&r.command(&["remove", &id])),
@@ -1657,7 +1657,7 @@ fn removing_a_review_takes_it_out_of_the_lists_until_undone() {
     assert_eq!(
         text(&r.command(&["remove", name])).1,
         format!(
-            "removed {name} from the list at h1; its files stay, and bin/whooper remove {name} --undo puts it back\n"
+            "removed {name} from the list at h1; its files stay, and bin/wooper remove {name} --undo puts it back\n"
         )
     );
 }
@@ -1672,7 +1672,7 @@ fn remove_refuses_an_unknown_run_and_a_review_still_running() {
     for bad in [
         "20310101T000000Z-1".to_string(),
         "..".into(),
-        "../whooper".into(),
+        "../wooper".into(),
         format!("../runs/{id}"),
     ] {
         assert_eq!(
@@ -1680,7 +1680,7 @@ fn remove_refuses_an_unknown_run_and_a_review_still_running() {
             (
                 Some(1),
                 String::new(),
-                format!("whooper-remove: no run {bad} in {}\n", runs.display())
+                format!("wooper-remove: no run {bad} in {}\n", runs.display())
             )
         );
     }
@@ -1693,7 +1693,7 @@ fn remove_refuses_an_unknown_run_and_a_review_still_running() {
             (
                 Some(1),
                 String::new(),
-                "whooper-remove: the review is still running; remove it once it ends\n".into()
+                "wooper-remove: the review is still running; remove it once it ends\n".into()
             )
         );
     }
@@ -1711,7 +1711,7 @@ fn remove_refuses_an_unknown_run_and_a_review_still_running() {
             (
                 Some(1),
                 String::new(),
-                "usage: whooper remove (<ref> | --item <ref>...) [--undo], a ref being a run ID or owner/repo#123\n".into()
+                "usage: wooper remove (<ref> | --item <ref>...) [--undo], a ref being a run ID or owner/repo#123\n".into()
             ),
             "{all:?}"
         );
@@ -1729,7 +1729,7 @@ fn show_refuses_an_unknown_run() {
     for bad in [
         "20310101T000000Z-1".to_string(),
         "..".into(),
-        "../whooper".into(),
+        "../wooper".into(),
         format!("../runs/{id}"),
     ] {
         for args in [vec!["show", &bad], vec!["show", &bad, "--asks"]] {
@@ -1738,7 +1738,7 @@ fn show_refuses_an_unknown_run() {
                 (
                     Some(1),
                     String::new(),
-                    format!("whooper-show: no run {bad} in {}\n", runs.display())
+                    format!("wooper-show: no run {bad} in {}\n", runs.display())
                 )
             );
         }
@@ -1751,14 +1751,14 @@ fn show_refuses_an_unknown_run() {
             (
                 Some(1),
                 String::new(),
-                "usage: whooper show <run-id> [--asks [--chat <id> [--before <seq>]] [--limit <n>] | --activity | --versions | --diff <parts> | --image <n> | --capture <n> <frame> base|head | --file <path> [--side head|base] [--lines <first>-<last>]]\n".into()
+                "usage: wooper show <run-id> [--asks [--chat <id> [--before <seq>]] [--limit <n>] | --activity | --versions | --diff <parts> | --image <n> | --capture <n> <frame> base|head | --file <path> [--side head|base] [--lines <first>-<last>]]\n".into()
             )
         );
     }
 }
 
 impl Reviews {
-    /// What whooper reviews prints given args, which must succeed.
+    /// What wooper reviews prints given args, which must succeed.
     fn listed(&self, args: &[&str]) -> Value {
         let mut all = vec!["reviews"];
         all.extend(args);
@@ -1874,7 +1874,7 @@ fn reviews_lists_each_prs_newest_review_since_a_time_and_each_older_one_that_sti
         (&past["total"], &past["next_cursor"]),
         (&json!(1), &Value::Null)
     );
-    // Each review has the fields whooper status gives it, and its item is the one status lists.
+    // Each review has the fields wooper status gives it, and its item is the one status lists.
     let status = r.status();
     let first = &listed["reviews"][0];
     let mut fields = first.clone();
@@ -1933,7 +1933,7 @@ fn reviews_lists_each_prs_newest_review_since_a_time_and_each_older_one_that_sti
                 Some(1),
                 String::new(),
                 format!(
-                    "whooper-reviews: --since takes a time with its offset, such as 2031-07-30T00:00:00-07:00, or a date, such as 2031-07-30, not {bad}\n"
+                    "wooper-reviews: --since takes a time with its offset, such as 2031-07-30T00:00:00-07:00, or a date, such as 2031-07-30, not {bad}\n"
                 )
             )
         );
@@ -1943,12 +1943,12 @@ fn reviews_lists_each_prs_newest_review_since_a_time_and_each_older_one_that_sti
         (
             Some(1),
             String::new(),
-            "usage: whooper reviews [--since <time>] [--past [--query <text>] [--limit <n>] [--cursor <next_cursor>]]\n".into()
+            "usage: wooper reviews [--since <time>] [--past [--query <text>] [--limit <n>] [--cursor <next_cursor>]]\n".into()
         )
     );
 }
 
-/// The status format 2 item whooper status lists for run, or None.
+/// The status format 2 item wooper status lists for run, or None.
 fn item_of(status: &Value, run: &Path) -> Option<Value> {
     status["items"]
         .as_array()
@@ -1995,7 +1995,7 @@ fn a_pr_lists_as_one_review_its_newest_run_and_its_earlier_failed_attempts_are_n
         ]
     );
     assert_eq!(listed_groups(&r.listed(&[])), listed_groups(&listed));
-    // whooper status lists every run, the interrupted ones as runs of their PR in its repo, which the
+    // wooper status lists every run, the interrupted ones as runs of their PR in its repo, which the
     // review's versions show, and one item per PR.
     let status = r.status();
     let runs: Vec<Value> = status["reviews"]
@@ -2041,7 +2041,7 @@ fn removing_a_review_that_stopped_before_it_wrote_run_json_takes_it_off_the_list
         r.write(&cut, "failure.json", &cause("unknown").to_string(), 1);
         cut
     };
-    // PR 21's record names h2, the newest head Whooper knows of it.
+    // PR 21's record names h2, the newest head Wooper knows of it.
     let known = cut(21);
     let folder = r.w.state.join("prs/example-org-example-repo-21");
     fs::create_dir_all(&folder).unwrap();
@@ -2051,7 +2051,7 @@ fn removing_a_review_that_stopped_before_it_wrote_run_json_takes_it_off_the_list
             .to_string(),
     )
     .unwrap();
-    // Whooper knows no head of PR 22.
+    // Wooper knows no head of PR 22.
     let headless = cut(22);
     let status = r.status();
     for run in [&known, &headless] {
@@ -2066,7 +2066,7 @@ fn removing_a_review_that_stopped_before_it_wrote_run_json_takes_it_off_the_list
             (
                 Some(0),
                 format!(
-                    "removed {name} from the list{at}; its files stay, and bin/whooper remove {id} --undo puts it back\n"
+                    "removed {name} from the list{at}; its files stay, and bin/wooper remove {id} --undo puts it back\n"
                 ),
                 String::new()
             )
@@ -2091,7 +2091,7 @@ fn removing_a_review_that_stopped_before_it_wrote_run_json_takes_it_off_the_list
             "{}",
             Reviews::name(run)
         );
-        // whooper show reads its hold the same way, so the review's page offers no Remove.
+        // wooper show reads its hold the same way, so the review's page offers no Remove.
         let shown: Value = serde_json::from_str(&r.w.ok(&["show", &Reviews::name(run)])).unwrap();
         assert_eq!(
             (&shown["hold"], &shown["removed_by_user"]),
@@ -2251,10 +2251,10 @@ fn park_and_remove_act_on_each_item_given_and_report_each_run() {
     assert_eq!(
         printed,
         json!({"format": 1, "results": [
-            {"item": a, "result": format!("removed example-org/example-repo#12 from the list at h1; its files stay, and bin/whooper remove {a} --undo puts it back")},
-            {"item": b, "result": format!("removed example-org/example-repo#13 from the list at h1; its files stay, and bin/whooper remove {b} --undo puts it back")},
-            {"item": c, "error": "whooper-remove: the review is still running; remove it once it ends"},
-            {"item": "../x", "error": format!("whooper-remove: no run ../x in {}", runs.display())},
+            {"item": a, "result": format!("removed example-org/example-repo#12 from the list at h1; its files stay, and bin/wooper remove {a} --undo puts it back")},
+            {"item": b, "result": format!("removed example-org/example-repo#13 from the list at h1; its files stay, and bin/wooper remove {b} --undo puts it back")},
+            {"item": c, "error": "wooper-remove: the review is still running; remove it once it ends"},
+            {"item": "../x", "error": format!("wooper-remove: no run ../x in {}", runs.display())},
         ]})
     );
     for pr in [12, 13] {
@@ -2279,7 +2279,7 @@ fn park_and_remove_act_on_each_item_given_and_report_each_run() {
         (
             Some(0),
             format!(
-                "parked example-org/example-repo#12; Whooper starts no review of it until bin/whooper park {a} --undo\n"
+                "parked example-org/example-repo#12; Wooper starts no review of it until bin/wooper park {a} --undo\n"
             ),
             String::new()
         )

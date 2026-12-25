@@ -23,7 +23,7 @@ use jiff::{Timestamp, tz::TimeZone};
 use regex::Regex;
 use serde_json::{Value, json};
 
-use crate::config::{self, Whooper, table};
+use crate::config::{self, Wooper, table};
 use crate::fail;
 use crate::fsx::{self, Exit, Object, Result, str_of};
 use crate::proc::{self, Ended};
@@ -466,7 +466,7 @@ pub fn carry_asked(items: &mut [Value], previous: &[Object]) {
     }
 }
 
-/// The review work in GitHub's review requests and the Slack asks, one item per PR. Whooper reviews a
+/// The review work in GitHub's review requests and the Slack asks, one item per PR. Wooper reviews a
 /// PR the user has not reviewed yet: a request by name for a PR the user already reviewed, or an ask
 /// about one, makes no item. github_prs come from the fetch's search, slack_prs are the PRs the asks
 /// link, and now dates the window in which an untagged team ask leaves a PR to whoever else reviewed it.
@@ -565,17 +565,17 @@ pub fn pull_requests<'a>(urls: impl IntoIterator<Item = &'a str>) -> Result<Vec<
     Ok(prs)
 }
 
-/// whooper fetch: writes poll/github.json and poll/recheck-prs.json.
-pub fn fetch(whooper: &Whooper) -> Result<()> {
-    let poll = whooper.state.join("poll");
+/// wooper fetch: writes poll/github.json and poll/recheck-prs.json.
+pub fn fetch(wooper: &Wooper) -> Result<()> {
+    let poll = wooper.state.join("poll");
     fs::create_dir_all(&poll)?;
     let mut urls = BTreeSet::new();
-    for org in &whooper.orgs {
+    for org in &wooper.orgs {
         let out = Command::new("gh")
             .args([
                 "search",
                 "prs",
-                &format!("user-review-requested:{}", whooper.login),
+                &format!("user-review-requested:{}", wooper.login),
                 "--owner",
                 org,
                 "--state",
@@ -602,8 +602,8 @@ pub fn fetch(whooper: &Whooper) -> Result<()> {
             .collect();
         if found.len() >= SEARCH_LIMIT {
             eprintln!(
-                "whooper-fetch: the search for PRs that request {}'s review in {org} found 1,000 PRs, the most GitHub returns for one search, so it may have left some out",
-                whooper.login
+                "wooper-fetch: the search for PRs that request {}'s review in {org} found 1,000 PRs, the most GitHub returns for one search, so it may have left some out",
+                wooper.login
             );
         }
         urls.extend(found.into_iter().filter(|u| !u.is_empty()));
@@ -612,7 +612,7 @@ pub fn fetch(whooper: &Whooper) -> Result<()> {
     // The search lists open PRs only, so a listed PR it found is open, and only the others need a look.
     // A failed lookup fails nothing: the PR stays listed, and the next round looks again.
     let found: HashSet<&str> = github.iter().filter_map(|p| p["url"].as_str()).collect();
-    let listed: BTreeSet<String> = fsx::entries(&whooper.state.join("rechecks"))
+    let listed: BTreeSet<String> = fsx::entries(&wooper.state.join("rechecks"))
         .iter()
         .filter(|p| p.extension().is_some_and(|e| e == "json"))
         .filter_map(|p| fsx::read_object(p))
@@ -634,7 +634,7 @@ pub fn fetch(whooper: &Whooper) -> Result<()> {
         match pr {
             Ok(pr) => looked_up.extend(pr),
             Err(_) => eprintln!(
-                "whooper-fetch: could not look up {url} on the recheck list, so it stays listed"
+                "wooper-fetch: could not look up {url} on the recheck list, so it stays listed"
             ),
         }
     }
@@ -747,12 +747,12 @@ fn bot_ids(poll: &Path, workspace: &str, work: &Path, now: i64) -> Result<HashSe
         }
         Err(said) if saved["ids"].is_array() => {
             eprintln!(
-                "whooper-poll: slackdump list users failed, so the bot list of {} serves: {said}",
+                "wooper-poll: slackdump list users failed, so the bot list of {} serves: {said}",
                 path.display()
             );
             Ok(ids(&saved["ids"]))
         }
-        Err(said) => fail!("whooper-poll: slackdump list users failed: {said}"),
+        Err(said) => fail!("wooper-poll: slackdump list users failed: {said}"),
     }
 }
 
@@ -772,7 +772,7 @@ fn search_rows(found: &Path) -> Result<Vec<Value>> {
     proc::check()?;
     if read.code != Some(0) {
         fail!(
-            "whooper-poll: sqlite3 could not read {}: {}",
+            "wooper-poll: sqlite3 could not read {}: {}",
             db.display(),
             read.err.trim()
         );
@@ -783,7 +783,7 @@ fn search_rows(found: &Path) -> Result<Vec<Value>> {
     match serde_json::from_str(&read.out) {
         Ok(Value::Array(rows)) => Ok(rows),
         _ => fail!(
-            "whooper-poll: sqlite3 listed {} as no JSON rows",
+            "wooper-poll: sqlite3 listed {} as no JSON rows",
             db.display()
         ),
     }
@@ -834,7 +834,7 @@ fn linked_text(
         .ok_or_else(|| "the dump lacks it".to_string()))
 }
 
-/// Turns each ask's links into the PRs it asks for: its PR URLs, each PR of a stack it links, as whooper
+/// Turns each ask's links into the PRs it asks for: its PR URLs, each PR of a stack it links, as wooper
 /// request reads a stack link, and the PR and stack links of each message it links in the workspace,
 /// one level deep, read with slackdump. An ask left with no PR is dropped with a note, as are a stack
 /// GitHub has no record of and a message slackdump cannot read, so the cursor still moves past them.
@@ -857,7 +857,7 @@ fn resolve_asks(asks: &mut Vec<Value>, links: &Links, workspace: &str, work: &Pa
             if !read.contains_key(&link) {
                 let text = linked_text(workspace, work, &link)?.unwrap_or_else(|why| {
                     eprintln!(
-                        "whooper-poll: could not read the message {} {} that ask {} links: {why}",
+                        "wooper-poll: could not read the message {} {} that ask {} links: {why}",
                         link.channel, link.ts, ask["ts"]
                     );
                     String::new()
@@ -877,7 +877,7 @@ fn resolve_asks(asks: &mut Vec<Value>, links: &Links, workspace: &str, work: &Pa
                             .map(|r| format!("https://github.com/{}/pull/{}", r.repo, r.pr))
                             .collect(),
                         Err(note) => {
-                            eprintln!("whooper-poll: {note}");
+                            eprintln!("wooper-poll: {note}");
                             vec![]
                         }
                     };
@@ -889,7 +889,7 @@ fn resolve_asks(asks: &mut Vec<Value>, links: &Links, workspace: &str, work: &Pa
         let mut seen = HashSet::new();
         urls.retain(|u| seen.insert(u.clone()));
         if urls.is_empty() {
-            eprintln!("whooper-poll: dropped ask {}: no PR URL left", ask["ts"]);
+            eprintln!("wooper-poll: dropped ask {}: no PR URL left", ask["ts"]);
         }
         ask["pr_urls"] = json!(urls);
     }
@@ -899,15 +899,15 @@ fn resolve_asks(asks: &mut Vec<Value>, links: &Links, workspace: &str, work: &Pa
 
 fn load(path: &Path) -> Result<Value> {
     let text = fs::read_to_string(path)
-        .map_err(|e| Exit::new(1, format!("whooper: cannot read {}: {e}", path.display())))?;
+        .map_err(|e| Exit::new(1, format!("wooper: cannot read {}: {e}", path.display())))?;
     serde_json::from_str(&text)
-        .map_err(|e| Exit::new(1, format!("whooper: {} is not JSON: {e}", path.display())))
+        .map_err(|e| Exit::new(1, format!("wooper: {} is not JSON: {e}", path.display())))
 }
 
-/// whooper poll: lists the user's review work in poll/<UTC start time>.json and prints its path. A
-/// config without [slack] reads no Slack: the work is the GitHub review requests whooper fetch saved.
-pub fn poll(whooper: &Whooper) -> Result<()> {
-    let poll = whooper.state.join("poll");
+/// wooper poll: lists the user's review work in poll/<UTC start time>.json and prints its path. A
+/// config without [slack] reads no Slack: the work is the GitHub review requests wooper fetch saved.
+pub fn poll(wooper: &Wooper) -> Result<()> {
+    let poll = wooper.state.join("poll");
     fs::create_dir_all(&poll)?;
     let now = Timestamp::now();
     let started = now.as_second();
@@ -915,9 +915,9 @@ pub fn poll(whooper: &Whooper) -> Result<()> {
         .to_zoned(TimeZone::UTC)
         .strftime("%Y%m%dT%H%M%SZ")
         .to_string();
-    let slack = !table(&whooper.values, "slack").is_empty();
+    let slack = !table(&wooper.values, "slack").is_empty();
     let (asks, slack_prs) = if slack {
-        let asks = slack_asks(whooper, &poll, &stamp, started)?;
+        let asks = slack_asks(wooper, &poll, &stamp, started)?;
         let urls: BTreeSet<String> = asks
             .iter()
             .flat_map(|a| a["pr_urls"].as_array().cloned().unwrap_or_default())
@@ -929,13 +929,13 @@ pub fn poll(whooper: &Whooper) -> Result<()> {
     };
     let github = load(&poll.join("github.json"))?;
     let mut items = poll_items(
-        &whooper.login,
+        &wooper.login,
         github.as_array().map(Vec::as_slice).unwrap_or(&[]),
         &asks,
         &slack_prs,
         now,
     )
-    .map_err(|e| Exit::new(1, format!("whooper: {e}")))?;
+    .map_err(|e| Exit::new(1, format!("wooper: {e}")))?;
     let previous = crate::select::newest_poll(&poll)
         .and_then(|p| crate::select::poll_output(&p))
         .unwrap_or_default();
@@ -955,27 +955,27 @@ pub fn poll(whooper: &Whooper) -> Result<()> {
 
 /// The review asks in the Slack ask channel and the user's DMs since poll/cursor, as the poll's agent
 /// picks them from slackdump's posts; its prompt, answer, and transcript stay in poll as its record.
-fn slack_asks(whooper: &Whooper, poll: &Path, stamp: &str, started: i64) -> Result<Vec<Value>> {
+fn slack_asks(wooper: &Wooper, poll: &Path, stamp: &str, started: i64) -> Result<Vec<Value>> {
     let oldest = match fsx::read_text(&poll.join("cursor")) {
         Some(text) => match text.trim().parse::<i64>() {
             Ok(n) => n,
             Err(_) => fail!(
-                "whooper-poll: {} holds no Unix time",
+                "wooper-poll: {} holds no Unix time",
                 poll.join("cursor").display()
             ),
         },
         None => started - 86400,
     };
     let work = tempfile::tempdir()?;
-    let channel = whooper.get("slack", "ask_channel")?;
-    let user = whooper.get("slack", "user_id")?;
-    let workspace = whooper.get("slack", "slackdump_workspace")?;
-    let slack_url = table(&whooper.values, "slack")
+    let channel = wooper.get("slack", "ask_channel")?;
+    let user = wooper.get("slack", "user_id")?;
+    let workspace = wooper.get("slack", "slackdump_workspace")?;
+    let slack_url = table(&wooper.values, "slack")
         .get("workspace_url")
         .and_then(Value::as_str)
         .unwrap_or("")
         .to_string();
-    let links = Links::new(&whooper.orgs, &slack_url);
+    let links = Links::new(&wooper.orgs, &slack_url);
     // slackdump reads from a day before the cursor, so the replies and edits that came since under older
     // posts come along. It takes its start time in UTC.
     let mut dump = Command::new("slackdump");
@@ -991,7 +991,7 @@ fn slack_asks(whooper: &Whooper, poll: &Path, stamp: &str, started: i64) -> Resu
     .arg(work.path().join("slack"))
     .arg(&channel);
     if let Err(said) = slackdump(&mut dump, work.path(), "slackdump.log")? {
-        fail!("whooper-poll: slackdump failed: {said}");
+        fail!("wooper-poll: slackdump failed: {said}");
     }
     let mut posts = slack_posts(
         &load(&work.path().join("slack").join(format!("{channel}.json")))?,
@@ -1019,7 +1019,7 @@ fn slack_asks(whooper: &Whooper, poll: &Path, stamp: &str, started: i64) -> Resu
         .arg(&found)
         .arg(&query);
     if let Err(said) = slackdump(&mut search, work.path(), "search.log")? {
-        fail!("whooper-poll: the slackdump search for DMs failed: {said}");
+        fail!("wooper-poll: the slackdump search for DMs failed: {said}");
     }
     let bots = bot_ids(poll, &workspace, work.path(), started)?;
     posts.extend(dm_posts(&search_rows(&found)?, since, &user, &bots, &links));
@@ -1031,14 +1031,14 @@ fn slack_asks(whooper: &Whooper, poll: &Path, stamp: &str, started: i64) -> Resu
         &prompt,
         format!(
             "{}\nuser_id: {user}\n\nposts:\n\n{posts_text}\n",
-            crate::prompt::poll(whooper)?
+            crate::prompt::poll(wooper)?
         ),
     )?;
     let answer = poll.join(format!("{stamp}.answer.json"));
-    let agent = whooper.agent("poll");
-    let limit = whooper.limits.poll;
+    let agent = wooper.agent("poll");
+    let limit = wooper.limits.poll;
     match crate::agent::run(
-        whooper,
+        wooper,
         &agent,
         &crate::agent::Job::Judge {
             prompt: &prompt,
@@ -1052,12 +1052,12 @@ fn slack_asks(whooper: &Whooper, poll: &Path, stamp: &str, started: i64) -> Resu
     )? {
         Ended::Stopped => return Err(proc::stopped()),
         Ended::TimedOut => fail!(
-            "whooper-poll: the {agent} poll run passed its {limit}-minute limit; see {}.*",
+            "wooper-poll: the {agent} poll run passed its {limit}-minute limit; see {}.*",
             prefix.display()
         ),
         Ended::Exited(0) => {}
         Ended::Exited(_) => fail!(
-            "whooper-poll: the {agent} poll run failed; see {}.*",
+            "wooper-poll: the {agent} poll run failed; see {}.*",
             prefix.display()
         ),
     }
@@ -1065,7 +1065,7 @@ fn slack_asks(whooper: &Whooper, poll: &Path, stamp: &str, started: i64) -> Resu
     let answered = load(&answer)?;
     if let Err(e) = crate::schema::check(&answered, &load(&schema_path)?, "the value") {
         fail!(
-            "whooper: {} does not fit {}: {e}",
+            "wooper: {} does not fit {}: {e}",
             answer.display(),
             schema_path.display()
         );
@@ -1073,9 +1073,9 @@ fn slack_asks(whooper: &Whooper, poll: &Path, stamp: &str, started: i64) -> Resu
     let (mut asks, problems) = read_asks(
         &posts, &answered, oldest, &channel, &user, &slack_url, &links,
     )
-    .map_err(|e| Exit::new(1, format!("whooper-poll: {e}; see {}", answer.display())))?;
+    .map_err(|e| Exit::new(1, format!("wooper-poll: {e}; see {}", answer.display())))?;
     for problem in problems {
-        eprintln!("whooper-poll: {problem}");
+        eprintln!("wooper-poll: {problem}");
     }
     resolve_asks(&mut asks, &links, &workspace, work.path())?;
     Ok(asks)

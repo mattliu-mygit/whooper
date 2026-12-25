@@ -31,7 +31,7 @@ use eevee_env::runner::Command as EnvCommand;
 
 /// Where install keeps the replaced `go` and the lock, below the root the fake provider's commands
 /// get (FAKE_PROVIDER_ROOT), which a real sandbox doesn't set.
-const LIBEXEC: &str = "/usr/local/libexec/whooper-go";
+const LIBEXEC: &str = "/usr/local/libexec/wooper-go";
 
 /// The wrapper's body, after install's lines setting `real`, `lock`, `flock`, `limit`, and `stopped`,
 /// the file GUARD writes what it stopped in.
@@ -49,14 +49,14 @@ for a do
   esac
 done
 [ -n "$heavy" ] || exec "$real" "$@"
-if [ -z "${WHOOPER_GO_HELD-}" ]; then
+if [ -z "${WOOPER_GO_HELD-}" ]; then
   exec 9<"$lock"
   if ! "$flock" -n 9; then
-    echo "whooper: waiting for another go build in this sandbox, which runs one at a time so they fit in its memory" >&2
+    echo "wooper: waiting for another go build in this sandbox, which runs one at a time so they fit in its memory" >&2
     "$flock" 9 || exec "$real" "$@"
   fi
-  WHOOPER_GO_HELD=1
-  export WHOOPER_GO_HELD
+  WOOPER_GO_HELD=1
+  export WOOPER_GO_HELD
 fi
 # What the memory guard (GUARD) stops while this command runs, after any wait for the lock, it says
 # as the command ends, held or not: test-gaps' go commands run while the step holds the lock.
@@ -73,7 +73,7 @@ while :; do
   code=$?
   kill -0 "$pid" 2>/dev/null || break
 done
-[ "$code" = 0 ] || tail -n +$((seen + 1)) "$stopped" 2>/dev/null | sed 's/^/whooper: /' >&2
+[ "$code" = 0 ] || tail -n +$((seen + 1)) "$stopped" 2>/dev/null | sed 's/^/wooper: /' >&2
 exit "$code""#;
 
 /// The sandbox's memory guard, which root starts as the sandbox opens (guard) and which runs until
@@ -194,22 +194,22 @@ pub fn hold(seconds: u64) -> Vec<String> {
 fn install(limit: &str) -> String {
     format!(
         r#"( dir=${{FAKE_PROVIDER_ROOT-}}{LIBEXEC} limit='{limit}'
-  fail() {{ echo "whooper: go commands in this sandbox may run side by side: $*" >&2; exit 0; }}
+  fail() {{ echo "wooper: go commands in this sandbox may run side by side: $*" >&2; exit 0; }}
   go=$(command -v go) || exit 0
-  ! grep -q WHOOPER_GO_HELD "$go" 2>/dev/null || exit 0
+  ! grep -q WOOPER_GO_HELD "$go" 2>/dev/null || exit 0
   [ "$(id -u)" = 0 ] || fail "its commands don't run as root"
   flock=$(command -v flock) || fail "it has no flock"
   real=$(readlink -f "$go") || fail "couldn't resolve $go"
   mkdir -p "$dir" && chmod 755 "$dir" && : > "$dir/lock" && chmod 644 "$dir/lock" || fail "couldn't make $dir"
   # A go binary itself stays beside its name, where it finds its GOROOT; a link leads to it.
-  if [ ! -L "$go" ]; then real=${{go%/*}}/.whooper-real-go; ln -f "$go" "$real" || fail "couldn't keep $go"; fi
+  if [ ! -L "$go" ]; then real=${{go%/*}}/.wooper-real-go; ln -f "$go" "$real" || fail "couldn't keep $go"; fi
   ln -sfn "$real" "$dir/go" || fail "couldn't link $dir/go"
-  {{ printf '#!/bin/sh\n# Whooper: one heavy go command at a time in this sandbox (src/review/go_lock.rs).\n'
+  {{ printf '#!/bin/sh\n# Wooper: one heavy go command at a time in this sandbox (src/review/go_lock.rs).\n'
     printf "real='%s' lock='%s' flock='%s' limit='%s' stopped='%s'\n" "$dir/go" "$dir/lock" "$flock" "$limit" "$dir/stopped"
-    cat <<'WHOOPER_GO'
+    cat <<'WOOPER_GO'
 {WRAPPER}
-WHOOPER_GO
-  }} > "$go.whooper-new" && chmod 755 "$go.whooper-new" && mv -f "$go.whooper-new" "$go" || fail "couldn't replace $go"
+WOOPER_GO
+  }} > "$go.wooper-new" && chmod 755 "$go.wooper-new" && mv -f "$go.wooper-new" "$go" || fail "couldn't replace $go"
 )"#
     )
 }
@@ -303,7 +303,7 @@ mod tests {
             .env("PATH", format!("{}:/usr/bin:/bin", bin.display()))
             .env("FAKE_PROVIDER_ROOT", root)
             .env_remove("GOMEMLIMIT")
-            .env_remove("WHOOPER_GO_HELD")
+            .env_remove("WOOPER_GO_HELD")
             .stdin(Stdio::null())
             .output_locked()
             .unwrap()
@@ -432,7 +432,7 @@ mod tests {
         let text = &checkout.argv[2];
         let (g, i) = (
             text.find("guard.pid").unwrap(),
-            text.find("WHOOPER_GO_HELD").unwrap(),
+            text.find("WOOPER_GO_HELD").unwrap(),
         );
         assert!(g < i, "{text}");
         let dir = tempfile::tempdir().unwrap();
@@ -471,9 +471,9 @@ mod tests {
                 .args(args)
                 .stdin(Stdio::null());
             if held {
-                command.env("WHOOPER_GO_HELD", "1");
+                command.env("WOOPER_GO_HELD", "1");
             } else {
-                command.env_remove("WHOOPER_GO_HELD");
+                command.env_remove("WOOPER_GO_HELD");
             }
             command.output_locked().unwrap()
         };
@@ -483,7 +483,7 @@ mod tests {
             assert_eq!(out.status.code(), Some(1), "{out:?}");
             let err = String::from_utf8_lossy(&out.stderr);
             assert_eq!(
-                err, "whooper: the sandbox's memory guard stopped compile of ex/big\n",
+                err, "wooper: the sandbox's memory guard stopped compile of ex/big\n",
                 "held {held}"
             );
         }
@@ -556,7 +556,7 @@ mod tests {
         let installed = sh(&bin, &root, &install("8GiB"));
         assert!(installed.status.success(), "{installed:?}");
         assert!(installed.stderr.is_empty(), "{installed:?}");
-        assert!(root.join("usr/local/libexec/whooper-go/go").exists());
+        assert!(root.join("usr/local/libexec/wooper-go/go").exists());
         // Installing again changes nothing.
         let again = sh(&bin, &root, &install("8GiB"));
         assert!(
@@ -585,7 +585,7 @@ mod tests {
         assert!(
             (1..=2).contains(
                 &waited
-                    .matches("whooper: waiting for another go build in this sandbox")
+                    .matches("wooper: waiting for another go build in this sandbox")
                     .count()
             ),
             "{waited}"

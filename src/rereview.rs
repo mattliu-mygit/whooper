@@ -2,7 +2,7 @@
 //! diff, a later review of the PR reviews only what the author changed since that review's head, the
 //! interdiff (follow_up::incremental_diff, which leaves out what a moved base brought), with the whole
 //! PR in the worktrees as context: prompts/review-incremental.md says so. A re-review saves the
-//! interdiff as PATCH; a follow-up reads its follow-up.patch. Whooper reviews the whole PR again only
+//! interdiff as PATCH; a follow-up reads its follow-up.patch. Wooper reviews the whole PR again only
 //! when full_review_reason gives a reason, which run.json's scope records for the review page:
 //! {incremental, since_head, reason}.
 

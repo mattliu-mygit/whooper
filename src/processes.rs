@@ -1,26 +1,26 @@
-//! whooper processes: what the page's Processes tab lists, in three parts.
+//! wooper processes: what the page's Processes tab lists, in three parts.
 //!
 //! - stuck: work that waits on the user. A review whose submit pushed its fixes and then failed to
 //!   post it (status's unposted), unless the user marked the review done; a teardown script that
 //!   failed (src/cleanups.rs); a teardown script still pending a minute after it was left, whose
 //!   checkout folder no process holds, so neither its review nor its watcher will run it; and a
 //!   running review whose watchdog saw no progress (progress.json's stalled_since).
-//! - running: each live Whooper process of this state folder, from one ps call, each joined to the
+//! - running: each live Wooper process of this state folder, from one ps call, each joined to the
 //!   record that says what it does: run.lock and round.lock, the PR locks under locks/, the asks'
 //!   records, the kept sandboxes' records, and the pending teardowns. A process that no record of
-//!   this state names, such as a test's Whooper with a state folder of its own, isn't listed, and
+//!   this state names, such as a test's Wooper with a state folder of its own, isn't listed, and
 //!   a process's own children, such as a review's steps and its agent, are part of its row.
 //! - left_behind: what a round's sweep removes (clean::left_in_state), and the kept sandboxes'
 //!   records whose keeper is gone, which the next round's sweep starts a keeper for.
 //!
-//! whooper status counts the stuck part only (stuck_count), from the reviews it already read, so its
+//! wooper status counts the stuck part only (stuck_count), from the reviews it already read, so its
 //! number on the sidebar means "needs you" and costs status no other read.
 //!
 //! The tab's buttons act through two more modes, each only on what list would show now, read again
-//! inside the command. --stop <id> stops a running item as its own command does: a review as whooper
-//! stop does, an ask or fix agent as whooper ask --stop does, a sync or whooper sandbox run by its
+//! inside the command. --stop <id> stops a running item as its own command does: a review as wooper
+//! stop does, an ask or fix agent as wooper ask --stop does, a sync or wooper sandbox run by its
 //! process tree, after ps says the process still runs that command, and a sandbox keeper's sandbox
-//! is deleted, unless a live process uses it. It refuses whooper run and its round, which Pause
+//! is deleted, unless a live process uses it. It refuses wooper run and its round, which Pause
 //! holds back, and the helpers that end on their own (an ask's host, a provider cleanup, a teardown
 //! watcher): stopping a keeper's or a cleanup's process early would leave environments on the
 //! provider. --clear removes what left_behind lists: what a round's sweep removes, and for each
@@ -38,7 +38,7 @@ use crate::fsx::{self, Object, Result};
 use crate::{cleanups, kept, lock, status};
 
 /// How long a teardown script may stay pending with its checkout folder free before it counts as
-/// stuck: its watcher, whooper cleanup --pending, looks every 250 ms, so one still pending after a
+/// stuck: its watcher, wooper cleanup --pending, looks every 250 ms, so one still pending after a
 /// minute has no watcher left.
 const PENDING_GRACE: Duration = Duration::from_secs(60);
 
@@ -52,12 +52,12 @@ struct Row {
 }
 
 impl Row {
-    /// The Whooper command the process runs and its arguments, by its command line, such as whooper
+    /// The Wooper command the process runs and its arguments, by its command line, such as wooper
     /// review item.json; None for any other program.
-    fn whooper(&self) -> Option<(&str, Vec<&str>)> {
+    fn wooper(&self) -> Option<(&str, Vec<&str>)> {
         let mut words = self.command.split_whitespace();
         let program = words.next()?;
-        if program.rsplit('/').next() != Some("whooper") {
+        if program.rsplit('/').next() != Some("wooper") {
             return None;
         }
         let sub = words.next()?;
@@ -129,8 +129,8 @@ fn field<'a>(review: &'a Object, key: &str) -> &'a Value {
     review.get(key).unwrap_or(&Value::Null)
 }
 
-/// The stuck items, newest first, from the reviews whooper status read (status::recent_reviews) and
-/// the failed and pending teardown scripts in state. whooper status counts them (stuck_count).
+/// The stuck items, newest first, from the reviews wooper status read (status::recent_reviews) and
+/// the failed and pending teardown scripts in state. wooper status counts them (stuck_count).
 fn stuck(state: &Path, reviews: &[Object]) -> Vec<Value> {
     let now = fsx::now();
     let mut found = vec![];
@@ -236,7 +236,7 @@ fn stuck(state: &Path, reviews: &[Object]) -> Vec<Value> {
     found
 }
 
-/// How many items stuck lists, for whooper status's stuck, from the reviews status read; it reads no
+/// How many items stuck lists, for wooper status's stuck, from the reviews status read; it reads no
 /// asks and starts no ps, so status stays as fast.
 pub fn stuck_count(state: &Path, reviews: &[Object]) -> usize {
     stuck(state, reviews).len()
@@ -254,7 +254,7 @@ fn running_item(kind: &str, id: String, title: String, detail: String, row: &Row
     })
 }
 
-/// The running items, whooper run first, then its round, then the rest oldest first: each process in
+/// The running items, wooper run first, then its round, then the rest oldest first: each process in
 /// rows that a record in state names (see the module's doc).
 fn running(state: &Path, rows: &[Row]) -> Vec<Value> {
     let now = fsx::now();
@@ -275,7 +275,7 @@ fn running(state: &Path, rows: &[Row]) -> Vec<Value> {
         .collect();
     let mut found: Vec<(u8, i64, Value)> = vec![];
     for row in rows {
-        let Some((sub, args)) = row.whooper() else {
+        let Some((sub, args)) = row.wooper() else {
             continue;
         };
         let pid = row.pid;
@@ -294,7 +294,7 @@ fn running(state: &Path, rows: &[Row]) -> Vec<Value> {
                         })
                         .unwrap_or_default()
                 };
-                let item = running_item("run", "run".into(), "whooper run".into(), detail, row);
+                let item = running_item("run", "run".into(), "wooper run".into(), detail, row);
                 found.push((0, 0, item));
                 continue;
             }
@@ -354,7 +354,7 @@ fn running(state: &Path, rows: &[Row]) -> Vec<Value> {
                     "chat_host",
                     format!("chat-host:{pid}"),
                     "Chat host".into(),
-                    "Runs the chats' turns while whooper run doesn't".into(),
+                    "Runs the chats' turns while wooper run doesn't".into(),
                     row,
                 );
                 item["ends"] = json!("once no chat has a turn to run");
@@ -442,7 +442,7 @@ fn running(state: &Path, rows: &[Row]) -> Vec<Value> {
                 item["ends"] = json!("once its review lets the folder go");
                 item
             }
-            // A sync whooper run or its round started, or another that marked itself this state's,
+            // A sync wooper run or its round started, or another that marked itself this state's,
             // as one the page starts (sync::mark).
             "sync"
                 if [run_pid, round_pid].contains(&Some(row.ppid))
@@ -540,7 +540,7 @@ fn left_behind(state: &Path, rows: &[Row]) -> Vec<Value> {
 fn keeperless(state: &Path, rows: &[Row]) -> Vec<Object> {
     let keepers: HashSet<&str> = rows
         .iter()
-        .filter_map(|row| match row.whooper()? {
+        .filter_map(|row| match row.wooper()? {
             ("sandbox-keeper", args) => args.first().copied(),
             _ => None,
         })
@@ -555,10 +555,10 @@ fn keeperless(state: &Path, rows: &[Row]) -> Vec<Object> {
 }
 
 /// What the Processes tab shows: stuck, running, and left_behind (see the module's doc).
-pub fn list(whooper: &crate::config::Whooper) -> Result<Value> {
-    let state = &whooper.state;
+pub fn list(wooper: &crate::config::Wooper) -> Result<Value> {
+    let state = &wooper.state;
     let rows = ps();
-    let repos = crate::config::Reviewed::of(&whooper.values);
+    let repos = crate::config::Reviewed::of(&wooper.values);
     let reviews = status::recent_reviews(state, &repos)?;
     Ok(json!({
         "stuck": stuck(state, &reviews),
@@ -567,12 +567,12 @@ pub fn list(whooper: &crate::config::Whooper) -> Result<Value> {
     }))
 }
 
-/// What whooper processes --stop does with a running item (see stopping).
+/// What wooper processes --stop does with a running item (see stopping).
 #[derive(Debug, PartialEq)]
 enum Stopping {
-    /// Stops the review of the run, as whooper stop does.
+    /// Stops the review of the run, as wooper stop does.
     Review(String),
-    /// Stops the process tree of pid while ps says it runs command, such as whooper-sync; what names
+    /// Stops the process tree of pid while ps says it runs command, such as wooper-sync; what names
     /// it in the line printed.
     Process {
         pid: i64,
@@ -597,14 +597,14 @@ fn stopping(id: &str, item: Option<&Value>) -> std::result::Result<Stopping, Str
         )),
         "sync" => Ok(Stopping::Process {
             pid,
-            command: "whooper-sync",
+            command: "wooper-sync",
             what: "the sync".into(),
         }),
         "sandbox_run" => Ok(Stopping::Process {
             pid,
-            command: "whooper-sandbox",
+            command: "wooper-sandbox",
             what: format!(
-                "whooper sandbox run {}",
+                "wooper sandbox run {}",
                 item["detail"].as_str().unwrap_or_default()
             ),
         }),
@@ -612,7 +612,7 @@ fn stopping(id: &str, item: Option<&Value>) -> std::result::Result<Stopping, Str
             id.strip_prefix("keeper:").unwrap_or_default().to_string(),
         )),
         "run" => Err(
-            "whooper run runs while Prompting Time runs Whooper, so nothing was stopped; use Pause to start no new rounds"
+            "wooper run runs while Prompting Time runs Wooper, so nothing was stopped; use Pause to start no new rounds"
                 .into(),
         ),
         "round" => Err(
@@ -626,15 +626,15 @@ fn stopping(id: &str, item: Option<&Value>) -> std::result::Result<Stopping, Str
     }
 }
 
-/// whooper processes --stop <id>: stops the running item list shows with id now (stopping), and
+/// wooper processes --stop <id>: stops the running item list shows with id now (stopping), and
 /// prints what it did on one line.
-fn stop(whooper: &crate::config::Whooper, id: &str) -> Result<()> {
-    let state = &whooper.state;
+fn stop(wooper: &crate::config::Wooper, id: &str) -> Result<()> {
+    let state = &wooper.state;
     let listed = running(state, &ps());
     let item = listed.iter().find(|i| i["id"] == id);
     let stopping = match stopping(id, item) {
         Ok(stopping) => stopping,
-        Err(why) => crate::fail!("whooper-processes: {why}"),
+        Err(why) => crate::fail!("wooper-processes: {why}"),
     };
     match stopping {
         Stopping::Review(run_id) => println!("{}", crate::work::stop(state, &run_id)?),
@@ -643,28 +643,28 @@ fn stop(whooper: &crate::config::Whooper, id: &str) -> Result<()> {
             // since is never signalled.
             if !lock::runs(pid, command) {
                 crate::fail!(
-                    "whooper-processes: process {pid} no longer runs {what}, so nothing was stopped"
+                    "wooper-processes: process {pid} no longer runs {what}, so nothing was stopped"
                 );
             }
-            // A process in a group of its own, as whooper run starts its syncs, stops with its
-            // group; one in another's group, such as a check's whooper sandbox run in a step's
+            // A process in a group of its own, as wooper run starts its syncs, stops with its
+            // group; one in another's group, such as a check's wooper sandbox run in a step's
             // shell, by its own tree only (eevee_os::process::Tree).
             crate::proc::stop_tree(pid as i32);
             if lock::runs(pid, command) {
-                crate::fail!("whooper-processes: stopped {what}, process {pid}, but it still runs");
+                crate::fail!("wooper-processes: stopped {what}, process {pid}, but it still runs");
             }
             println!("stopped {what}, process {pid}");
         }
         Stopping::Sandbox(sandbox) => {
             let Some(record) = kept::read(state, &sandbox) else {
-                crate::fail!("whooper-processes: the sandbox {sandbox} is gone already");
+                crate::fail!("wooper-processes: the sandbox {sandbox} is gone already");
             };
             let kind = kept::str(&record, "kind").to_string();
             let users = kept::users(&record);
             if let Some(user) = users.first() {
                 let what = user["what"].as_str().filter(|w| !w.is_empty());
                 crate::fail!(
-                    "whooper-processes: the {kind} sandbox {sandbox} is in use by {}, so it wasn't deleted; its keeper deletes it once that ends and [review] sandbox_keep_minutes pass",
+                    "wooper-processes: the {kind} sandbox {sandbox} is in use by {}, so it wasn't deleted; its keeper deletes it once that ends and [review] sandbox_keep_minutes pass",
                     what.map_or_else(
                         || format!("process {}", user["pid"]),
                         |w| format!("{w}, process {}", user["pid"])
@@ -673,14 +673,14 @@ fn stop(whooper: &crate::config::Whooper, id: &str) -> Result<()> {
             }
             if !kept::delete_now(state, &sandbox, "you deleted it from the Processes tab") {
                 crate::fail!(
-                    "whooper-processes: the {kind} sandbox {sandbox} came into use or went, so it wasn't deleted"
+                    "wooper-processes: the {kind} sandbox {sandbox} came into use or went, so it wasn't deleted"
                 );
             }
             let line = format!(
                 "deleted the {kind} sandbox {sandbox} on {}",
                 kept::str(&record, "provider")
             );
-            kept::log(state, &format!("whooper processes: {line}"));
+            kept::log(state, &format!("wooper processes: {line}"));
             println!("{line}");
         }
     }
@@ -743,7 +743,7 @@ fn cleared_line(swept: &crate::clean::Swept, keepers: usize) -> String {
     }
 }
 
-/// whooper processes --clear: removes what left_behind lists, as a round's sweep would, and starts a
+/// wooper processes --clear: removes what left_behind lists, as a round's sweep would, and starts a
 /// keeper for each kept sandbox's record with no keeper; prints what it did on one line.
 fn clear(state: &Path) -> Result<()> {
     let records = keeperless(state, &ps());
@@ -760,17 +760,17 @@ fn clear(state: &Path) -> Result<()> {
     Ok(())
 }
 
-/// whooper processes [--json] | --stop <id> | --clear: prints list, as JSON with --json, else a line
+/// wooper processes [--json] | --stop <id> | --clear: prints list, as JSON with --json, else a line
 /// an item; or stops one running item (stop), or removes what was left behind (clear).
 pub fn command(as_json: bool, stop_id: Option<&str>, clear_all: bool) -> Result<()> {
-    let whooper = crate::config::Whooper::load()?;
+    let wooper = crate::config::Wooper::load()?;
     if let Some(id) = stop_id {
-        return stop(&whooper, id);
+        return stop(&wooper, id);
     }
     if clear_all {
-        return clear(&whooper.state);
+        return clear(&wooper.state);
     }
-    let listed = list(&whooper)?;
+    let listed = list(&wooper)?;
     if as_json {
         println!("{}", fsx::pretty(&listed));
         return Ok(());
@@ -813,26 +813,26 @@ mod tests {
     }
 
     #[test]
-    fn ps_lines_parse_into_rows_and_name_whoopers_commands() {
+    fn ps_lines_parse_into_rows_and_name_woopers_commands() {
         let rows = parse_ps(
-            "  101     1    1-02:03:04 /x/bin/whooper run\n\
-             202   101       05:06 /x/bin/whooper round\n\
+            "  101     1    1-02:03:04 /x/bin/wooper run\n\
+             202   101       05:06 /x/bin/wooper round\n\
              303   202       00:07 /usr/bin/git fetch origin\n\
              garbage\n",
         );
         assert_eq!(
             rows,
             [
-                row(101, 1, 93_784, "/x/bin/whooper run"),
-                row(202, 101, 306, "/x/bin/whooper round"),
+                row(101, 1, 93_784, "/x/bin/wooper run"),
+                row(202, 101, 306, "/x/bin/wooper round"),
                 row(303, 202, 7, "/usr/bin/git fetch origin"),
             ]
         );
-        assert_eq!(rows[0].whooper(), Some(("run", vec![])));
-        assert_eq!(rows[1].whooper(), Some(("round", vec![])));
-        assert_eq!(rows[2].whooper(), None);
-        let host = row(1, 1, 0, "/x/whooper chat-host");
-        assert_eq!(host.whooper(), Some(("chat-host", vec![])));
+        assert_eq!(rows[0].wooper(), Some(("run", vec![])));
+        assert_eq!(rows[1].wooper(), Some(("round", vec![])));
+        assert_eq!(rows[2].wooper(), None);
+        let host = row(1, 1, 0, "/x/wooper chat-host");
+        assert_eq!(host.wooper(), Some(("chat-host", vec![])));
     }
 
     /// A state folder with a run of example-org/widgets#12, and the run's ID.
@@ -879,22 +879,22 @@ mod tests {
         )
         .unwrap();
         let rows = [
-            row(20, 1, 50, "/x/whooper chat-host"),
-            row(16, 1, 600, "/x/whooper sandbox-keeper box"),
-            row(12, 11, 200, "/x/whooper review /s/item.json"),
-            row(11, 10, 400, "/x/whooper round"),
-            row(10, 1, 9_000, "/x/whooper run"),
-            row(17, 10, 5, "/x/whooper sync --no-start"),
+            row(20, 1, 50, "/x/wooper chat-host"),
+            row(16, 1, 600, "/x/wooper sandbox-keeper box"),
+            row(12, 11, 200, "/x/wooper review /s/item.json"),
+            row(11, 10, 400, "/x/wooper round"),
+            row(10, 1, 9_000, "/x/wooper run"),
+            row(17, 10, 5, "/x/wooper sync --no-start"),
             // A sync the page started, which this state's sync folder names.
-            row(18, 1, 5, "/x/whooper sync"),
+            row(18, 1, 5, "/x/wooper sync"),
             // Another state's: no record here names them.
-            row(30, 1, 9_000, "/x/whooper run"),
-            row(31, 1, 10, "/x/whooper review /t/item.json"),
-            row(32, 1, 10, "/x/whooper chat-host"),
-            row(33, 1, 10, "/x/whooper sandbox-keeper other"),
-            row(34, 1, 10, "/x/whooper status"),
+            row(30, 1, 9_000, "/x/wooper run"),
+            row(31, 1, 10, "/x/wooper review /t/item.json"),
+            row(32, 1, 10, "/x/wooper chat-host"),
+            row(33, 1, 10, "/x/wooper sandbox-keeper other"),
+            row(34, 1, 10, "/x/wooper status"),
             // While this state's sync holds its lock.
-            row(35, 1, 10, "/x/whooper sync"),
+            row(35, 1, 10, "/x/wooper sync"),
         ];
         fs::create_dir_all(crate::sync::folder(state).join("pids")).unwrap();
         fs::write(crate::sync::folder(state).join("pids/18"), "").unwrap();
@@ -1051,7 +1051,7 @@ mod tests {
             stopping("pid:7", Some(&item("sync", json!({})))),
             Ok(Stopping::Process {
                 pid: 7,
-                command: "whooper-sync",
+                command: "wooper-sync",
                 what: "the sync".into()
             })
         );
@@ -1062,8 +1062,8 @@ mod tests {
             ),
             Ok(Stopping::Process {
                 pid: 7,
-                command: "whooper-sandbox",
-                what: "whooper sandbox run make test".into()
+                command: "wooper-sandbox",
+                what: "wooper sandbox run make test".into()
             })
         );
         assert_eq!(
@@ -1129,7 +1129,7 @@ mod tests {
             )
             .unwrap();
         }
-        let rows = [row(5, 1, 10, "/x/whooper sandbox-keeper kept")];
+        let rows = [row(5, 1, 10, "/x/wooper sandbox-keeper kept")];
         let left = left_behind(state, &rows);
         let ids: Vec<&str> = left.iter().map(|i| i["id"].as_str().unwrap()).collect();
         assert_eq!(ids, ["lock:locks/example-org-widgets-12", "sandbox:alone"]);

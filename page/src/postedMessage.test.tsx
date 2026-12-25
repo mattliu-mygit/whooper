@@ -74,13 +74,13 @@ describe("the posted review's message", () => {
     expect(screen.queryByRole("textbox", { name: "Review message on GitHub" })).not.toBeInTheDocument();
   }, 30_000);
 
-  it("edits GitHub's version when the message changed there since Whooper posted it, and says so", async () => {
+  it("edits GitHub's version when the message changed there since Wooper posted it, and says so", async () => {
     const host = open("Looks good.");
     host.editOnGithub(RUN, "Looks good, after one fix on GitHub.");
     const section = await region();
     fireEvent.click(await enabled(() => within(section).getByRole("button", { name: "Edit message" })));
     expect(await editor()).toHaveValue("Looks good, after one fix on GitHub.");
-    expect(getStatus(section)).toHaveTextContent("Changed on GitHub since Whooper posted it. This is GitHub's version.");
+    expect(getStatus(section)).toHaveTextContent("Changed on GitHub since Wooper posted it. This is GitHub's version.");
   }, 30_000);
 
   it("closes the editor on Esc or Cancel, and stays open with the text when the confirmation is cancelled", async () => {
@@ -112,23 +112,23 @@ describe("the posted review's message", () => {
     const confirmEdit = vi.fn().mockResolvedValue(true);
     open("Looks good.", {
       confirmEdit,
-      refuse: (action) => (action === "edit-review-message" ? "whooper review-message: saving the message on GitHub failed: Validation Failed (HTTP 422)" : null),
+      refuse: (action) => (action === "edit-review-message" ? "wooper review-message: saving the message on GitHub failed: Validation Failed (HTTP 422)" : null),
     });
     const section = await region();
     fireEvent.click(await enabled(() => within(section).getByRole("button", { name: "Edit message" })));
     fireEvent.input(await editor(), { target: { value: "New." } });
     fireEvent.click(within(section).getByRole("button", { name: "Save" }));
-    expect(await within(section).findByRole("alert")).toHaveTextContent("Failed: whooper review-message: saving the message on GitHub failed: Validation Failed (HTTP 422)");
+    expect(await within(section).findByRole("alert")).toHaveTextContent("Failed: wooper review-message: saving the message on GitHub failed: Validation Failed (HTTP 422)");
     expect(await editor()).toHaveValue("New.");
   }, 30_000);
 
   it("says Failed: and opens no editor when GitHub's copy can't be read, as for a dismissed review", async () => {
     open("Looks good.", {
-      refuse: (action) => (action === "review-message" ? "whooper review-message: the review was dismissed on GitHub, so Whooper leaves its message as it is" : null),
+      refuse: (action) => (action === "review-message" ? "wooper review-message: the review was dismissed on GitHub, so Wooper leaves its message as it is" : null),
     });
     const section = await region();
     fireEvent.click(await enabled(() => within(section).getByRole("button", { name: "Edit message" })));
-    expect(await within(section).findByRole("alert")).toHaveTextContent("Failed: whooper review-message: the review was dismissed on GitHub");
+    expect(await within(section).findByRole("alert")).toHaveTextContent("Failed: wooper review-message: the review was dismissed on GitHub");
     expect(screen.queryByRole("textbox", { name: "Review message on GitHub" })).not.toBeInTheDocument();
   }, 30_000);
 

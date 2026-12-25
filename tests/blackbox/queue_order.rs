@@ -1,10 +1,10 @@
-//! Black-box tests of whooper queue move, the order the user sets for the reviews that wait to start:
+//! Black-box tests of wooper queue move, the order the user sets for the reviews that wait to start:
 //! a running round starts the PR the user moved up in its next free slot, while the running review
-//! goes on; whooper status lists the queue in the new order at once; the order never lets a review
+//! goes on; wooper status lists the queue in the new order at once; the order never lets a review
 //! past the [schedule] hours; and Start now takes its PR off the order. A review that waits for the
 //! next round, moved among the running round's queue, joins that round and starts there, unless a
-//! pause or the hours hold it back, which the move says. whooper unqueue takes a waiting review off
-//! the running round's queue, and whooper remove holds it back at that head in later rounds too.
+//! pause or the hours hold it back, which the move says. wooper unqueue takes a waiting review off
+//! the running round's queue, and wooper remove holds it back at that head in later rounds too.
 
 use std::fs;
 
@@ -39,7 +39,7 @@ fn name(pr: i64) -> String {
     format!("sample-org/plain-repo#{pr}")
 }
 
-fn order(w: &Whooper) -> Value {
+fn order(w: &Wooper) -> Value {
     fs::read_to_string(w.state.join("queue-order.json"))
         .map(|t| serde_json::from_str(&t).unwrap())
         .unwrap_or(Value::Null)
@@ -48,7 +48,7 @@ fn order(w: &Whooper) -> Value {
 #[test]
 fn a_running_round_starts_the_pr_moved_to_the_top_in_its_next_free_slot_and_the_running_review_goes_on()
  {
-    let w = Whooper::new();
+    let w = Wooper::new();
     let agents = w.root().join("agents");
     // One review at a time of PRs 12 to 15, which GitHub requests in that order. Each runs until the
     // gate opens, so PR 12's runs through the moves however slowly a loaded Mac runs them.
@@ -65,7 +65,7 @@ fn a_running_round_starts_the_pr_moved_to_the_top_in_its_next_free_slot_and_the_
         moved,
         json!({"pr": name(15), "queued": [name(15), name(13), name(14)], "pulled": false})
     );
-    // whooper status gives the new order at once, with how many wait ahead of each.
+    // wooper status gives the new order at once, with how many wait ahead of each.
     let status = w.status();
     assert_eq!(
         queue(&status),
@@ -81,7 +81,7 @@ fn a_running_round_starts_the_pr_moved_to_the_top_in_its_next_free_slot_and_the_
     assert_eq!(
         String::from_utf8_lossy(&refused.stderr),
         format!(
-            "whooper queue move: {} has no review waiting to start; whooper status lists those under queued\n",
+            "wooper queue move: {} has no review waiting to start; wooper status lists those under queued\n",
             name(12)
         )
     );
@@ -109,7 +109,7 @@ fn a_running_round_starts_the_pr_moved_to_the_top_in_its_next_free_slot_and_the_
 
 #[test]
 fn the_order_never_lets_a_review_past_the_hours_and_start_now_takes_its_pr_off() {
-    let w = Whooper::new();
+    let w = Wooper::new();
     let agents = w.root().join("agents");
     let head = fake_prs(&w, &[12, 13, 14], 2, &counted(&agents, 0.2));
     // No poll lists them; the recheck list holds a review of each.
@@ -178,7 +178,7 @@ fn the_order_never_lets_a_review_past_the_hours_and_start_now_takes_its_pr_off()
 /// exists, so the round runs on while a test moves the reviews that wait.
 fn held_review(folder: &std::path::Path) -> String {
     format!(
-        "{}\ncase \"$WHOOPER_RUN_ID\" in *-12) while [ ! -e '{}/go' ]; do sleep 0.1; done ;; esac",
+        "{}\ncase \"$WOOPER_RUN_ID\" in *-12) while [ ! -e '{}/go' ]; do sleep 0.1; done ;; esac",
         counted(folder, 0.2),
         folder.display()
     )
@@ -186,8 +186,8 @@ fn held_review(folder: &std::path::Path) -> String {
 
 /// A round runs PR 12's review, which runs until <root>/agents/go exists, one review at a time, with
 /// PR 13, a GitHub request, waiting in its queue; then a sync queues re-reviews of prs on the recheck
-/// list, which wait for the next round. Returns whooper run and its log.
-fn round_with_later_reviews(w: &Whooper, prs: &[i64]) -> (Started, std::path::PathBuf) {
+/// list, which wait for the next round. Returns wooper run and its log.
+fn round_with_later_reviews(w: &Wooper, prs: &[i64]) -> (Started, std::path::PathBuf) {
     let agents = w.root().join("agents");
     let all: Vec<i64> = [12, 13].iter().chain(prs).copied().collect();
     let head = fake_prs(w, &all, 1, &held_review(&agents));
@@ -219,7 +219,7 @@ fn round_with_later_reviews(w: &Whooper, prs: &[i64]) -> (Started, std::path::Pa
 #[test]
 fn a_next_round_review_moved_to_the_top_of_the_running_rounds_queue_joins_the_round_and_starts_next()
  {
-    let w = Whooper::new();
+    let w = Wooper::new();
     let (_run, log) = round_with_later_reviews(&w, &[14]);
     assert_eq!(
         queue(&w.status()),
@@ -267,7 +267,7 @@ fn a_next_round_review_moved_to_the_top_of_the_running_rounds_queue_joins_the_ro
 
 #[test]
 fn a_later_review_that_a_pause_or_the_hours_hold_back_stays_out_of_the_running_round() {
-    let w = Whooper::new();
+    let w = Wooper::new();
     let (_run, log) = round_with_later_reviews(&w, &[14]);
     let before = vec![
         entry(13, "this-round", "waits", 0),
@@ -281,18 +281,18 @@ fn a_later_review_that_a_pause_or_the_hours_hold_back_stays_out_of_the_running_r
     };
     let why = |pr: i64, why: &str| {
         format!(
-            "whooper queue move: {} can't start this round: {why}\n",
+            "wooper queue move: {} can't start this round: {why}\n",
             name(pr)
         )
     };
     w.ok(&["pause"]);
-    assert_eq!(refused(14), why(14, "Whooper is paused"));
+    assert_eq!(refused(14), why(14, "Wooper is paused"));
     w.ok(&["resume"]);
     outside_hours(&w);
     let message = refused(14);
     assert!(
         message.starts_with(&format!(
-            "whooper queue move: {} can't start this round: outside review days (",
+            "wooper queue move: {} can't start this round: outside review days (",
             name(14)
         )),
         "{message}"
@@ -309,7 +309,7 @@ fn a_later_review_that_a_pause_or_the_hours_hold_back_stays_out_of_the_running_r
 
 #[test]
 fn unqueue_takes_a_review_off_the_running_rounds_queue_and_remove_also_holds_back_its_head() {
-    let w = Whooper::new();
+    let w = Wooper::new();
     let agents = w.root().join("agents");
     let gate = w.root().join("gate");
     fake_prs(&w, &[12, 13, 14], 1, &gated(&agents, &gate));
@@ -325,7 +325,7 @@ fn unqueue_takes_a_review_off_the_running_rounds_queue_and_remove_also_holds_bac
             name(13)
         )
     );
-    // whooper status no longer lists it, at once.
+    // wooper status no longer lists it, at once.
     assert_eq!(
         queue(&w.status()),
         vec![entry(14, "this-round", "waits", 0)]
@@ -344,7 +344,7 @@ fn unqueue_takes_a_review_off_the_running_rounds_queue_and_remove_also_holds_bac
         assert_eq!(
             String::from_utf8_lossy(&refused.stderr),
             format!(
-                "whooper-unqueue: {} has no review waiting to start; whooper status lists those under queued\n",
+                "wooper-unqueue: {} has no review waiting to start; wooper status lists those under queued\n",
                 name(pr)
             )
         );

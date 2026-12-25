@@ -45,45 +45,45 @@ import {
   type UserStart,
   type StatusReview,
   type StatusWithReviews,
-  type WhooperStatus,
+  type WooperStatus,
 } from "./protocol";
 import { commentLabel, startWords } from "./text";
 
-// A stand-in for Whooper behind Ditto's fake Prompting Time (createFakeHost), for development
+// A stand-in for Wooper behind Ditto's fake Prompting Time (createFakeHost), for development
 // (dev/index.html) and the page's tests. It runs the page's calls of the manifest's actions on the
-// invented reviews in fixtures.ts the way Whooper's commands would: drafts change by whooper-draft's
-// rules and refusals, a submit builds whooper-submit's request, which Prompting Time's confirmation
-// shows, or is refused as whooper-submit refuses a comment outside the diff, an unsafe approval, or
-// an @-mention, an ask answers at once, settings save by whooper-settings set's checks and refusals,
+// invented reviews in fixtures.ts the way Wooper's commands would: drafts change by wooper-draft's
+// rules and refusals, a submit builds wooper-submit's request, which Prompting Time's confirmation
+// shows, or is refused as wooper-submit refuses a comment outside the diff, an unsafe approval, or
+// an @-mention, an ask answers at once, settings save by wooper-settings set's checks and refusals,
 // and park, remove, rerun, pause, and resume change what status, reviews, and show-review print,
 // after which it says which files changed; given --item for several reviews, they act on each and
-// print each one's result, as Whooper does. Ditto's host does what Prompting Time does: it refuses
+// print each one's result, as Wooper does. Ditto's host does what Prompting Time does: it refuses
 // an action the manifest does not declare, a call past the argument limits, and a URL or file the
 // manifest's page.open_urls or page.open_files doesn't allow, and runs a confirm action's --print
-// before the confirmation. It reaches no Whooper, GitHub, or model.
+// before the confirmation. It reaches no Wooper, GitHub, or model.
 
 export interface FakeHostOptions {
-  /** Prompting Time's confirmation: gets the text it would show for the request whooper-submit
+  /** Prompting Time's confirmation: gets the text it would show for the request wooper-submit
    * --print wrote, and returns whether the user confirmed. Without it every submit is cancelled. A
-   * request whooper-submit --print refuses never reaches it. */
+   * request wooper-submit --print refuses never reaches it. */
   confirmSubmit?: (text: string) => boolean | Promise<boolean>;
-  /** Why whooper-submit --with-fixes won't push the fixes at all, as for a fork whose author doesn't
+  /** Why wooper-submit --with-fixes won't push the fixes at all, as for a fork whose author doesn't
    * let maintainers push to it; then the fixed comments address nothing. Without it the fixes push. */
   wontPush?: string;
   /** Prompting Time's confirmation of an edit of the posted review's message: gets the text it would
-   * show for the request whooper review-message edit --print wrote, and returns whether the user
+   * show for the request wooper review-message edit --print wrote, and returns whether the user
    * confirmed. Without it every edit is cancelled. */
   confirmEdit?: (text: string) => boolean | Promise<boolean>;
   /** Prompting Time's confirmation of a comment on the PR: gets the text it would show for the
-   * request whooper review-message comment --print wrote, and returns whether the user confirmed.
+   * request wooper review-message comment --print wrote, and returns whether the user confirmed.
    * Without it every comment is cancelled. */
   confirmComment?: (text: string) => boolean | Promise<boolean>;
   /** Prompting Time's confirmation of an answer to an approval a review's agent waits on
-   * (answer-approval): gets the text it would show for the request whooper approval --print wrote, and
+   * (answer-approval): gets the text it would show for the request wooper approval --print wrote, and
    * returns whether the user confirmed. Without it every answer is cancelled. */
   confirmApproval?: (text: string) => boolean | Promise<boolean>;
   /** Prompting Time's confirmation of an approval or a withdrawal of one (approve-review,
-   * withdraw-approval): gets the text it would show for the request whooper review-decision --print
+   * withdraw-approval): gets the text it would show for the request wooper review-decision --print
    * wrote, and returns whether the user confirmed. Without it every change is cancelled. */
   confirmDecision?: (text: string) => boolean | Promise<boolean>;
   /** The PR's head on GitHub, by run, which review-decision reads and an approval approves; without
@@ -93,9 +93,9 @@ export interface FakeHostOptions {
    * rights to Repository.", after which withdraw-approval requests changes instead; without it
    * GitHub dismisses it. */
   dismissRefused?: string;
-  /** GitHub's answer to a confirmed submit, after whooper-submit claimed submit.json, saying posting,
+  /** GitHub's answer to a confirmed submit, after wooper-submit claimed submit.json, saying posting,
    * which the page hears of as a changed file: resolves once it posted, or rejects with why posting
-   * failed, after which the claim is gone as whooper-submit deletes it; without it, it posts at once. */
+   * failed, after which the claim is gone as wooper-submit deletes it; without it, it posts at once. */
   post?: (runId: string) => Promise<void> | void;
   /** The route the host opens once the page is ready, as when the user opened a row in Prompting Time. */
   openOnReady?: string;
@@ -104,67 +104,67 @@ export interface FakeHostOptions {
   /** Top-level fields of what show-review prints, by run ID, that replace the fixture's, as a test's
    * variation of a review, such as one without connections. */
   shown?: Record<string, Partial<Shown>>;
-  /** What whooper show --capture prints for each side of a capture's frame, by
+  /** What wooper show --capture prints for each side of a capture's frame, by
    * "<run-id>/<capture>/<frame>/<side>"; a side it leaves out has no file. */
   captureSides?: Record<string, CaptureSide>;
-  /** The lines of path at run runId's head, which whooper show --file prints from; without it, the
+  /** The lines of path at run runId's head, which wooper show --file prints from; without it, the
    * patch's lines and invented ones between them. */
   fileLines?: (runId: string, path: string) => string[];
   /** Top-level fields of what status prints that replace the fixture's, as a test's variation of the
-   * status, such as an older Whooper's without rounds_by_day. Its reviews and items are every review
-   * whooper-reviews lists; status, as Whooper's, lists at most 50 items. */
+   * status, such as an older Wooper's without rounds_by_day. Its reviews and items are every review
+   * wooper-reviews lists; status, as Wooper's, lists at most 50 items. */
   status?: Partial<StatusWithReviews>;
-  /** Parts of what whooper processes prints that replace the fixture's (fixtures.processes); the
+  /** Parts of what wooper processes prints that replace the fixture's (fixtures.processes); the
    * status's stuck counts its stuck items unless `status` sets it. */
   processes?: Partial<Processes>;
-  /** What whooper-settings get prints, in place of the fixture's settings. */
+  /** What wooper-settings get prints, in place of the fixture's settings. */
   settings?: Record<string, unknown>;
   /** The runs whose PRs the fake check's sync finds merged, which puts their reviews in Done. */
   syncMerged?: string[];
-  /** What whooper check prints once its round started the reviews that may start; "Nothing new to
+  /** What wooper check prints once its round started the reviews that may start; "Nothing new to
    * review" without it. */
   checked?: string;
   /** What the page's check of run `runId`'s PR head (sync --run) finds: fields of what show-review
    * prints from then on, such as a since_impact, or null for a check that reads no PR, as for an
    * earlier review. Without it, every check reads no PR. */
   checkHead?: (runId: string) => Partial<Shown> | null;
-  /** The error a call of action with args fails with instead of running, as whooper-rerun's when gh
+  /** The error a call of action with args fails with instead of running, as wooper-rerun's when gh
    * can't reach GitHub; null runs it. For park, remove, and rerun it is asked for each run, with the
    * run ID first, as for a call that names one run. */
   refuse?: (action: string, args: string[]) => string | null;
   /** What a call of action with args waits for before it runs, as a slow command keeps the page
    * waiting; undefined runs it at once. */
   wait?: (action: string, args: string[]) => Promise<void> | undefined;
-  /** Whether whooper show leaves each review's diff out and lists its files, as for a diff.patch over
+  /** Whether wooper show leaves each review's diff out and lists its files, as for a diff.patch over
    * 256 KiB, so the page reads them with --diff. */
   splitDiffs?: boolean;
   /** Whether a chat's turn about `text` asks for an approval, "Run make test", before it answers. */
   chatApproval?: (text: string) => boolean;
-  /** What whooper explain-code saves for `name` in path; a canned explanation without it. */
+  /** What wooper explain-code saves for `name` in path; a canned explanation without it. */
   codeExplanation?: (path: string, name: string) => CodeExplanation;
   /** What a chat's agent answers to a message, with the arguments after it; without it, a sentence
    * that names the message. */
   answer?: (question: string, args: string[]) => string;
-  /** What whooper request finds for text, in place of the fake's own: the invented stack of
+  /** What wooper request finds for text, in place of the fake's own: the invented stack of
    * fixtures.requestStack for a reference to one of its PRs or a description that says stack or ledger,
    * and the merged fixtures.mergedRequest for #290. */
   request?: (text: string) => RequestedPr[];
   /** Opens a URL the page may open, as Prompting Time hands it to the user's browser; without it the
    * fake host only records it in `opened`. */
   openUrl?: (url: string) => void;
-  /** What Prompting Time answers when the page asks it to start whooper-run: null once it runs, else
+  /** What Prompting Time answers when the page asks it to start wooper-run: null once it runs, else
    * why it did not start it, such as a missing program. Without it, null. */
   start?: () => string | null;
-  /** How the fake whooper run starts a review the user queued, which the fake never runs: started,
+  /** How the fake wooper run starts a review the user queued, which the fake never runs: started,
    * whose row then says it starts, or waits for a slot behind `ahead` others; unless paused, which
    * holds every one. Without it each waits behind none. */
   userStart?: { start: "started" | "waits"; ahead?: number };
-  /** The stacks whooper reviews gives with the reviews, every PR of each, those its reviews' saved
-   * stacks know beyond the list's; without it, none, as from an older Whooper. */
+  /** The stacks wooper reviews gives with the reviews, every PR of each, those its reviews' saved
+   * stacks know beyond the list's; without it, none, as from an older Wooper. */
   stacks?: ReviewList["stacks"];
 }
 
-/** The angles whooper swarm's agents take, in order (src/swarm.rs). */
+/** The angles wooper swarm's agents take, in order (src/swarm.rs). */
 const SWARM_ANGLES: SwarmAngle[] = [
   { angle: "inputs", title: "Edge-case inputs" },
   { angle: "failures", title: "Failure paths" },
@@ -174,22 +174,22 @@ const SWARM_ANGLES: SwarmAngle[] = [
   { angle: "tests", title: "The PR's own tests" },
 ];
 
-/** The state folder whose files the fake whooper show names, as ~/.local/state/whooper. */
-export const FAKE_STATE = "/fake-home/.local/state/whooper";
+/** The state folder whose files the fake wooper show names, as ~/.local/state/wooper. */
+export const FAKE_STATE = "/fake-home/.local/state/wooper";
 
-/** The extension Whooper saves an image type with, as src/description.rs names its files. */
+/** The extension Wooper saves an image type with, as src/description.rs names its files. */
 const EXTENSIONS: Record<string, string> = { "image/png": "png", "image/jpeg": "jpg", "image/gif": "gif", "image/webp": "webp", "image/avif": "avif", "image/svg+xml": "svg" };
 
-/** The groups whose reviews wait on the user, which whooper-reviews lists however old. */
+/** The groups whose reviews wait on the user, which wooper-reviews lists however old. */
 const NEEDS_YOU = new Set(manifest.status.groups.filter((group) => group.needs_you).map((group) => group.id));
 
 /** Status format 2 lists at most this many items. */
 const STATUS_ITEMS = 50;
 
-/** Whooper's comment marker and the message of an approval left without one (lib/whooper.py). */
+/** Wooper's comment marker and the message of an approval left without one (lib/wooper.py). */
 const VETTED = "AI comment (vetted)";
 const PRE_APPROVAL = "Pre-approving to unblock";
-/** Stands in for whooper-submit's @-mention rule (mentions in src/submit.rs), close enough for the
+/** Stands in for wooper-submit's @-mention rule (mentions in src/submit.rs), close enough for the
  * fixtures: it skips no code and takes every handle for a user or team that exists. The page itself
  * never looks for mentions. */
 const MENTION = /(?<![\w.@/])@[A-Za-z0-9][A-Za-z0-9-]*(?:\/[A-Za-z0-9_-]+)?/g;
@@ -237,7 +237,7 @@ function concerns(result: FindingsResult, choices?: Drafts, fixed: string[] = []
   return lines;
 }
 
-/** The drafts whooper-draft prints before any change (read_drafts in src/submit.rs): every finding on a
+/** The drafts wooper-draft prints before any change (read_drafts in src/submit.rs): every finding on a
  * line of the diff included, as an approval for a safe run and a comment for any other. */
 function firstDrafts(result: FindingsResult): Drafts {
   const findings = Object.fromEntries([...result.findings.filter((f) => f.in_diff), ...(result.thread_replies ?? [])].map((f) => [f.id, { included: true }]));
@@ -253,7 +253,7 @@ interface SchemaNode {
   exclusiveMinimum?: number;
 }
 
-/** check_schema in lib/whooper.py, for the keywords schemas/settings.json uses: the first place value
+/** check_schema in lib/wooper.py, for the keywords schemas/settings.json uses: the first place value
  * breaks node, in its words. */
 function schemaProblem(value: unknown, node: SchemaNode, where: string): string | null {
   const types: Record<string, (v: unknown) => boolean> = {
@@ -283,17 +283,17 @@ function schemaProblem(value: unknown, node: SchemaNode, where: string): string 
   return null;
 }
 
-/** write_settings in lib/whooper.py: the settings with the given JSON's merged in, or its refusal:
- * values that break the schema, or a schedule whooper-run could not follow. */
+/** write_settings in lib/wooper.py: the settings with the given JSON's merged in, or its refusal:
+ * values that break the schema, or a schedule wooper-run could not follow. */
 function saveSettings(current: Record<string, unknown>, json: string): Record<string, unknown> {
   let values: unknown;
   try {
     values = JSON.parse(json);
   } catch (e) {
-    throw new Error(`whooper-settings: the values are not JSON: ${(e as Error).message}`);
+    throw new Error(`wooper-settings: the values are not JSON: ${(e as Error).message}`);
   }
   const problem = schemaProblem(values, settingsSchema as SchemaNode, "settings");
-  if (problem) throw new Error(`whooper-settings: ${problem}`);
+  if (problem) throw new Error(`wooper-settings: ${problem}`);
   const merge = (table: Record<string, unknown>, changes: Record<string, unknown>) => {
     for (const [key, value] of Object.entries(changes))
       if (typeof value === "object" && value !== null && !Array.isArray(value)) merge((table[key] ??= {}) as Record<string, unknown>, value as Record<string, unknown>);
@@ -304,9 +304,9 @@ function saveSettings(current: Record<string, unknown>, json: string): Record<st
   const schedule = merged.schedule as { start: string; end: string; days: string[] };
   const minutes = (time: string) => (/^\d{1,2}:\d{1,2}$/.test(time) ? Number(time.split(":")[0]) * 60 + Number(time.split(":")[1]) : NaN);
   if (Number.isNaN(minutes(schedule.start)) || Number.isNaN(minutes(schedule.end)))
-    throw new Error('whooper: [schedule] start and end take a 24-hour time such as "18:00"; see config.toml');
+    throw new Error('wooper: [schedule] start and end take a 24-hour time such as "18:00"; see config.toml');
   if (schedule.days.length === 0 || minutes(schedule.start) >= minutes(schedule.end))
-    throw new Error("whooper: [schedule] needs at least one day and an end after its start; see config.toml");
+    throw new Error("wooper: [schedule] needs at least one day and an end after its start; see config.toml");
   return merged;
 }
 
@@ -322,7 +322,7 @@ const CONFIRMS: Record<string, "confirmSubmit" | "confirmEdit" | "confirmComment
 };
 
 
-/** How many of a chat's newest items whooper show sends, as eevee-chat's WINDOW_DEFAULT. */
+/** How many of a chat's newest items wooper show sends, as eevee-chat's WINDOW_DEFAULT. */
 const WINDOW_DEFAULT = 80;
 /** The chat with only a window of its items, as eevee-chat's read_window gives it: the newest `limit`,
  * or the newest `limit` before seq `before`. */
@@ -338,7 +338,7 @@ function windowed(chat: AskChat, limit: number, before?: number): AskChat {
     chat: { ...chat.chat, items: items.slice(first, end), first_seq: first, has_older: first > 0, has_newer: end < items.length, total: items.length },
   };
 }
-export function createFakeWhooper(options: FakeHostOptions = {}) {
+export function createFakeWooper(options: FakeHostOptions = {}) {
   // A test's findings and drafts stand for the run's own, which drafts and submits read too.
   const records = new Map(
     fixtures.reviewRecords().map((record) => {
@@ -349,25 +349,25 @@ export function createFakeWhooper(options: FakeHostOptions = {}) {
   const drafts = new Map<string, Drafts>();
   /** The steps of a running review that stepReview wrote. */
   const activities = new Map<string, ActivityStep[]>();
-  /** Each run's captures since whooper capture started one, which replace those options.shown gives. */
+  /** Each run's captures since wooper capture started one, which replace those options.shown gives. */
   const captures = new Map<string, Capture[]>();
-  /** Each run's fixes since whooper fixes started a job, which replace those options.shown gives. */
+  /** Each run's fixes since wooper fixes started a job, which replace those options.shown gives. */
   const fixes = new Map<string, Fixes>();
-  // whooper explain-code's records by run, oldest first.
+  // wooper explain-code's records by run, oldest first.
   const codeExplains = new Map<string, CodeExplainRecord[]>();
-  /** Each run's Ask conversations on eevee-chat, which whooper ask starts. */
+  /** Each run's Ask conversations on eevee-chat, which wooper ask starts. */
   const chats = new Map<string, AskChat[]>();
   function chatsOf(runId: string): AskChat[] {
     if (!chats.has(runId)) chats.set(runId, structuredClone(options.shown?.[runId]?.chats ?? []));
     return chats.get(runId)!;
   }
-  /** The runs whooper stop stopped. */
+  /** The runs wooper stop stopped. */
   const stopped = new Set<string>();
   const submitted = new Map<string, string>();
   /** The event and message each submit posted, by run. */
   const postedRequests = new Map<string, { event: "APPROVE" | "COMMENT"; body: string }>();
   /** submit.json of each run whose submit pushed the fixes and failed to post the review, once
-   * whooper submit --post-only posted it or --posted-by-hand recorded that the user did, by run. */
+   * wooper submit --post-only posted it or --posted-by-hand recorded that the user did, by run. */
   const unpostedEnded = new Map<string, Submitted>();
   /** GitHub's copy of each posted review's message, once the fake read or changed it, by run. */
   const github = new Map<string, string>();
@@ -380,13 +380,13 @@ export function createFakeWhooper(options: FakeHostOptions = {}) {
   /** The runs whose submit claimed submit.json and posts. */
   const posting = new Set<string>();
   // The reviews the status starts with parked, done, or removed stay so until the page undoes it. As
-  // Whooper's intent.json, a park and a mark as done hold the PR, owner/repo#12, whichever of its runs
+  // Wooper's intent.json, a park and a mark as done hold the PR, owner/repo#12, whichever of its runs
   // was named; the fake marks a removal on the run.
   const start = { ...fixtures.status(), ...options.status }.reviews;
   const prOf = (review: { repo: string | null; pr: number | null }) => `${review.repo}#${review.pr}`;
-  /** The PRs the page parked (whooper park). */
+  /** The PRs the page parked (wooper park). */
   const parked = new Set(start.filter((review) => review.hold === "parked").map(prOf));
-  /** The PRs the page marked done (whooper done), which the fake holds at every head. */
+  /** The PRs the page marked done (wooper done), which the fake holds at every head. */
   const done = new Set(start.filter((review) => review.hold === "done").map(prOf));
   const removed = new Set(start.filter((review) => review.removed_by_user).map((review) => review.run_id));
   /** The runs whose PRs the fake check's sync found merged. */
@@ -399,30 +399,30 @@ export function createFakeWhooper(options: FakeHostOptions = {}) {
   const startsAsked = new Set<string>();
   /** What the page's Refresh read of each run's PR, which replaces the fixture's pr_details. */
   const readDetails = new Map<string, PrDetails>();
-  let lastSync: WhooperStatus["sync"] | undefined;
+  let lastSync: WooperStatus["sync"] | undefined;
   /** What each run's check of its PR head found, which show-review prints from then on. */
   const headFound = new Map<string, Partial<Shown>>();
   let paused = false;
-  /** The reviews whooper request queued, by owner/repo#n, which the fake never starts. */
+  /** The reviews wooper request queued, by owner/repo#n, which the fake never starts. */
   const requested = new Map<string, QueuedRequest>();
-  /** The step of the round the page's check started, while it runs, as whooper-status gives it. */
+  /** The step of the round the page's check started, while it runs, as wooper-status gives it. */
   let roundStep: RoundStep | null = null;
 
-  /** How the fake whooper run starts a review the user queued now (userStart), as status words it. */
+  /** How the fake wooper run starts a review the user queued now (userStart), as status words it. */
   const userStart = (): { start: UserStart; ahead: number } => {
     if (paused) return { start: "paused", ahead: 0 };
     const how = options.userStart ?? { start: "waits" };
     return how.start === "started" ? { start: "starting", ahead: 0 } : { start: "waits", ahead: how.ahead ?? 0 };
   };
-  /** What whooper rerun or whooper request prints of how a review it queued starts. */
+  /** What wooper rerun or wooper request prints of how a review it queued starts. */
   const startedLine = () => {
     const { start, ahead } = userStart();
     if (start === "starting") return { word: "started" as const, tail: "" };
-    if (start === "paused") return { word: "paused" as const, tail: "; Whooper is paused, and whooper resume starts it" };
+    if (start === "paused") return { word: "paused" as const, tail: "; Wooper is paused, and wooper resume starts it" };
     return { word: "waits" as const, tail: `; it starts when a review finishes${ahead > 0 ? ` (${ahead} ahead)` : ""}`, ahead };
   };
 
-  /** What whooper request prints for text, and with --queue queues each --pick, or each selected PR. */
+  /** What wooper request prints for text, and with --queue queues each --pick, or each selected PR. */
   function request(args: string[]): RequestResult {
     // The text may follow "--", as the page's Find sends it.
     const text = (args[0] === "--" ? args[1] : args[0]) ?? "";
@@ -434,10 +434,10 @@ export function createFakeWhooper(options: FakeHostOptions = {}) {
       const stack = fixtures.requestStack();
       if (refs.length > 0) {
         if (refs.some((pr) => stack.some((p) => p.pr === pr))) return stack;
-        throw new Error(`whooper-request: found no pull requests for “${text}”: example-org/widgets#${refs[0]}: GitHub has no such pull request`);
+        throw new Error(`wooper-request: found no pull requests for “${text}”: example-org/widgets#${refs[0]}: GitHub has no such pull request`);
       }
       if (/stack|ledger/i.test(text)) return stack;
-      throw new Error(`whooper-request: the agent found no pull requests for “${text}”: none: no open pull request fits`);
+      throw new Error(`wooper-request: the agent found no pull requests for “${text}”: none: no open pull request fits`);
     };
     const prs = options.request?.(text) ?? own();
     const ref = (pr: RequestedPr) => `${pr.repo}#${pr.pr}`;
@@ -451,7 +451,7 @@ export function createFakeWhooper(options: FakeHostOptions = {}) {
       }
       if (!queue) continue;
       const chosen = picks.length > 0 ? picks.includes(ref(pr)) : pr.selected;
-      // A pick it can't queue says why, and the others queue, as Whooper's do.
+      // A pick it can't queue says why, and the others queue, as Wooper's do.
       if (chosen && !pr.queueable) refused.push(`${ref(pr)} can't be queued: ${pr.notes.join("; ")}`);
       pr.queued = chosen && pr.queueable;
       if (!pr.queued) continue;
@@ -476,7 +476,7 @@ export function createFakeWhooper(options: FakeHostOptions = {}) {
         stack_words: pr.stack.size > 1 ? `${pr.stack.position} of ${pr.stack.size} in stack` : null,
       });
     }
-    // As whooper-reviews finds them, the queued PRs of one request that link by branch are a stack
+    // As wooper-reviews finds them, the queued PRs of one request that link by branch are a stack
     // among the list's PRs; the fake takes those it queues now, bottom first, as one.
     const chain = prs.filter((pr) => pr.queued);
     if (chain.length > 1) {
@@ -491,13 +491,13 @@ export function createFakeWhooper(options: FakeHostOptions = {}) {
         };
       });
     }
-    if (queue && queued === 0 && refused.length > 0) throw new Error(`whooper-request: ${refused.join("; ")}`);
+    if (queue && queued === 0 && refused.length > 0) throw new Error(`wooper-request: ${refused.join("; ")}`);
     if (queue) changed(prs.filter((pr) => pr.queued).map((pr) => `rechecks/${pr.repo.replace("/", "-")}-${pr.pr}.json`));
     const resolved = refs.length > 0 ? "refs" : "agent";
     return { format: 1, text: text.trim(), resolved_by: resolved, prs, notes: refused, ...(queue ? { queued, started } : {}) };
   }
   let settings = options.settings ?? fixtures.settings();
-  /** The exit code of each submit whooper-submit --print refused, in order. */
+  /** The exit code of each submit wooper-submit --print refused, in order. */
   const refusals: number[] = [];
   /** How many of the page's calls run now, and the most that ran at once. */
   let inFlight = 0;
@@ -541,7 +541,7 @@ export function createFakeWhooper(options: FakeHostOptions = {}) {
   });
   const post = link.send;
 
-  function record(runId: string, command = "whooper-show") {
+  function record(runId: string, command = "wooper-show") {
     const found = records.get(runId);
     if (!found) throw new Error(`${command}: no run ${runId} in the state folder's runs`);
     return found;
@@ -563,26 +563,26 @@ export function createFakeWhooper(options: FakeHostOptions = {}) {
     return findings;
   }
 
-  function draftsOf(runId: string, command = "whooper-draft"): Drafts {
+  function draftsOf(runId: string, command = "wooper-draft"): Drafts {
     if (!drafts.has(runId)) drafts.set(runId, structuredClone(record(runId, command).drafts ?? firstDrafts(findingsOf(runId, command))));
     return drafts.get(runId)!;
   }
 
-  /** The failed cleanups whooper cleanup ran again, which succeeded. */
+  /** The failed cleanups wooper cleanup ran again, which succeeded. */
   const cleaned = new Set<string>();
-  /** The checkout folders whose pending teardown script whooper cleanup --pending ran. */
+  /** The checkout folders whose pending teardown script wooper cleanup --pending ran. */
   const tornDown = new Set<string>();
-  /** The processes whooper processes --stop stopped, by their IDs in the list. */
+  /** The processes wooper processes --stop stopped, by their IDs in the list. */
   const stoppedProcesses = new Set<string>();
-  /** Whether whooper processes --clear removed what was left behind. */
+  /** Whether wooper processes --clear removed what was left behind. */
   let leftCleared = false;
 
-  /** What bin/whooper status prints, with the user's marks and submissions since: no reviews, which
-   * whooper reviews and show --versions give, and the reviews a cause holds back in cause_reviews. */
-  function status(): WhooperStatus {
+  /** What bin/wooper status prints, with the user's marks and submissions since: no reviews, which
+   * wooper reviews and show --versions give, and the reviews a cause holds back in cause_reviews. */
+  function status(): WooperStatus {
     const { reviews, ...all } = marked();
     const seen = new Set<string>();
-    // As whooper status's cause_reviews: each PR's, or local branch's, newest review that waits or
+    // As wooper status's cause_reviews: each PR's, or local branch's, newest review that waits or
     // failed at a cause, unless the user removed, posted, parked, or marked it done.
     const atCause = reviews.filter((review) => {
       const key = review.local ? `${review.repo} ${review.local.path} ${review.local.branch}` : `${review.repo}#${review.pr}`;
@@ -599,7 +599,7 @@ export function createFakeWhooper(options: FakeHostOptions = {}) {
     };
   }
 
-  /** What whooper show <run> --versions prints: every review of the run's PR, or of its checkout's
+  /** What wooper show <run> --versions prints: every review of the run's PR, or of its checkout's
    * branch for local work, newest first, with no stack. */
   function versionsOf(runId: string): { versions: StatusReview[] } {
     const reviews = marked().reviews;
@@ -610,8 +610,8 @@ export function createFakeWhooper(options: FakeHostOptions = {}) {
     return { versions: reviews.filter(same).map((review) => ({ ...review, stack: null })) };
   }
 
-  /** What bin/whooper processes --json prints, without what the page's buttons ended since: the failed
-   * cleanups whooper cleanup ran again, the pending ones it ran, the unposted reviews posted or marked
+  /** What bin/wooper processes --json prints, without what the page's buttons ended since: the failed
+   * cleanups wooper cleanup ran again, the pending ones it ran, the unposted reviews posted or marked
    * posted, the processes stopped, with the stalled reviews among them, and what --clear removed. */
   function processes(): Processes {
     const listed: Processes = { ...fixtures.processes(), ...structuredClone(options.processes) };
@@ -634,7 +634,7 @@ export function createFakeWhooper(options: FakeHostOptions = {}) {
     };
   }
 
-  /** whooper processes --stop <id> and --clear: stops what the list shows as id, a stalled review's
+  /** wooper processes --stop <id> and --clear: stops what the list shows as id, a stalled review's
    * review:<run> among them, refusing a process that ends on its own, and removes what was left behind. */
   function actOnProcesses(args: string[]): string {
     const listed = processes();
@@ -645,20 +645,20 @@ export function createFakeWhooper(options: FakeHostOptions = {}) {
       return `removed ${removed} ${removed === 1 ? "item" : "items"} left behind\n`;
     }
     const [flag, id] = args;
-    if (flag !== "--stop" || !id || args.length !== 2) throw new CallError("whooper-processes: usage: whooper processes --stop <id> | --clear", { exit_code: 1 });
+    if (flag !== "--stop" || !id || args.length !== 2) throw new CallError("wooper-processes: usage: wooper processes --stop <id> | --clear", { exit_code: 1 });
     const stalled = listed.stuck.some((item) => item.kind === "stalled" && `review:${item.run_id}` === id);
     const item = listed.running.find((running) => running.id === id);
-    if (!item && !stalled) throw new CallError(`whooper-processes: nothing that runs now is ${id}`, { exit_code: 1 });
+    if (!item && !stalled) throw new CallError(`wooper-processes: nothing that runs now is ${id}`, { exit_code: 1 });
     if (item && ["run", "round", "host", "reaper", "teardown_watcher"].includes(item.kind))
-      throw new CallError(`whooper-processes: ${item.title} ends on its own`, { exit_code: 1 });
+      throw new CallError(`wooper-processes: ${item.title} ends on its own`, { exit_code: 1 });
     stoppedProcesses.add(id);
     changed(["locks"]);
     return item?.kind === "keeper" ? `deleted the sandbox ${id.slice("keeper:".length)}\n` : `stopped ${item?.title ?? id}\n`;
   }
 
-  /** What bin/whooper reviews prints: each PR's newest review, when it started since --since, always
+  /** What bin/wooper reviews prints: each PR's newest review, when it started since --since, always
    * without it, or when its item waits on the user. */
-  /** What whooper reviews prints: the Reviews tab's rows, or with --past a page of the reviews the user
+  /** What wooper reviews prints: the Reviews tab's rows, or with --past a page of the reviews the user
    * removed, each list's stacks, and the newest review of each of their PRs the rows leave out, with
    * the list that holds it. */
   function reviewList(args: string[]): ReviewList | PastList {
@@ -667,10 +667,10 @@ export function createFakeWhooper(options: FakeHostOptions = {}) {
     const all = marked();
     const items = new Map(all.items.map((item) => [item.id, item]));
     const prs = new Set<string>();
-    // Each PR's newest review, with the list that holds it, as whooper reviews decides it.
+    // Each PR's newest review, with the list that holds it, as wooper reviews decides it.
     const newest = all.reviews.flatMap((review) => {
       const pr = `${review.repo}#${review.pr}`;
-      // As whooper reviews lists local work: one review per checkout and branch, not per PR.
+      // As wooper reviews lists local work: one review per checkout and branch, not per PR.
       const key = review.local ? `${review.repo} ${review.local.path} ${review.local.branch}` : pr;
       if (prs.has(key)) return [];
       prs.add(key);
@@ -684,7 +684,7 @@ export function createFakeWhooper(options: FakeHostOptions = {}) {
       return newest.filter((e) => inStacks.has(e.pr) && !e.review.local && !shown.some((r) => r.run_id === e.review.run_id)).map((e): StackReview => ({ ...e.review, stack: null, list: e.list }));
     };
     if (args.includes("--past")) {
-      // As whooper reviews --past pages the removed reviews that match, newest first.
+      // As wooper reviews --past pages the removed reviews that match, newest first.
       const query = flag("--query") ?? "";
       const words = query.toLowerCase().split(/\s+/).filter(Boolean);
       const found = newest
@@ -711,7 +711,7 @@ export function createFakeWhooper(options: FakeHostOptions = {}) {
     const reviews = newest.filter((e) => e.list === "reviews").map((e) => e.review);
     return {
       since,
-      // As whooper reviews lists them: a parked one in Parked, which reruns it or unparks it.
+      // As wooper reviews lists them: a parked one in Parked, which reruns it or unparks it.
       requests: [...requested.values()].map((r) => {
         const { start, ahead } = userStart();
         if (parked.has(prOf(r))) return { ...r, runs_now: false, start, ahead, words: "parked", group: "parked" as const, actions: ["rerun"] };
@@ -736,7 +736,7 @@ export function createFakeWhooper(options: FakeHostOptions = {}) {
       const ended = unpostedEnded.get(review.run_id);
       if (ended) review.submitted = { event: ended.request?.event ?? "COMMENT", at: "2031-07-27T15:40:00-07:00" };
       if (review.hold || review.removed_by_user || review.submitted || merged.has(review.run_id)) review.needs_you = false;
-      // A review whooper stop stopped fails, as stopped by the user, with no progress.
+      // A review wooper stop stopped fails, as stopped by the user, with no progress.
       if (stopped.has(review.run_id)) {
         review.outcome = "failed";
         review.progress = null;
@@ -807,13 +807,13 @@ export function createFakeWhooper(options: FakeHostOptions = {}) {
     }
     if (lastSync) base.sync = lastSync;
     if (roundStep) base.round = { ...base.round, running: true, step: roundStep };
-    // As status_v2 in lib/whooper.py words it, a cause that stops every review outranks a pause.
+    // As status_v2 in lib/wooper.py words it, a cause that stops every review outranks a pause.
     base.paused = paused;
     if (paused && !base.blocked) base.agent = { words: "Paused", dot: "idle" };
     return base;
   }
 
-  /** What bin/whooper-show <run-id> prints, with the edits of the posted message in its submitted; a
+  /** What bin/wooper-show <run-id> prints, with the edits of the posted message in its submitted; a
    * review that ended well without its steps, which only --activity reads. */
   function show(runId: string): Shown {
     const shown = shownAsSaved(runId);
@@ -827,7 +827,7 @@ export function createFakeWhooper(options: FakeHostOptions = {}) {
     if (decisionChanges.has(runId) && shown.submitted)
       shown.submitted = { ...shown.submitted, decision_changes: [...(shown.submitted.decision_changes ?? []), ...structuredClone(decisionChanges.get(runId)!)] };
     if (options.splitDiffs && shown.diff?.startsWith("diff --git ")) {
-      // As whooper show lists a big diff's files, each by its part's number.
+      // As wooper show lists a big diff's files, each by its part's number.
       shown.diff_files = diffParts(shown.diff).map((text, index) => {
         const path = /^\+\+\+ b\/(.+)$/m.exec(text)?.[1] ?? /^--- a\/(.+)$/m.exec(text)?.[1] ?? null;
         const old = /^--- a\/(.+)$/m.exec(text)?.[1] ?? null;
@@ -839,7 +839,7 @@ export function createFakeWhooper(options: FakeHostOptions = {}) {
     return shown;
   }
 
-  /** Each file's part of a patch, from its diff --git line to the next one's, as whooper show splits it. */
+  /** Each file's part of a patch, from its diff --git line to the next one's, as wooper show splits it. */
   function diffParts(patch: string): string[] {
     const starts = [0, ...[...patch.matchAll(/\ndiff --git /g)].map((found) => found.index + 1)];
     return starts.map((start, n) => patch.slice(start, starts[n + 1] ?? patch.length));
@@ -890,60 +890,60 @@ export function createFakeWhooper(options: FakeHostOptions = {}) {
     };
   }
 
-  /** whooper show <run-id> --file <path> --side head --lines <first>-<last>: lines of a file the
+  /** wooper show <run-id> --file <path> --side head --lines <first>-<last>: lines of a file the
    * run's patch changes, at its head: options.fileLines's, or else the patch's own lines in its hunks
-   * and an invented line between them, to 40 lines past the last hunk, with whooper show's refusals. */
+   * and an invented line between them, to 40 lines past the last hunk, with wooper show's refusals. */
   function fileLines(runId: string, rest: string[]): FileLines {
     const [, path, , side, , range] = rest;
     const shown = show(runId);
     const file = readPatch(shown.diff ?? "").files.find((f) => f.path === path);
-    if (!file || side !== "head") throw new CallError(`whooper-show: ${path} is not a file the review's diff changes, at its ${side}`);
+    if (!file || side !== "head") throw new CallError(`wooper-show: ${path} is not a file the review's diff changes, at its ${side}`);
     const [start, end] = (range ?? "").split("-").map(Number);
-    if (!(start >= 1 && end >= start)) throw new CallError(`whooper-show: --lines takes <first>-<last>, such as 40-59, not ${range}`);
+    if (!(start >= 1 && end >= start)) throw new CallError(`wooper-show: --lines takes <first>-<last>, such as 40-59, not ${range}`);
     const all = options.fileLines?.(runId, path) ?? inventedLines(file.diff);
     return { path, side: "head", commit: shown.head_sha ?? "", start, end: Math.max(Math.min(end, all.length), start - 1), total: all.length, lines: all.slice(start - 1, end) };
   }
 
-  /** whooper draft's check of a place's ID for add --from-place and dismiss: a place of the run's
+  /** wooper draft's check of a place's ID for add --from-place and dismiss: a place of the run's
    * overview with a suggested comment. */
   function suggestingPlace(runId: string, id: string) {
     if (!show(runId).overview?.places.some((p) => p.id === id && p.suggested_comment))
-      throw new Error(`whooper-draft: the run's overview has no place ${id} with a suggested comment`);
+      throw new Error(`wooper-draft: the run's overview has no place ${id} with a suggested comment`);
   }
 
-  /** change_drafts in lib/whooper.py: one change, with its refusals; no change prints the drafts. */
+  /** change_drafts in lib/wooper.py: one change, with its refusals; no change prints the drafts. */
   function draft(runId: string, op?: string, ...rest: string[]): Drafts {
     const current = draftsOf(runId);
     if (op === undefined) return structuredClone(current);
-    if (submitted.has(runId)) throw new Error(`whooper-draft: ${runId} was already submitted; see its submit.json`);
+    if (submitted.has(runId)) throw new Error(`wooper-draft: ${runId} was already submitted; see its submit.json`);
     if (op === "include" || op === "leave-out" || op === "include-fix" || op === "leave-out-fix" || op === "text") {
       const [finding, text] = rest;
-      if (op === "text" && !text?.trim()) throw new Error("whooper-draft: the text is empty; to drop the comment, leave the finding out");
-      const result = findingsOf(runId, "whooper-draft");
+      if (op === "text" && !text?.trim()) throw new Error("wooper-draft: the text is empty; to drop the comment, leave the finding out");
+      const result = findingsOf(runId, "wooper-draft");
       const ids = [
         ...result.findings.map((f) => f.id),
         ...dropped(result, current).map((d) => d.id),
         ...replies(result, current).map((r) => r.id),
         ...(current.comments ?? []).map((c) => c.id),
       ];
-      if (!ids.includes(finding)) throw new Error(`whooper-draft: the run has no finding ${finding}; its findings are ${ids.join(", ") || "none"}`);
+      if (!ids.includes(finding)) throw new Error(`wooper-draft: the run has no finding ${finding}; its findings are ${ids.join(", ") || "none"}`);
       const choice = (current.findings[finding] ??= { included: false });
       if (op === "text") choice.text = text;
       else if (op.endsWith("-fix")) choice.fix_included = op === "include-fix";
       else choice.included = op === "include";
     } else if (op === "remove") {
       const [id] = rest;
-      const result = findingsOf(runId, "whooper-draft");
+      const result = findingsOf(runId, "wooper-draft");
       if ([...dropped(result, current), ...replies(result, current)].some((d) => d.id === id)) {
         (current.discarded ??= []).push(id);
         delete current.findings[id];
         changed([`runs/${runId}/drafts.json`]);
         return structuredClone(current);
       }
-      if (findingsOf(runId, "whooper-draft").findings.some((f) => f.id === id))
-        throw new Error(`whooper-draft: ${id} is Whooper's finding, which stays in the review's record; leave it out with whooper draft <run-id> leave-out ${id}`);
+      if (findingsOf(runId, "wooper-draft").findings.some((f) => f.id === id))
+        throw new Error(`wooper-draft: ${id} is Wooper's finding, which stays in the review's record; leave it out with wooper draft <run-id> leave-out ${id}`);
       const at = (current.comments ?? []).findIndex((c) => c.id === id);
-      if (at < 0) throw new Error(`whooper-draft: the run has no added comment ${id}`);
+      if (at < 0) throw new Error(`wooper-draft: the run has no added comment ${id}`);
       current.comments!.splice(at, 1);
       delete current.findings[id];
     } else if (op === "dismiss") {
@@ -954,18 +954,18 @@ export function createFakeWhooper(options: FakeHostOptions = {}) {
       const chatFlag = rest.indexOf("--from-chat");
       const fromChat = chatFlag >= 0 ? rest.splice(chatFlag, 2)[1] : undefined;
       if (fromChat !== undefined && !chatsOf(runId).some((c) => c.id === fromChat))
-        throw new Error(`whooper-draft: the run has no Ask conversation ${fromChat}; --from-chat takes the id of one of its chats`);
+        throw new Error(`wooper-draft: the run has no Ask conversation ${fromChat}; --from-chat takes the id of one of its chats`);
       const placeFlag = rest.indexOf("--from-place");
       const fromPlace = placeFlag >= 0 ? rest.splice(placeFlag, 2)[1] : undefined;
       if (fromPlace !== undefined) suggestingPlace(runId, fromPlace);
       const [path, side, line, text] = rest;
       const file = readPatch(record(runId).patch ?? "").files.find((f) => f.path === path);
-      if (side !== "LEFT" && side !== "RIGHT") throw new Error(`whooper-draft: the side is ${side}, not LEFT (a deleted line) or RIGHT`);
-      if (!text?.trim()) throw new Error("whooper-draft: the comment's text is empty");
+      if (side !== "LEFT" && side !== "RIGHT") throw new Error(`wooper-draft: the side is ${side}, not LEFT (a deleted line) or RIGHT`);
+      if (!text?.trim()) throw new Error("wooper-draft: the comment's text is empty");
       const at = { id: "", path, line: Number(line), side, in_diff: true, title: "", draft: "", kind: "comment" } as const;
       if (!file || !showsLine(file, at))
-        throw new Error(`whooper-draft: ${path}:${line} (${side}) is outside the PR's diff, where GitHub takes no comment; make the point in the review's message`);
-      const result = findingsOf(runId, "whooper-draft");
+        throw new Error(`wooper-draft: ${path}:${line} (${side}) is outside the PR's diff, where GitHub takes no comment; make the point in the review's message`);
+      const result = findingsOf(runId, "wooper-draft");
       const taken = new Set([...result.findings.map((f) => f.id), ...(result.dropped ?? []).map((d) => d.id), ...(current.comments ?? []).map((c) => c.id)]);
       let k = 1;
       while (taken.has(`you-${k}`)) k++;
@@ -979,12 +979,12 @@ export function createFakeWhooper(options: FakeHostOptions = {}) {
       current.findings[id] = { included: true };
     } else if (op === "message") current.message = rest[0] ?? "";
     else if (op === "approve" || op === "comment") current.event = op === "approve" ? "APPROVE" : "COMMENT";
-    else throw new Error(`whooper-draft: unknown change ${op}`);
+    else throw new Error(`wooper-draft: unknown change ${op}`);
     changed([`runs/${runId}/drafts.json`]);
     return structuredClone(current);
   }
 
-  /** whooper-submit --print's request, and the text Prompting Time's confirmation would show for it,
+  /** wooper-submit --print's request, and the text Prompting Time's confirmation would show for it,
    * or its refusal of an included comment on a line outside the PR's diff (exit 14), and without the
    * flag that allows it, of an approval of a run that is not safe to approve (exit 11) or of an
    * @-mention (exit 12), which it checks in that order. */
@@ -992,9 +992,9 @@ export function createFakeWhooper(options: FakeHostOptions = {}) {
     runId: string,
     flags: string[],
   ): { text: string; request: { event: "APPROVE" | "COMMENT"; body: string } } | { refused: 11 | 12 | 14; stderr: string } {
-    if (submitted.has(runId) || posting.has(runId)) throw new Error(`whooper-submit: ${runId} was already submitted; see its submit.json`);
-    const { repo, pr } = record(runId, "whooper-submit");
-    const findings = findingsOf(runId, "whooper-submit");
+    if (submitted.has(runId) || posting.has(runId)) throw new Error(`wooper-submit: ${runId} was already submitted; see its submit.json`);
+    const { repo, pr } = record(runId, "wooper-submit");
+    const findings = findingsOf(runId, "wooper-submit");
     const choices = draftsOf(runId);
     // The findings, then the candidates the review left out, as draft comments of kind dropped.
     const candidates = dropped(findings, choices).map((d) => ({ ...d, line: d.line ?? 0, draft: d.body, kind: "dropped" as const }));
@@ -1005,7 +1005,7 @@ export function createFakeWhooper(options: FakeHostOptions = {}) {
           .filter(([id, f]) => f.status === "fixed" && f.patch && f.included && choices.findings[id]?.included)
           .map(([id]) => id)
       : [];
-    if (flags.includes("--with-fixes") && fixed.length === 0) throw new Error("whooper-submit: nothing pushed or posted: --with-fixes, but the drafts include no fix");
+    if (flags.includes("--with-fixes") && fixed.length === 0) throw new Error("wooper-submit: nothing pushed or posted: --with-fixes, but the drafts include no fix");
     const included = [...findings.findings, ...candidates].filter((f) => choices.findings[f.id]?.included && !fixed.includes(f.id));
     // A carried comment whose line is gone is on no line of the diff.
     const lost = (choices.comments ?? [])
@@ -1015,7 +1015,7 @@ export function createFakeWhooper(options: FakeHostOptions = {}) {
     if (outside.length > 0)
       return {
         refused: 14,
-        stderr: `whooper-submit: nothing posted: these included comments are on lines outside the PR's diff, where GitHub takes no comment, so it would refuse the whole review:\n${outside.map((f) => `  finding ${f.id}: ${f.title} (${f.path}${f.line ? `:${f.line}` : ""})\n`).join("")}Leave them out with bin/whooper-draft, or make their point in the review's message.\n`,
+        stderr: `wooper-submit: nothing posted: these included comments are on lines outside the PR's diff, where GitHub takes no comment, so it would refuse the whole review:\n${outside.map((f) => `  finding ${f.id}: ${f.title} (${f.path}${f.line ? `:${f.line}` : ""})\n`).join("")}Leave them out with bin/wooper-draft, or make their point in the review's message.\n`,
       };
     const comments = included.map((f) => {
       const text = (choices.findings[f.id].text ?? f.draft).trim();
@@ -1046,7 +1046,7 @@ export function createFakeWhooper(options: FakeHostOptions = {}) {
       });
     if (comments.length === 0 && fixed.length === 0 && threadReplies.length === 0 && choices.event === "COMMENT" && !choices.message.trim())
       throw new Error(
-        "whooper-submit: nothing to submit: the drafts include no comment, have no message, and do not approve; change them with bin/whooper-draft",
+        "wooper-submit: nothing to submit: the drafts include no comment, have no message, and do not approve; change them with bin/wooper-draft",
       );
     const message =
       choices.event === "APPROVE" && !choices.message.trim() ? (comments.length > 0 ? PRE_APPROVAL : "") : choices.message;
@@ -1054,14 +1054,14 @@ export function createFakeWhooper(options: FakeHostOptions = {}) {
     if (choices.event === "APPROVE" && unsafe.length > 0 && !flags.includes("--approve-anyway"))
       return {
         refused: 11,
-        stderr: `whooper-submit: nothing posted: the review approves the PR, and Whooper judges it not safe to approve:\n${unsafe.map((c) => `  ${c}\n`).join("")}On the review's page in Prompting Time, close this and press Approve anyway or Post as comment. From a terminal, pass --approve-anyway, or make the review a comment with bin/whooper draft <run-id> comment.\n`,
+        stderr: `wooper-submit: nothing posted: the review approves the PR, and Wooper judges it not safe to approve:\n${unsafe.map((c) => `  ${c}\n`).join("")}On the review's page in Prompting Time, close this and press Approve anyway or Post as comment. From a terminal, pass --approve-anyway, or make the review a comment with bin/wooper draft <run-id> comment.\n`,
       };
     const places: [string, string][] = [...comments.map((c): [string, string] => [`in the comment on ${c.path}:${c.line}`, c.body]), ["in the message", message]];
     const mentioned = places.flatMap(([where, text]) => (text.match(MENTION) ?? []).map((handle) => `  ${handle} ${where}\n`));
     if (mentioned.length > 0 && !flags.includes("--allow-mentions"))
       return {
         refused: 12,
-        stderr: `whooper-submit: nothing posted: posting would notify these people or teams on GitHub:\n${mentioned.join("")}If one isn't a person or team, such as a package name or a path, write it in backticks, like \`${mentioned[0].trim().split(" ")[0]}\`, and GitHub notifies no one. To notify them, close this and press Post anyway on the review's page in Prompting Time. From a terminal, pass --allow-mentions.\n`,
+        stderr: `wooper-submit: nothing posted: posting would notify these people or teams on GitHub:\n${mentioned.join("")}If one isn't a person or team, such as a package name or a path, write it in backticks, like \`${mentioned[0].trim().split(" ")[0]}\`, and GitHub notifies no one. To notify them, close this and press Post anyway on the review's page in Prompting Time. From a terminal, pass --allow-mentions.\n`,
       };
     const request = {
       commit_id: "0123456789abcdef0123456789abcdef01234567",
@@ -1079,11 +1079,11 @@ export function createFakeWhooper(options: FakeHostOptions = {}) {
     return { text: [`Submit this review to ${repo}#${pr}?`, ...pushes, JSON.stringify(request, null, 2)].join("\n"), request };
   }
 
-  /** Parks or unparks the PR of a run, or of owner/repo#12, as whooper park does, and prints what it
+  /** Parks or unparks the PR of a run, or of owner/repo#12, as wooper park does, and prints what it
    * did. It stops a review that runs; the fake has no review to stop. */
   function park(ref: string, ...flags: string[]): string {
     const named = /^([^/#\s]+\/[^/#\s]+)#(\d+)$/.exec(ref);
-    const r = named ? { repo: named[1], pr: Number(named[2]) } : runOf(ref, "whooper-park");
+    const r = named ? { repo: named[1], pr: Number(named[2]) } : runOf(ref, "wooper-park");
     const name = prOf(r);
     const intent = `prs/${r.repo.replace("/", "-")}-${r.pr}/intent.json`;
     if (flags.includes("--undo")) {
@@ -1095,12 +1095,12 @@ export function createFakeWhooper(options: FakeHostOptions = {}) {
     done.delete(name);
     parked.add(name);
     changed([intent]);
-    return `parked ${name}; Whooper starts no review of it until bin/whooper park ${ref} --undo`;
+    return `parked ${name}; Wooper starts no review of it until bin/wooper park ${ref} --undo`;
   }
 
-  /** Marks the run's PR done, or unmarks it, as whooper done does, and prints what it did. */
+  /** Marks the run's PR done, or unmarks it, as wooper done does, and prints what it did. */
   function markDone(runId: string, ...flags: string[]): string {
-    const r = runOf(runId, "whooper-done");
+    const r = runOf(runId, "wooper-done");
     const name = prOf(r);
     const intent = `prs/${r.repo.replace("/", "-")}-${r.pr}/intent.json`;
     if (flags.includes("--undo")) {
@@ -1108,14 +1108,14 @@ export function createFakeWhooper(options: FakeHostOptions = {}) {
       changed([intent]);
       return `unmarked ${name} as done; its review is back in the section it had`;
     }
-    if (r.outcome === "running") throw new Error("whooper-done: the review is still running; mark it done once it ends");
+    if (r.outcome === "running") throw new Error("wooper-done: the review is still running; mark it done once it ends");
     parked.delete(name);
     done.add(name);
     changed([intent]);
-    return `marked ${name} done; new commits bring a re-review, and bin/whooper done ${runId} --undo unmarks it`;
+    return `marked ${name} done; new commits bring a re-review, and bin/wooper done ${runId} --undo unmarks it`;
   }
 
-  /** Marks or unmarks a run as whooper-remove does, and prints what it did. */
+  /** Marks or unmarks a run as wooper-remove does, and prints what it did. */
   function mark(marks: Set<string>, command: string, word: string, runId: string, ...flags: string[]): string {
     const r = runOf(runId, command);
     if (r.outcome === "running")
@@ -1156,19 +1156,19 @@ export function createFakeWhooper(options: FakeHostOptions = {}) {
       case "park":
         return park(runId, ...flags);
       case "remove":
-        return mark(removed, "whooper-remove", "removed", runId, ...flags);
+        return mark(removed, "wooper-remove", "removed", runId, ...flags);
       case "done":
         return markDone(runId, ...flags);
       case "stop":
         stopped.add(runId);
         changed([`runs/${runId}/stopped-by-user`]);
-        return `stopped ${runId}; the next round retries it, as any failed review, and bin/whooper park ${runId} holds it back`;
+        return `stopped ${runId}; the next round retries it, as any failed review, and bin/wooper park ${runId} holds it back`;
       case "unqueue": {
-        // As whooper unqueue: the PR's waiting review, a request or one the queue lists, leaves.
+        // As wooper unqueue: the PR's waiting review, a request or one the queue lists, leaves.
         const queued = options.status?.queued ?? [];
         const listed = queued.some((q) => `${q.repo}#${q.pr}` === runId);
         if (!requested.has(runId) && !listed)
-          throw new Error(`whooper-unqueue: ${runId} has no review waiting to start; whooper status lists those under queued`);
+          throw new Error(`wooper-unqueue: ${runId} has no review waiting to start; wooper status lists those under queued`);
         requested.delete(runId);
         if (listed) options.status = { ...options.status, queued: queued.filter((q) => `${q.repo}#${q.pr}` !== runId) };
         changed(["rechecks"]);
@@ -1178,7 +1178,7 @@ export function createFakeWhooper(options: FakeHostOptions = {}) {
         const all = marked();
         const review = all.reviews.find((r) => r.run_id === runId);
         const queued = review?.next_review ?? all.queued?.find((q) => q.run_id === runId);
-        if (!review || !queued?.can_start) throw new Error(`whooper-start: no review of ${runId}'s PR waits to start`);
+        if (!review || !queued?.can_start) throw new Error(`wooper-start: no review of ${runId}'s PR waits to start`);
         startsAsked.add(runId);
         changed([`start-now/${review.repo!.replace("/", "-")}-${review.pr}.json`]);
         const what = `the ${queued.kind} of ${review.repo}#${review.pr} at ${queued.head_sha}`;
@@ -1195,8 +1195,8 @@ export function createFakeWhooper(options: FakeHostOptions = {}) {
           const what = `another review of ${runId} at ${request.head_sha}`;
           return `${was ? `unparked ${runId}, and ` : ""}${how.word === "started" ? `started ${what}` : `queued ${what}${how.tail}`}`;
         }
-        // rerun, and review-anyway, which is whooper rerun --full.
-        const r = runOf(runId, "whooper-rerun");
+        // rerun, and review-anyway, which is wooper rerun --full.
+        const r = runOf(runId, "wooper-rerun");
         const forced = action === "review-anyway";
         removed.delete(runId);
         parked.delete(prOf(r));
@@ -1210,7 +1210,7 @@ export function createFakeWhooper(options: FakeHostOptions = {}) {
     }
   }
 
-  /** park, remove, or rerun as Whooper runs them: on the one run ID, printing its line, or on each
+  /** park, remove, or rerun as Wooper runs them: on the one run ID, printing its line, or on each
    * --item, printing each run's line or refusal. */
   function actOnRuns(action: string, args: string[]): string | BatchResults {
     const items = args.flatMap((arg, i) => (args[i - 1] === "--item" ? [arg] : []));
@@ -1230,8 +1230,8 @@ export function createFakeWhooper(options: FakeHostOptions = {}) {
   }
 
   const fakeAnswer = (question: string) =>
-    `The fake host stands in for whooper-ask here, which would run the review's agent and answer from the review's record, about: ${question}`;
-  /** Starts a job's chat in run `runId`, as whooper swarm, capture, and fixes do (ask_chat::start_job):
+    `The fake host stands in for wooper-ask here, which would run the review's agent and answer from the review's record, about: ${question}`;
+  /** Starts a job's chat in run `runId`, as wooper swarm, capture, and fixes do (ask_chat::start_job):
    * kind, with its angle or capture, and its brief as its first message, whose turn runs as a
    * question's does; returns its id. */
   function startJobChat(runId: string, kind: "swarm" | "capture" | "fixes", brief: string, extra: { angle?: string; capture?: number } = {}): string {
@@ -1245,7 +1245,7 @@ export function createFakeWhooper(options: FakeHostOptions = {}) {
       from: null,
       finding: null,
       started_at: new Date().toISOString(),
-      context: `Whooper review: ${r.repo}#${r.pr}`,
+      context: `Wooper review: ${r.repo}#${r.pr}`,
       chat: { format: 1, id, status: "idle", items: [], queue: [], queue_held: false, context: null },
       kind,
       ...extra,
@@ -1272,7 +1272,7 @@ export function createFakeWhooper(options: FakeHostOptions = {}) {
       from: flag("--from") ?? null,
       finding: null,
       started_at: new Date().toISOString(),
-      context: `Whooper review: ${r.repo}#${r.pr}`,
+      context: `Wooper review: ${r.repo}#${r.pr}`,
       chat: { format: 1, id, status: "idle", items: [], queue: [], queue_held: false, context: null },
     };
     chatsOf(runId).push(chat);
@@ -1282,7 +1282,7 @@ export function createFakeWhooper(options: FakeHostOptions = {}) {
 
   let chatItems = 0;
   const chatItem = () => `item-${++chatItems}`;
-  /** Runs a turn of chat with text, as whooper run's host would: running until `wait` lets it go,
+  /** Runs a turn of chat with text, as wooper run's host would: running until `wait` lets it go,
    * then the agent's answer, or with options.chatApproval, an approval the user answers first. */
   function startTurn(runId: string, chat: AskChat, text: string) {
     const state = chat.chat;
@@ -1318,10 +1318,10 @@ export function createFakeWhooper(options: FakeHostOptions = {}) {
   }
 
   let queuedIds = 0;
-  /** whooper ask <run-id> --chat <id> ...: what AgentChat does to a chat (src/ask_chat.rs). */
+  /** wooper ask <run-id> --chat <id> ...: what AgentChat does to a chat (src/ask_chat.rs). */
   function chatAction(runId: string, id: string, rest: string[]): string {
     const chat = chatsOf(runId).find((c) => c.id === id);
-    if (!chat) throw new Error(`whooper-ask: review ${runId} has no chat ${id}`);
+    if (!chat) throw new Error(`wooper-ask: review ${runId} has no chat ${id}`);
     const state = chat.chat;
     const interrupt = () => {
       state.items.push({ kind: "ended", id: chatItem(), reason: "interrupted", error: null });
@@ -1330,7 +1330,7 @@ export function createFakeWhooper(options: FakeHostOptions = {}) {
     };
     const [what, ...more] = rest;
     if (what === "--stop") {
-      if (state.status === "idle") throw new Error(`whooper-ask: chat ${id} runs no turn`);
+      if (state.status === "idle") throw new Error(`wooper-ask: chat ${id} runs no turn`);
       interrupt();
       state.queue_held = true;
     } else if (what === "--queue-resume") {
@@ -1341,28 +1341,28 @@ export function createFakeWhooper(options: FakeHostOptions = {}) {
     else if (what === "--queue-remove") state.queue = state.queue.filter((q) => q.id !== more[0]);
     else if (what === "--steer" || what === "--steer-queued") {
       const text = what === "--steer" ? more[0] : state.queue.find((q) => q.id === more[0])?.text;
-      if (text === undefined) throw new Error(`whooper-ask: chat ${id} has no queued message ${more[0]}`);
+      if (text === undefined) throw new Error(`wooper-ask: chat ${id} has no queued message ${more[0]}`);
       state.queue = state.queue.filter((q) => q.id !== more[0]);
       if (state.status !== "idle") interrupt();
       startTurn(runId, chat, text);
     } else if (what !== undefined && !what.startsWith("--")) {
       if (state.status === "idle" && !state.queue.length) startTurn(runId, chat, what);
       else state.queue.push({ id: `queued-${++queuedIds}`, text: what });
-    } else throw new Error("whooper-ask: usage: whooper ask <run-id> --chat <id> ...");
+    } else throw new Error("wooper-ask: usage: wooper ask <run-id> --chat <id> ...");
     changed([`chats/${id}/items.jsonl`]);
     return `chat ${id}\n`;
   }
 
-  /** whooper approval <run-id> <request> <option> --chat <id>: answers what a chat's agent asks, once
+  /** wooper approval <run-id> <request> <option> --chat <id>: answers what a chat's agent asks, once
    * Prompting Time's confirmation showed the chat, its review, and the answer, which print returns;
    * the turn then goes on to its answer. */
   async function answerChat(runId: string, request: string, option: string, id: string, print: boolean): Promise<string> {
     const chat = chatsOf(runId).find((c) => c.id === id);
     const item = chat?.chat.items.find((i) => i.id === request);
     if (!chat || item?.kind !== "approval" || item.status !== "waiting")
-      throw new CallError(`whooper approval: chat ${id} of review ${runId} waits on no request ${request}`, { exit_code: 1 });
+      throw new CallError(`wooper approval: chat ${id} of review ${runId} waits on no request ${request}`, { exit_code: 1 });
     const chosen = item.options.find((o) => o.option_id === option);
-    if (!chosen) throw new CallError(`whooper approval: request ${request} has no option ${option}`, { exit_code: 1 });
+    if (!chosen) throw new CallError(`wooper approval: request ${request} has no option ${option}`, { exit_code: 1 });
     const shown = { chat: chat.context, agent_asks: item.title, answer: chosen.label };
     if (print) return JSON.stringify(shown, null, 2);
     item.status = "answered";
@@ -1372,7 +1372,7 @@ export function createFakeWhooper(options: FakeHostOptions = {}) {
     return `Answered request ${request} of chat ${id}\n`;
   }
 
-  /** whooper swarm: starts --agents agents, 4 unless it says, each an ask on its angle that answers at
+  /** wooper swarm: starts --agents agents, 4 unless it says, each an ask on its angle that answers at
    * once that nothing broke, unless `options.answer` says otherwise; prints what it started (--json). */
   async function swarm(args: string[]): Promise<SwarmStarted> {
     const refusal = options.refuse?.("swarm", args);
@@ -1388,7 +1388,7 @@ export function createFakeWhooper(options: FakeHostOptions = {}) {
     return started;
   }
 
-  /** A run's fixes as whooper show lists them, each fix included as fix_included in src/fixes.rs
+  /** A run's fixes as wooper show lists them, each fix included as fix_included in src/fixes.rs
    * decides it from the drafts. */
   function fixesShown(runId: string): { fixes?: Fixes } {
     const given = fixes.get(runId) ?? options.shown?.[runId]?.fixes;
@@ -1400,7 +1400,7 @@ export function createFakeWhooper(options: FakeHostOptions = {}) {
     return { fixes: shown };
   }
 
-  /** whooper fixes: starts the fix agent's chat, labeled Fixes, and a job that says fixing; prints
+  /** wooper fixes: starts the fix agent's chat, labeled Fixes, and a job that says fixing; prints
    * what it started (--json). */
   async function startFixes(args: string[]): Promise<FixesStarted> {
     await options.wait?.("fixes", args);
@@ -1415,7 +1415,7 @@ export function createFakeWhooper(options: FakeHostOptions = {}) {
     return { run_id: runId, fixes: id, chat, comments: 1 };
   }
 
-  /** whooper capture: starts a capture agent's chat, labeled Change capture, and a capture that says
+  /** wooper capture: starts a capture agent's chat, labeled Change capture, and a capture that says
    * capturing; prints what it started (--json). */
   async function capture(args: string[]): Promise<CaptureStarted> {
     const refusal = options.refuse?.("capture", args);
@@ -1429,7 +1429,7 @@ export function createFakeWhooper(options: FakeHostOptions = {}) {
     return { run_id: runId, capture: id, chat };
   }
 
-  /** whooper explain-code <run-id> --file <path> --name <name> --lines <a>-<b>: prints a saved
+  /** wooper explain-code <run-id> --file <path> --name <name> --lines <a>-<b>: prints a saved
    * explanation at once; else says explaining, waits for options.wait, then saves
    * options.codeExplanation's explanation, or a canned one, unless --stop stopped it meanwhile. */
   async function explainCode(args: string[]): Promise<string> {
@@ -1447,7 +1447,7 @@ export function createFakeWhooper(options: FakeHostOptions = {}) {
     const head = show(runId).run?.head_sha ?? "";
     if (args.includes("--stop")) {
       const running = (codeExplains.get(runId) ?? []).find((r) => r.path === path && r.name === name);
-      if (running?.status !== "explaining") throw new CallError(`whooper-explain-code: the explanation is not running; it is ${running?.status ?? "unknown"}`);
+      if (running?.status !== "explaining") throw new CallError(`wooper-explain-code: the explanation is not running; it is ${running?.status ?? "unknown"}`);
       save({ ...running, status: "stopped", steps: undefined, ended_at: "2031-07-27T15:41:00Z" });
       return "stopped the explanation; nothing was saved";
     }
@@ -1456,7 +1456,7 @@ export function createFakeWhooper(options: FakeHostOptions = {}) {
     const base = { path, name, lines: [start, end] as [number, number], head, agent: "claude", started_at: "2031-07-27T15:40:00Z" };
     save({ ...base, status: "explaining", steps: ["Reading github.json"] });
     await options.wait?.("explain-code", args);
-    if ((codeExplains.get(runId) ?? []).find((r) => r.path === path && r.name === name)?.status === "stopped") throw new CallError("whooper-explain-code: stopped; no explanation was saved");
+    if ((codeExplains.get(runId) ?? []).find((r) => r.path === path && r.name === name)?.status === "stopped") throw new CallError("wooper-explain-code: stopped; no explanation was saved");
     const explanation = options.codeExplanation?.(path, name) ?? {
       does: `Runs \`${name}\` for its caller.`,
       changed: "Retries an upload up to five times.",
@@ -1467,10 +1467,10 @@ export function createFakeWhooper(options: FakeHostOptions = {}) {
     return `Explained ${name} at ${head.slice(0, 7)}.`;
   }
 
-  /** As whooper check: the round it asks for syncs, fetches, polls, and starts reviews, each step in
-   * whooper-status's round.step as it reaches it, after what options.wait waits for with the step as
+  /** As wooper check: the round it asks for syncs, fetches, polls, and starts reviews, each step in
+   * wooper-status's round.step as it reaches it, after what options.wait waits for with the step as
    * its argument, then prints what it started (options.checked). Its sync puts the merged PRs'
-   * reviews in Done, as whooper-sync does. */
+   * reviews in Done, as wooper-sync does. */
   async function check(): Promise<string> {
     const refusal = options.refuse?.("check", []);
     if (refusal) throw new Error(refusal);
@@ -1515,7 +1515,7 @@ export function createFakeWhooper(options: FakeHostOptions = {}) {
     changed(["sync/last.json"]);
   }
 
-  /** Runs action as Whooper's command does; with print, a confirm action runs as its --print does,
+  /** Runs action as Wooper's command does; with print, a confirm action runs as its --print does,
    * up to the request Prompting Time's confirmation shows, which it returns. */
   async function run(action: string, args: string[], print = false): Promise<unknown> {
     if (action === "ask") return ask(args);
@@ -1538,13 +1538,13 @@ export function createFakeWhooper(options: FakeHostOptions = {}) {
       case "processes-act":
         return actOnProcesses(args);
       case "cleanup":
-        // As whooper cleanup --pending: it ran the pending script and prints nothing.
+        // As wooper cleanup --pending: it ran the pending script and prints nothing.
         if (runId === "--pending") {
           tornDown.add(rest[0]);
           changed(["cleanups/pending"]);
           return "";
         }
-        // As whooper cleanup: the script succeeded, so the failure is forgotten.
+        // As wooper cleanup: the script succeeded, so the failure is forgotten.
         cleaned.add(runId);
         changed([`cleanups/${runId}.json`]);
         return { id: runId, cleaned: true };
@@ -1555,13 +1555,13 @@ export function createFakeWhooper(options: FakeHostOptions = {}) {
         if (rest[0] === "--capture") {
           const [, n, frame, side] = rest;
           const found = options.captureSides?.[`${runId}/${n}/${frame}/${side}`];
-          if (!found) throw new CallError(`whooper-show: capture ${n} has no ${side} side of frame ${frame}`);
+          if (!found) throw new CallError(`wooper-show: capture ${n} has no ${side} side of frame ${frame}`);
           return structuredClone(found);
         }
         if (rest[0] === "--image") {
           const n = Number(rest[1]);
           const saved = show(runId).description_images?.[n];
-          if (!saved || !("type" in saved)) throw new CallError(`whooper-show: the review's description has no saved image ${n}`);
+          if (!saved || !("type" in saved)) throw new CallError(`wooper-show: the review's description has no saved image ${n}`);
           return { data_url: fixtures.fakeImage(n), path: `${FAKE_STATE}/runs/${runId}/description/${n + 1}.${EXTENSIONS[saved.type] ?? "img"}` };
         }
         if (rest[0] === "--activity") {
@@ -1570,7 +1570,7 @@ export function createFakeWhooper(options: FakeHostOptions = {}) {
         }
         if (rest[0] === "--versions") return versionsOf(runId);
         if (rest[0] === "--diff") {
-          // As whooper show --diff 0-3,7 prints those parts of the run's diff.patch.
+          // As wooper show --diff 0-3,7 prints those parts of the run's diff.patch.
           const all = diffParts(shownAsSaved(runId).diff ?? "");
           const wanted = rest[1].split(",").flatMap((piece) => {
             const [first, last = first] = piece.split("-").map(Number);
@@ -1579,21 +1579,21 @@ export function createFakeWhooper(options: FakeHostOptions = {}) {
           return { run_id: runId, diff_stamp: "fake stamp", parts: wanted.map((index) => ({ index, text: all[index] })) };
         }
         if (rest[0] === "--asks") {
-          // As whooper show --asks [--chat <id> [--before <seq>]] [--limit <n>]: each chat's newest
+          // As wooper show --asks [--chat <id> [--before <seq>]] [--limit <n>]: each chat's newest
           // items, or those before seq of one.
           const flag = (name: string) => (rest.includes(name) ? rest[rest.indexOf(name) + 1] : undefined);
           const only = flag("--chat");
           const all = (shownAsSaved(runId).chats ?? []).filter((chat) => only === undefined || chat.id === only);
-          if (only !== undefined && all.length === 0) throw new Error(`whooper-show: run ${runId} has no chat ${only}`);
+          if (only !== undefined && all.length === 0) throw new Error(`wooper-show: run ${runId} has no chat ${only}`);
           const before = flag("--before");
           return { run_id: runId, chats: all.map((chat) => windowed(chat, Number(flag("--limit") ?? WINDOW_DEFAULT), before === undefined ? undefined : Number(before))) };
         }
         return show(runId);
       case "local-follow-up":
-        // As whooper review-local-work --from-page: the follow-up started, as its own run.
-        return `Reviewing ${record(runId).repo} as run 20310801T000000Z-local; whooper review-local-work --wait waits for the result, and Whooper's page shows it.\n`;
+        // As wooper review-local-work --from-page: the follow-up started, as its own run.
+        return `Reviewing ${record(runId).repo} as run 20310801T000000Z-local; wooper review-local-work --wait waits for the result, and Wooper's page shows it.\n`;
       case "details": {
-        // As whooper details reads the PR now: its pending checks have passed since, and a PR read
+        // As wooper details reads the PR now: its pending checks have passed since, and a PR read
         // for the first time has no labels, reviewers, or checks.
         const before = show(runId).pr_details;
         const now: PrDetails = before
@@ -1616,7 +1616,7 @@ export function createFakeWhooper(options: FakeHostOptions = {}) {
         }
         if (print) return preview.text;
         const { repo, pr } = record(runId);
-        // whooper-submit claims submit.json before it posts, which Prompting Time's watch reports
+        // wooper-submit claims submit.json before it posts, which Prompting Time's watch reports
         // while it posts.
         posting.add(runId);
         changed([`runs/${runId}/submit.json`]);
@@ -1625,7 +1625,7 @@ export function createFakeWhooper(options: FakeHostOptions = {}) {
         } catch (e) {
           posting.delete(runId);
           changed([`runs/${runId}/submit.json`]);
-          throw new CallError(`whooper-submit: posting failed; unless GitHub answered with an error, check the PR before submitting again:\n${(e as Error).message}`, {
+          throw new CallError(`wooper-submit: posting failed; unless GitHub answered with an error, check the PR before submitting again:\n${(e as Error).message}`, {
             stage: "run",
             exit_code: 1,
           });
@@ -1639,12 +1639,12 @@ export function createFakeWhooper(options: FakeHostOptions = {}) {
       }
       case "post-review":
       case "mark-posted": {
-        // As whooper submit --post-only and --posted-by-hand: each acts only on a submit.json saying
-        // posting that holds the pushed fixes, which whooper show gives as unposted.
+        // As wooper submit --post-only and --posted-by-hand: each acts only on a submit.json saying
+        // posting that holds the pushed fixes, which wooper show gives as unposted.
         const stuck = show(runId).unposted;
         const flag = action === "post-review" ? "--post-only" : "--posted-by-hand";
         if (!stuck)
-          throw new CallError(`whooper-submit: ${flag} acts on a submit that did not finish, and ${runId} has none`, {
+          throw new CallError(`wooper-submit: ${flag} acts on a submit that did not finish, and ${runId} has none`, {
             stage: "run",
             exit_code: 1,
           });
@@ -1663,7 +1663,7 @@ export function createFakeWhooper(options: FakeHostOptions = {}) {
         }
         unpostedEnded.set(runId, { status: "posted", request });
         changed([`runs/${runId}/submit.json`]);
-        return `recorded that you posted the review of ${runId} on GitHub yourself; Whooper won't submit it again\n`;
+        return `recorded that you posted the review of ${runId} on GitHub yourself; Wooper won't submit it again\n`;
       }
       case "review-message":
         return postedMessage(runId);
@@ -1671,16 +1671,16 @@ export function createFakeWhooper(options: FakeHostOptions = {}) {
         // [run-id, --was, <sha>, <text>], as the page sends them.
         const [, was, text] = rest;
         if (!text.trim())
-          throw new CallError("whooper review-message: nothing posted: the new message is empty, and GitHub can't add a message back to a review left without one", { exit_code: 1 });
+          throw new CallError("wooper review-message: nothing posted: the new message is empty, and GitHub can't add a message back to a review left without one", { exit_code: 1 });
         const now = postedMessage(runId);
         if (was !== now.was)
-          throw new CallError(`whooper review-message: nothing posted: the review's message changed on GitHub since you opened it, so saving would overwrite that change. It now says:\n${now.body}`, {
+          throw new CallError(`wooper review-message: nothing posted: the review's message changed on GitHub since you opened it, so saving would overwrite that change. It now says:\n${now.body}`, {
             exit_code: 13,
             stderr: "",
           });
         if (!now.body.trim())
           throw new CallError(
-            `whooper review-message: nothing posted: GitHub can't add a message to a review that was submitted without one. Post the text as a comment on the PR instead: whooper review-message comment ${runId} <text>`,
+            `wooper review-message: nothing posted: GitHub can't add a message to a review that was submitted without one. Post the text as a comment on the PR instead: wooper review-message comment ${runId} <text>`,
             { exit_code: 1 },
           );
         const request = { review_id: now.review_id, url: now.url, body: text.trimEnd(), replaces: now.body };
@@ -1693,8 +1693,8 @@ export function createFakeWhooper(options: FakeHostOptions = {}) {
       case "comment-on-pr": {
         // [run-id, <text>], as the page sends them.
         const [text] = rest;
-        if (!text.trim()) throw new CallError("whooper review-message comment: nothing posted: the comment is empty", { exit_code: 1 });
-        // Refuses, as whooper does, a run with no posted review.
+        if (!text.trim()) throw new CallError("wooper review-message comment: nothing posted: the comment is empty", { exit_code: 1 });
+        // Refuses, as wooper does, a run with no posted review.
         postedMessage(runId);
         const { repo, pr } = record(runId);
         const request = { repo, pr: String(pr), body: text.trimEnd() };
@@ -1719,10 +1719,10 @@ export function createFakeWhooper(options: FakeHostOptions = {}) {
         const postedUrl = `https://github.com/${repo}/pull/${pr}#pullrequestreview-${posted}`;
         if (action === "approve-review") {
           if (now.decision === "APPROVE")
-            throw new CallError("whooper review-decision approve: nothing posted: your review already approves the PR; withdraw takes the approval back", { exit_code: 1 });
+            throw new CallError("wooper review-decision approve: nothing posted: your review already approves the PR; withdraw takes the approval back", { exit_code: 1 });
           const head = flag("--head");
           if (head && head !== now.pr_head)
-            throw new CallError(`whooper review-decision approve: nothing posted: the PR's head moved since you opened it: it is now ${now.pr_head}, not ${head}. Look again at what you approve.`, { exit_code: 13 });
+            throw new CallError(`wooper review-decision approve: nothing posted: the PR's head moved since you opened it: it is now ${now.pr_head}, not ${head}. Look again at what you approve.`, { exit_code: 13 });
           const request = { repo, pr: String(pr), replaces: now.decision, reviewed_commit: now.reviewed_commit, review: { commit_id: now.pr_head, event: "APPROVE", ...(text ? { body: text } : {}) } };
           if (print) return JSON.stringify(request, null, 2);
           decisionChanges.set(runId, [...changes, { at, from: now.decision, to: "APPROVE", method: "approve", review_id: posted, url: postedUrl, commit_id: now.pr_head, message: text }]);
@@ -1730,9 +1730,9 @@ export function createFakeWhooper(options: FakeHostOptions = {}) {
           return `Approved the PR on GitHub at ${now.pr_head.slice(0, 12)}: ${postedUrl}\n`;
         }
         if (now.decision !== "APPROVE")
-          throw new CallError("whooper review-decision withdraw: nothing posted: your review does not approve the PR now, so there is no approval to withdraw", { exit_code: 1 });
+          throw new CallError("wooper review-decision withdraw: nothing posted: your review does not approve the PR now, so there is no approval to withdraw", { exit_code: 1 });
         if (!text.trim())
-          throw new CallError("whooper review-decision withdraw: nothing posted: GitHub requires a message to dismiss an approval or to request changes", { exit_code: 1 });
+          throw new CallError("wooper review-decision withdraw: nothing posted: GitHub requires a message to dismiss an approval or to request changes", { exit_code: 1 });
         const approval = [...(show(runId).submitted?.decision_changes ?? [])].reverse().find((c) => c.method === "approve");
         const reviewId = approval?.review_id ?? now.review_id;
         const url = approval?.url ?? now.url;
@@ -1749,7 +1749,7 @@ export function createFakeWhooper(options: FakeHostOptions = {}) {
           { at, from: "APPROVE", to: "REQUEST_CHANGES", method: "request_changes", review_id: posted, url: postedUrl, commit_id: now.pr_head, message: text, dismiss_refused: refused },
         ]);
         changed([`runs/${runId}/submit.json`]);
-        return `GitHub refused to dismiss your approval (${refused}), so Whooper requested changes instead, which replaces the approval: ${postedUrl}\n`;
+        return `GitHub refused to dismiss your approval (${refused}), so Wooper requested changes instead, which replaces the approval: ${postedUrl}\n`;
       }
       case "get-settings":
         return structuredClone(settings);
@@ -1760,7 +1760,7 @@ export function createFakeWhooper(options: FakeHostOptions = {}) {
         return request(args);
       case "sync": {
         if (runId === "--run") {
-          // As whooper sync --run: what it found shows in the review from then on.
+          // As wooper sync --run: what it found shows in the review from then on.
           const id = rest[0];
           const found = options.checkHead?.(id) ?? null;
           if (!found) return { run_id: id, checked: false, why: "not the newest review of its PR in the lists", entry: null };
@@ -1768,19 +1768,19 @@ export function createFakeWhooper(options: FakeHostOptions = {}) {
           changed(["sync/last.json"]);
           return { run_id: id, checked: true, why: null, entry: {} };
         }
-        throw new Error("The page runs whooper sync only with --run; Check now runs whooper check.");
+        throw new Error("The page runs wooper sync only with --run; Check now runs wooper check.");
       }
       case "queue-move": {
-        // As whooper queue move: the PR goes before or after another's, or to the top or the bottom,
+        // As wooper queue move: the PR goes before or after another's, or to the top or the bottom,
         // and each round's reviews stay in their round, this round's first, except that a later
         // round's review moved next to one of the running round's joins that round.
         const queue = options.status?.queued ?? [];
         const name = (q: QueuedReview) => `${q.repo}#${q.pr}`;
         const moved = queue.find((q) => name(q) === runId);
-        if (!moved) throw new Error(`whooper queue move: ${runId} has no review waiting to start; whooper status lists those under queued`);
+        if (!moved) throw new Error(`wooper queue move: ${runId} has no review waiting to start; wooper status lists those under queued`);
         const side = rest[0] === "--before" || rest[0] === "--after" ? rest[0].slice(2) : null;
         const other = side ? queue.find((q) => name(q) === rest[1]) : undefined;
-        if (side && !other) throw new Error(`whooper queue move: ${rest[1]} has no review waiting to start, so ${runId} can't go ${side} it`);
+        if (side && !other) throw new Error(`wooper queue move: ${rest[1]} has no review waiting to start, so ${runId} can't go ${side} it`);
         const others = queue.filter((q) => q !== moved);
         const joins = moved.when !== "this-round" && (side ? other?.when === "this-round" : rest[0] === "--top" && others.some((q) => q.when === "this-round"));
         const at = rest[0] === "--top" ? 0 : !other ? others.length : others.indexOf(other) + (side === "after" ? 1 : 0);
@@ -1794,24 +1794,24 @@ export function createFakeWhooper(options: FakeHostOptions = {}) {
       }
       case "answer-approval": {
         if (rest.includes("--chat")) return answerChat(runId, rest[0], rest[1], rest[rest.indexOf("--chat") + 1], print);
-        // As whooper approval: Prompting Time confirms the request --print wrote, and then the review's
+        // As wooper approval: Prompting Time confirms the request --print wrote, and then the review's
         // agent goes on, so the approval leaves its progress.
         const [id, option] = rest;
         const guideAt = rest.indexOf("--guide");
         const guidance = guideAt >= 0 ? rest[guideAt + 1] : undefined;
         const review = { ...fixtures.status(), ...options.status }.reviews.find((r) => r.run_id === runId);
         const approval = review?.progress?.approvals?.find((a) => a.id === id);
-        if (!approval) throw new CallError(`whooper approval: nothing answered: no request ${id} waits`, { exit_code: 1 });
+        if (!approval) throw new CallError(`wooper approval: nothing answered: no request ${id} waits`, { exit_code: 1 });
         const chosen = approval.options.find((o) => o.option_id === option);
-        if (!chosen) throw new CallError(`whooper approval: nothing answered: ${option} isn't one of ${approval.options.map((o) => o.option_id).join(", ")}`, { exit_code: 1 });
+        if (!chosen) throw new CallError(`wooper approval: nothing answered: ${option} isn't one of ${approval.options.map((o) => o.option_id).join(", ")}`, { exit_code: 1 });
         if (guidance !== undefined && !guidance.trim())
-          throw new CallError("whooper approval: nothing answered: guidance needs the text the agent gets", { exit_code: 1 });
+          throw new CallError("wooper approval: nothing answered: guidance needs the text the agent gets", { exit_code: 1 });
         if (guidance !== undefined && chosen.kind !== "reject_once")
-          throw new CallError(`whooper approval: nothing answered: guidance goes with the option that rejects the call once, and ${option} doesn't`, { exit_code: 1 });
+          throw new CallError(`wooper approval: nothing answered: guidance goes with the option that rejects the call once, and ${option} doesn't`, { exit_code: 1 });
         // eevee-chat's text for a job's answer: the review's run, its context, the request, and the answer.
         const request = {
           job: runId,
-          context: `Whooper review: ${review!.repo}#${review!.pr}`,
+          context: `Wooper review: ${review!.repo}#${review!.pr}`,
           request: id,
           agent_asks: approval.title,
           detail: approval.detail,
@@ -1836,12 +1836,12 @@ export function createFakeWhooper(options: FakeHostOptions = {}) {
     }
   }
 
-  /** whooper review-message show: the posted review's message as the fake GitHub has it, which starts
-   * as the one submit.json says Whooper last set, or its refusal of a run with no posted review. */
+  /** wooper review-message show: the posted review's message as the fake GitHub has it, which starts
+   * as the one submit.json says Wooper last set, or its refusal of a run with no posted review. */
   function postedMessage(runId: string): PostedMessage {
     const submittedNow = show(runId).submitted;
     if (submittedNow?.status !== "posted" || submittedNow.response?.id == null)
-      throw new CallError(`whooper review-message: nothing was posted from ${runId}: it has no submit.json; submit the review first`, { stage: "run", exit_code: 1 });
+      throw new CallError(`wooper review-message: nothing was posted from ${runId}: it has no submit.json; submit the review first`, { stage: "run", exit_code: 1 });
     const posted = submittedNow.message_edits?.at(-1)?.new ?? submittedNow.request?.body ?? "";
     if (!github.has(runId)) github.set(runId, posted);
     const body = github.get(runId)!;
@@ -1854,18 +1854,18 @@ export function createFakeWhooper(options: FakeHostOptions = {}) {
       body,
       posted,
       changed_on_github: body.trimEnd() !== posted.trimEnd(),
-      // A stand-in for the SHA-256 whooper prints; the page only hands it back.
+      // A stand-in for the SHA-256 wooper prints; the page only hands it back.
       was: `sha-of:${body}`,
       edits: structuredClone(submittedNow.message_edits ?? []),
     };
   }
 
-  /** whooper review-decision show: the posted review's decision as submit.json and the changes since
+  /** wooper review-decision show: the posted review's decision as submit.json and the changes since
    * have it, and the PR's head as prHead says, or the refusal of a run with no posted review. */
   function reviewDecision(runId: string): ReviewDecision {
     const submittedNow = show(runId).submitted;
     if (submittedNow?.status !== "posted" || submittedNow.response?.id == null)
-      throw new CallError(`whooper review-decision: nothing was posted from ${runId}: it has no submit.json; submit the review first`, { stage: "run", exit_code: 1 });
+      throw new CallError(`wooper review-decision: nothing was posted from ${runId}: it has no submit.json; submit the review first`, { stage: "run", exit_code: 1 });
     const changes = submittedNow.decision_changes ?? [];
     const decision = changes.at(-1)?.to ?? submittedNow.request?.event ?? "COMMENT";
     const reviewed = submittedNow.request?.commit_id ?? record(runId).head_sha ?? "";
@@ -1905,7 +1905,7 @@ export function createFakeWhooper(options: FakeHostOptions = {}) {
       else items.push({ kind: "assistant", id: chatItem(), text: soFar, streaming: true });
       changed([`chats/${chatId}/items.jsonl`]);
     },
-    /** Says files in Whooper's state folder changed, as Prompting Time's watch does when a command
+    /** Says files in Wooper's state folder changed, as Prompting Time's watch does when a command
      * the page didn't start writes them, such as a review taking its PR's lock. */
     filesChanged(files: string[]) {
       changed(files);
@@ -1916,7 +1916,7 @@ export function createFakeWhooper(options: FakeHostOptions = {}) {
       activities.set(runId, structuredClone(activity));
       changed([`runs/${runId}/activity.jsonl`]);
     },
-    /** How many times the page asked Prompting Time to start whooper-run. */
+    /** How many times the page asked Prompting Time to start wooper-run. */
     starts: () => link.calls.filter((m) => m.type === "start").length,
     /** The calls of action the page made, each with its arguments. */
     calls: (action: string) => link.calls.flatMap((m) => (m.type === "call" && m.action === action ? [m.args] : [])),
@@ -1925,9 +1925,9 @@ export function createFakeWhooper(options: FakeHostOptions = {}) {
     reviewCalls: () => link.calls.flatMap((m) => (m.type === "call" && m.action === "show-review" && !m.args.includes("--versions") ? [m.args] : [])),
     /** Opens a route, as when the user opens a row or Command-J in Prompting Time. */
     open: (route: string) => post({ type: "open", route }),
-    /** Says files changed, as Prompting Time's watch does, such as after a whooper-show's files changed. */
+    /** Says files changed, as Prompting Time's watch does, such as after a wooper-show's files changed. */
     changed: (files: string[] | null) => post({ type: "changed", files }),
-    /** Replaces top-level fields of what status prints, as Whooper's state changes on its own, such as
+    /** Replaces top-level fields of what status prints, as Wooper's state changes on its own, such as
      * a queued review that starts, and says round.json changed. */
     setStatus(fields: Partial<StatusWithReviews>) {
       options.status = { ...options.status, ...fields };
@@ -1964,10 +1964,10 @@ export function createFakeWhooper(options: FakeHostOptions = {}) {
         setTimeout(tick, 250);
       });
     },
-    /** Runs one of the manifest's actions as Whooper from a terminal would, past the page, such as a
+    /** Runs one of the manifest's actions as Wooper from a terminal would, past the page, such as a
      * park, which then says which files changed. */
     fromTerminal: (action: string, args: string[]) => run(action, args),
-    /** Changes the run's drafts as whooper-draft from a terminal would, and says drafts.json changed. */
+    /** Changes the run's drafts as wooper-draft from a terminal would, and says drafts.json changed. */
     changeFromElsewhere(runId: string, op: string, ...rest: string[]) {
       draft(runId, op, ...rest);
     },

@@ -101,7 +101,7 @@ function drawNode(node: ChildNode, context: Context): JSX.Element {
     case "a": {
       // A link around its own image, as GitHub puts around every screenshot, draws only the image.
       const href = element.getAttribute("href") ?? "";
-      const inner = href.startsWith("whooper-image:") ? context : { ...context, inLink: true };
+      const inner = href.startsWith("wooper-image:") ? context : { ...context, inLink: true };
       return <DescriptionLink href={href} anchor={element.getAttribute("id")} context={context}>{drawNodes(element.childNodes, inner)}</DescriptionLink>;
     }
     case "img":
@@ -140,7 +140,7 @@ function DescriptionLink(props: { href: string; anchor: string | null; context: 
   const [noted, setNoted] = createSignal(false);
   const url = resolveHref(props.href, context.repo, context.head);
   const text = <>{props.children}</>;
-  if (props.href.startsWith("whooper-image:")) return text;
+  if (props.href.startsWith("wooper-image:")) return text;
   const anchor = props.anchor?.startsWith("user-content-") ? props.anchor : undefined;
   if (url?.startsWith("#")) {
     const target = decodeURIComponent(url.slice(1));
@@ -220,19 +220,19 @@ function NotShown(props: { what: string; why?: string; context: Context }) {
   );
 }
 
-/** The saved image an img of the description shows, by its whooper-image:<n> address, or undefined. */
+/** The saved image an img of the description shows, by its wooper-image:<n> address, or undefined. */
 const savedIndex = (src: string) => {
-  const index = /^whooper-image:(\d+)$/.exec(src)?.[1];
+  const index = /^wooper-image:(\d+)$/.exec(src)?.[1];
   return index === undefined ? undefined : Number(index);
 };
 
-/** An image of the description: the copy Whooper saved, read when it first shows, or why there is
+/** An image of the description: the copy Wooper saved, read when it first shows, or why there is
  * none. A click shows it larger in the viewer, unless a link holds it, whose click opens the link. */
 function ImageView(props: { src: string; alt: string; width?: string; height?: string; context: Context }) {
   const index = savedIndex(props.src);
   const saved = index === undefined ? undefined : props.context.images[index];
   const [url, setUrl] = createSignal<string | null>(null);
-  const [failed, setFailed] = createSignal<string | null>(saved === undefined ? "Whooper didn't save it" : "error" in saved ? saved.error : null);
+  const [failed, setFailed] = createSignal<string | null>(saved === undefined ? "Wooper didn't save it" : "error" in saved ? saved.error : null);
   onSettled(() => {
     if (failed() !== null || index === undefined) return;
     let current = true;
@@ -265,9 +265,9 @@ function ImageView(props: { src: string; alt: string; width?: string; height?: s
 const HAS_IMAGE = /!\[[^\]]*\]\(|<img\b/i;
 
 /**
- * A review's PR description. When Whooper saved it as GitHub draws it, the page draws that HTML,
- * sanitized again, with its images from the copies Whooper saved; else the author's Markdown, with
- * images as their alt text, and "Loading images…" while whooper details reads it. Either way a
+ * A review's PR description. When Wooper saved it as GitHub draws it, the page draws that HTML,
+ * sanitized again, with its images from the copies Wooper saved; else the author's Markdown, with
+ * images as their alt text, and "Loading images…" while wooper details reads it. Either way a
  * link to GitHub opens in the browser, and another link says Prompting Time opens only GitHub links
  * and offers its address to copy.
  */

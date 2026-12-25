@@ -1,21 +1,21 @@
 //! Sandboxes kept for follow-ups: a review's sandbox on a provider that stays after the review, for
 //! the follow-ups that come next (the fix agent's checks, asks, fixes generated again), and the
-//! sandboxes `whooper sandbox run` opens from a repo's dependency store (src/sandbox_check.rs).
+//! sandboxes `wooper sandbox run` opens from a repo's dependency store (src/sandbox_check.rs).
 //!
 //! Each is a record in `<state>/sandboxes/<id>.json`: the provider, the repo, the PR, the review's
 //! run or the checkout a check sandbox is for, the commits whose objects its head checkout holds
 //! (`have`), when it was last active, and the processes that use it now (`users`). Activity is a
 //! follow-up that starts there, a check that runs there, or an ask's message. A keeper,
-//! `whooper sandbox-keeper <id>`, a process of its own that outlives whoever kept the sandbox,
+//! `wooper sandbox-keeper <id>`, a process of its own that outlives whoever kept the sandbox,
 //! deletes it after `[review] sandbox_keep_minutes` with no activity and no user, running the repo's
 //! teardown command first, or once its lifetime on the provider (KEEP_LIFETIME at most, the
 //! provider's longest at most) is about to end. A review that is removed or marked done has its
-//! kept sandbox deleted at once (`whooper sandbox-keeper --run <id>`).
+//! kept sandbox deleted at once (`wooper sandbox-keeper --run <id>`).
 //!
-//! A crash or a restart can't leave one behind: the provider ends each at its lifetime; whooper run
-//! starts `whooper sandbox-keeper --sweep` as it starts and at each round, which deletes what is
+//! A crash or a restart can't leave one behind: the provider ends each at its lifetime; wooper run
+//! starts `wooper sandbox-keeper --sweep` as it starts and at each round, which deletes what is
 //! past its time, starts a keeper for each record whose keeper is gone, and deletes the
-//! environments labelled as check sandboxes that no record names; and whooper clean leaves alone
+//! environments labelled as check sandboxes that no record names; and wooper clean leaves alone
 //! only the environments a record names while it holds them.
 //!
 //! Before a follow-up uses a kept sandbox (reset), what the one before it left there goes: the
@@ -42,7 +42,7 @@ use serde_json::{Value, json};
 use crate::fsx::{self, Object, Result};
 use crate::proc;
 
-/// The folder of the records, in Whooper's state.
+/// The folder of the records, in Wooper's state.
 pub const DIR: &str = "sandboxes";
 /// How long past the review's own use, or from its open for a check sandbox, a kept sandbox may
 /// live on its provider at most, which bounds what a sandbox whose keeper and records were all lost
@@ -58,7 +58,7 @@ const KEEPER_LOOK: Duration = Duration::from_millis(500);
 /// The keepers' and sweeps' log, in DIR.
 const LOG: &str = "keeper.log";
 
-/// The kinds of kept sandboxes: a review's, kept for its follow-ups, and one `whooper sandbox run`
+/// The kinds of kept sandboxes: a review's, kept for its follow-ups, and one `wooper sandbox run`
 /// opened.
 pub const REVIEW: &str = "review";
 pub const CHECK: &str = "check";
@@ -204,7 +204,7 @@ pub struct Lease {
 }
 
 impl Lease {
-    /// Whooper's state folder, which holds the record.
+    /// Wooper's state folder, which holds the record.
     pub fn state(&self) -> &Path {
         &self.state
     }
@@ -409,7 +409,7 @@ fn keeper_lock(state: &Path, id: &str) -> PathBuf {
 }
 
 /// Appends line to the keepers' log, after the time, as a keeper writes its own: for what another
-/// command did to a kept sandbox, such as whooper processes deleting one.
+/// command did to a kept sandbox, such as wooper processes deleting one.
 pub fn log(state: &Path, line: &str) {
     use std::io::Write;
     let _ = fs::create_dir_all(folder(state));
@@ -422,7 +422,7 @@ pub fn log(state: &Path, line: &str) {
     }
 }
 
-/// Starts `whooper sandbox-keeper <args>` in a session of its own, which outlives this process,
+/// Starts `wooper sandbox-keeper <args>` in a session of its own, which outlives this process,
 /// its output going to the records' log.
 pub fn spawn(state: &Path, args: &[String]) {
     let Ok(me) = fsx::me() else {
@@ -448,7 +448,7 @@ pub fn spawn(state: &Path, args: &[String]) {
     }
 }
 
-/// Starts a sweep (sweep) in a process of its own when any record is there, so whooper run and
+/// Starts a sweep (sweep) in a process of its own when any record is there, so wooper run and
 /// its rounds never wait on a provider for it; with list, the sweep also deletes the environments
 /// labelled as check sandboxes that no record names, which needs the provider even without records.
 pub fn sweep_later(state: &Path, list: bool) {
@@ -463,11 +463,11 @@ pub fn sweep_later(state: &Path, list: bool) {
     }
 }
 
-/// The labels of a check sandbox of Whooper's with owner, for its checkout's key.
+/// The labels of a check sandbox of Wooper's with owner, for its checkout's key.
 pub fn check_labels(owner: &str, key: &str) -> BTreeMap<String, String> {
     BTreeMap::from([
         ("owner".to_string(), owner.to_string()),
-        ("product".to_string(), "whooper".to_string()),
+        ("product".to_string(), "wooper".to_string()),
         ("job".to_string(), "check".to_string()),
         ("check".to_string(), key.to_string()),
     ])
@@ -549,7 +549,7 @@ fn delete(state: &Path, record: &Object, provider: &Arc<Provider>, why: &str) {
     let hooks = KeptHooks {
         labels: BTreeMap::new(),
         created: None,
-        command: "whooper-sandbox-keeper",
+        command: "wooper-sandbox-keeper",
     };
     match runner_of(Arc::clone(provider), record, hooks) {
         Some(runner) => {
@@ -570,7 +570,7 @@ fn delete(state: &Path, record: &Object, provider: &Arc<Provider>, why: &str) {
         remove(state, &id);
     }
     eprintln!(
-        "{} whooper-sandbox-keeper: deleted the {} sandbox {id} of {}{}: {why}",
+        "{} wooper-sandbox-keeper: deleted the {} sandbox {id} of {}{}: {why}",
         fsx::utc_stamp(),
         str(record, "kind"),
         str(record, "repo"),
@@ -619,7 +619,7 @@ fn provider_of(record: &Object) -> Option<Arc<Provider>> {
     crate::review::env_place::spawn(&spec).ok().map(Arc::new)
 }
 
-/// whooper sandbox-keeper <id> | --sweep [--list] | --run <run-id>: keeps one sandbox until it is
+/// wooper sandbox-keeper <id> | --sweep [--list] | --run <run-id>: keeps one sandbox until it is
 /// due; sweeps every record; or deletes the sandbox a review's run keeps.
 pub fn keeper_command(args: &[String]) -> Result<()> {
     let state = crate::config::state_dir()?;
@@ -631,7 +631,7 @@ pub fn keeper_command(args: &[String]) -> Result<()> {
             Ok(())
         }
         Some(id) if !id.starts_with("--") => keeper(&state, id),
-        _ => crate::fail!("usage: whooper sandbox-keeper <id> | --sweep [--list] | --run <run-id>"),
+        _ => crate::fail!("usage: wooper sandbox-keeper <id> | --sweep [--list] | --run <run-id>"),
     }
 }
 
@@ -659,7 +659,7 @@ fn keeper(state: &Path, id: &str) -> Result<()> {
                 Some(provider) => delete(state, &record, &provider, &why),
                 None => {
                     eprintln!(
-                        "whooper-sandbox-keeper: provider {} isn't in eevee's config, so its sandbox {id} ends with its lifetime",
+                        "wooper-sandbox-keeper: provider {} isn't in eevee's config, so its sandbox {id} ends with its lifetime",
                         str(&record, "provider")
                     );
                     if let Ok(_held) = hold(state) {
@@ -687,7 +687,7 @@ pub fn end_run(state: &Path, run_id: &str, why: &str) {
     }
 }
 
-/// Starts `whooper sandbox-keeper --run <run_id>` when the review run_id keeps a sandbox.
+/// Starts `wooper sandbox-keeper --run <run_id>` when the review run_id keeps a sandbox.
 pub fn end_run_later(state: &Path, run_id: &str) {
     if all(state).iter().any(|r| str(r, "run_id") == run_id) {
         spawn(state, &["--run".to_string(), run_id.to_string()]);
@@ -695,7 +695,7 @@ pub fn end_run_later(state: &Path, run_id: &str) {
 }
 
 /// Deletes each overdue sandbox, drops placeholders whose process is gone, and starts a keeper for
-/// each record whose keeper is gone; with list, deletes the environments of Whooper's labelled as
+/// each record whose keeper is gone; with list, deletes the environments of Wooper's labelled as
 /// check sandboxes that no record names.
 fn sweep(state: &Path, list: bool) -> Result<()> {
     signals::ignore();
@@ -744,7 +744,7 @@ fn sweep(state: &Path, list: bool) -> Result<()> {
         let provider = crate::review::env_place::spawn(&spec)?;
         let labels = BTreeMap::from([
             ("owner".to_string(), owner),
-            ("product".to_string(), "whooper".to_string()),
+            ("product".to_string(), "wooper".to_string()),
             ("job".to_string(), "check".to_string()),
         ]);
         let named: Vec<String> = all(state)
@@ -755,7 +755,7 @@ fn sweep(state: &Path, list: bool) -> Result<()> {
             if !named.contains(&env.id.0) {
                 let _ = provider.delete(&env.id);
                 eprintln!(
-                    "{} whooper-sandbox-keeper: deleted check sandbox {}, which no record names",
+                    "{} wooper-sandbox-keeper: deleted check sandbox {}, which no record names",
                     fsx::utc_stamp(),
                     env.id.0
                 );
@@ -765,7 +765,7 @@ fn sweep(state: &Path, list: bool) -> Result<()> {
     Ok(())
 }
 
-/// The ids of the sandboxes kept now, which whooper clean leaves alone.
+/// The ids of the sandboxes kept now, which wooper clean leaves alone.
 pub fn kept_ids(state: &Path) -> Vec<String> {
     all(state)
         .iter()
@@ -797,9 +797,9 @@ pub const RESET_CHECKOUTS: &str = r#"g() { git -c safe.directory='*' "$@"; }
 for c in head base; do
   [ -e "$c/.git" ] || continue
   g -C "$c" reset -q --hard HEAD || exit 1
-  ch="$PWD/.whooper-steps/changed-$c"
+  ch="$PWD/.wooper-steps/changed-$c"
   if [ -s "$ch" ]; then g -C "$c" apply --binary "$ch" || exit 1; fi
-  list="$PWD/.whooper-steps/untracked-$c"
+  list="$PWD/.wooper-steps/untracked-$c"
   set --
   if [ -f "$list" ]; then
     while IFS= read -r p; do p=${p%/}; [ -n "$p" ] && set -- "$@" -e "/$p"; done < "$list"

@@ -1,21 +1,21 @@
 ---
-name: whooper-review-local-work
-description: Use when you have finished a coherent change in a checkout of a repo Whooper reviews and want a full code review before opening a pull request, or the user asks for a Whooper review, a local review, or a swarm of agents to try to break the change.
+name: wooper-review-local-work
+description: Use when you have finished a coherent change in a checkout of a repo Wooper reviews and want a full code review before opening a pull request, or the user asks for a Wooper review, a local review, or a swarm of agents to try to break the change.
 ---
 
-# Whooper review of local work
+# Wooper review of local work
 
-`whooper review-local-work` gives work in a checkout the review Whooper gives a pull request: the
+`wooper review-local-work` gives work in a checkout the review Wooper gives a pull request: the
 repo's setup script, untested changed lines, callers of the changed code, the user's review skills, a
 walkthrough, and mutation testing, then optionally a swarm of agents that each try to break the
 change, and a change capture: the change run at the base and at the head, as screenshots or outputs,
 with what differs marked. It changes nothing in the checkout and posts nothing: uncommitted changes are reviewed from a
-snapshot only Whooper's clone holds.
+snapshot only Wooper's clone holds.
 
 It runs where the user's eevee config sends reviews, as a pull request's review does: with
-`[whooper] review` set to a provider, such as CoreWeave, the setup, tests, and agent run in a sandbox
+`[wooper] review` set to a provider, such as CoreWeave, the setup, tests, and agent run in a sandbox
 there, and the change, uncommitted parts included, goes to that sandbox. Only a name search for
-callers, in a language with no language server Whooper runs, stays on this machine. The sandbox adds
+callers, in a language with no language server Wooper runs, stays on this machine. The sandbox adds
 about half a minute to start, or a few minutes when the repo's dependency store has to be built or
 topped up first.
 
@@ -24,15 +24,15 @@ A review is a paid agent run of 10 to 30 minutes. Run it at milestones, not afte
 ## When
 
 - After a coherent change builds and its tests pass, before you ask the user to look or open a PR.
-- When the user asks for a Whooper review, a local review, or a swarm on the change.
+- When the user asks for a Wooper review, a local review, or a swarm on the change.
 - Not for a one-line fix, and not again until you changed something the last review would see.
 
 ## Heavy builds and tests before the review
 
 For a build or test run too heavy for this machine, run it on the review's provider instead:
-`whooper sandbox run -- <command>` from the checkout. It sends the checkout's files, uncommitted
+`wooper sandbox run -- <command>` from the checkout. It sends the checkout's files, uncommitted
 changes included, to a sandbox made from the repo's dependency store, streams the output, and exits
-with the command's code. Later runs reuse that sandbox; `whooper sandbox delete` deletes it, and it
+with the command's code. Later runs reuse that sandbox; `wooper sandbox delete` deletes it, and it
 also goes `[review] sandbox_keep_minutes` (10 by default) after the last run. A repo with no store
 says so; run the command here then. Keep checks that need macOS or the user's browser on this
 machine.
@@ -42,15 +42,15 @@ machine.
 From the checkout, or with its path:
 
 ```sh
-bin/whooper review-local-work --wait --json            # from Whooper's folder: add the checkout's path
-whooper review-local-work ~/code/widgets --wait --json
+bin/wooper review-local-work --wait --json            # from Wooper's folder: add the checkout's path
+wooper review-local-work ~/code/widgets --wait --json
 ```
 
 Useful options (each overrides the user's `[local]`, `[review]`, or `[swarm]` setting for this run):
 
 | Option | Use |
 | --- | --- |
-| `--repo owner/repo` | Name the repo when no remote of the checkout names one Whooper reviews |
+| `--repo owner/repo` | Name the repo when no remote of the checkout names one Wooper reviews |
 | `--base REF` | Compare to another branch, such as the parent of a stacked branch |
 | `--committed` | Leave uncommitted changes out, and untracked files such as scratch notes, which the review otherwise takes in |
 | `--skip gaps,mutation` | Finish sooner; steps: setup, gaps, connections, examples, mutation |
@@ -65,7 +65,7 @@ Useful options (each overrides the user's `[local]`, `[review]`, or `[swarm]` se
 | `--ai`, `--model`, `--swarm-ai`, `--swarm-model` | Run on another AI or model |
 
 Run it with `--wait` and a long tool timeout (45 minutes, or 75 with `--swarm` or `--capture`, which
-need `--wait`). The user can look at the review, read-only, on Whooper's page under "Your local
+need `--wait`). The user can look at the review, read-only, on Wooper's page under "Your local
 work"; you are the one who acts on it.
 
 ## Read the result
@@ -83,8 +83,8 @@ check what changed matches what the change meant to do. The command exits 1 when
 Without `--wait`, `--json` prints only `run_id`, `status` `reviewing`, and `run`, the run folder.
 
 Each swarm agent and the capture is an Ask conversation. To ask a swarm agent about a break, or the
-review about a finding, use `whooper ask` as the [`use-whooper`](../use-whooper/SKILL.md) skill
-says, such as `whooper ask <run-id> --chat <chat> 'Does this break on an empty list too?' --wait`.
+review about a finding, use `wooper ask` as the [`use-wooper`](../use-wooper/SKILL.md) skill
+says, such as `wooper ask <run-id> --chat <chat> 'Does this break on an empty list too?' --wait`.
 
 ## Act on it
 
@@ -105,7 +105,7 @@ it followed up on, and reviews only what changed since that review's head. Witho
 reviews the same checkout, as the same repo, so it needs no `--repo` again.
 
 ```sh
-whooper review-local-work --follow-up 20310726T120000Z-local --wait --json
+wooper review-local-work --follow-up 20310726T120000Z-local --wait --json
 ```
 
 `--json` then has `follow_up`: `words`, such as "3 of 5 addressed · 1 doesn't hold", and `items`,
@@ -120,8 +120,8 @@ Keep the work on top of the reviewed commit: a follow-up refuses work rebased or
 
 ## When it refuses
 
-- "names a repo in Whooper's config": the checkout's remote is not a repo Whooper reviews; pass
-  `--repo owner/repo` if it is one under another remote, else Whooper can't review it.
+- "names a repo in Wooper's config": the checkout's remote is not a repo Wooper reviews; pass
+  `--repo owner/repo` if it is one under another remote, else Wooper can't review it.
 - "nothing to review": no changes since the base; check `--base`.
 - "the review ended before it started": read the message; a review of this checkout's branch may
   already run.

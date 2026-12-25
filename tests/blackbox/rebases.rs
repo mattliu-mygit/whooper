@@ -21,14 +21,14 @@ pub(crate) fn lines() -> String {
 }
 
 pub(crate) struct Rebases {
-    pub(crate) w: Whooper,
+    pub(crate) w: Wooper,
     pub(crate) origin: PathBuf,
 }
 
 impl Rebases {
     /// An origin whose main holds a.txt, and the cache's clone of it.
     pub(crate) fn new() -> Rebases {
-        let w = Whooper::new();
+        let w = Wooper::new();
         let origin = w.root().join("origin");
         fs::create_dir_all(&origin).unwrap();
         let r = Rebases { w, origin };
@@ -36,7 +36,7 @@ impl Rebases {
         fs::write(r.origin.join("a.txt"), lines()).unwrap();
         r.git(&["add", "--all"]);
         r.git(&["commit", "--quiet", "-m", "base"]);
-        let clone = r.w.root().join("cache/whooper/repos/sample-org-plain-repo");
+        let clone = r.w.root().join("cache/wooper/repos/sample-org-plain-repo");
         fs::create_dir_all(clone.parent().unwrap()).unwrap();
         r.w.git(
             &r.w.root(),
@@ -115,8 +115,8 @@ esac"#,
         item
     }
 
-    /// A finished review run of item, against base, the merge base whooper-review would find, with
-    /// diff.patch as whooper-review saves it and a question on line of a.txt's head.
+    /// A finished review run of item, against base, the merge base wooper-review would find, with
+    /// diff.patch as wooper-review saves it and a question on line of a.txt's head.
     pub(crate) fn review(
         &self,
         run_id: &str,
@@ -236,8 +236,8 @@ fn a_rebase_that_changes_no_code_starts_no_review_and_carries_the_review_to_the_
     let rebased = read_json(&run.join("rebased.json"));
     assert_eq!(rebased["head_sha"], head);
     // The clone keeps none of the refs the comparison fetched into.
-    let clone = r.w.root().join("cache/whooper/repos/sample-org-plain-repo");
-    assert_eq!(r.w.git(&clone, &["for-each-ref", "refs/whooper"]), "");
+    let clone = r.w.root().join("cache/wooper/repos/sample-org-plain-repo");
+    assert_eq!(r.w.git(&clone, &["for-each-ref", "refs/wooper"]), "");
     assert_eq!(rebased["by"], "select");
     // The findings and drafts stay as the review left them, counted in diff.patch.
     assert_eq!(
@@ -417,7 +417,7 @@ fn a_stacked_pr_rebased_onto_its_restacked_parent_carries_its_review() {
         &[("a.txt", &lines().replace("line 3\n", "line three\n"))],
         "the child",
     );
-    // Whooper request queued the child against its parent's head.
+    // Wooper request queued the child against its parent's head.
     let mut item = r.item(13, &child, "p1");
     item["base_sha"] = json!(parent);
     let run_id = "20310727T010246Z-13";
@@ -492,7 +492,7 @@ fn synced_rebase(asked: bool) {
     assert_eq!(read_json(&run.join("rebased.json"))["by"], "sync");
     assert_eq!(r.record(12, &head).unwrap()["status"], "done");
     // A later sync reads the carried head from rebased.json, without git.
-    fs::remove_dir_all(r.w.root().join("cache/whooper/repos/sample-org-plain-repo")).unwrap();
+    fs::remove_dir_all(r.w.root().join("cache/wooper/repos/sample-org-plain-repo")).unwrap();
     let again: Value = serde_json::from_str(&r.w.ok(&["sync"])).unwrap();
     assert_eq!(again["prs"][0]["outcome"], "rebased");
     assert!(

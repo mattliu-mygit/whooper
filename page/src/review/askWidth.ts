@@ -5,7 +5,7 @@ import { readStorage, writeStorage } from "solid-ditto";
  * arrow key on its resize handle; at its widest it takes this share of the window. */
 export const ASK_WIDTH = { min: 320, initial: 420, step: 16, maxShare: 0.7 } as const;
 
-const KEY = "whooper.ask-width";
+const KEY = "wooper.ask-width";
 
 /** The width the panel shows for a chosen `width` in a window `windowWidth` wide: no narrower than
  * the minimum, no wider than 70% of the window, and the minimum in a window too narrow for both. */

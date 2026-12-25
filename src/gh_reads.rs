@@ -1,4 +1,4 @@
-//! The GitHub reads `whooper ask-read github` makes with the user's gh login for an agent, which holds
+//! The GitHub reads `wooper ask-read github` makes with the user's gh login for an agent, which holds
 //! no GitHub login of its own (src/agent/broker.rs): an allowlist of gh's read commands, each limited to
 //! the repos the config has a [repos] table for. args turns into gh's arguments, every option as one
 //! `--name=value` argument and every other word after `--`, so no value reaches gh as an option, and gh
@@ -23,7 +23,7 @@ use eevee_os::spawn::Spawn;
 pub const REFUSED: i32 = 2;
 
 pub fn refuse(message: impl Into<String>) -> Exit {
-    Exit::new(REFUSED, format!("whooper-ask-read: {}", message.into()))
+    Exit::new(REFUSED, format!("wooper-ask-read: {}", message.into()))
 }
 
 /// What an option takes.
@@ -175,7 +175,7 @@ fn allowed<'a>(repo: &str, repos: &'a [String]) -> Result<&'a str> {
         .map(String::as_str)
         .ok_or_else(|| {
             refuse(format!(
-                "{repo} is not a repo Whooper reviews, so ask-read does not read it; it reads {}",
+                "{repo} is not a repo Wooper reviews, so ask-read does not read it; it reads {}",
                 if repos.is_empty() {
                     "none, since the config has no [repos] table".to_string()
                 } else {
@@ -198,14 +198,14 @@ pub fn gh_args(args: &[String], repos: &[String]) -> Result<Vec<String>> {
             Some(read) => (read, rest),
             None => {
                 return Err(refuse(format!(
-                    "gh {group} {command} is not a read Whooper makes for agents, which hold no GitHub login of their own; Whooper reads {} for them, each of a repo it reviews",
+                    "gh {group} {command} is not a read Wooper makes for agents, which hold no GitHub login of their own; Wooper reads {} for them, each of a repo it reviews",
                     reads()
                 )));
             }
         },
         _ => {
             return Err(refuse(format!(
-                "usage: gh or whooper ask-read github with one of {}",
+                "usage: gh or wooper ask-read github with one of {}",
                 reads()
             )));
         }
@@ -407,12 +407,12 @@ fn checked_words(words: &str) -> Result<()> {
             .any(|q| lower.contains(q))
         {
             return Err(refuse(format!(
-                "{word} names a repo, org, or user; ask-read searches only the repos Whooper reviews, which --repo names"
+                "{word} names a repo, org, or user; ask-read searches only the repos Wooper reviews, which --repo names"
             )));
         }
         if ["or", "and", "not"].contains(&lower.as_str()) || word.contains(['(', ')']) {
             return Err(refuse(format!(
-                "ask-read refuses {word} in a search: OR, AND, NOT, and parentheses could widen it past the repos Whooper reviews"
+                "ask-read refuses {word} in a search: OR, AND, NOT, and parentheses could widen it past the repos Wooper reviews"
             )));
         }
     }
@@ -441,7 +441,7 @@ fn endpoint(endpoint: &str, repos: &[String]) -> Result<String> {
             Ok(trimmed.to_string())
         }
         _ => Err(refuse(format!(
-            "{endpoint} is not a REST path under repos/<owner>/<repo>/ of a repo Whooper reviews, such as repos/{}/pulls/<n>/files; ask-read reads GitHub's REST API with GET only, and no GraphQL",
+            "{endpoint} is not a REST path under repos/<owner>/<repo>/ of a repo Wooper reviews, such as repos/{}/pulls/<n>/files; ask-read reads GitHub's REST API with GET only, and no GraphQL",
             repos.first().map_or("<owner>/<repo>", String::as_str)
         ))),
     }
@@ -630,7 +630,7 @@ mod tests {
 
     #[test]
     fn reads_of_other_repos_writes_and_unknown_commands_and_options_are_refused() {
-        let other = "is not a repo Whooper reviews";
+        let other = "is not a repo Wooper reviews";
         refused(&["pr", "view", "1", "-R", "other/repo"], other);
         refused(
             &["pr", "view", "https://github.com/other/repo/pull/1"],
@@ -649,7 +649,7 @@ mod tests {
         refused(&["search", "prs", "x", "--repo", "other/repo"], other);
         refused(&["repo", "view", "other/repo"], other);
         refused(&["api", "repos/other/repo/pulls"], other);
-        let not_read = "is not a read Whooper makes for agents";
+        let not_read = "is not a read Wooper makes for agents";
         for args in [
             &["pr", "comment", "1", "--body", "hi"][..],
             &["pr", "review", "1", "--approve"],
@@ -776,7 +776,7 @@ mod tests {
             ],
             names,
         );
-        let widen = "could widen it past the repos Whooper reviews";
+        let widen = "could widen it past the repos Wooper reviews";
         refused(&["search", "prs", "a", "OR", "b"], widen);
         refused(&["search", "prs", "a not b"], widen);
         refused(&["search", "prs", "(a)"], widen);

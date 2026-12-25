@@ -26,7 +26,7 @@ function storeWithHost() {
   const settle = async () => {
     for (let i = 0; i < 20; i++) await Promise.resolve();
   };
-  /** Answers the read of the open review's chats, whooper show --asks, once the store sent it. */
+  /** Answers the read of the open review's chats, wooper show --asks, once the store sent it. */
   const replyChats = async () => {
     await settle();
     const read = posted.flatMap((m) => (m.type === "call" && m.action === "show-review" && m.args.includes("--asks") ? [m.id] : [])).at(-1)!;
@@ -49,13 +49,13 @@ describe("the page store", () => {
     const reads = calls("show-review").length;
     let rejected: Error | null = null;
     const asked = store.askInPanel("Why?", null).catch((e: Error) => (rejected = e));
-    send({ type: "error", reply_to: lastCall("ask"), message: "whooper-ask: the review is still running" });
+    send({ type: "error", reply_to: lastCall("ask"), message: "wooper-ask: the review is still running" });
     await settle();
     expect(calls("show-review")).toHaveLength(reads + 1);
     expect(rejected).toBeNull();
     send({ type: "result", reply_to: lastCall("show-review"), json: shown });
     await asked;
-    expect(rejected!.message).toBe("whooper-ask: the review is still running");
+    expect(rejected!.message).toBe("wooper-ask: the review is still running");
   });
 
   it("holds the action buttons while an action runs, for HOLD_MS after its reply, and HOLD_MS after an open in that time", async () => {
@@ -86,7 +86,7 @@ describe("the page store", () => {
     const { store, send, lastCall, held } = storeWithHost();
     send({ type: "open", route: "/reviews/r1" });
     const submitted = store.submit();
-    const stderr = "whooper-submit: nothing posted: the review @-mentions someone\n";
+    const stderr = "wooper-submit: nothing posted: the review @-mentions someone\n";
     send({ type: "error", reply_to: lastCall("submit"), message: stderr.trim(), stage: "preview", exit_code: 12, stderr });
     const error = await submitted.catch((e: unknown) => e);
     expect(error).toBeInstanceOf(CallError);
@@ -113,12 +113,12 @@ describe("the page store", () => {
     send({
       type: "result",
       reply_to: lastCall("remove"),
-      json: { format: 1, results: [{ item: "r1", result: "unmarked r1 as removed" }, { item: "r2", error: "whooper-remove: no run r2 in the state folder's runs" }] },
+      json: { format: 1, results: [{ item: "r1", result: "unmarked r1 as removed" }, { item: "r2", error: "wooper-remove: no run r2 in the state folder's runs" }] },
     });
     await answerReads(1);
     expect(await several).toEqual([
       { id: "r1", printed: "unmarked r1 as removed" },
-      { id: "r2", error: "whooper-remove: no run r2 in the state folder's runs" },
+      { id: "r2", error: "wooper-remove: no run r2 in the state folder's runs" },
     ]);
     expect([calls("status"), calls("reviews")]).toEqual([[[]], [["--since", expect.any(String)]]]);
     vi.advanceTimersByTime(HOLD_MS);
@@ -126,9 +126,9 @@ describe("the page store", () => {
     // One run goes by its ID alone, and a refusal fails it with the command's words.
     const one = store.actOn("park", ["r3"]);
     expect(calls("park")).toEqual([["r3"]]);
-    send({ type: "error", reply_to: lastCall("park"), message: "whooper-park: no run r3 in the state folder's runs" });
+    send({ type: "error", reply_to: lastCall("park"), message: "wooper-park: no run r3 in the state folder's runs" });
     await answerReads(2);
-    expect(await one).toEqual([{ id: "r3", error: "whooper-park: no run r3 in the state folder's runs" }]);
+    expect(await one).toEqual([{ id: "r3", error: "wooper-park: no run r3 in the state folder's runs" }]);
   });
 
   it("runs an action on more runs than one call's 64 arguments hold in calls one after another, saying how far it got, and fails only a failed call's runs", async () => {
@@ -138,7 +138,7 @@ describe("the page store", () => {
     const all = store.actOn("remove", ids, [], progress);
     // The first call holds 32 runs, 64 arguments; the next waits for its reply.
     expect(calls("remove")).toEqual([ids.slice(0, 32).flatMap((id) => ["--item", id])]);
-    send({ type: "error", reply_to: lastCall("remove"), message: "whooper-remove: the state folder is locked" });
+    send({ type: "error", reply_to: lastCall("remove"), message: "wooper-remove: the state folder is locked" });
     for (let i = 0; i < 20 && calls("remove").length < 2; i++) await Promise.resolve();
     expect(progress).toHaveBeenCalledWith(32, 33);
     // The last run goes by its ID alone, which prints its line.
@@ -150,7 +150,7 @@ describe("the page store", () => {
     send({ type: "result", reply_to: lastCall("reviews"), json: { since: null, reviews: [] } });
     const outcomes = await all;
     expect(outcomes).toHaveLength(33);
-    expect(outcomes[0]).toEqual({ id: "r1", error: "whooper-remove: the state folder is locked" });
+    expect(outcomes[0]).toEqual({ id: "r1", error: "wooper-remove: the state folder is locked" });
     expect(outcomes[32]).toEqual({ id: "r33", printed: "marked r33 as removed" });
     expect(progress).toHaveBeenCalledTimes(1);
   });

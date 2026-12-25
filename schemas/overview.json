@@ -1,6 +1,6 @@
 {
   "type": "object",
-  "description": "What the PR does and where to look first, for the review screen, which a review run writes as overview.json in its run directory. Whooper leaves out each part that breaks a rule of the prompt's overview section and keeps the rest; it drops the whole overview only when the top level does not fit this schema, and the review goes on without it.",
+  "description": "What the PR does and where to look first, for the review screen, which a review run writes as overview.json in its run directory. Wooper leaves out each part that breaks a rule of the prompt's overview section and keeps the rest; it drops the whole overview only when the top level does not fit this schema, and the review goes on without it.",
   "required": ["verdict_reason", "places", "layers", "flow", "checked", "not_checked"],
   "additionalProperties": false,
   "properties": {
@@ -35,7 +35,7 @@
           "end_line": { "type": "integer", "minimum": 1 },
           "suggested_comment": {
             "type": "object",
-            "description": "A comment the reader could post to the author about these lines, when there is something worth asking or raising that no finding says. Whooper leaves out a suggestion that breaks a rule and keeps its place.",
+            "description": "A comment the reader could post to the author about these lines, when there is something worth asking or raising that no finding says. Wooper leaves out a suggestion that breaks a rule and keeps its place.",
             "required": ["body"],
             "additionalProperties": false,
             "properties": {
@@ -142,13 +142,13 @@
     },
     "explainer": {
       "type": "object",
-      "description": "About this PR, the walkthrough's first section, open under the verdict: the point of the PR, why anyone needs it, what it does, how, the design decisions it made, where it fits, and its terms, in plain words for a reader new to the codebase. Whooper leaves out each part that breaks a rule and keeps the rest, and all of it without a point or a what that fits.",
+      "description": "About this PR, the walkthrough's first section, open under the verdict: the point of the PR, why anyone needs it, what it does, how, the design decisions it made, where it fits, and its terms, in plain words for a reader new to the codebase. Wooper leaves out each part that breaks a rule and keeps the rest, and all of it without a point or a what that fits.",
       "additionalProperties": false,
       "properties": {
         "point": { "type": "string", "minLength": 1, "maxLength": 400, "description": "One or two plain sentences on what the PR is for: the line you would use to tell a colleague why it exists." },
         "why": { "type": "string", "minLength": 1, "maxLength": 800, "description": "The problem or customer use case, in one or two sentences with one concrete scenario." },
         "what": { "type": "string", "minLength": 1, "maxLength": 800, "description": "What changes for a user or caller once the PR merges, in one or two plain sentences, each term explained where it first appears. Runs before point opened the section with it." },
-        "before": { "type": "string", "minLength": 1, "maxLength": 1000, "description": "What users or callers saw before this PR, with one concrete example using real values, starting \"Before this PR\". Whooper leaves out before without now, and now without before." },
+        "before": { "type": "string", "minLength": 1, "maxLength": 1000, "description": "What users or callers saw before this PR, with one concrete example using real values, starting \"Before this PR\". Wooper leaves out before without now, and now without before." },
         "now": { "type": "string", "minLength": 1, "maxLength": 1000, "description": "What they see now in the same example, starting \"Now\"." },
         "how": { "type": "string", "minLength": 1, "maxLength": 1200, "description": "How the code makes the change, in two to four plain sentences that follow one request or call through the key functions and files, each named in backticks." },
         "code": {
@@ -217,7 +217,7 @@
             "properties": {
               "id": { "type": "string", "pattern": "^(r[1-9][0-9]*-)?(c[1-9][0-9]*|m)$", "description": "The item's ID in the facts: a comment such as r1-c2, or a review message such as r2-m; c1 and m in a follow-up from before rounds." },
               "summary": { "type": "string", "minLength": 1, "maxLength": 200, "description": "What the comment or message asked, in at most 12 words." },
-              "status": { "enum": ["fixed", "fixed_incorrectly", "answered", "answer_wrong", "open", "no_ask", "doesnt_hold"], "description": "fixed and answered when the fix or answer holds; fixed_incorrectly and answer_wrong when it does not; no_ask only for a review message (m, r1-m, ...) that asks nothing, which is left out of the counts; doesnt_hold only for a comment (r1-c2, ...) that was itself wrong, with the evidence, which Whooper drafts a retraction of and leaves out of the counts." },
+              "status": { "enum": ["fixed", "fixed_incorrectly", "answered", "answer_wrong", "open", "no_ask", "doesnt_hold"], "description": "fixed and answered when the fix or answer holds; fixed_incorrectly and answer_wrong when it does not; no_ask only for a review message (m, r1-m, ...) that asks nothing, which is left out of the counts; doesnt_hold only for a comment (r1-c2, ...) that was itself wrong, with the evidence, which Wooper drafts a retraction of and leaves out of the counts." },
               "evidence": { "type": "string", "minLength": 1, "maxLength": 600, "description": "Why: the file and line at the head, what was run, or the words of the reply that answer it." },
               "problem": { "type": "string", "minLength": 1, "maxLength": 600, "description": "For fixed_incorrectly and answer_wrong, required: what is still wrong, in plain words." },
               "path": { "type": ["string", "null"], "description": "The file at the head the evidence points at." },

@@ -1,6 +1,6 @@
 // Shows the built page in WebKit as Prompting Time shows it, in an iframe sandboxed to scripts only
 // and served with Prompting Time's page policy, with dev/host.ts's fake host. It checks that the
-// diff draws after the page's files change on disk while it is open, as when Whooper is rebuilt,
+// diff draws after the page's files change on disk while it is open, as when Wooper is rebuilt,
 // that a page whose files changed before it loaded says so in place of a blank diff, then draws
 // it once reloaded, and that in a narrow window a long line scrolled right stays scrolled once the
 // scroll ends and after the page reads the review again, as it does when Prompting Time says files
@@ -8,7 +8,7 @@
 // change their files and a terminal adds comments to the same file, that each of the walkthrough's
 // sections opens and folds from the keyboard, that ⌘F finds in the walkthrough
 // and in a Diff file it opens, painting CSS highlights inside the diff's shadow root, that the
-// PR's description shows the images Whooper saved and opens one larger in the image viewer, which
+// PR's description shows the images Wooper saved and opens one larger in the image viewer, which
 // zooms, moves, and steps through them, and that a file's regions of code fold,
 // underline, pick, and open for ⌘F, that the walkthrough's decision bar folds and opens with Hide
 // and d, that the Diff keeps its dense rows, that small quiet text and every draft comment's text
@@ -43,7 +43,7 @@ const WALKTHROUGH_RUN = "20310727T020000Z-131";
 const NAME_RUN = "20310727T021000Z-133";
 const TYPES = { ".html": "text/html", ".js": "text/javascript", ".css": "text/css", ".woff2": "font/woff2" };
 
-const scratch = mkdtempSync(join(tmpdir(), "whooper-webkit-"));
+const scratch = mkdtempSync(join(tmpdir(), "wooper-webkit-"));
 const built = join(scratch, "page");
 const host = join(scratch, "host");
 
@@ -127,7 +127,7 @@ async function main() {
       return { tab, frame, pageFrame, until, drawn, reread };
     };
 
-    // Whooper is rebuilt while the page shows the Reviews list, before it drew any diff.
+    // Wooper is rebuilt while the page shows the Reviews list, before it drew any diff.
     const first = await open();
     await first.tab.goto(`${origin}/host/index.html`);
     await first.frame.getByText(REVIEW.title).first().waitFor();
@@ -146,7 +146,7 @@ async function main() {
     const second = await open();
     await second.tab.goto(`${origin}/host/index.html?review=${REVIEW.run}`);
     const problem = second.frame.getByRole("alert", { name: "Couldn't show the diff" }).first();
-    await problem.getByText("Whooper's page changed on disk since it opened").waitFor();
+    await problem.getByText("Wooper's page changed on disk since it opened").waitFor();
     served = built;
     await problem.getByRole("button", { name: "Reload the page" }).click();
     await problem.waitFor({ state: "detached" });
@@ -228,7 +228,7 @@ async function main() {
       throw new Error("The walkthrough drew its code anew when the page read the review again, which scrolls a long line back to its start.");
     console.log("ok: the walkthrough keeps its code as drawn when the page reads the review again");
 
-    // Every section folds behind its title: What Whooper checked and didn't starts folded, taking no
+    // Every section folds behind its title: What Wooper checked and didn't starts folded, taking no
     // room, the rest open, About this PR first; Enter and Space on each title open and fold it.
     const parts = await walk.frame.locator("[data-part] > h3 > button").evaluateAll((buttons) => buttons.map((button) => button.closest("[data-part]").getAttribute("data-part")));
     if (parts.join(" ") !== "explainer description places calls checked co-change layers") throw new Error(`The walkthrough's sections are ${parts.join(", ")}.`);
@@ -294,7 +294,7 @@ async function main() {
           ([version, run, other, tick]) => {
             const files = [`runs/${other}/stdout.log`, `runs/${other}/transcript.json`, `runs/${other}/tmp/go-build${tick}/a.o`, `runs/${run}/stderr.log`];
             document.querySelector("iframe").contentWindow.postMessage({ version, type: "changed", files }, "*");
-            if (tick % 2 === 0) window.whooperHost.changeFromElsewhere(run, "add", "internal/cacheconfig/config_test.go", "RIGHT", String(38 + tick / 2), `From a terminal ${tick}`);
+            if (tick % 2 === 0) window.wooperHost.changeFromElsewhere(run, "add", "internal/cacheconfig/config_test.go", "RIGHT", String(38 + tick / 2), `From a terminal ${tick}`);
           },
           [PROTOCOL_VERSION, REVIEW.run, other, tick],
         )
@@ -347,8 +347,8 @@ async function main() {
     const painted = () =>
       find.pageFrame().evaluate(() => ({
         api: typeof CSS.highlights?.get === "function",
-        all: CSS.highlights?.get("whooper-find")?.size ?? 0,
-        current: CSS.highlights?.get("whooper-find-current")?.size ?? 0,
+        all: CSS.highlights?.get("wooper-find")?.size ?? 0,
+        current: CSS.highlights?.get("wooper-find-current")?.size ?? 0,
         marked: document.querySelectorAll("[data-find-hit], [data-find-current]").length,
       }));
     const walkPaint = await painted();
@@ -372,7 +372,7 @@ async function main() {
           if (!row) continue;
           // Another line of code, which the find doesn't paint, to tell the highlight from other changes.
           const other = rows.find((candidate) => candidate !== row && candidate.textContent.trim() !== "");
-          const styled = root.adoptedStyleSheets.some((sheet) => [...sheet.cssRules].some((rule) => rule.cssText.includes("whooper-find-current")));
+          const styled = root.adoptedStyleSheets.some((sheet) => [...sheet.cssRules].some((rule) => rule.cssText.includes("wooper-find-current")));
           const rect = (element) => {
             const box = element.getBoundingClientRect();
             return { x: box.x, y: box.y, width: box.width, height: box.height };
@@ -402,7 +402,7 @@ async function main() {
     if ((await painted()).current !== 0) throw new Error("Esc left the find highlights on.");
     console.log("ok: ⌘F finds in the walkthrough and in a file the Diff doesn't show, with CSS highlights painted inside the diff's shadow root");
 
-    // The PR's description shows the images Whooper saved, as data URLs, which the page policy allows.
+    // The PR's description shows the images Wooper saved, as data URLs, which the page policy allows.
     const media = await open({ width: 1440, height: 900 });
     await media.tab.goto(`${origin}/host/index.html?review=${WALKTHROUGH_RUN}&description=media`);
     const shot = media.frame.locator(".walk-description").getByRole("img", { name: "Upload retries" });
@@ -453,7 +453,7 @@ async function main() {
       );
     await regions.until("the TypeScript file's imports fold to their first line", async () => (await rowHeight(1)) > 0 && (await rowHeight(3)) === 0);
     await regions.until("the three functions named most take CSS highlights", () =>
-      regions.pageFrame().evaluate(() => [1, 2, 3].every((n) => (CSS.highlights.get(`whooper-helper-${n}`)?.size ?? 0) >= 3)),
+      regions.pageFrame().evaluate(() => [1, 2, 3].every((n) => (CSS.highlights.get(`wooper-helper-${n}`)?.size ?? 0) >= 3)),
     );
     const outline = regions.frame.getByRole("group", { name: "Outline of ResultsBoardProject.ts" });
     const chips = () => outline.locator(".w-regions-chip").allTextContents();
@@ -491,7 +491,7 @@ async function main() {
     await regions.tab.mouse.click(regionsFrame.x + nameBox.x, regionsFrame.y + nameBox.y);
     const picked = outline.getByRole("status");
     await picked.getByText("used at", { exact: false }).waitFor();
-    if ((await regions.pageFrame().evaluate(() => CSS.highlights.get("whooper-helper-picked")?.size ?? 0)) !== 5) throw new Error("A click on storageKey did not highlight its definition and its four uses.");
+    if ((await regions.pageFrame().evaluate(() => CSS.highlights.get("wooper-helper-picked")?.size ?? 0)) !== 5) throw new Error("A click on storageKey did not highlight its definition and its four uses.");
     const said = await picked.textContent();
     if (!said.startsWith("storageKey defined at 29 · used at ")) throw new Error(`The picked function's line says ${JSON.stringify(said)}.`);
     const links = await picked.getByRole("button").allTextContents();
@@ -508,7 +508,7 @@ async function main() {
     await regions.tab.keyboard.press("Escape");
     await regions.until("Esc clears the picked function", async () => (await outline.getByRole("status").count()) === 0);
     await regions.until("Esc clears the picked function's highlight", () =>
-      regions.pageFrame().evaluate(() => (CSS.highlights.get("whooper-helper-picked")?.size ?? 0) === 0),
+      regions.pageFrame().evaluate(() => (CSS.highlights.get("wooper-helper-picked")?.size ?? 0) === 0),
     );
     await regions.tab.keyboard.press("Meta+f");
     const regionsFind = regions.frame.getByRole("textbox", { name: "Find in this review" });
@@ -522,7 +522,7 @@ async function main() {
 
     {
       // Reviewing's queue: a mouse drag by a waiting row's handle shows a line where the row goes and
-      // moves it there, with whooper queue move; Alt+↑ moves the focused row up and keeps the focus on
+      // moves it there, with wooper queue move; Alt+↑ moves the focused row up and keeps the focus on
       // it; the running review has no handle; each handle is a 24px target or larger.
       const queue = await open();
       await queue.tab.goto(`${origin}/host/index.html?reviews=queue`);
@@ -547,7 +547,7 @@ async function main() {
       await queue.tab.mouse.up();
       const dragged = ["PR 152", "PR 150", "PR 151", "PR 160"];
       await queue.until("the drag moves PR 152 to the top of its round", async () => JSON.stringify((await titles()).slice(-4)) === JSON.stringify(dragged));
-      const moves = await queue.tab.evaluate(() => window.whooperHost.calls("queue-move"));
+      const moves = await queue.tab.evaluate(() => window.wooperHost.calls("queue-move"));
       if (JSON.stringify(moves) !== JSON.stringify([["example-org/widgets#152", "--before", "example-org/widgets#150", "--json"]])) throw new Error(`The drag called queue-move with ${JSON.stringify(moves)}.`);
       await reviewing.locator('[data-row="queued:example-org/widgets#151"] .w-row-open').focus();
       await queue.tab.keyboard.press("Alt+ArrowUp");
@@ -564,7 +564,7 @@ async function main() {
       if (pullLine !== "queued:example-org/widgets#150") throw new Error(`Mid-drag of PR 160 the drop line is before ${pullLine}, not PR 150.`);
       await queue.tab.mouse.up();
       await queue.until("the drag pulls PR 160 into the running round, before PR 150", async () => JSON.stringify((await titles()).slice(-4)) === JSON.stringify(["PR 152", "PR 151", "PR 160", "PR 150"]));
-      const pulled = (await queue.tab.evaluate(() => window.whooperHost.calls("queue-move"))).at(-1);
+      const pulled = (await queue.tab.evaluate(() => window.wooperHost.calls("queue-move"))).at(-1);
       if (JSON.stringify(pulled) !== JSON.stringify(["example-org/widgets#160", "--before", "example-org/widgets#150", "--json"])) throw new Error(`The drag of PR 160 called queue-move with ${JSON.stringify(pulled)}.`);
       await queue.tab.close();
       console.log("ok: a waiting row drags by its 24px handle with a drop line, Alt+↑ moves it keeping the focus, and the next round's row drags up into the running round, in WebKit");
@@ -590,7 +590,7 @@ async function main() {
     // In both themes, small quiet text, in --s-text-muted, keeps at least 4.5:1 contrast on whatever it
     // sits on: the walkthrough with every section open, Places to look and its draft comments among
     // them, the Diff's file list and draft comments, and Settings. A draft comment that doesn't post,
-    // left out by the user or by Whooper, has its own background, and every card's text, included or
+    // left out by the user or by Wooper, has its own background, and every card's text, included or
     // not, keeps 4.5:1 on its card, with the author line lighter than what the comment says.
     /** The page's texts in --s-text-muted and its draft comment cards, with each one's contrast. */
     const contrasts = (tab) =>
@@ -700,7 +700,7 @@ async function main() {
       const pane = await open({ width: 480, height: 700 });
       await pane.tab.goto(`${origin}/host/index.html`);
       await pane.frame.getByText(REVIEW.title).first().waitFor();
-      await pane.frame.getByRole("button", { name: /^Whooper/, expanded: false }).waitFor();
+      await pane.frame.getByRole("button", { name: /^Wooper/, expanded: false }).waitFor();
       const outside = await pane.pageFrame().evaluate(() =>
         [...document.querySelectorAll(".w-tab-header button, [aria-label^='Actions for']")]
           .filter((button) => button.getBoundingClientRect().right > document.documentElement.clientWidth + 0.5)

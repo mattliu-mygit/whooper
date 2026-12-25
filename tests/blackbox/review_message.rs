@@ -1,4 +1,4 @@
-//! Black-box tests of whooper review-message, on a run of example-org/example-repo#12 whose submit
+//! Black-box tests of wooper review-message, on a run of example-org/example-repo#12 whose submit
 //! posted review 7001. gh is a fake: it records each call in calls.log, answers a read of review 7001
 //! with the file review.json (GitHub's copy, with its body and state), or 404 without it, saves the
 //! input of each PUT as put-<n>.json and answers with the review it updated, refuses the PUT with a 422
@@ -19,14 +19,14 @@ const URL: &str = "https://github.com/example-org/example-repo/pull/12#pullreque
 const READ: &str = "api repos/example-org/example-repo/pulls/12/reviews/7001";
 
 struct Posted {
-    w: Whooper,
+    w: Wooper,
     run: PathBuf,
 }
 
 impl Posted {
     /// A run whose submit posted an approval with message, which GitHub still has as posted.
     fn new(message: &str) -> Posted {
-        let w = Whooper::new();
+        let w = Wooper::new();
         w.fake(
             "gh",
             r#"fakes="${0%/*}"
@@ -170,7 +170,7 @@ fn err(o: &Output) -> String {
 }
 
 #[test]
-fn show_reads_the_message_from_github_and_says_whether_it_changed_there_since_whooper_posted_it() {
+fn show_reads_the_message_from_github_and_says_whether_it_changed_there_since_wooper_posted_it() {
     let p = Posted::new("Looks good.");
     let shown = p.show();
     assert_eq!(shown["review_id"], 7001);
@@ -223,7 +223,7 @@ fn edit_prints_the_request_for_the_confirmation_then_puts_exactly_that_and_recor
         out(&o),
         format!("saved the review's message on GitHub: {URL}\n")
     );
-    // The text posts as written: Whooper adds no marker and keeps the one it has.
+    // The text posts as written: Wooper adds no marker and keeps the one it has.
     assert_eq!(p.puts(), [json!({"body": new})]);
     let edits = p.submit()["message_edits"].clone();
     assert_eq!(edits.as_array().unwrap().len(), 1);
@@ -233,7 +233,7 @@ fn edit_prints_the_request_for_the_confirmation_then_puts_exactly_that_and_recor
     // What submit posted stays as it was.
     assert_eq!(p.submit()["request"]["body"], "Looks good.");
 
-    // Whooper's message is now the edit's, and a second edit adds to the list.
+    // Wooper's message is now the edit's, and a second edit adds to the list.
     p.on_github(new, "APPROVED");
     let shown = p.show();
     assert_eq!(shown["posted"], new);
@@ -320,7 +320,7 @@ fn edit_refuses_a_review_posted_without_a_message_and_points_to_a_comment_withou
             "{}",
             err(&o)
         );
-        assert!(err(&o).contains(&format!("whooper review-message comment {RUN_ID} <text>")));
+        assert!(err(&o).contains(&format!("wooper review-message comment {RUN_ID} <text>")));
     }
     assert!(!p.run.join("message-edit-request.json").exists());
     assert!(p.puts().is_empty());
@@ -339,7 +339,7 @@ fn githubs_422_for_a_review_without_a_message_says_so_plainly_when_the_message_w
     assert_eq!(
         err(&o),
         format!(
-            "whooper review-message: nothing posted: GitHub can't add a message to a review that was submitted without one. Post the text as a comment on the PR instead: whooper review-message comment {RUN_ID} <text>\n"
+            "wooper review-message: nothing posted: GitHub can't add a message to a review that was submitted without one. Post the text as a comment on the PR instead: wooper review-message comment {RUN_ID} <text>\n"
         )
     );
     assert!(p.submit().get("message_edits").is_none());

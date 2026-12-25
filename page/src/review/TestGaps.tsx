@@ -11,13 +11,13 @@ type TestGapLine = TestGaps["lines"][number];
 
 /**
  * The statuses of a changed line, in test_gaps.json's words: no test ran it; tests ran it, but none
- * failed when Whooper changed it on purpose; or one did.
+ * failed when Wooper changed it on purpose; or one did.
  */
 const NOT_RUN = "not_run";
 const SURVIVED = "survived";
 const CAUGHT = "caught";
 
-/** A line tests ran that Whooper changed on purpose, with that change in words. */
+/** A line tests ran that Wooper changed on purpose, with that change in words. */
 type ChangedLine = TestGapLine & { change: string };
 
 /** The lines with `status`, "survived" or "caught", each of which says its change. */
@@ -54,7 +54,7 @@ function byFile<T extends TestGapLine>(lines: readonly T[]): Array<{ path: strin
   return [...files].map(([path, inFile]) => ({ path, lines: [...inFile].sort(byLine) }));
 }
 
-/** What Whooper found at a place to look: its changed lines no test ran, and its changes no test noticed. */
+/** What Wooper found at a place to look: its changed lines no test ran, and its changes no test noticed. */
 export type PlaceGapLines = { notRun: number[]; survived: ChangedLine[]; tool: string };
 
 /** What a run that measured found among a place's lines; null when it couldn't measure, or found neither kind of line there. */
@@ -68,8 +68,8 @@ export function gapsAt(gaps: TestGaps, place: Place): PlaceGapLines | null {
 
 /**
  * "Tests ran 3 of 21 changed lines, and no test ran 4.", with the lines the run counted as neither,
- * and, once the mutation step ran, how many of the changes Whooper made on purpose a test caught:
- * "Tests caught 5 of 7 changes Whooper made on purpose."
+ * and, once the mutation step ran, how many of the changes Wooper made on purpose a test caught:
+ * "Tests caught 5 of 7 changes Wooper made on purpose."
  */
 export function countsText(counts: TestGaps["summary"]): string {
   const rest = counts.changed_lines - counts.run - counts.not_run;
@@ -79,13 +79,13 @@ export function countsText(counts: TestGaps["summary"]): string {
     + (changes > 0 ? ` Tests caught ${counts.caught} of ${plural(changes, "change")} ${TITLE} made on purpose.` : "");
 }
 
-/** The runs of the tests Whooper measured with, each in code type, "a and b"; `tool` joins several with "; ". */
+/** The runs of the tests Wooper measured with, each in code type, "a and b"; `tool` joins several with "; ". */
 function Tool(props: { tool: string }) {
   const runs = () => props.tool.split(/;\s+/).map((run) => run.trim()).filter((run) => run !== "");
   return <Series items={runs().map((run) => ({ text: run, code: true }))} />;
 }
 
-/** How a finding of lines no test ran is known: Whooper ran the tests with `tool` and measured it. */
+/** How a finding of lines no test ran is known: Wooper ran the tests with `tool` and measured it. */
 function MeasuredNotRun(props: { count: number; tool: string }) {
   return (
     <p class="place-evidence">
@@ -95,12 +95,12 @@ function MeasuredNotRun(props: { count: number; tool: string }) {
   );
 }
 
-/** A change made on purpose that no test noticed: "Tests ran line 39 but none noticed when Whooper changed `>` to `>=`". */
+/** A change made on purpose that no test noticed: "Tests ran line 39 but none noticed when Wooper changed `>` to `>=`". */
 function Unnoticed(props: { line: ChangedLine }) {
   return <p>Tests ran line {props.line.line} but none noticed when {TITLE} changed <Inline text={props.line.change} /></p>;
 }
 
-/** How a finding of changes no test noticed is known: Whooper changed each line on purpose and ran the tests again. */
+/** How a finding of changes no test noticed is known: Wooper changed each line on purpose and ran the tests again. */
 function MeasuredUnnoticed(props: { count: number }) {
   return <p class="place-evidence">Measured: no test noticed {props.count === 1 ? "this change" : "these changes"}</p>;
 }
@@ -129,7 +129,7 @@ export function PlaceGaps(props: { gaps: PlaceGapLines }) {
  * Changes no test would catch, after the places to look, each of which names its own lines: how
  * many changed lines the tests ran and how many of the changes made on purpose they caught, which
  * are only counted; the lines no test ran and the changes no test noticed outside the places; and
- * Open all lines, which shows every line by file in the walkthrough's place. When Whooper couldn't
+ * Open all lines, which shows every line by file in the walkthrough's place. When Wooper couldn't
  * measure, one quiet line says why.
  */
 export function TestGapsBlock(props: { testGaps: TestGaps; places: readonly Place[]; headingId: string; onOpen(button: HTMLButtonElement): void }) {
@@ -188,7 +188,7 @@ export function TestGapsBlock(props: { testGaps: TestGaps; places: readonly Plac
 }
 
 /**
- * Changes no test would catch, in full, in the walkthrough's place: what Whooper measured with, how
+ * Changes no test would catch, in full, in the walkthrough's place: what Wooper measured with, how
  * many changed lines the tests ran, and how many of the changes it made on purpose they caught, in
  * words; then each file with its lines by what the runs found, each kind with how it is known: the
  * changed lines no test ran, the changes no test noticed, and the changes tests caught; then the

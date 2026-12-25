@@ -1,4 +1,4 @@
-//! Black-box tests of whooper ask-read as it runs in Whooper's own process, outside any agent: gh's
+//! Black-box tests of wooper ask-read as it runs in Wooper's own process, outside any agent: gh's
 //! allowlisted reads of the config's repos, a PR's head fetched into the cache's clone and checked out
 //! read-only, and git's read commands there. gh is a fake that records its arguments. An agent's
 //! ask-read, which goes through its job's broker, is in agent_github.rs.
@@ -13,7 +13,7 @@ use eevee_os::spawn::Spawn;
 
 const REPO: &str = "sample-org/plain-repo";
 
-fn refused(w: &Whooper, args: &[&str], why: &str) {
+fn refused(w: &Wooper, args: &[&str], why: &str) {
     let mut all = vec!["ask-read"];
     all.extend(args);
     let out = w.run(&all);
@@ -25,7 +25,7 @@ fn refused(w: &Whooper, args: &[&str], why: &str) {
 
 #[test]
 fn github_runs_ghs_reads_of_the_configs_repos_and_refuses_anything_that_could_write() {
-    let w = Whooper::new();
+    let w = Wooper::new();
     w.fake(
         "gh",
         r#"printf '%s\n' "$@" >> "${0%/*}/gh.log"; echo '{"title": "Change 12"}'"#,
@@ -82,7 +82,7 @@ fn github_runs_ghs_reads_of_the_configs_repos_and_refuses_anything_that_could_wr
     refused(
         &w,
         &["github", "graphql", "-f", "query=mutation { x }"],
-        "is not a read Whooper makes for agents",
+        "is not a read Wooper makes for agents",
     );
     refused(
         &w,
@@ -97,20 +97,20 @@ fn github_runs_ghs_reads_of_the_configs_repos_and_refuses_anything_that_could_wr
     refused(
         &w,
         &["github", "repos/other-org/other-repo/pulls/1"],
-        "other-org/other-repo is not a repo Whooper reviews",
+        "other-org/other-repo is not a repo Wooper reviews",
     );
     refused(
         &w,
         &["github", "pr", "merge", "12", "-R", REPO],
-        "gh pr merge is not a read Whooper makes for agents",
+        "gh pr merge is not a read Wooper makes for agents",
     );
-    refused(&w, &["comment", "12"], "usage: whooper ask-read");
+    refused(&w, &["comment", "12"], "usage: wooper ask-read");
     assert_eq!(log(), before, "gh ran for a refused read");
 }
 
 #[test]
 fn pr_fetches_a_prs_head_into_the_clone_and_git_reads_it_there() {
-    let w = Whooper::new();
+    let w = Wooper::new();
     w.pull_request(&[("a.txt", "one\n")], &[("a.txt", "one\ntwo\n")]);
     let origin = w.root().join("origin");
     // GitHub keeps each PR's head as refs/pull/<n>/head.
@@ -122,11 +122,8 @@ fn pr_fetches_a_prs_head_into_the_clone_and_git_reads_it_there() {
         w.ok(&["ask-read", "pr", REPO, "12"]),
         format!("{head}\n{}\n", tree.display())
     );
-    let clone = w.root().join("cache/whooper/repos/sample-org-plain-repo");
-    assert_eq!(
-        w.git(&clone, &["rev-parse", "refs/whooper/ask/pr-12"]),
-        head
-    );
+    let clone = w.root().join("cache/wooper/repos/sample-org-plain-repo");
+    assert_eq!(w.git(&clone, &["rev-parse", "refs/wooper/ask/pr-12"]), head);
     assert_eq!(
         w.ok(&["ask-read", "git", REPO, "show", &format!("{head}:a.txt")]),
         "one\ntwo\n"
@@ -162,18 +159,14 @@ fn pr_fetches_a_prs_head_into_the_clone_and_git_reads_it_there() {
     refused(
         &w,
         &["pr", "other-org/other-repo", "3"],
-        "Whooper has no clone of other-org/other-repo",
+        "Wooper has no clone of other-org/other-repo",
     );
-    refused(
-        &w,
-        &["git", "../..", "log"],
-        "Whooper has no clone of ../..",
-    );
+    refused(&w, &["git", "../..", "log"], "Wooper has no clone of ../..");
 }
 
 #[test]
 fn git_refuses_commands_and_options_that_write_run_a_program_or_read_outside_the_clone() {
-    let w = Whooper::new();
+    let w = Wooper::new();
     w.pull_request(&[("a.txt", "one\n")], &[("a.txt", "two\n")]);
     for sub in [
         "push",
@@ -284,7 +277,7 @@ fn git_refuses_commands_and_options_that_write_run_a_program_or_read_outside_the
 
 #[test]
 fn git_passes_the_options_reviews_use() {
-    let w = Whooper::new();
+    let w = Wooper::new();
     let (_, base) = w.pull_request(
         &[("a.txt", "one\n--flag\n")],
         &[("a.txt", "one\ntwo\n--flag\n")],
@@ -393,7 +386,7 @@ fn git_passes_the_options_reviews_use() {
 
 #[test]
 fn a_git_read_whose_caller_is_gone_stops_and_frees_the_clone() {
-    let w = Whooper::new();
+    let w = Wooper::new();
     w.pull_request(&[("a.txt", "one\n")], &[("a.txt", "two\n")]);
     // git log -S, as through the blob-less clone's history, which fetches each old file one at a time,
     // runs far longer than the test; every other git command is the real one.
@@ -429,7 +422,7 @@ fn a_git_read_whose_caller_is_gone_stops_and_frees_the_clone() {
             "-c",
             r#""$0" ask-read git "$1" log --all --oneline -S needle > /dev/null 2>&1 &
             n=0; while [ ! -e "$2" ] && [ $n -lt 6000 ]; do sleep 0.05; n=$((n + 1)); done; echo $!"#,
-            env!("CARGO_BIN_EXE_whooper"),
+            env!("CARGO_BIN_EXE_wooper"),
             REPO,
             &started.display().to_string(),
         ])
@@ -450,9 +443,9 @@ fn a_git_read_whose_caller_is_gone_stops_and_frees_the_clone() {
     );
 }
 
-fn trees(w: &Whooper) -> PathBuf {
+fn trees(w: &Wooper) -> PathBuf {
     w.root()
-        .join("cache/whooper/ask-trees/sample-org-plain-repo")
+        .join("cache/wooper/ask-trees/sample-org-plain-repo")
 }
 
 /// Sets path's modification time, which marks when an ask checkout was last used, without write
@@ -481,7 +474,7 @@ fn writable(path: &Path) -> Vec<PathBuf> {
 
 #[test]
 fn pr_checks_a_head_out_read_only_once_per_commit_and_leaves_the_clone_as_it_was() {
-    let w = Whooper::new();
+    let w = Wooper::new();
     w.pull_request(
         &[("a.txt", "one\n"), ("src/b.txt", "b\n")],
         &[("a.txt", "one\ntwo\n"), ("src/b.txt", "b\n")],
@@ -489,7 +482,7 @@ fn pr_checks_a_head_out_read_only_once_per_commit_and_leaves_the_clone_as_it_was
     let origin = w.root().join("origin");
     let head = w.git(&origin, &["rev-parse", "pr-12"]);
     w.git(&origin, &["update-ref", "refs/pull/12/head", &head]);
-    let clone = w.root().join("cache/whooper/repos/sample-org-plain-repo");
+    let clone = w.root().join("cache/wooper/repos/sample-org-plain-repo");
     let worktrees = w.git(&clone, &["worktree", "list", "--porcelain"]);
     let tree = trees(&w).join(&head);
     assert_eq!(
@@ -527,7 +520,7 @@ fn pr_checks_a_head_out_read_only_once_per_commit_and_leaves_the_clone_as_it_was
 
 #[test]
 fn clean_deletes_the_ask_checkouts_not_used_in_the_last_hour_only_with_yes() {
-    let w = Whooper::new();
+    let w = Wooper::new();
     w.pull_request(&[("a.txt", "one\n")], &[("a.txt", "two\n")]);
     let origin = w.root().join("origin");
     let head = w.git(&origin, &["rev-parse", "pr-12"]);
@@ -549,7 +542,7 @@ fn clean_deletes_the_ask_checkouts_not_used_in_the_last_hour_only_with_yes() {
     last_used(&cut, two_hours_ago);
     let listed = w.ok(&["clean"]);
     assert!(
-        listed.contains("ask-trees, read-only checkouts of the commits asks read, which a new one trims to 5.0 GB; whooper clean --yes deletes those not used in the last hour"),
+        listed.contains("ask-trees, read-only checkouts of the commits asks read, which a new one trims to 5.0 GB; wooper clean --yes deletes those not used in the last hour"),
         "{listed}"
     );
     assert!(old.is_dir() && cut.is_dir());
@@ -564,7 +557,7 @@ fn clean_deletes_the_ask_checkouts_not_used_in_the_last_hour_only_with_yes() {
 
 #[test]
 fn git_reads_run_while_another_read_holds_the_clone_and_fetch_the_files_it_lacks_at_once() {
-    let w = Whooper::new();
+    let w = Wooper::new();
     let origin = w.root().join("origin");
     fs::create_dir_all(&origin).unwrap();
     w.git(&origin, &["init", "--quiet", "--initial-branch=main"]);
@@ -581,7 +574,7 @@ fn git_reads_run_while_another_read_holds_the_clone_and_fetch_the_files_it_lacks
     w.git(&origin, &["commit", "--quiet", "-m", "files"]);
     let head = w.git(&origin, &["rev-parse", "HEAD"]);
     // The cache's clone holds no file content, so each read below fetches its file from the origin.
-    let clone = w.root().join("cache/whooper/repos/sample-org-plain-repo");
+    let clone = w.root().join("cache/wooper/repos/sample-org-plain-repo");
     fs::create_dir_all(clone.parent().unwrap()).unwrap();
     w.git(
         &w.root(),

@@ -1,12 +1,12 @@
 //! The examples step, examples.json: what the Go functions a review run chose return for the inputs it
-//! chose, at the merge base and at the head. The run wrote them as examples.json, which whooper review
-//! moved to examples.request.json as soon as the run ended, and whooper_examples_test.go, a test that
+//! chose, at the merge base and at the head. The run wrote them as examples.json, which wooper review
+//! moved to examples.request.json as soon as the run ended, and wooper_examples_test.go, a test that
 //! prints one JSON line per input. The test runs in the package's folder once in the head's worktree and
 //! twice in the merge base's, with go's -overlay leaving out the Go files the run edited or added there,
 //! so it runs the reviewed commits. A row is same or different when both runs at the merge base printed
 //! one result for its input, flaky when they printed two, and error when a run printed none; a function
 //! the merge base lacks runs at the head only. Running stops after SECONDS. A run that chose no examples
-//! gets no file, and examples Whooper cannot read get one with no rows and why.
+//! gets no file, and examples Wooper cannot read get one with no rows and why.
 
 use std::collections::{HashMap, HashSet};
 use std::fs;
@@ -25,7 +25,7 @@ use eevee_os::spawn::Spawn;
 
 pub const SECONDS: f64 = 300.0;
 const EXAMPLE_TIMEOUT: &str = "60s";
-const EXAMPLE_TEST: &str = "whooper_examples_test.go";
+const EXAMPLE_TEST: &str = "wooper_examples_test.go";
 /// A row shows at most this many characters of a result.
 const EXAMPLE_CHARS: usize = 4000;
 
@@ -52,7 +52,7 @@ pub fn example_value(line: &Value) -> String {
 
 /// error with each scratch file of names, given as (scratch file, path in the tree), under its path in
 /// the tree. go names a file by its path from the folder it ran in when that is shorter than the
-/// absolute one: ../../tmp/.tmpX/whooper_examples_test.go in a review, whose TMPDIR is the run's tmp/
+/// absolute one: ../../tmp/.tmpX/wooper_examples_test.go in a review, whose TMPDIR is the run's tmp/
 /// beside head/. go knows that folder as the system spells it, /private/var/... on macOS, where
 /// TMPDIR may say /var/..., so every spelling of both counts.
 fn in_tree(mut error: String, folder: &Path, names: &[(String, String)]) -> String {
@@ -116,7 +116,7 @@ enum Ran {
 
 type Results = HashMap<(String, String), String>;
 
-/// whooper step examples, within seconds.
+/// wooper step examples, within seconds.
 pub fn examples_within(run: &Path, seconds: f64) -> Result<()> {
     let request_path = run.join("examples.request.json");
     if !request_path.exists() {
@@ -154,7 +154,7 @@ pub fn examples_within(run: &Path, seconds: f64) -> Result<()> {
             json!([]),
             json!([]),
             vec![format!(
-                "Whooper could not read the examples the review run chose, so it ran none: {why}."
+                "Wooper could not read the examples the review run chose, so it ran none: {why}."
             )],
         )
     };
@@ -258,7 +258,7 @@ pub fn examples_within(run: &Path, seconds: f64) -> Result<()> {
         .collect();
     let mut limits = vec![
         "The review run chose the functions and inputs, so inputs that would show other changes may be missing.".to_string(),
-        "Whooper runs each input once at the PR head, so a result that varies from run to run there can read as a change.".into(),
+        "Wooper runs each input once at the PR head, so a result that varies from run to run there can read as a change.".into(),
     ];
     let limit = Limit::new(seconds);
     let scratch = tempfile::tempdir()?;
@@ -311,7 +311,7 @@ pub fn examples_within(run: &Path, seconds: f64) -> Result<()> {
             "-json",
             "-count=1",
             "-run",
-            "^TestWhooperExamples$",
+            "^TestWooperExamples$",
             &format!("-timeout={EXAMPLE_TIMEOUT}"),
             "-vet=off",
             &format!("-overlay={}", overlay.display()),
@@ -328,7 +328,7 @@ pub fn examples_within(run: &Path, seconds: f64) -> Result<()> {
                     Ran::Broken,
                     Results::new(),
                     format!(
-                        "Whooper did not run the test at {place}. {}",
+                        "Wooper did not run the test at {place}. {}",
                         missing.needs("Its Go code")
                     ),
                 );
@@ -344,7 +344,7 @@ pub fn examples_within(run: &Path, seconds: f64) -> Result<()> {
             .iter()
             .filter(|e| {
                 e["Action"] == "output"
-                    && e["Test"] == "TestWhooperExamples"
+                    && e["Test"] == "TestWooperExamples"
                     && e["OutputType"] != "frame"
             })
             .map(|e| e["Output"].as_str().unwrap_or(""))
@@ -364,14 +364,14 @@ pub fn examples_within(run: &Path, seconds: f64) -> Result<()> {
                 Ran::Late,
                 results,
                 format!(
-                    "The test ran past Whooper's {} limit at {place}.",
+                    "The test ran past Wooper's {} limit at {place}.",
                     limit_text(seconds)
                 ),
             );
         }
         if !events
             .iter()
-            .any(|e| e["Action"] == "run" && e["Test"] == "TestWhooperExamples")
+            .any(|e| e["Action"] == "run" && e["Test"] == "TestWooperExamples")
         {
             let error = in_tree(build_error(&events, &err), &folder, &names);
             return (
@@ -420,7 +420,7 @@ pub fn examples_within(run: &Path, seconds: f64) -> Result<()> {
         let mut row = json!({"function": function, "input": input, "before": null, "after": null,
                              "status": "error", "label": "not_compared", "note": null});
         if let Some(why) = &not_run {
-            row["note"] = json!(format!("Whooper did not run the test: {why}."));
+            row["note"] = json!(format!("Wooper did not run the test: {why}."));
             rows.push(row);
             continue;
         }
@@ -470,13 +470,13 @@ pub fn examples_within(run: &Path, seconds: f64) -> Result<()> {
     }
     if cut {
         limits.push(format!(
-            "Whooper cut results longer than {} characters, and compared them whole.",
+            "Wooper cut results longer than {} characters, and compared them whole.",
             "4,000"
         ));
     }
     if !others.is_empty() {
         limits.push(format!(
-            "Whooper runs examples only of Go functions so far, so it ran none for {}: {}.",
+            "Wooper runs examples only of Go functions so far, so it ran none for {}: {}.",
             plural(
                 others.len(),
                 "changed file in another language",
@@ -496,8 +496,8 @@ mod tests {
     fn a_scratch_file_reads_as_its_path_in_the_tree_however_go_spells_it() {
         let names = vec![
             (
-                "/r/run/tmp/.tmpA/whooper_examples_test.go".to_string(),
-                "prices/whooper_examples_test.go".to_string(),
+                "/r/run/tmp/.tmpA/wooper_examples_test.go".to_string(),
+                "prices/wooper_examples_test.go".to_string(),
             ),
             (
                 "/r/run/tmp/.tmpA/head-1.go".to_string(),
@@ -507,8 +507,8 @@ mod tests {
         let folder = Path::new("/r/run/head/prices");
         for (printed, want) in [
             (
-                "../../tmp/.tmpA/whooper_examples_test.go:14:35: no",
-                "prices/whooper_examples_test.go:14:35: no",
+                "../../tmp/.tmpA/wooper_examples_test.go:14:35: no",
+                "prices/wooper_examples_test.go:14:35: no",
             ),
             (
                 "/r/run/tmp/.tmpA/head-1.go:3:1: no",

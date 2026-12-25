@@ -1,10 +1,10 @@
-//! whooper fixes: makes a fix for each comment of a review the user included, so the comments with
+//! wooper fixes: makes a fix for each comment of a review the user included, so the comments with
 //! one clear answer can carry it. An agent, the review's fix agent chat (src/ask_chat.rs) in a swarm
 //! checkout of its own (ask_workspace::Pool::Swarm) on the swarm's AI and its fixes_model
-//! (Whooper::fixes_model), first confirms each comment holds, then fixes only nits, bug fixes, and
+//! (Wooper::fixes_model), first confirms each comment holds, then fixes only nits, bug fixes, and
 //! redundant code whose fix changes only the code the comment is about and its tests, one commit per
-//! comment, and lists what it did in .whooper-fixes/fixes.json (schemas/fixes.json). As its session
-//! closes once each turn ends, Whooper saves each commit as a patch in fixes/<n>/ in the run folder,
+//! comment, and lists what it did in .wooper-fixes/fixes.json (schemas/fixes.json). As its session
+//! closes once each turn ends, Wooper saves each commit as a patch in fixes/<n>/ in the run folder,
 //! with whether it applies alone on the review's head. Running it again asks the same chat about the
 //! comments that have no fix yet. A re-review that
 //! carries drafts in from the PR's earlier review carries their fixes that still apply on its head too
@@ -12,9 +12,9 @@
 //!
 //! The agent runs at [agents.<agent>] fixes_level: by default full on Devin and Claude Code, which
 //! runs every command, such as installing dependencies, running tests, or committing, without asking
-//! but those Whooper's deny list names (src/agent/deny.rs), and auto on Codex, whose sandbox runs
+//! but those Wooper's deny list names (src/agent/deny.rs), and auto on Codex, whose sandbox runs
 //! them in the fix's checkout; at ask each command its mode wouldn't run on its own waits in the
-//! chat for the user's confirmed answer (whooper approval ... --chat <id>, src/answer.rs); auto on
+//! chat for the user's confirmed answer (wooper approval ... --chat <id>, src/answer.rs); auto on
 //! Devin and Claude, the mode every other ask runs in, refuses those.
 
 use std::collections::BTreeMap;
@@ -27,7 +27,7 @@ use std::process::{Command, Stdio};
 use serde_json::{Value, json};
 
 use crate::ask_chat::Kind;
-use crate::config::Whooper;
+use crate::config::Wooper;
 use crate::fsx::{self, Exit, Object, Result};
 use eevee_chat::ChatId;
 use eevee_os::spawn::Spawn;
@@ -36,13 +36,13 @@ use eevee_os::spawn::Spawn;
 pub const DIR: &str = "fixes";
 /// Where a fix agent writes fixes.json: a folder in its working directory, the head checkout of its
 /// workspace, the only place its mode lets it write. It never commits it.
-pub const OUT: &str = ".whooper-fixes";
+pub const OUT: &str = ".wooper-fixes";
 /// What a fix agent writes last in OUT.
 const FILE: &str = "fixes.json";
 /// The comments a generation asked the agent to fix, each {id, at, label, text}, written before its
 /// ask starts.
 const SENT: &str = "comments.json";
-/// What Whooper made of the agent's fixes.json when the generation's ask ended (collect).
+/// What Wooper made of the agent's fixes.json when the generation's ask ended (collect).
 const RESULT: &str = "result.json";
 /// In DIR, the fixes a new checkout of the conversation could not commit again (restore_list), by
 /// comment ID, each its generation's number: not fixed until a later collect of that generation, or a
@@ -64,7 +64,7 @@ fn write_unrestored(run: &Path, lost: &Object) {
 }
 
 fn die(message: impl Into<String>) -> Exit {
-    Exit::new(1, format!("whooper-fixes: {}", message.into()))
+    Exit::new(1, format!("wooper-fixes: {}", message.into()))
 }
 
 /// The folder of generation n of run's fixes.
@@ -92,7 +92,7 @@ pub fn brief(comments: &[Value], again: bool, carried: bool) -> String {
             "Fixes again: the comments below have no fix yet. Fix them as before, on top of your earlier commits."
         }
         (false, true) => {
-            "Fixes: make the fix for each review comment below that has one clear answer, one commit per comment, so the reviewer can push them with the review. Your workspace has the review's head checked out, with the fixes Whooper carried from the PR's earlier review committed on top, which your fixes.json lists already, and the merge base beside it."
+            "Fixes: make the fix for each review comment below that has one clear answer, one commit per comment, so the reviewer can push them with the review. Your workspace has the review's head checked out, with the fixes Wooper carried from the PR's earlier review committed on top, which your fixes.json lists already, and the merge base beside it."
         }
         (false, false) => {
             "Fixes: make the fix for each review comment below that has one clear answer, one commit per comment, so the reviewer can push them with the review. Your workspace has the review's head checked out and the merge base beside it."
@@ -118,7 +118,7 @@ For each comment, in order:
 2. Fix only nits, bug fixes, and removing redundant code. Never delete a feature or make a design decision, such as a schema, a table, an API's shape, or reworking a large part of the PR. Fix only when the fix changes just the code the comment is about and its tests, and adds no new file, public API, dependency, or migration. Never choose one of several reasonable behaviors, such as which of two conflicting values wins, what a fallback returns, or whether to add a flag, a gate, or a setting, even when the comment calls the current behavior a bug. When a fix would break one of these rules, change nothing and record status declined with why in reason, such as \"needs a schema change\"; for a choice of behavior, say which choice the author needs to make, such as \"the author must choose whether the file's value or the flag's wins\".
 3. Make the smallest change that fixes it, with a test when it fixes a bug; run the nearest tests; commit only that change with `git commit -m \"Fix: <the comment's title>\"`. Record status fixed, commit (the full SHA, from git rev-parse HEAD), what you changed in reason, and tests_run, each command you ran and whether it passed.
 
-Commit each fix on top of the last; change another comment's commit only when asked to change its fix. Write {OUT}/{FILE} in your working directory last, and never commit it, as schemas/fixes.json in Whooper's folder says: [{{\"comment\": \"<id>\", \"status\": \"fixed\" or \"declined\" or \"doesnt_hold\", \"reason\": \"…\", \"commit\": \"<sha>\" or null, \"tests_run\": [\"…\"]}}], one entry for every comment you were asked about in this conversation, and write it again after any change. Whooper saves each commit as a patch under its comment.
+Commit each fix on top of the last; change another comment's commit only when asked to change its fix. Write {OUT}/{FILE} in your working directory last, and never commit it, as schemas/fixes.json in Wooper's folder says: [{{\"comment\": \"<id>\", \"status\": \"fixed\" or \"declined\" or \"doesnt_hold\", \"reason\": \"…\", \"commit\": \"<sha>\" or null, \"tests_run\": [\"…\"]}}], one entry for every comment you were asked about in this conversation, and write it again after any change. Wooper saves each commit as a patch under its comment.
 
 Your answer: each comment's status in one line. Push, post, and comment nowhere.
 
@@ -128,11 +128,11 @@ The comments:
     )
 }
 
-/// whooper fixes <run-id> [--json]: starts a fix agent on the review's included comments that have no
+/// wooper fixes <run-id> [--json]: starts a fix agent on the review's included comments that have no
 /// fix yet, a message in the review's fix agent chat, which a host serves after this command ends
 /// (ask_chat::start_job), saying which chat and generation it is.
 pub fn fixes(args: &[String]) -> Result<()> {
-    let usage = || die("usage: whooper fixes <run-id> [--json]");
+    let usage = || die("usage: wooper fixes <run-id> [--json]");
     let (mut run_id, mut as_json) = (None, false);
     for arg in args {
         match arg.as_str() {
@@ -142,12 +142,12 @@ pub fn fixes(args: &[String]) -> Result<()> {
         }
     }
     let run_id = run_id.ok_or_else(usage)?;
-    let whooper = Whooper::load()?;
-    let run = crate::status::run_dir(&whooper.state, &run_id, "whooper-fixes")?;
+    let wooper = Wooper::load()?;
+    let run = crate::status::run_dir(&wooper.state, &run_id, "wooper-fixes")?;
     // Refused before a generation is reserved, as launch would refuse it.
     crate::config::fixes_local()?;
     let (n, count) = reserve(&run, wanted(&run))?;
-    let chat = launch(&whooper, &run, &run_id, n)?;
+    let chat = launch(&wooper, &run, &run_id, n)?;
     if as_json {
         println!(
             "{}",
@@ -213,7 +213,7 @@ fn next_generation(run: &Path) -> Result<u64> {
     Ok(n)
 }
 
-/// For whooper-review, once it carried drafts in from the earlier review from (src/carried.rs): carries
+/// For wooper-review, once it carried drafts in from the earlier review from (src/carried.rs): carries
 /// into run the current fix there of each comment it carried, so the fixer doesn't make it again. A fix
 /// carries when it is fixed and not stale there, its comment's text is the same here, each fix it
 /// depends on carries too, and it applies on run's head after those and after every fix carried before
@@ -330,25 +330,25 @@ fn has_carried(run: &Path) -> bool {
 /// [fixes] timeout_minutes (ask_chat::start_job). Refuses when eevee's config runs asks on a provider,
 /// since the fix conversation runs on this Mac only (config::fixes_local), and removes the generation
 /// when it fails to start. Returns the chat's id.
-pub fn launch(whooper: &Whooper, run: &Path, run_id: &str, n: u64) -> Result<ChatId> {
+pub fn launch(wooper: &Wooper, run: &Path, run_id: &str, n: u64) -> Result<ChatId> {
     let started = crate::config::fixes_local().and_then(|()| {
-        let brief = question(whooper, run, n)?;
-        let agent = whooper.agent("swarm");
+        let brief = question(wooper, run, n)?;
+        let agent = wooper.agent("swarm");
         let job = crate::ask_chat::Job {
             kind: Kind::Fixes,
-            model: whooper.fixes_model(&agent),
-            minutes: Some(whooper.limits.fixes_timeout),
+            model: wooper.fixes_model(&agent),
+            minutes: Some(wooper.limits.fixes_timeout),
             agent,
         };
-        crate::ask_chat::start_job(&whooper.state, run, run_id, job, &brief)
+        crate::ask_chat::start_job(&wooper.state, run, run_id, job, &brief)
     });
     started.map_err(|e| {
         let _ = fs::remove_dir_all(folder(run, n));
         Exit::new(
             e.code,
             e.message
-                .replacen("whooper-ask:", "whooper-fixes:", 1)
-                .replacen("whooper:", "whooper-fixes:", 1),
+                .replacen("wooper-ask:", "wooper-fixes:", 1)
+                .replacen("wooper:", "wooper-fixes:", 1),
         )
     })
 }
@@ -375,11 +375,11 @@ pub fn wanted(run: &Path) -> Vec<Value> {
 
 /// The message that asks the fix agent for generation n: the brief, for a later generation one that
 /// says it goes on in the same chat, so the agent keeps its checkout and commits.
-fn question(whooper: &Whooper, run: &Path, n: u64) -> Result<String> {
+fn question(wooper: &Wooper, run: &Path, n: u64) -> Result<String> {
     let comments = fsx::read_json(&folder(run, n).join(SENT))
         .and_then(|v| v.as_array().cloned())
         .ok_or_else(|| die(format!("no fix generation {n} in {}", run.display())))?;
-    let again = fixer(&whooper.state, run).is_some();
+    let again = fixer(&wooper.state, run).is_some();
     let carried = !again && has_carried(run);
     let mut question = brief(&comments, again, carried);
     // Builds and tests run in the review's sandbox, not on this Mac (src/sandbox_check.rs).
@@ -450,7 +450,7 @@ fn read_fixes(head: &Path, run: &Path, into: &Path) -> std::result::Result<Value
         .and_then(|v| v.as_array().cloned())
         .ok_or_else(|| format!("{FILE} is not a JSON list"))?;
     let schema = fsx::read_json(&crate::config::root().join("schemas/fixes.json"))
-        .ok_or("Whooper has no schemas/fixes.json")?;
+        .ok_or("Wooper has no schemas/fixes.json")?;
     let reviewed = fsx::read_json(&run.join("run.json")).unwrap_or_default()["head_sha"]
         .as_str()
         .filter(|h| is_sha(h))
@@ -618,9 +618,9 @@ fn applies(folder: &Path, head: &str, patches: &[&Path]) -> bool {
         })
 }
 
-/// The run's fixes for whooper show: `jobs`, each generation oldest first, with its number, the fix
+/// The run's fixes for wooper show: `jobs`, each generation oldest first, with its number, the fix
 /// agent's chat, and its status: fixing while that chat is busy (ask_chat::jobs) and the generation
-/// is the newest, which its turns collect into, then done once Whooper read its fixes.json, or failed
+/// is the newest, which its turns collect into, then done once Wooper read its fixes.json, or failed
 /// with why when the turn ended without one it could read, and needs_you while what the agent asks
 /// waits in the chat for the user's answer; and
 /// `comments`, by comment ID, the
@@ -652,7 +652,7 @@ pub fn read_all(run: &Path) -> Value {
         // it too, so its turn is that generation's.
         let (status, problem) = match (&result, &fixer.ended) {
             _ if Some(n) == newest && fixer.busy => ("fixing", Value::Null),
-            // Whooper reads fixes.json as the session closes, before the chat reads as ended.
+            // Wooper reads fixes.json as the session closes, before the chat reads as ended.
             (Some(r), _) if r["problem"].is_null() => ("done", Value::Null),
             (Some(r), _) => ("failed", r["problem"].clone()),
             (None, Some((EndReason::Interrupted, _))) => {
@@ -812,13 +812,13 @@ pub fn restore_list(run: &Path, head: &Path, restored: &[(PathBuf, String)]) {
     );
 }
 
-/// A fix whooper submit --with-fixes pushes: its comment's ID and its patch.
+/// A fix wooper submit --with-fixes pushes: its comment's ID and its patch.
 pub struct Included {
     pub comment: String,
     pub patch: PathBuf,
 }
 
-/// The fixes whooper submit --with-fixes pushes, in the order they apply: the newest fix of each
+/// The fixes wooper submit --with-fixes pushes, in the order they apply: the newest fix of each
 /// comment the drafts include whose fix they include too (read_all's included), in the order the agent
 /// made them, generation by generation and each in its fixes.json's order, but after the fixes it
 /// depends on. Refuses one that depends on a fix left out, which would not apply without it.
@@ -833,7 +833,7 @@ pub fn included(run: &Path) -> Result<Vec<Included>> {
     });
     if !missing.is_empty() {
         crate::fail!(
-            "whooper-submit: nothing pushed or posted: these fixes need fixes that are left out:\n{}Include those with bin/whooper draft <run-id> include-fix <id>, or leave these out with leave-out-fix.",
+            "wooper-submit: nothing pushed or posted: these fixes need fixes that are left out:\n{}Include those with bin/wooper draft <run-id> include-fix <id>, or leave these out with leave-out-fix.",
             missing.concat()
         );
     }
@@ -924,7 +924,7 @@ mod tests {
             first.contains("- 2 at a.txt:2 (nit):\n  Trim it.\n  Twice."),
             "{first}"
         );
-        assert!(first.contains(".whooper-fixes/fixes.json"), "{first}");
+        assert!(first.contains(".wooper-fixes/fixes.json"), "{first}");
         assert!(brief(&comments, true, false).starts_with("Fixes again:"));
         assert!(brief(&comments, false, true).contains("carried from the PR's earlier review"));
     }

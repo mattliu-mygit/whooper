@@ -1,6 +1,6 @@
-//! Whooper's locks besides the run lock, the round's lock, and each PR's review lock, which
+//! Wooper's locks besides the run lock, the round's lock, and each PR's review lock, which
 //! eevee-os's run lock makes, takes over, and reads (eevee_os::run_lock, src/round.rs and
-//! src/review.rs; holder here names a Whooper command's program): flocks on folders and a clone's
+//! src/review.rs; holder here names a Wooper command's program): flocks on folders and a clone's
 //! .git (try_exclusive, wait_exclusive, clone_read, clone_write), and slots that let a few commands
 //! at a time do a step, such as reviews running language servers (wait_slot). Each flock is std's
 //! File::lock on the folder or file, which goes with the value or the process.
@@ -16,7 +16,7 @@ use eevee_os::signals;
 use eevee_os::spawn::Spawn;
 
 /// The command lines of live processes, as ps prints them, read with one ps call for every process ID
-/// a command checks, so whooper status starts ps twice rather than once a lock.
+/// a command checks, so wooper status starts ps twice rather than once a lock.
 pub struct Processes(HashMap<i64, String>);
 
 impl Processes {
@@ -62,8 +62,8 @@ impl Processes {
         self.0.is_empty()
     }
 
-    /// Whether process pid runs the Whooper command named, such as whooper-round, by its command
-    /// line: bin/whooper round (program).
+    /// Whether process pid runs the Wooper command named, such as wooper-round, by its command
+    /// line: bin/wooper round (program).
     pub fn runs(&self, pid: i64, command: &str) -> bool {
         self.0
             .get(&pid)
@@ -92,14 +92,14 @@ impl Processes {
     }
 }
 
-/// Whether process pid runs the Whooper command named (see Processes::runs).
+/// Whether process pid runs the Wooper command named (see Processes::runs).
 pub fn runs(pid: i64, command: &str) -> bool {
     Processes::of([pid]).runs(pid, command)
 }
 
-/// The words a command line holds for the Whooper command named, such as `whooper review` for
-/// whooper-review, as eevee_os::run_lock::runs_program matches them: bin/whooper reviews, which the
-/// page runs often, is not whooper-review, so a stale lock whose process ID it reuses stays stale.
+/// The words a command line holds for the Wooper command named, such as `wooper review` for
+/// wooper-review, as eevee_os::run_lock::runs_program matches them: bin/wooper reviews, which the
+/// page runs often, is not wooper-review, so a stale lock whose process ID it reuses stays stale.
 pub fn program(command: &str) -> String {
     command.replacen('-', " ", 1)
 }
@@ -130,7 +130,7 @@ fn try_flock(path: &Path, shared: bool) -> std::io::Result<Option<Flock>> {
 }
 
 /// Holds an exclusive flock on folder while it lives, for code that reads a file in folder and writes
-/// it back: of two such writers at once, in any of Whooper's processes, the second waits for the first
+/// it back: of two such writers at once, in any of Wooper's processes, the second waits for the first
 /// and then reads what it wrote. The lock adds no file to the folder and ends with the value or the
 /// process.
 pub fn folder(folder: &Path) -> std::io::Result<Flock> {
@@ -173,10 +173,10 @@ pub fn try_exclusive(folder: &Path) -> std::io::Result<Option<Flock>> {
 
 /// The file in a clone's .git folder whose shared flock each command waiting to change the clone holds
 /// (clone_write), so reads that come meanwhile wait for it (clone_read).
-const WRITERS: &str = "whooper-writers";
+const WRITERS: &str = "wooper-writers";
 
 /// A shared flock on git_dir, a clone's .git folder, for a command that only reads the clone, such as
-/// whooper ask-read git; other reads hold it at the same moment. While a command waits to change the
+/// wooper ask-read git; other reads hold it at the same moment. While a command waits to change the
 /// clone (clone_write), a new read waits until that change is done, so a stream of reads cannot keep a
 /// review's fetch or cleanup waiting; reads that already hold the flock go on, each for seconds. It
 /// looks every 50 ms, so a stop ends the wait; the flock goes with the process.
@@ -256,25 +256,25 @@ mod tests {
     use super::*;
 
     #[test]
-    fn a_command_line_names_a_command_only_as_the_subcommand_of_whooper() {
+    fn a_command_line_names_a_command_only_as_the_subcommand_of_wooper() {
         let runs = |line: &str, command: &str| Processes::listing(&[(7, line)]).runs(7, command);
         for line in [
-            "/Users/x/whooper/bin/whooper review --item a.json",
-            "/Users/x/My Repo/bin/whooper review",
-            "whooper review",
+            "/Users/x/wooper/bin/wooper review --item a.json",
+            "/Users/x/My Repo/bin/wooper review",
+            "wooper review",
         ] {
-            assert!(runs(line, "whooper-review"), "{line}");
+            assert!(runs(line, "wooper-review"), "{line}");
         }
         for line in [
-            "/Users/x/whooper/bin/whooper reviews --since 2031-07-27T00:00:00Z",
-            "/Users/x/whooper/bin/whooper-review a.json",
-            "/Users/x/whooper/bin/whooper round",
-            "vim /Users/x/notes/whooper-review.md",
+            "/Users/x/wooper/bin/wooper reviews --since 2031-07-27T00:00:00Z",
+            "/Users/x/wooper/bin/wooper-review a.json",
+            "/Users/x/wooper/bin/wooper round",
+            "vim /Users/x/notes/wooper-review.md",
         ] {
-            assert!(!runs(line, "whooper-review"), "{line}");
+            assert!(!runs(line, "wooper-review"), "{line}");
         }
-        assert!(runs("/x/bin/whooper run", "whooper-run"));
-        assert!(!runs("/x/bin/whooper round", "whooper-run"));
+        assert!(runs("/x/bin/wooper run", "wooper-run"));
+        assert!(!runs("/x/bin/wooper round", "wooper-run"));
     }
 
     #[test]

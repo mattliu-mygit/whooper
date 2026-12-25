@@ -1,6 +1,6 @@
-//! Black-box tests of Whooper's caches (src/cache.rs): whooper status, reviews, and show print the same
+//! Black-box tests of Wooper's caches (src/cache.rs): wooper status, reviews, and show print the same
 //! with them as without, a cached value goes as soon as a file it came from changes, a damaged cache, a
-//! new build's values but the indexes, and a new cache layout read as empty, and whooper cache clear
+//! new build's values but the indexes, and a new cache layout read as empty, and wooper cache clear
 //! deletes them.
 
 use std::fs;
@@ -10,7 +10,7 @@ use std::time::{Duration, Instant};
 use crate::common::*;
 use serde_json::{Value, json};
 
-/// The ID of a run of PR pr that started minutes ago, which whooper status lists.
+/// The ID of a run of PR pr that started minutes ago, which wooper status lists.
 fn recent(minutes: i64, pr: i64) -> String {
     let started = jiff::Timestamp::now()
         .checked_sub(jiff::SignedDuration::from_mins(minutes))
@@ -18,12 +18,12 @@ fn recent(minutes: i64, pr: i64) -> String {
     format!("{}-{pr}", started.strftime("%Y%m%dT%H%M%SZ"))
 }
 
-fn cache_folder(w: &Whooper) -> PathBuf {
-    w.root().join("cache/whooper/derived")
+fn cache_folder(w: &Wooper) -> PathBuf {
+    w.root().join("cache/wooper/derived")
 }
 
 /// The index of run summaries in w's cache folder, which keeps its indexes in index/.
-fn runs_index(w: &Whooper) -> PathBuf {
+fn runs_index(w: &Wooper) -> PathBuf {
     fsx_entries(&cache_folder(w).join("index"))
         .into_iter()
         .find(|p| {
@@ -41,8 +41,8 @@ fn fsx_entries(folder: &Path) -> Vec<PathBuf> {
         .unwrap_or_default()
 }
 
-/// What args print with the cache as it is, and then with none, after whooper cache clear.
-fn both(w: &Whooper, args: &[&str]) -> (String, String) {
+/// What args print with the cache as it is, and then with none, after wooper cache clear.
+fn both(w: &Wooper, args: &[&str]) -> (String, String) {
     let cached = w.ok(args);
     w.ok(&["cache", "clear"]);
     (cached, w.ok(args))
@@ -72,10 +72,10 @@ fn rewrite_in_place(path: &Path, text: &str) {
     );
 }
 
-/// Review runs of each kind whooper status tells apart: reviewed, failed, waiting, not reviewed,
+/// Review runs of each kind wooper status tells apart: reviewed, failed, waiting, not reviewed,
 /// parked, removed, submitted, carried forward, and running, each of its own PR, with a record of
 /// one PR's newer head under prs/.
-fn runs(w: &Whooper) -> Vec<PathBuf> {
+fn runs(w: &Wooper) -> Vec<PathBuf> {
     let nit = findings(vec![finding("1", "include")], "approve_once_ci_passes");
     let mut made = vec![];
     for (i, kind) in [
@@ -151,9 +151,9 @@ fn runs(w: &Whooper) -> Vec<PathBuf> {
     made
 }
 
-/// Holds the PR lock of run for a live whooper-review, which makes it a running review.
-fn running(w: &Whooper, run: &Path) -> Holder {
-    let holder = w.holder("whooper-review");
+/// Holds the PR lock of run for a live wooper-review, which makes it a running review.
+fn running(w: &Wooper, run: &Path) -> Holder {
+    let holder = w.holder("wooper-review");
     let lock = w.state.join("locks/example-org-example-repo-28");
     w.hold(&lock, holder.id());
     fs::write(
@@ -164,7 +164,7 @@ fn running(w: &Whooper, run: &Path) -> Holder {
     holder
 }
 
-fn status_reviews(w: &Whooper) -> Value {
+fn status_reviews(w: &Wooper) -> Value {
     let status: Value = serde_json::from_str(&w.ok(&["status", "--reviews"])).unwrap();
     status["reviews"].clone()
 }
@@ -172,7 +172,7 @@ fn status_reviews(w: &Whooper) -> Value {
 #[test]
 fn status_and_reviews_print_the_same_with_the_cache_as_without_and_the_cache_saves_reading_the_runs()
  {
-    let w = Whooper::new();
+    let w = Wooper::new();
     let made = runs(&w);
     let _review = running(&w, &made[8]);
     let since = jiff::Zoned::now().date().to_string();
@@ -209,7 +209,7 @@ fn status_and_reviews_print_the_same_with_the_cache_as_without_and_the_cache_sav
     saved["folders"][&first]["value"]["title"] = json!("From the cache");
     fs::write(&index, saved.to_string()).unwrap();
     assert_eq!(status_reviews(&w)[8]["title"], "From the cache");
-    // A new build of Whooper keeps the summaries, whose index names the version of what they hold,
+    // A new build of Wooper keeps the summaries, whose index names the version of what they hold,
     // so the first command after an update reads no run again.
     let build = fs::read_to_string(cache_folder(&w).join("BUILD")).unwrap();
     let layout = build.split(' ').next().unwrap();
@@ -234,7 +234,7 @@ fn status_and_reviews_print_the_same_with_the_cache_as_without_and_the_cache_sav
             .len()
             >= made.len()
     );
-    // whooper cache clear deletes it all.
+    // wooper cache clear deletes it all.
     assert_eq!(
         w.ok(&["cache", "clear"]),
         format!("Deleted {}\n", cache_folder(&w).display())
@@ -246,10 +246,10 @@ fn status_and_reviews_print_the_same_with_the_cache_as_without_and_the_cache_sav
 #[test]
 fn a_change_to_any_file_a_run_summary_comes_from_shows_at_once_even_at_the_same_size_and_modification_time()
  {
-    let w = Whooper::new();
+    let w = Wooper::new();
     let made = runs(&w);
     let run = &made[0];
-    let review = |w: &Whooper| status_reviews(w)[8].clone();
+    let review = |w: &Wooper| status_reviews(w)[8].clone();
     let mut last = review(&w);
     let mut check = |change: &dyn Fn(), field: &str, want: Value| {
         // Fill the cache, change one file, and read again.
@@ -349,7 +349,7 @@ fn a_change_to_any_file_a_run_summary_comes_from_shows_at_once_even_at_the_same_
 
 #[test]
 fn a_review_that_rewrites_its_files_while_status_reads_them_leaves_no_stale_summary() {
-    let w = Whooper::new();
+    let w = Wooper::new();
     let made = runs(&w);
     let findings_path = made[0].join("findings.json");
     let text = fs::read_to_string(&findings_path).unwrap();
@@ -374,7 +374,7 @@ fn a_review_that_rewrites_its_files_while_status_reads_them_leaves_no_stale_summ
 
 /// A clone of sample-org/plain-repo whose last three commits each change a.go and b.go, and a
 /// finished review of PR 12 whose diff changes a.go, at that history's head; the run's ID.
-fn co_change_run(w: &Whooper, merge_base: Option<&str>) -> (String, PathBuf) {
+fn co_change_run(w: &Wooper, merge_base: Option<&str>) -> (String, PathBuf) {
     let origin = w.root().join("origin");
     fs::create_dir_all(&origin).unwrap();
     w.git(&origin, &["init", "--quiet", "--initial-branch=main"]);
@@ -388,7 +388,7 @@ fn co_change_run(w: &Whooper, merge_base: Option<&str>) -> (String, PathBuf) {
         );
     }
     let head = w.git(&origin, &["rev-parse", "HEAD"]);
-    let clone = w.root().join("cache/whooper/repos/sample-org-plain-repo");
+    let clone = w.root().join("cache/wooper/repos/sample-org-plain-repo");
     fs::create_dir_all(clone.parent().unwrap()).unwrap();
     w.git(
         &w.root(),
@@ -418,14 +418,14 @@ fn co_change_run(w: &Whooper, merge_base: Option<&str>) -> (String, PathBuf) {
     (run_id, clone)
 }
 
-fn co_change(w: &Whooper, run_id: &str) -> Value {
+fn co_change(w: &Wooper, run_id: &str) -> Value {
     serde_json::from_str::<Value>(&w.ok(&["show", run_id])).unwrap()["co_change"].clone()
 }
 
 #[test]
 fn show_reads_a_commits_history_for_the_files_that_change_together_once_and_never_saves_a_failed_read()
  {
-    let w = Whooper::new();
+    let w = Wooper::new();
     let (run_id, clone) = co_change_run(&w, None);
     let together = json!([{"path": "b.go", "partner": "a.go", "ratio": 1.0, "commits": 3}]);
     // Without the clone, git fails, which saves nothing: the next show reads the history once there.
@@ -441,7 +441,7 @@ fn show_reads_a_commits_history_for_the_files_that_change_together_once_and_neve
     fs::remove_dir_all(&clone).unwrap();
     assert_eq!(co_change(&w, &run_id), together);
     // A merge base named any other way, which a fetch could move, is read each time.
-    let w = Whooper::new();
+    let w = Wooper::new();
     let (run_id, clone) = co_change_run(&w, Some("main"));
     assert_eq!(co_change(&w, &run_id), together);
     fs::remove_dir_all(&clone).unwrap();

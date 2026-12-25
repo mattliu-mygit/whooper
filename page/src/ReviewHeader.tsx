@@ -17,16 +17,16 @@ export function versionLabel(review: StatusReview, number: number): string {
 
 /** Whether the open review offers Rerun review: the newest version of a PR's review, not running, not
  * declined, and with its repo, which a review stopped before it wrote run.json takes from another run
- * of its PR, as whooper-rerun does; the rerun reads the PR's head now. A review the agent declined
+ * of its PR, as wooper-rerun does; the rerun reads the PR's head now. A review the agent declined
  * offers Review anyway in its body instead. */
 export function rerunnable(store: PageStore): boolean {
   const review = store.entry();
-  // A stalled review reruns too: whooper rerun stops it first.
+  // A stalled review reruns too: wooper rerun stops it first.
   const idle = review?.outcome !== "running" || !!review?.progress?.stalled_since;
   return !!review && !review.local && !store.earlier() && idle && !review.skipped && review.repo !== null;
 }
 
-/** The pull request's page on GitHub: whooper-status's url, or for a review that has none, the
+/** The pull request's page on GitHub: wooper-status's url, or for a review that has none, the
  * address GitHub gives the PR; null when the review names no repo. */
 export function pullRequestUrl(review: Pick<StatusReview, "repo" | "pr" | "url">): string | null {
   return review.url ?? (review.repo ? `https://github.com/${review.repo}/pull/${review.pr}` : null);
@@ -74,7 +74,7 @@ function ApprovalBanner(props: {
         </span>
         <Show
           when={allow() || reject()}
-          fallback={<span class="w-approval-none">It offers no answer for this call alone, so Whooper can't answer it here.</span>}
+          fallback={<span class="w-approval-none">It offers no answer for this call alone, so Wooper can't answer it here.</span>}
         >
           <span class="w-banner-actions">
             <Show when={allow()}>
@@ -136,7 +136,7 @@ function ApprovalBanner(props: {
  * line, where the review ran, for one on a provider, the PR as repo#123, which a click opens on
  * GitHub in the browser, its author, and its size; for local work, its repo, whether it took in
  * uncommitted changes, its size, and its checkout's path, the home folder as ~. It reads the
- * review as whooper-status lists it, else as whooper-show printed it, before the status arrives; a
+ * review as wooper-status lists it, else as wooper-show printed it, before the status arrives; a
  * review whose GitHub fetch failed has no title, and its PR heads it instead.
  */
 function TitleRow(props: { store: PageStore; entry: StatusReview | null; onOpen(event: MouseEvent, url: string): void }) {
@@ -150,7 +150,7 @@ function TitleRow(props: { store: PageStore; entry: StatusReview | null; onOpen(
   const local = () => props.entry?.local ?? shown()?.run?.local ?? null;
   const title = () => props.entry?.title ?? shown()?.title ?? null;
   const author = () => props.entry?.author ?? shown()?.author ?? null;
-  // whooper-status's count of the run's diff.patch, or the same count of the diff whooper-show printed.
+  // wooper-status's count of the run's diff.patch, or the same count of the diff wooper-show printed.
   const size = createMemo(() => {
     const listed = props.entry ? sizeWords(props.entry) : null;
     const diff = shown()?.diff;
@@ -206,10 +206,10 @@ function TitleRow(props: { store: PageStore; entry: StatusReview | null; onOpen(
  * the re-review or follow-up queued for the PR, with when it starts and Start now. Each button
  * runs the manifest's action for the run. Under the bar, a line says at once what the pressed button
  * does, "Starting a rerun…", then what it did, "Started a rerun." or "Queued a rerun; it starts as a
- * slot frees.", since whooper rerun asks whooper run to start it now, or "Failed:" and why.
+ * slot frees.", since wooper rerun asks wooper run to start it now, or "Failed:" and why.
  * The buttons stay disabled while one runs and briefly after (PageStore.held).
- * It reads the review as whooper-status lists it, so it shows nothing until the status arrives or for
- * a review older than the 30 days whooper-status lists. For a review with an overview, `modes` adds
+ * It reads the review as wooper-status lists it, so it shows nothing until the status arrives or for
+ * a review older than the 30 days wooper-status lists. For a review with an overview, `modes` adds
  * Walkthrough | Diff and the Views menu, and the since notice under the verdict says what the
  * new-commits banner would. Back to the list comes first, also before the status arrives.
  */
@@ -271,7 +271,7 @@ export function ReviewHeader(props: {
         const problem = () => review().outcome === "failed" || review().outcome === "waiting";
         const removed = () => !earlier() && review().removed_by_user;
         const canRerun = () => rerunnable(store);
-        // whooper park stops a review that runs, and Whooper starts no new review of the PR until Undo.
+        // wooper park stops a review that runs, and Wooper starts no new review of the PR until Undo.
         // A PR GitHub merged or closed before its review started left nothing to park.
         // Local work has no PR for Park, Stop, or Rerun review to act on: Review again as a follow-up, or
         // review-local-work, reviews it again.
@@ -301,7 +301,7 @@ export function ReviewHeader(props: {
             checked: views.isOn(view.id),
           }));
         };
-        // The review whooper show printed, for what the new commits change of it.
+        // The review wooper show printed, for what the new commits change of it.
         const shownReview = () => (store.state.review?.run_id === review().run_id ? (store.state.review as Review) : null);
         // The approvals the review's agent waits on while it runs, each as the store holds it, so a
         // banner keeps the guidance being written while the store's other data changes. What the fix
@@ -362,7 +362,7 @@ export function ReviewHeader(props: {
                   </button>
                 )}
               </Show>
-              {/* The AI that ran the review, from its run.json, once whooper show printed this review. */}
+              {/* The AI that ran the review, from its run.json, once wooper show printed this review. */}
               <Show when={aiLabel(store.state.review?.run_id === review().run_id ? store.state.review.agent : null)}>
                 {(label) => <span class="w-hint w-review-ai">{label()}</span>}
               </Show>
@@ -448,7 +448,7 @@ export function ReviewHeader(props: {
                   <span>
                     <strong>{progressWords(progress(), clock())}</strong>
                     <Show when={recoveryWords(progress())}>{(words) => <> · {words()}</>}</Show>
-                    <Show when={!progress().offline && progress().recoveries_left === 0}> · Whooper won't restart it again on its own</Show>
+                    <Show when={!progress().offline && progress().recoveries_left === 0}> · Wooper won't restart it again on its own</Show>
                   </span>
                   <span class="w-banner-actions">
                     <Button disabled={busy()} onClick={stop}>
@@ -473,7 +473,7 @@ export function ReviewHeader(props: {
                     if (store.heldNow()) return;
                     void feedback.run(pending, async () => {
                       try {
-                        // whooper approval prints the agent's label for the option, such as Devin's
+                        // wooper approval prints the agent's label for the option, such as Devin's
                         // "Allow"; the line says it in the button's word instead.
                         await store.answerApproval(approval.id, option.option_id, guidance);
                         return { text: `${done}: ${approval.title}.` };
@@ -487,19 +487,19 @@ export function ReviewHeader(props: {
                 />
               )}
             </For>
-            {/* whooper-submit pushed the fixes, then GitHub refused the review, so submit.json still
+            {/* wooper-submit pushed the fixes, then GitHub refused the review, so submit.json still
                 says posting and no submit pushes them again. */}
             <Show when={store.state.shown?.run_id === review().run_id ? store.state.shown.unposted : null}>
               {(unposted) => (
                 <div class="w-banner" role="alert">
                   <div class="w-banner-text">
-                    <strong>Fixes pushed, review not posted</strong> · Whooper pushed the fixes to the PR's branch, then GitHub refused the review
+                    <strong>Fixes pushed, review not posted</strong> · Wooper pushed the fixes to the PR's branch, then GitHub refused the review
                     {unposted().error ? ":" : "."}
                     <Show when={unposted().error}>{(error) => <pre class="w-log">{error()}</pre>}</Show>
                     <Show when={prOpen()} fallback="If you posted your review on GitHub yourself, press I posted it.">
                       Post the review from here, or if you posted it on GitHub yourself, press I posted it.
                     </Show>{" "}
-                    Whooper won't submit it again, since that would push the fixes twice.
+                    Wooper won't submit it again, since that would push the fixes twice.
                   </div>
                   <span class="w-banner-actions">
                     <Show when={prOpen()}>

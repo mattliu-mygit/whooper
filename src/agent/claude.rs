@@ -42,9 +42,9 @@ pub(super) fn as_session(once: &mut Once) {
 
 /// A review's, a judgment's, and an ask's run, as eevee runs it (super::once).
 pub(super) fn once(s: &mut Start, job: &Job, folder: Option<&Path>) -> Result<Once> {
-    let whooper = s.whooper;
-    let model = |key: &str| whooper.agent_required("claude", key);
-    let effort = Some(super::once::effort(whooper, "claude")?);
+    let wooper = s.wooper;
+    let model = |key: &str| wooper.agent_required("claude", key);
+    let effort = Some(super::once::effort(wooper, "claude")?);
     match *job {
         Job::Review {
             prompt,
@@ -56,7 +56,7 @@ pub(super) fn once(s: &mut Start, job: &Job, folder: Option<&Path>) -> Result<On
             s.path = Some(tools_path(review_work, s.env, &["ask-read"])?);
             // The run starts in the head's worktree, in auto mode with the user's own setup, and may
             // write there, in the run directory, and in the merge base's worktree, outside the run
-            // directory (src/checkouts.rs). It reads other PRs of the stack as an ask does: whooper
+            // directory (src/checkouts.rs). It reads other PRs of the stack as an ask does: wooper
             // ask-read, allowed by name, and the read-only checkouts ask-read pr makes
             // (src/ask_trees.rs). The run's skills are links into the skills cache and [skills]
             // local_dir; adding those folders lets a read of a skill pass however Claude Code resolves
@@ -68,11 +68,11 @@ pub(super) fn once(s: &mut Start, job: &Job, folder: Option<&Path>) -> Result<On
                 &run.join(crate::skill_source::FOLDER),
             ));
             // With no [agents.claude] budget_usd, the run has no spending limit.
-            let budget_usd = match whooper.agent_setting("claude", "budget_usd") {
+            let budget_usd = match wooper.agent_setting("claude", "budget_usd") {
                 Some(budget) => match budget.parse::<f64>() {
                     Ok(budget) => Some(budget),
                     Err(_) => crate::fail!(
-                        "whooper: [agents.claude] budget_usd is {budget}, which is no amount"
+                        "wooper: [agents.claude] budget_usd is {budget}, which is no amount"
                     ),
                 },
                 None => None,
@@ -168,7 +168,7 @@ pub(super) fn once(s: &mut Start, job: &Job, folder: Option<&Path>) -> Result<On
             // Slack tool and the deny rules (super::deny), which hold in bypassPermissions mode too
             // and which its prompt names. On a provider a swarm agent runs at review_level and any
             // other ask at full, denied what a fix agent is there (once::ask_level).
-            let (level, allow_full_locally) = super::once::ask_level(whooper, "claude", fix, place);
+            let (level, allow_full_locally) = super::once::ask_level(wooper, "claude", fix, place);
             let (denied, on_provider) = (fix || place.is_some(), place.is_some());
             let folder = s.empty_folder()?;
             s.path = Some(tools_path(&folder, s.env, &ASK_TOOLS)?);
@@ -181,13 +181,13 @@ pub(super) fn once(s: &mut Start, job: &Job, folder: Option<&Path>) -> Result<On
                 // that started on another model to ask_model. Partial messages put the answer in the
                 // transcript as it is written, so the chat shows it grow.
                 agent: eevee::spec::Agent::Claude {
-                    model: Some(whooper.ask_model("claude")?),
+                    model: Some(wooper.ask_model("claude")?),
                     options: ClaudeOptions {
                         partial_messages: true,
                         disable_auto_memory: true,
                         disallowed_tools: match denied {
                             true => std::iter::once(SLACK.to_string())
-                                .chain(super::deny::claude(whooper, on_provider))
+                                .chain(super::deny::claude(wooper, on_provider))
                                 .collect(),
                             false => Vec::new(),
                         },
@@ -211,7 +211,7 @@ pub(super) fn once(s: &mut Start, job: &Job, folder: Option<&Path>) -> Result<On
                 allow_full_locally,
                 prompt: fs::read_to_string(prompt)?
                     + &match denied {
-                        true => super::deny::note(whooper, "claude", "fixes", on_provider),
+                        true => super::deny::note(wooper, "claude", "fixes", on_provider),
                         false => String::new(),
                     },
                 raw: Some(with_suffix(prefix, ".transcript.jsonl")),
@@ -224,10 +224,10 @@ pub(super) fn once(s: &mut Start, job: &Job, folder: Option<&Path>) -> Result<On
 }
 
 pub(super) fn command(s: &mut Start, job: &Job) -> Result<Command> {
-    let whooper = s.whooper;
-    let model = |key: &str| whooper.agent_required("claude", key);
+    let wooper = s.wooper;
+    let model = |key: &str| wooper.agent_required("claude", key);
     let mut command = Command::new("claude");
-    command.args(["--effort", &whooper.effort("claude")]);
+    command.args(["--effort", &wooper.effort("claude")]);
     match *job {
         Job::Review { .. } | Job::Judge { .. } | Job::Ask { .. } => {
             unreachable!("eevee runs these (once)")
@@ -247,7 +247,7 @@ pub(super) fn command(s: &mut Start, job: &Job) -> Result<Command> {
             // folder, the run directory, the skills, and the asks' read-only checkouts (src/ask_trees.rs).
             // A read anywhere else, such as ~/.ssh, waits for an approval, which dontAsk denies (seen with
             // Claude Code 2.1.314 on 2026-12-01). git is denied by name, since its read-only
-            // forms need no approval and could fetch into the clone without its lock: whooper ask-read
+            // forms need no approval and could fetch into the clone without its lock: wooper ask-read
             // runs git there.
             let folder = s.empty_folder()?;
             let skills = home().join(".claude/skills");
@@ -262,7 +262,7 @@ pub(super) fn command(s: &mut Start, job: &Job) -> Result<Command> {
                 .env("CLAUDE_CODE_DISABLE_AUTO_MEMORY", "1")
                 .arg("-p")
                 .arg(fs::read_to_string(prompt)?)
-                .args(["--model", &whooper.ask_model("claude")?])
+                .args(["--model", &wooper.ask_model("claude")?])
                 .args([
                     "--setting-sources",
                     "project",
@@ -396,7 +396,7 @@ pub(super) fn log_cost(run: &Path) {
     {
         let minutes = l["duration_ms"].as_f64().map(|m| (m / 60000.0).floor());
         eprintln!(
-            "whooper-review: ${} in {} minutes, {} turns",
+            "wooper-review: ${} in {} minutes, {} turns",
             jq_number(&l["total_cost_usd"]),
             minutes.map(fsx::number).unwrap_or("null".into()),
             jq_number(&l["num_turns"])

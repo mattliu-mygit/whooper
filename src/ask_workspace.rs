@@ -17,8 +17,8 @@
 //! While an ask runs, it holds its folder by an exclusive flock, which goes with its process, so a
 //! killed ask leaves the folder to its conversation and to the next ask. The agent starts the repo's
 //! setup script itself with ask-setup when a test needs its services, such as databases, since most
-//! questions need none and the script can take minutes. Whooper runs the teardown script when the user
-//! stops an ask, when the folder goes to another conversation, and when whooper run, or the next ask,
+//! questions need none and the script can take minutes. Wooper runs the teardown script when the user
+//! stops an ask, when the folder goes to another conversation, and when wooper run, or the next ask,
 //! finds the folder IDLE unused (free_idle). The last two also end the conversation's session, so its
 //! next ask starts a new one whose prompt carries the conversation so far.
 
@@ -29,7 +29,7 @@ use std::time::Duration;
 
 use serde_json::{Value, json};
 
-use crate::config::Whooper;
+use crate::config::Wooper;
 use crate::fsx::{self, Exit, Result};
 use crate::lock::{self, Flock};
 use crate::proc::{self, Ended};
@@ -41,7 +41,7 @@ use eevee_os::spawn::Spawn;
 /// should the user keep more conversations going at once and see their follow-ups lose their folder.
 pub const SLOTS: usize = 2;
 
-/// How many conversations of one repo that Whooper starts itself, a swarm's agents and a change
+/// How many conversations of one repo that Wooper starts itself, a swarm's agents and a change
 /// capture's, have a checkout folder at once: swarm-0 to swarm-<SWARM_SLOTS - 1>, apart from the
 /// user's ask-<n> folders, so they run beside each other and beside the user's questions without
 /// taking a folder from one. As many as a swarm has angles (swarm::ANGLES).
@@ -87,7 +87,7 @@ pub(crate) const RECORD: &str = "ask.json";
 
 /// The environment variable that names an ask's folder for the commands its agent runs, such as
 /// ask-setup.
-pub const ENV: &str = "WHOOPER_ASK_WORKSPACE";
+pub const ENV: &str = "WOOPER_ASK_WORKSPACE";
 
 /// A checkout folder an ask holds while its agent runs.
 pub struct Workspace {
@@ -180,7 +180,7 @@ impl Workspace {
                 Err(why) => {
                     if let Err(abort) = git(&["am".as_ref(), "--abort".as_ref()]) {
                         eprintln!(
-                            "whooper-ask: git am --abort failed in {}: {abort}",
+                            "wooper-ask: git am --abort failed in {}: {abort}",
                             head.display()
                         );
                     }
@@ -206,8 +206,8 @@ impl Workspace {
 
     /// Runs the teardown script when ask-setup ran the setup script, as when the user stops an ask:
     /// the conversation keeps its folder, with the agent's changes, and a later ask runs ask-setup again.
-    pub fn tear_down(&self, whooper: &Whooper) {
-        tear_down(whooper, &self.folder);
+    pub fn tear_down(&self, wooper: &Wooper) {
+        tear_down(wooper, &self.folder);
     }
 }
 
@@ -245,7 +245,7 @@ fn conversation(run_id: &str, key: &str) -> String {
 /// ask, as when the user asks a third question at once with SLOTS 2; a stop ends the wait.
 #[allow(clippy::too_many_arguments)]
 pub fn take(
-    whooper: &Whooper,
+    wooper: &Wooper,
     repo: &str,
     run: &Path,
     run_id: &str,
@@ -255,7 +255,7 @@ pub fn take(
     pool: Pool,
     fixes: Option<u64>,
 ) -> Result<Workspace> {
-    free_idle(whooper);
+    free_idle(wooper);
     let owner = conversation(run_id, key);
     let folders = slots(repo, pool);
     for folder in &folders {
@@ -318,7 +318,7 @@ pub fn take(
                         unrestored: Vec::new(),
                         why_unrestored: String::new(),
                     };
-                    prepare(whooper, &workspace, repo, run, &owner, head, merge_base)?;
+                    prepare(wooper, &workspace, repo, run, &owner, head, merge_base)?;
                     return Ok(workspace);
                 }
             }
@@ -355,12 +355,12 @@ const HAND_OVER_WAIT: Duration = Duration::from_secs(60);
 
 /// The variables a review gives its setup script, rather than those the script leaves in setup.env.
 const SCRIPT_VARS: [&str; 7] = [
-    "WHOOPER_RUN_ID",
-    "WHOOPER_RUN",
-    "WHOOPER_HEAD",
-    "WHOOPER_BASE",
-    "WHOOPER_CHANGED",
-    "WHOOPER_SETUP_ENV",
+    "WOOPER_RUN_ID",
+    "WOOPER_RUN",
+    "WOOPER_HEAD",
+    "WOOPER_BASE",
+    "WOOPER_CHANGED",
+    "WOOPER_SETUP_ENV",
     "GOCACHE",
 ];
 
@@ -375,14 +375,14 @@ const SCRIPT_VARS: [&str; 7] = [
 /// Returns the folder; an error, such as every folder held, leaves the slot as it was but for a
 /// worktree git moved.
 pub fn hand_over(
-    whooper: &Whooper,
+    wooper: &Wooper,
     repo: &str,
     run_id: &str,
     fixes: u64,
     slot: &crate::checkouts::Slot,
     setup_env: &[(String, String)],
 ) -> Result<PathBuf> {
-    let clone = whooper.repo(repo)?.clone;
+    let clone = wooper.repo(repo)?.clone;
     let folders = slots(repo, Pool::Swarm);
     for folder in &folders {
         fs::create_dir_all(folder)?;
@@ -399,13 +399,13 @@ pub fn hand_over(
     let Some((folder, _flock)) = taken else {
         return Err(Exit::new(
             1,
-            format!("whooper: every swarm checkout folder of {repo} is in use"),
+            format!("wooper: every swarm checkout folder of {repo} is in use"),
         ));
     };
-    let_go(whooper, &folder);
+    let_go(wooper, &folder);
     {
         let _held = lock::clone_write_for(&clone.join(".git"), HAND_OVER_WAIT)
-            .ok_or_else(|| Exit::new(1, format!("whooper: {} stayed busy", clone.display())))?;
+            .ok_or_else(|| Exit::new(1, format!("wooper: {} stayed busy", clone.display())))?;
         crate::checkouts::move_tree(&clone, &slot.head(), &folder.join("head"))?;
         crate::checkouts::move_tree(&clone, &slot.base(), &folder.join("base"))?;
     }
@@ -417,12 +417,12 @@ pub fn hand_over(
     let mut lines = String::new();
     for (key, value) in setup_env {
         let value = match key.as_str() {
-            "WHOOPER_HEAD" | "WHOOPER_BASE" => shown(&key["WHOOPER_".len()..].to_lowercase()),
-            "WHOOPER_CHANGED" => {
+            "WOOPER_HEAD" | "WOOPER_BASE" => shown(&key["WOOPER_".len()..].to_lowercase()),
+            "WOOPER_CHANGED" => {
                 let _ = fs::copy(value, folder.join("changed.txt"));
                 shown("changed.txt")
             }
-            "WHOOPER_SETUP_ENV" => shown("setup.env"),
+            "WOOPER_SETUP_ENV" => shown("setup.env"),
             _ => value.clone(),
         };
         if !SCRIPT_VARS.contains(&key.as_str()) {
@@ -437,7 +437,7 @@ pub fn hand_over(
     let record = json!({
         "reserved": {"run_id": run_id, "fixes": fixes},
         "repo": repo,
-        "run": whooper.state.join("runs").join(run_id),
+        "run": wooper.state.join("runs").join(run_id),
         "used_at": jiff::Timestamp::now().as_second(),
         "session": null,
         "setup": if set_up { json!({"env": env}) } else { Value::Null },
@@ -446,17 +446,17 @@ pub fn hand_over(
     Ok(folder)
 }
 
-/// whooper hand-over <run-id> <n> [--env KEY=value]...: checks the review's head and merge base out in
+/// wooper hand-over <run-id> <n> [--env KEY=value]...: checks the review's head and merge base out in
 /// a review checkout folder, as a review does, and hands it to fix generation n (hand_over), with the
 /// variables as its setup script's environment; prints the folder. For tests, until reviews hand
 /// their checkouts over themselves.
 pub fn hand_over_command(run_id: &str, fixes: u64, env: &[String]) -> Result<()> {
-    let whooper = Whooper::load()?;
-    let run = crate::status::run_dir(&whooper.state, run_id, "whooper-hand-over")?;
+    let wooper = Wooper::load()?;
+    let run = crate::status::run_dir(&wooper.state, run_id, "wooper-hand-over")?;
     let ran = fsx::read_json(&run.join("run.json")).unwrap_or_default();
     let text = |key: &str| ran[key].as_str().unwrap_or_default().to_string();
     let repo = text("repo");
-    let clone = whooper.repo(&repo)?.clone;
+    let clone = wooper.repo(&repo)?.clone;
     let slot = crate::checkouts::take(&repo)?;
     {
         let _held = lock::clone_write(&clone.join(".git"))?;
@@ -468,7 +468,7 @@ pub fn hand_over_command(run_id: &str, fixes: u64, env: &[String]) -> Result<()>
         .filter_map(|pair| pair.split_once('='))
         .map(|(k, v)| (k.to_string(), v.to_string()))
         .collect();
-    let folder = hand_over(&whooper, &repo, run_id, fixes, &slot, &env)?;
+    let folder = hand_over(&wooper, &repo, run_id, fixes, &slot, &env)?;
     println!("{}", folder.display());
     Ok(())
 }
@@ -476,18 +476,18 @@ pub fn hand_over_command(run_id: &str, fixes: u64, env: &[String]) -> Result<()>
 /// Lets folder go at once (let_go), with its services, while hand_over's reservation for fix
 /// generation fixes of run run_id holds it still, as when that generation's ask failed to start; one
 /// an ask claimed or holds stays.
-pub fn release(whooper: &Whooper, folder: &Path, run_id: &str, fixes: u64) {
+pub fn release(wooper: &Wooper, folder: &Path, run_id: &str, fixes: u64) {
     if let Ok(Some(_held)) = lock::try_exclusive(folder)
         && reserved_for(folder, run_id, Some(fixes))
     {
-        let_go(whooper, folder);
+        let_go(wooper, folder);
     }
 }
 
 /// Makes the folder ready for a new conversation: the old one's teardown script, when its setup ran,
 /// then the commits checked out over what is there, under the clone's flock, as a review's checkouts.
 fn prepare(
-    whooper: &Whooper,
+    wooper: &Wooper,
     workspace: &Workspace,
     repo: &str,
     run: &Path,
@@ -496,8 +496,8 @@ fn prepare(
     merge_base: &str,
 ) -> Result<()> {
     let folder = &workspace.folder;
-    let_go(whooper, folder);
-    let clone = whooper.repo(repo)?.clone;
+    let_go(wooper, folder);
+    let clone = wooper.repo(repo)?.clone;
     // No packages carry over: an ask runs the setup script only when a test needs its services, so
     // nothing would bring an old conversation's installs up to date for this PR.
     {
@@ -526,7 +526,7 @@ fn prepare(
 /// it in folder, and records that it no longer did. What it prints goes to teardown.log in folder; one
 /// that fails or runs over its limit is recorded, so the page's Processes tab can run it again
 /// (src/cleanups.rs).
-fn tear_down(whooper: &Whooper, folder: &Path) {
+fn tear_down(wooper: &Wooper, folder: &Path) {
     let Some(mut record) = fsx::read_json(&folder.join(RECORD)) else {
         return;
     };
@@ -535,7 +535,7 @@ fn tear_down(whooper: &Whooper, folder: &Path) {
     };
     let script = record["repo"]
         .as_str()
-        .and_then(|repo| whooper.repo(repo).ok())
+        .and_then(|repo| wooper.repo(repo).ok())
         .and_then(|r| r.teardown);
     if let Some(script) = script {
         let env: Vec<(String, String)> = env
@@ -544,7 +544,7 @@ fn tear_down(whooper: &Whooper, folder: &Path) {
             .collect();
         let log = folder.join("teardown.log");
         // A stop does not cut the teardown short: it removes what the setup script started.
-        if let Some(why) = crate::cleanups::run(whooper, &script, &env, &log) {
+        if let Some(why) = crate::cleanups::run(wooper, &script, &env, &log) {
             let top = folder.parent().map(fsx::name_of).unwrap_or_default();
             let run_id = record["run"].as_str().map(|r| fsx::name_of(Path::new(r)));
             crate::cleanups::record(
@@ -574,13 +574,13 @@ fn tear_down(whooper: &Whooper, folder: &Path) {
 
 /// Ends the conversation folder belongs to: runs its teardown script when its setup ran, deletes its
 /// agent session, and forgets it.
-fn let_go(whooper: &Whooper, folder: &Path) {
-    tear_down(whooper, folder);
+fn let_go(wooper: &Wooper, folder: &Path) {
+    tear_down(wooper, folder);
     if let Some(record) = fsx::read_json(&folder.join(RECORD))
         && let Some(id) = record["session"]["id"].as_str()
     {
         crate::agent::forget_session(
-            whooper,
+            wooper,
             record["session"]["agent"].as_str().unwrap_or(""),
             id,
         );
@@ -592,7 +592,7 @@ fn let_go(whooper: &Whooper, folder: &Path) {
 /// over (hand_over), more than IDLE ago and that no ask holds (let_go), so the folder holds no service and goes to the next conversation first, and
 /// the conversation's next ask starts a new session. The worktrees stay as they are
 /// until the next conversation checks out its commits over them.
-pub fn free_idle(whooper: &Whooper) {
+pub fn free_idle(wooper: &Wooper) {
     let now = jiff::Timestamp::now().as_second();
     for top in fsx::entries(&crate::checkouts::checkouts_dir()) {
         for folder in fsx::entries(&top) {
@@ -607,23 +607,23 @@ pub fn free_idle(whooper: &Whooper) {
                 continue;
             }
             if let Ok(Some(_held)) = lock::try_exclusive(&folder) {
-                let_go(whooper, &folder);
+                let_go(wooper, &folder);
             }
         }
     }
 }
 
-/// whooper ask-setup [teardown]: runs the repo's setup script for the ask's checkout folder, which the
-/// agent's environment names in WHOOPER_ASK_WORKSPACE, with the variables a review's setup script gets:
-/// WHOOPER_RUN_ID, unique to the conversation, for naming containers, WHOOPER_RUN, the review's run
-/// directory, WHOOPER_HEAD and WHOOPER_BASE, the folder's worktrees, WHOOPER_CHANGED, and
-/// WHOOPER_SETUP_ENV, setup.env in the folder, where the script leaves KEY=value lines for the
+/// wooper ask-setup [teardown]: runs the repo's setup script for the ask's checkout folder, which the
+/// agent's environment names in WOOPER_ASK_WORKSPACE, with the variables a review's setup script gets:
+/// WOOPER_RUN_ID, unique to the conversation, for naming containers, WOOPER_RUN, the review's run
+/// directory, WOOPER_HEAD and WOOPER_BASE, the folder's worktrees, WOOPER_CHANGED, and
+/// WOOPER_SETUP_ENV, setup.env in the folder, where the script leaves KEY=value lines for the
 /// commands that use its services. It passes on what the script prints, then says how to use those
 /// lines, and exits with the script's code. A setup that ran already in the conversation only says so.
 /// teardown runs the teardown script now. The folder records the variables before the script runs, so
 /// the teardown script runs later even for a setup that failed halfway.
 pub fn ask_setup(args: &[String]) -> Result<()> {
-    let die = |message: String| Exit::new(1, format!("whooper-ask-setup: {message}"));
+    let die = |message: String| Exit::new(1, format!("wooper-ask-setup: {message}"));
     let folder = std::env::var_os(ENV)
         .map(PathBuf::from)
         .filter(|f| f.join(RECORD).is_file())
@@ -638,7 +638,7 @@ pub fn ask_setup(args: &[String]) -> Result<()> {
         _ => return Err(die("usage: ask-setup [teardown]".into())),
     };
     signals::catch();
-    let whooper = Whooper::load()?;
+    let wooper = Wooper::load()?;
     let path = folder.join(RECORD);
     let mut record = fsx::read_json(&path).unwrap_or_default();
     let env_file = folder.join("setup.env");
@@ -652,7 +652,7 @@ pub fn ask_setup(args: &[String]) -> Result<()> {
                 "The setup script has not run in this workspace, so there is nothing to tear down."
             );
         } else {
-            tear_down(&whooper, &folder);
+            tear_down(&wooper, &folder);
             print!(
                 "{}",
                 fsx::read_text(&folder.join("teardown.log")).unwrap_or_default()
@@ -671,24 +671,24 @@ pub fn ask_setup(args: &[String]) -> Result<()> {
     }
     let text = |key: &str| record[key].as_str().unwrap_or_default().to_string();
     let repo = text("repo");
-    let Some(script) = whooper.repo(&repo)?.setup else {
-        println!("{repo} has no setup script in Whooper's config, so there is nothing to start.");
+    let Some(script) = wooper.repo(&repo)?.setup else {
+        println!("{repo} has no setup script in Wooper's config, so there is nothing to start.");
         return Ok(());
     };
-    let clone = whooper.repo(&repo)?.clone;
+    let clone = wooper.repo(&repo)?.clone;
     let changed = crate::review::changed_files(&clone, &text("merge_base"), &text("head_sha"))?;
     fs::write(folder.join("changed.txt"), changed)?;
     fs::write(&env_file, "")?;
     let shown = |p: PathBuf| p.display().to_string();
     let env = json!({
         // Names the conversation's containers apart from every review's and every other conversation's.
-        "WHOOPER_RUN_ID": format!("ask-{}", text("conversation").replace('/', "-")),
-        "WHOOPER_RUN": text("run"),
-        "WHOOPER_HEAD": shown(folder.join("head")),
-        "WHOOPER_BASE": shown(folder.join("base")),
-        "WHOOPER_CHANGED": shown(folder.join("changed.txt")),
-        "WHOOPER_SETUP_ENV": shown(env_file.clone()),
-        "GOCACHE": shown(whooper.go_cache()),
+        "WOOPER_RUN_ID": format!("ask-{}", text("conversation").replace('/', "-")),
+        "WOOPER_RUN": text("run"),
+        "WOOPER_HEAD": shown(folder.join("head")),
+        "WOOPER_BASE": shown(folder.join("base")),
+        "WOOPER_CHANGED": shown(folder.join("changed.txt")),
+        "WOOPER_SETUP_ENV": shown(env_file.clone()),
+        "GOCACHE": shown(wooper.go_cache()),
     });
     record["setup"] = json!({"env": env});
     eevee_os::fs::write_atomic(&path, fsx::pretty(&record).as_bytes(), 0o600)?;
@@ -710,7 +710,7 @@ pub fn ask_setup(args: &[String]) -> Result<()> {
         return Err(Exit::new(
             code,
             format!(
-                "whooper-ask-setup: {} failed with exit code {code}; see its output above. ask-setup teardown removes what it started.",
+                "wooper-ask-setup: {} failed with exit code {code}; see its output above. ask-setup teardown removes what it started.",
                 script.display()
             ),
         ));
@@ -735,28 +735,28 @@ pub fn prompt_section(taken: &std::result::Result<Workspace, String>, has_setup:
     match taken {
         Ok(workspace) => {
             lines.push(format!(
-                "Your working directory, `{}`, is a git worktree of Whooper's clone at the PR's head, and `{}` one at its merge base. Both are yours for this conversation: build, run the tests, add a test, break a line to see a test fail, and run scripts there. Your changes stay for this conversation's follow-ups and are discarded once it ends.",
+                "Your working directory, `{}`, is a git worktree of Wooper's clone at the PR's head, and `{}` one at its merge base. Both are yours for this conversation: build, run the tests, add a test, break a line to see a test fail, and run scripts there. Your changes stay for this conversation's follow-ups and are discarded once it ends.",
                 workspace.head().display(),
                 workspace.base().display()
             ));
             if has_setup {
                 lines.push(String::new());
                 lines.push(format!(
-                    "When a test needs the services the repository's setup script starts, such as databases, run `ask-setup` once. It runs the setup script for this workspace, prints what it started, and leaves the variables those services need in `{}`. Whooper stops the services once the conversation ends; `ask-setup teardown` stops them sooner.",
+                    "When a test needs the services the repository's setup script starts, such as databases, run `ask-setup` once. It runs the setup script for this workspace, prints what it started, and leaves the variables those services need in `{}`. Wooper stops the services once the conversation ends; `ask-setup teardown` stops them sooner.",
                     workspace.setup_env().display()
                 ));
             }
             if !workspace.unrestored.is_empty() {
                 lines.push(String::new());
                 lines.push(format!(
-                    "Whooper checked the PR out afresh for this conversation and committed its fixes again on the head, but these fixes did not apply (git am: {}), so their commits are missing and Whooper left them out of your fixes.json; make them again: {}.",
+                    "Wooper checked the PR out afresh for this conversation and committed its fixes again on the head, but these fixes did not apply (git am: {}), so their commits are missing and Wooper left them out of your fixes.json; make them again: {}.",
                     workspace.why_unrestored,
                     workspace.unrestored.join("; ")
                 ));
             }
         }
         Err(why) => lines.push(format!(
-            "Whooper could not check the PR out for you, so you have no workspace: {why}. Read the code with `ask-read pr` instead."
+            "Wooper could not check the PR out for you, so you have no workspace: {why}. Read the code with `ask-read pr` instead."
         )),
     }
     lines.join("\n") + "\n"

@@ -5,7 +5,7 @@ import type { LocalWork, StatusWithReviews } from "./protocol";
 import { renderWithFakeHost } from "./test/connect";
 import { SLOW, walkthrough } from "./test/review";
 
-// A review of local work (whooper review-local-work): fixtures' NAME_RUN review, as if it reviewed branch
+// A review of local work (wooper review-local-work): fixtures' NAME_RUN review, as if it reviewed branch
 // search-v2 in the user's checkout instead of a pull request.
 
 const LOCAL: LocalWork = { path: "/Users/sam/widgets", branch: "search-v2", snapshot: true };
@@ -76,13 +76,13 @@ describe("a review of local work", () => {
     renderWithFakeHost({
       openOnReady: `/reviews/${NAME_RUN}`,
       status: localStatus(),
-      // whooper show gives a local review no title: it has no PR on GitHub.
+      // wooper show gives a local review no title: it has no PR on GitHub.
       shown: { [NAME_RUN]: { title: null, run: { repo: run.repo, pr: 0, head_sha: run.head_sha ?? undefined, local: LOCAL } } },
     });
     await walkthrough();
     expect(await screen.findByRole("heading", { name: "search-v2 · local work" }, SLOW)).toBeInTheDocument();
     // Under the title, as a row's details line: its repo, that it took in uncommitted changes, its size,
-    // and the checkout last, the home folder whooper-status names as ~.
+    // and the checkout last, the home folder wooper-status names as ~.
     const details = screen.getByRole("heading", { name: "search-v2 · local work" }).nextElementSibling;
     expect(details).toHaveTextContent(/^widgets · uncommitted changes · (.* · )?~\/widgets$/);
     expect(screen.queryByRole("link", { name: /widgets#/ })).toBeNull();
@@ -121,7 +121,7 @@ describe("a review of local work", () => {
       shown: { [NAME_RUN]: { title: null, outcome: "running", findings: null, drafts: null, overview: null, run: { repo: run.repo, local: LOCAL } } },
     });
     const card = await screen.findByText(/Its findings open here when it finishes\./, {}, SLOW);
-    expect(card).toHaveTextContent(/^Whooper is reviewing your local work on search-v2 at [0-9a-f]{7}\. /);
+    expect(card).toHaveTextContent(/^Wooper is reviewing your local work on search-v2 at [0-9a-f]{7}\. /);
     // A review still running has no findings to follow up on yet.
     expect(screen.queryByRole("button", { name: "Review again as a follow-up" })).toBeNull();
     expect(screen.getAllByRole("heading", { name: "search-v2 · local work" }).length).toBeGreaterThan(0);

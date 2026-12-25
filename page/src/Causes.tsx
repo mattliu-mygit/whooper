@@ -8,16 +8,16 @@ import { reviewedRef, shortDate, waitingText } from "./text";
 
 /** The newest review of each PR, or of each branch of local work, that waits or failed at cause,
  * which stops every review, newest first, leaving out one the user removed: the reviews the cause
- * holds back, of those whooper-status gives in cause_reviews. */
+ * holds back, of those wooper-status gives in cause_reviews. */
 export function newestAtCause(store: PageStore, cause: string) {
   return (store.state.status?.cause_reviews ?? []).filter((review) => review.cause?.id === cause);
 }
 
 /**
  * The Causes tab, at /causes and at a cause's own route, /causes/<id>, which Prompting Time opens from
- * a blocker of whooper-status's status format 2: each cause that stops every review, the one the route
- * names first, with since when and the reviews it holds back, each of which opens here, then Whooper's
- * rounds per day, unless the status has no days of them, as an older Whooper's has no rounds_by_day.
+ * a blocker of wooper-status's status format 2: each cause that stops every review, the one the route
+ * names first, with since when and the reviews it holds back, each of which opens here, then Wooper's
+ * rounds per day, unless the status has no days of them, as an older Wooper's has no rounds_by_day.
  * The header's Check now runs a round, which reviews them again.
  */
 export function CausesTab(props: { store: PageStore; cause: string | null }) {

@@ -1,7 +1,7 @@
-# The image Whooper's reviews of Matt's public Rust repos (mattliu-mygit/whooper, Golem,
+# The image Wooper's reviews of Matt's public Rust repos (mattliu-mygit/wooper, Golem,
 # prompting-time, and rust-eevee) run in on an execution provider: the environment files' `image`
 # (README.md, "Reviews on a provider"). Debian bookworm with Node 22, which brings a full perl,
-# python3, and a C toolchain; a newer git, Go, and zsh, which Whooper's tests need; zstd, which
+# python3, and a C toolchain; a newer git, Go, and zsh, which Wooper's tests need; zstd, which
 # eevee-env compresses a store's folders with (without it, single-core gzip: a store's unpack took
 # twice as long, its re-archive four times); the CLIs of Devin, Claude Code, and Codex, at the
 # versions Prompting Time's cloud image pins, and GitHub's gh;
@@ -20,7 +20,7 @@
 # Build and push it for the provider's architecture, with a new tag for each build:
 #
 #   docker buildx build --platform linux/amd64 -f sandbox/review-oss.Dockerfile \
-#     -t ghcr.io/mattliu-mygit/whooper-review-oss:<tag> --push sandbox
+#     -t ghcr.io/mattliu-mygit/wooper-review-oss:<tag> --push sandbox
 #
 # Behind a proxy that inspects TLS, add `--secret id=extra_ca,src=<its CA certificates, PEM>`: the
 # gh and npm downloads trust them too, and the image doesn't keep them.
@@ -30,7 +30,7 @@ RUN rustup component add clippy rustfmt \
  && rustup toolchain install 1.98.1 --profile minimal --component clippy,rustfmt \
  && rm -rf /usr/local/rustup/downloads /usr/local/rustup/tmp
 
-# Git 2.56.0, built from source: Whooper needs 2.48 or later (git rev-list --missing=print-info, git
+# Git 2.56.0, built from source: Wooper needs 2.48 or later (git rev-list --missing=print-info, git
 # backfill), and bookworm's is 2.39. Its build needs Rust, so it starts from the Rust image.
 FROM rust:1-bookworm AS git
 
@@ -56,7 +56,7 @@ ARG CODEX_VERSION=0.162.1
 ARG GH_VERSION=2.102.0
 ARG GH_SHA256=bb766f710eef8ede859c18578c72c327597cd4c8a85b06001b1f3843c6019386
 ARG PNPM_VERSION=11.19.0
-# Go, which Whooper's tests run (its test-gaps and examples steps test Go code).
+# Go, which Wooper's tests run (its test-gaps and examples steps test Go code).
 ARG GO_VERSION=1.27.5
 ARG GO_SHA256=174b28eaedab04ef98bf14ee72d24122d14f66fcde618c76028b61d9f88fff91
 
@@ -92,7 +92,7 @@ COPY --from=rust /usr/local/cargo/bin /usr/local/cargo/bin
 # and a PATH set when they are missing, so they work with or without the image's ENV. The tools
 # cargo itself runs (rustc, rustdoc, and clippy-driver) are links to rustup's proxies instead: cargo
 # gives them variables such as CARGO_BIN_EXE_<bin>, which an integration test reads with env!, and
-# a shell drops a variable whose name holds a hyphen, as whooper-fake-provider's does.
+# a shell drops a variable whose name holds a hyphen, as wooper-fake-provider's does.
 RUN for tool in cargo cargo-clippy cargo-fmt rustfmt rustup; do \
       printf '%s\n' '#!/bin/sh' \
         ': "${RUSTUP_HOME:=/usr/local/rustup}"' \

@@ -1,13 +1,13 @@
 //! Black-box tests of what reviews leave on disk (src/clean.rs): a review's scratch folders go when it
 //! ends; a killed review's checkout folder goes to the next review, and its tmp/ and scratch folders and
 //! refs go at the next round while a running review keeps its own; the checkouts and worktree entries
-//! of a review from before checkout folders go at the next round; whooper clean lists them and removes them only with
-//! --yes; and reviews build Go in Whooper's own GOCACHE, which a round trims above [review]
-//! go_cache_gb after each review, sparing what a running review may use; and a round and whooper clean
+//! of a review from before checkout folders go at the next round; wooper clean lists them and removes them only with
+//! --yes; and reviews build Go in Wooper's own GOCACHE, which a round trims above [review]
+//! go_cache_gb after each review, sparing what a running review may use; and a round and wooper clean
 //! --yes trim the checkout folders' node_modules above [review] node_modules_gb, sparing a held folder;
 //! and a round removes the worktrees of checkout folders unused for 3 days beyond local_parallel, the
 //! installs and Rust builds of those unused for a day, and old go-build folders in TMPDIR; and a round
-//! and whooper clean --yes remove the PR locks, fix-agent markers, and sessions' tmp/ that dead
+//! and wooper clean --yes remove the PR locks, fix-agent markers, and sessions' tmp/ that dead
 //! processes left, also with reviews on a provider, sparing a live review's and a lock still made.
 
 use std::fs;
@@ -33,8 +33,8 @@ impl Drop for Kill {
     }
 }
 
-fn clone_of(w: &Whooper) -> PathBuf {
-    w.root().join("cache/whooper/repos/sample-org-plain-repo")
+fn clone_of(w: &Wooper) -> PathBuf {
+    w.root().join("cache/wooper/repos/sample-org-plain-repo")
 }
 
 fn lines(path: &Path) -> Vec<String> {
@@ -45,8 +45,8 @@ fn lines(path: &Path) -> Vec<String> {
         .collect()
 }
 
-/// Starts whooper review of item, and returns it with its run folder once its agent runs.
-fn start_review(w: &Whooper, item: &Path, agents: usize) -> (Child, PathBuf) {
+/// Starts wooper review of item, and returns it with its run folder once its agent runs.
+fn start_review(w: &Wooper, item: &Path, agents: usize) -> (Child, PathBuf) {
     let out = w.root().join(format!("review-{agents}.out"));
     let child = w
         .command(&["review", item.to_str().unwrap()])
@@ -63,12 +63,12 @@ fn start_review(w: &Whooper, item: &Path, agents: usize) -> (Child, PathBuf) {
 
 #[test]
 fn a_killed_review_leaves_its_checkout_folder_to_the_next_review_and_a_round_removes_the_rest() {
-    let w = Whooper::new();
+    let w = Wooper::new();
     let (item, _) = w.pull_request(&[("a.txt", "1\n")], &[("a.txt", "2\n")]);
     // Each agent changes a.txt and leaves an untracked file in both worktrees, then waits.
     w.fake(
         "claude",
-        "for t in \"$WHOOPER_HEAD\" \"$WHOOPER_BASE\"; do [ -e \"$t/probe.txt\" ] && echo dirty >> \"${0%/*}/found\"; echo x > \"$t/a.txt\"; echo p > \"$t/probe.txt\"; done\necho $$ >> \"${0%/*}/claude-pids\"\nexec sleep 30",
+        "for t in \"$WOOPER_HEAD\" \"$WOOPER_BASE\"; do [ -e \"$t/probe.txt\" ] && echo dirty >> \"${0%/*}/found\"; echo x > \"$t/a.txt\"; echo p > \"$t/probe.txt\"; done\necho $$ >> \"${0%/*}/claude-pids\"\nexec sleep 30",
     );
     let mut kill = Kill(vec![], vec![]);
     // The first review is killed as a stop's SIGKILL kills it, before its cleanup.
@@ -79,7 +79,7 @@ fn a_killed_review_leaves_its_checkout_folder_to_the_next_review_and_a_round_rem
     unsafe { libc::kill(agent, libc::SIGKILL) };
     let folder = w
         .root()
-        .join("cache/whooper/checkouts/sample-org-plain-repo/0");
+        .join("cache/wooper/checkouts/sample-org-plain-repo/0");
     assert!(gone.join("tmp").is_dir());
     assert!(folder.join("head/probe.txt").exists());
     // The second takes the PR's lock over, and the killed review's checkout folder, cleaned, and runs on.
@@ -100,7 +100,7 @@ fn a_killed_review_leaves_its_checkout_folder_to_the_next_review_and_a_round_rem
     let refs = || {
         w.git(
             &clone,
-            &["for-each-ref", "--format=%(refname)", "refs/whooper/"],
+            &["for-each-ref", "--format=%(refname)", "refs/wooper/"],
         )
     };
     assert_eq!(refs().lines().count(), 4);
@@ -124,7 +124,7 @@ fn a_killed_review_leaves_its_checkout_folder_to_the_next_review_and_a_round_rem
     assert_eq!(left.lines().count(), 2, "{left}");
     assert!(
         left.lines()
-            .all(|r| r.starts_with(&format!("refs/whooper/{kept_id}/"))),
+            .all(|r| r.starts_with(&format!("refs/wooper/{kept_id}/"))),
         "{left}"
     );
     // The running review's worktrees and their entries in the clone stay.
@@ -141,7 +141,7 @@ fn a_killed_review_leaves_its_checkout_folder_to_the_next_review_and_a_round_rem
 }
 
 /// A run folder whose review was killed: worktrees of the clone, a tmp/ file, and a ref, with no lock.
-fn leftover(w: &Whooper) -> PathBuf {
+fn leftover(w: &Wooper) -> PathBuf {
     let (item, merge_base) = w.pull_request(&[("a.txt", "1\n")], &[("a.txt", "2\n")]);
     let head = read_json(&item)["head_sha"].as_str().unwrap().to_string();
     let run = w.state.join("runs/20300101T000000Z-12");
@@ -181,14 +181,14 @@ fn leftover(w: &Whooper) -> PathBuf {
     }
     w.git(
         &clone,
-        &["update-ref", "refs/whooper/20300101T000000Z-12/head", &head],
+        &["update-ref", "refs/wooper/20300101T000000Z-12/head", &head],
     );
     run
 }
 
 #[test]
 fn clean_lists_what_killed_reviews_left_and_removes_it_only_with_yes() {
-    let w = Whooper::new();
+    let w = Wooper::new();
     let run = leftover(&w);
     let clone = clone_of(&w);
 
@@ -210,21 +210,21 @@ fn clean_lists_what_killed_reviews_left_and_removes_it_only_with_yes() {
         assert!(run.join(tree).is_dir(), "{tree}");
     }
     assert!(
-        listed.contains("Would delete 1 ref under refs/whooper/"),
+        listed.contains("Would delete 1 ref under refs/wooper/"),
         "{listed}"
     );
     assert!(
-        listed.contains("cache/whooper/repos/sample-org-plain-repo, the repo's clone"),
+        listed.contains("cache/wooper/repos/sample-org-plain-repo, the repo's clone"),
         "{listed}"
     );
     assert!(listed.contains("the reviews' Go build cache"), "{listed}");
     assert!(listed.contains("Run folders in"), "{listed}");
-    assert!(listed.contains("whooper clean deletes none"), "{listed}");
+    assert!(listed.contains("wooper clean deletes none"), "{listed}");
 
     let removed = w.ok(&["clean", "--yes"]);
     assert!(removed.contains("Removed 4 folders"), "{removed}");
     assert!(
-        removed.contains("Deleted 1 ref under refs/whooper/ and 2 worktree entries"),
+        removed.contains("Deleted 1 ref under refs/wooper/ and 2 worktree entries"),
         "{removed}"
     );
     for tree in ["head", "base", "tfcache", "tmp"] {
@@ -236,7 +236,7 @@ fn clean_lists_what_killed_reviews_left_and_removes_it_only_with_yes() {
     assert!(run.join("captures/1/head/1.png").exists());
     assert!(run.join("code-explain/k1.json").exists());
     assert!(run.join("fixes/1/1.patch").exists());
-    assert_eq!(w.git(&clone, &["for-each-ref", "refs/whooper/"]), "");
+    assert_eq!(w.git(&clone, &["for-each-ref", "refs/wooper/"]), "");
     assert!(!clone.join(".git/worktrees").exists());
 
     let again = w.ok(&["clean"]);
@@ -250,7 +250,7 @@ fn clean_lists_what_killed_reviews_left_and_removes_it_only_with_yes() {
 /// beside the session's transcript; the lock of PR 14, with its work/, whose process is gone; and the
 /// marker of its fix agent, whose ask's process is gone too. Returns the run folder, the lock, and the
 /// marker.
-fn left_by_dead_processes(w: &Whooper) -> (PathBuf, PathBuf, PathBuf) {
+fn left_by_dead_processes(w: &Wooper) -> (PathBuf, PathBuf, PathBuf) {
     let mut gone = std::process::Command::new("true").spawn_locked().unwrap();
     gone.wait().unwrap();
     let run = w.state.join("runs/20300101T000000Z-14");
@@ -275,7 +275,7 @@ fn left_by_dead_processes(w: &Whooper) -> (PathBuf, PathBuf, PathBuf) {
 #[test]
 fn clean_lists_the_locks_markers_and_session_scratch_dead_processes_left_and_removes_them_only_with_yes()
  {
-    let w = Whooper::new();
+    let w = Wooper::new();
     let (run, lock, marker) = left_by_dead_processes(&w);
 
     let listed = w.ok(&["clean"]);
@@ -324,10 +324,10 @@ fn clean_lists_the_locks_markers_and_session_scratch_dead_processes_left_and_rem
 #[test]
 fn a_round_removes_stale_pr_locks_leftover_fix_agent_markers_and_session_scratch_with_reviews_on_a_provider()
  {
-    let w = Whooper::new();
+    let w = Wooper::new();
     let (run, lock, marker) = left_by_dead_processes(&w);
     // A review that runs, whose lock and session's tmp/ stay.
-    let holder = w.holder("whooper-review");
+    let holder = w.holder("wooper-review");
     let live = w.state.join("locks/sample-org-plain-repo-15");
     w.hold(&live, holder.id());
     fs::write(live.join("run_id"), "20300101T000000Z-15\n").unwrap();
@@ -343,8 +343,8 @@ fn a_round_removes_stale_pr_locks_leftover_fix_agent_markers_and_session_scratch
     fs::write(
         &eevee,
         format!(
-            "[providers.fake]\ncommand = [\"{}\"]\n\n[whooper]\nreview = \"fake\"\n",
-            env!("CARGO_BIN_EXE_whooper-fake-provider")
+            "[providers.fake]\ncommand = [\"{}\"]\n\n[wooper]\nreview = \"fake\"\n",
+            env!("CARGO_BIN_EXE_wooper-fake-provider")
         ),
     )
     .unwrap();
@@ -373,10 +373,10 @@ fn a_round_removes_stale_pr_locks_leftover_fix_agent_markers_and_session_scratch
 
 #[test]
 fn a_review_that_ends_removes_the_folders_its_agent_made_and_keeps_its_files() {
-    let w = Whooper::new();
+    let w = Wooper::new();
     let (item, _) = w.pull_request(&[("a.txt", "1\n")], &[("a.txt", "2\n")]);
     w.fake_claude(
-        "mkdir -p \"$WHOOPER_RUN/tfcache/registry\" && echo p > \"$WHOOPER_RUN/tfcache/registry/provider\"; echo probe > \"$WHOOPER_RUN/probe.txt\"; echo t > \"$TMPDIR/t\";",
+        "mkdir -p \"$WOOPER_RUN/tfcache/registry\" && echo p > \"$WOOPER_RUN/tfcache/registry/provider\"; echo probe > \"$WOOPER_RUN/probe.txt\"; echo t > \"$TMPDIR/t\";",
     );
     let out = w.run(&["review", item.to_str().unwrap()]);
     assert!(
@@ -393,8 +393,8 @@ fn a_review_that_ends_removes_the_folders_its_agent_made_and_keeps_its_files() {
 }
 
 #[test]
-fn a_review_builds_go_in_whoopers_own_cache() {
-    let w = Whooper::new();
+fn a_review_builds_go_in_woopers_own_cache() {
+    let w = Wooper::new();
     let (item, _) = w.pull_request(&[("a.txt", "1\n")], &[("a.txt", "2\n")]);
     w.set_config(
         "[repos.\"sample-org/plain-repo\"]\n",
@@ -402,10 +402,10 @@ fn a_review_builds_go_in_whoopers_own_cache() {
     );
     script(
         &w.config.parent().unwrap().join("setup.sh"),
-        "go version > /dev/null; echo \"$GOCACHE\" > \"$WHOOPER_RUN/setup-gocache\"",
+        "go version > /dev/null; echo \"$GOCACHE\" > \"$WOOPER_RUN/setup-gocache\"",
     );
     w.fake("go", "echo \"$GOCACHE\" >> \"${0%/*}/go-calls\"");
-    w.fake_claude("echo \"$GOCACHE\" > \"$WHOOPER_RUN/agent-gocache\";");
+    w.fake_claude("echo \"$GOCACHE\" > \"$WOOPER_RUN/agent-gocache\";");
     let out = w.run(&["review", item.to_str().unwrap()]);
     assert!(
         out.status.success(),
@@ -413,7 +413,7 @@ fn a_review_builds_go_in_whoopers_own_cache() {
         String::from_utf8_lossy(&out.stderr)
     );
     let run = PathBuf::from(String::from_utf8_lossy(&out.stdout).trim());
-    let cache = w.root().join("cache/whooper/go-build");
+    let cache = w.root().join("cache/wooper/go-build");
     let expected = vec![cache.display().to_string()];
     assert_eq!(lines(&run.join("setup-gocache")), expected);
     assert_eq!(lines(&run.join("agent-gocache")), expected);
@@ -428,10 +428,10 @@ fn a_review_builds_go_in_whoopers_own_cache() {
 
 #[test]
 fn a_round_trims_the_go_cache_above_its_cap_oldest_first() {
-    let w = Whooper::new();
+    let w = Wooper::new();
     // 1 MiB.
     w.set_config("[review]\n", "[review]\ngo_cache_gb = 0.0009765625\n");
-    let cache = w.root().join("cache/whooper/go-build");
+    let cache = w.root().join("cache/wooper/go-build");
     fs::create_dir_all(cache.join("aa")).unwrap();
     fs::write(cache.join("README"), "go's cache").unwrap();
     // 12 files of 128 KiB, 1.5 MiB, each used a minute after the one before.
@@ -487,7 +487,7 @@ fn cache_files(cache: &Path, first: usize, count: usize, ago: Duration) -> Vec<P
 
 #[test]
 fn while_a_review_runs_a_trim_deletes_only_go_cache_files_unchanged_for_2_hours() {
-    let w = Whooper::new();
+    let w = Wooper::new();
     let (item, _) = w.pull_request(&[("a.txt", "1\n")], &[("a.txt", "2\n")]);
     // 1 MiB.
     w.set_config("[review]\n", "[review]\ngo_cache_gb = 0.0009765625\n");
@@ -500,7 +500,7 @@ fn while_a_review_runs_a_trim_deletes_only_go_cache_files_unchanged_for_2_hours(
     kill.0.push(running);
     kill.1
         .push(lines(&w.fakes.join("claude-pids"))[0].parse().unwrap());
-    let cache = w.root().join("cache/whooper/go-build");
+    let cache = w.root().join("cache/wooper/go-build");
     // 1.5 MiB: 3 files last used 3 hours ago, and 9 a running build may use.
     let old = cache_files(&cache, 0, 3, Duration::from_secs(3 * 3600));
     let recent = cache_files(&cache, 3, 9, Duration::from_secs(600));
@@ -516,14 +516,14 @@ fn while_a_review_runs_a_trim_deletes_only_go_cache_files_unchanged_for_2_hours(
 
 #[test]
 fn a_round_trims_the_go_cache_after_each_review_not_only_at_its_end() {
-    let w = Whooper::new();
+    let w = Wooper::new();
     // Each review's go adds 1.5 MiB to the cache, above its cap of 1 MiB, and the round runs one
     // review at a time.
     crate::parallel::fake_prs(
         &w,
         &[12, 13],
         1,
-        "mkdir -p \"$GOCACHE/aa\" && head -c 1572864 /dev/zero > \"$GOCACHE/aa/$WHOOPER_RUN_ID-d\"",
+        "mkdir -p \"$GOCACHE/aa\" && head -c 1572864 /dev/zero > \"$GOCACHE/aa/$WOOPER_RUN_ID-d\"",
     );
     w.set_config("[review]\n", "[review]\ngo_cache_gb = 0.0009765625\n");
     let out = w.run(&["round"]);
@@ -536,7 +536,7 @@ fn a_round_trims_the_go_cache_after_each_review_not_only_at_its_end() {
         "{printed}"
     );
     assert_eq!(
-        fs::read_dir(w.root().join("cache/whooper/go-build/aa"))
+        fs::read_dir(w.root().join("cache/wooper/go-build/aa"))
             .unwrap()
             .count(),
         0
@@ -545,10 +545,10 @@ fn a_round_trims_the_go_cache_after_each_review_not_only_at_its_end() {
 
 /// Puts 512 KiB of installed packages in the head worktree of checkout folder n, and marks the folder
 /// last used ago before now.
-fn install(w: &Whooper, n: usize, ago: Duration) -> PathBuf {
+fn install(w: &Wooper, n: usize, ago: Duration) -> PathBuf {
     let folder = w
         .root()
-        .join(format!("cache/whooper/checkouts/sample-org-plain-repo/{n}"));
+        .join(format!("cache/wooper/checkouts/sample-org-plain-repo/{n}"));
     let package = folder.join("head/web/node_modules/pkg");
     fs::create_dir_all(&package).unwrap();
     fs::write(package.join("index.js"), vec![7u8; 512 * 1024]).unwrap();
@@ -566,7 +566,7 @@ fn install(w: &Whooper, n: usize, ago: Duration) -> PathBuf {
 #[test]
 fn clean_trims_the_checkouts_node_modules_above_their_cap_least_recently_used_first_and_skips_a_held_folder()
  {
-    let w = Whooper::new();
+    let w = Wooper::new();
     let (item, _) = w.pull_request(&[("a.txt", "1\n")], &[("a.txt", "2\n")]);
     // 1 MiB.
     w.set_config("[review]\n", "[review]\nnode_modules_gb = 0.0009765625\n");
@@ -603,7 +603,7 @@ fn clean_trims_the_checkouts_node_modules_above_their_cap_least_recently_used_fi
 
 #[test]
 fn clean_leaves_an_ask_conversations_node_modules_alone() {
-    let w = Whooper::new();
+    let w = Wooper::new();
     // 1 MiB.
     w.set_config("[review]\n", "[review]\nnode_modules_gb = 0.0009765625\n");
     let oldest = install(&w, 1, Duration::from_secs(4 * 3600));
@@ -612,7 +612,7 @@ fn clean_leaves_an_ask_conversations_node_modules_alone() {
     // An Ask conversation's folder, used a minute ago, has no last-used of its own.
     let ask = w
         .root()
-        .join("cache/whooper/checkouts/sample-org-plain-repo/ask-0");
+        .join("cache/wooper/checkouts/sample-org-plain-repo/ask-0");
     let package = ask.join("head/web/node_modules/pkg");
     fs::create_dir_all(&package).unwrap();
     fs::write(package.join("index.js"), vec![7u8; 512 * 1024]).unwrap();
@@ -629,7 +629,7 @@ fn clean_leaves_an_ask_conversations_node_modules_alone() {
 
 #[test]
 fn a_round_trims_the_checkouts_node_modules_above_their_cap() {
-    let w = Whooper::new();
+    let w = Wooper::new();
     w.set_config("[review]\n", "[review]\nnode_modules_gb = 0.0009765625\n");
     let oldest = install(&w, 0, Duration::from_secs(2 * 3600));
     let middle = install(&w, 1, Duration::from_secs(3600));
@@ -645,17 +645,17 @@ fn a_round_trims_the_checkouts_node_modules_above_their_cap() {
     assert!(newest.exists());
 }
 
-/// whooper clean --devin-sessions lists the sessions Whooper's runs left in the user's Devin session
-/// store, which Devin Desktop lists: those Whooper's records name and those whose first prompt is one
-/// of Whooper's, wherever they ran, and not the user's own, even in a folder of Whooper's. It leaves a
-/// session a running devin holds, and, when Whooper's runs use the user's store, one an ask
+/// wooper clean --devin-sessions lists the sessions Wooper's runs left in the user's Devin session
+/// store, which Devin Desktop lists: those Wooper's records name and those whose first prompt is one
+/// of Wooper's, wherever they ran, and not the user's own, even in a folder of Wooper's. It leaves a
+/// session a running devin holds, and, when Wooper's runs use the user's store, one an ask
 /// conversation resumes next. With --yes it deletes the rest with devin rm, from the user's store.
 #[test]
-fn clean_devin_sessions_deletes_only_whoopers_sessions_from_the_users_store() {
-    let w = Whooper::new();
+fn clean_devin_sessions_deletes_only_woopers_sessions_from_the_users_store() {
+    let w = Wooper::new();
     let store = w.home.join(".local/share/devin/cli");
     fs::create_dir_all(store.join("session_locks")).unwrap();
-    let checkout = w.root().join("cache/whooper/checkouts/o-r/0/head");
+    let checkout = w.root().join("cache/wooper/checkouts/o-r/0/head");
     let sessions = [
         ("old-review", "/tmp/gone", ""),
         (
@@ -753,13 +753,13 @@ fn clean_devin_sessions_deletes_only_whoopers_sessions_from_the_users_store() {
     );
     assert!(!w.fakes.join("removed").exists());
 
-    // With `delete`, Whooper's runs use the user's store, where a conversation keeps an-ask for its
+    // With `delete`, Wooper's runs use the user's store, where a conversation keeps an-ask for its
     // next ask.
     w.set_config(
         "review_model = \"devin-review-model\"\n",
         "review_model = \"devin-review-model\"\nsessions = \"delete\"\n",
     );
-    let ask = w.root().join("cache/whooper/checkouts/o-r/ask-0");
+    let ask = w.root().join("cache/wooper/checkouts/o-r/ask-0");
     fs::create_dir_all(&ask).unwrap();
     fs::write(
         ask.join("ask.json"),
@@ -788,9 +788,9 @@ fn age(path: &Path, ago: Duration) {
 
 /// Checks merge_base out as head/, a worktree of the clone, in checkout folder name, with an install
 /// and a Rust build in it, and marks the folder last used ago before now.
-fn checkout(w: &Whooper, merge_base: &str, name: &str, ago: Duration) -> PathBuf {
+fn checkout(w: &Wooper, merge_base: &str, name: &str, ago: Duration) -> PathBuf {
     let folder = w.root().join(format!(
-        "cache/whooper/checkouts/sample-org-plain-repo/{name}"
+        "cache/wooper/checkouts/sample-org-plain-repo/{name}"
     ));
     fs::create_dir_all(&folder).unwrap();
     let head = folder.join("head");
@@ -821,7 +821,7 @@ fn checkout(w: &Whooper, merge_base: &str, name: &str, ago: Duration) -> PathBuf
 
 #[test]
 fn a_round_removes_the_worktrees_of_checkout_folders_unused_for_3_days_beyond_local_parallel() {
-    let w = Whooper::new();
+    let w = Wooper::new();
     let (_, merge_base) = w.pull_request(&[("a.txt", "1\n")], &[("a.txt", "2\n")]);
     w.set_config("[review]\n", "[review]\nlocal_parallel = 2\n");
     let days = |n: u64| Duration::from_secs(n * 24 * 3600);
@@ -862,7 +862,7 @@ fn a_round_removes_the_worktrees_of_checkout_folders_unused_for_3_days_beyond_lo
 
 #[test]
 fn a_round_removes_installs_and_rust_builds_from_checkout_folders_unused_for_a_day() {
-    let w = Whooper::new();
+    let w = Wooper::new();
     let (_, merge_base) = w.pull_request(&[("a.txt", "1\n")], &[("a.txt", "2\n")]);
     let idle = checkout(&w, &merge_base, "0", Duration::from_secs(25 * 3600));
     let swarm = checkout(&w, &merge_base, "swarm-1", Duration::from_secs(25 * 3600));
@@ -889,7 +889,7 @@ fn a_round_removes_installs_and_rust_builds_from_checkout_folders_unused_for_a_d
 
 #[test]
 fn a_round_removes_go_build_folders_over_a_day_old_from_tmpdir() {
-    let w = Whooper::new();
+    let w = Wooper::new();
     let tmp = w.temp.path();
     let old = tmp.join("go-build2247255637");
     let new = tmp.join("go-build3730292254");

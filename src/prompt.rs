@@ -1,4 +1,4 @@
-//! The prompts of Whooper's agent runs: prompts/<name>.md filled in from the config, and the end of an
+//! The prompts of Wooper's agent runs: prompts/<name>.md filled in from the config, and the end of an
 //! ask's prompt, which names the review's record files.
 
 use std::collections::BTreeMap;
@@ -9,7 +9,7 @@ use regex::Regex;
 use serde_json::Value;
 
 use crate::agent::wording;
-use crate::config::{self, Whooper, table};
+use crate::config::{self, Wooper, table};
 use crate::environment_file::EnvironmentFile;
 use crate::fail;
 use crate::fsx::{self, Result, read_json, read_text};
@@ -24,7 +24,7 @@ pub fn fill(template: &str, values: &BTreeMap<&str, String>) -> Result<String> {
         let whole = m.get(0).unwrap();
         let Some(value) = values.get(&m[1]) else {
             fail!(
-                "whooper: no value for {{{{{}}}}} in the prompt template",
+                "wooper: no value for {{{{{}}}}} in the prompt template",
                 &m[1]
             )
         };
@@ -62,8 +62,8 @@ pub fn bot_list(bots: &Value, key: &str) -> String {
 /// The values every prompt takes from the config, with prompts/writing.md filled in from the rest as
 /// how_to_write; prompts/purpose.md, asking what the task is for, as purpose; prompts/places.md, how to write a place to look, as place_rules; and
 /// prompts/explainer.md, how to write About this PR, as explainer_rules.
-fn common(whooper: &Whooper) -> Result<BTreeMap<&'static str, String>> {
-    let mut values = names(whooper)?;
+fn common(wooper: &Wooper) -> Result<BTreeMap<&'static str, String>> {
+    let mut values = names(wooper)?;
     values.insert("how_to_write", how_to_write_from(&values)?);
     for (key, name) in [
         ("purpose", "purpose"),
@@ -72,7 +72,7 @@ fn common(whooper: &Whooper) -> Result<BTreeMap<&'static str, String>> {
     ] {
         values.insert(key, fill(&template(name)?, &values)?.trim_end().to_string());
     }
-    values.insert("test_runs", test_runs(whooper, None)?);
+    values.insert("test_runs", test_runs(wooper, None)?);
     Ok(values)
 }
 
@@ -82,7 +82,7 @@ fn common(whooper: &Whooper) -> Result<BTreeMap<&'static str, String>> {
 /// is the review's own but its tests share the review's time limit, so a whole suite runs only when
 /// the change reaches across it or it is quick; the text names the environment's size, that what its
 /// setup command built is in place, and what network it reaches.
-fn test_runs(whooper: &Whooper, remote: Option<&EnvironmentFile>) -> Result<String> {
+fn test_runs(wooper: &Wooper, remote: Option<&EnvironmentFile>) -> Result<String> {
     let place = match remote {
         None => "Each test command starts the test runner over and uses many CPU cores, and other reviews share this Mac, so never run a test command without a file or test-name filter, such as a whole package's or folder's tests.".to_string(),
         Some(env) => {
@@ -108,7 +108,7 @@ fn test_runs(whooper: &Whooper, remote: Option<&EnvironmentFile>) -> Result<Stri
             )
         }
     };
-    let mut values = names(whooper)?;
+    let mut values = names(wooper)?;
     values.insert("test_place", place);
     Ok(fill(&template("test-runs")?, &values)?
         .trim_end()
@@ -117,8 +117,8 @@ fn test_runs(whooper: &Whooper, remote: Option<&EnvironmentFile>) -> Result<Stri
 
 /// prompts/writing.md filled in: how each agent run writes the text a person reads. Every prompt
 /// includes it.
-pub fn how_to_write(whooper: &Whooper) -> Result<String> {
-    how_to_write_from(&names(whooper)?)
+pub fn how_to_write(wooper: &Wooper) -> Result<String> {
+    how_to_write_from(&names(wooper)?)
 }
 
 fn how_to_write_from(values: &BTreeMap<&str, String>) -> Result<String> {
@@ -127,21 +127,21 @@ fn how_to_write_from(values: &BTreeMap<&str, String>) -> Result<String> {
 
 /// prompts/purpose.md filled in: each agent run asks what its task is for before it acts. Every
 /// prompt includes it.
-pub fn purpose(whooper: &Whooper) -> Result<String> {
-    Ok(fill(&template("purpose")?, &names(whooper)?)?
+pub fn purpose(wooper: &Wooper) -> Result<String> {
+    Ok(fill(&template("purpose")?, &names(wooper)?)?
         .trim_end()
         .to_string())
 }
 
 /// The names every prompt takes from the config.
-fn names(whooper: &Whooper) -> Result<BTreeMap<&'static str, String>> {
+fn names(wooper: &Wooper) -> Result<BTreeMap<&'static str, String>> {
     Ok(BTreeMap::from([
-        ("user_name", whooper.get("user", "name")?),
-        ("github_login", whooper.login.clone()),
+        ("user_name", wooper.get("user", "name")?),
+        ("github_login", wooper.login.clone()),
         (
             "review_bots",
             bot_list(
-                table(&whooper.values, "github")
+                table(&wooper.values, "github")
                     .get("review_bots")
                     .unwrap_or(&Value::Null),
                 "login",
@@ -149,7 +149,7 @@ fn names(whooper: &Whooper) -> Result<BTreeMap<&'static str, String>> {
         ),
         (
             "skills",
-            crate::skills::quoted(&crate::skills::default(&whooper.values)),
+            crate::skills::quoted(&crate::skills::default(&wooper.values)),
         ),
     ]))
 }
@@ -161,8 +161,8 @@ fn template(name: &str) -> Result<String> {
 }
 
 /// The poll run's prompt, before the posts.
-pub fn poll(whooper: &Whooper) -> Result<String> {
-    fill(&template("poll")?, &common(whooper)?)
+pub fn poll(wooper: &Wooper) -> Result<String> {
+    fill(&template("poll")?, &common(wooper)?)
 }
 
 /// The prompt of the short run on the cheap model that decides which nearby comments of a review's
@@ -196,22 +196,22 @@ pub fn same_findings(pairs: &[(Value, Value)]) -> Result<String> {
 /// On a provider (remote, the repo's environment file), the review's test rules name its environment
 /// rather than this Mac (test_runs).
 pub fn review(
-    whooper: &Whooper,
+    wooper: &Wooper,
     repo: &str,
     agent: &str,
     skills: &crate::skills::Selection,
     skills_dir: &Path,
     remote: Option<&EnvironmentFile>,
 ) -> Result<String> {
-    let mut values = common(whooper)?;
-    values.insert("test_runs", test_runs(whooper, remote)?);
-    let notes = table(table(&whooper.values, "repos"), repo)
+    let mut values = common(wooper)?;
+    values.insert("test_runs", test_runs(wooper, remote)?);
+    let notes = table(table(&wooper.values, "repos"), repo)
         .get("notes")
         .and_then(Value::as_str);
     values.insert(
         "repo_notes",
         match notes {
-            Some(notes) => fs::read_to_string(whooper.dir.join(notes))?
+            Some(notes) => fs::read_to_string(wooper.dir.join(notes))?
                 .trim()
                 .to_string(),
             None => "None.".into(),
@@ -241,12 +241,8 @@ pub fn review(
 /// The prompt of a check of a disputed finding, prompts/verify.md filled in with the finding, the
 /// candidate another session left out at its place, and how agent names its tools; the run's facts
 /// follow it (src/review.rs).
-pub fn verify(
-    whooper: &Whooper,
-    agent: &str,
-    dispute: &crate::sessions::Dispute,
-) -> Result<String> {
-    let mut values = common(whooper)?;
+pub fn verify(wooper: &Wooper, agent: &str, dispute: &crate::sessions::Dispute) -> Result<String> {
+    let mut values = common(wooper)?;
     values.extend(wording(agent));
     let text = |v: &Value| match v {
         Value::String(s) => s.clone(),
@@ -269,12 +265,12 @@ pub fn verify(
 /// The stack section of a review's prompt, prompts/review-stack.md filled in from the stack.json saved
 /// in run: each PR with its head commit, the commands that read them, and what to do with a finding
 /// that something is missing, which a later PR may add. Empty for a PR alone or without a stack.json.
-/// head is the commit the review reads; fetched says the other PRs' heads are in Whooper's clone.
+/// head is the commit the review reads; fetched says the other PRs' heads are in Wooper's clone.
 /// On a provider (remote), the agent's environment holds no checkout ask-read pr could make, so the
 /// section names ask-read git alone.
 #[allow(clippy::too_many_arguments)]
 pub fn review_stack(
-    whooper: &Whooper,
+    wooper: &Wooper,
     agent: &str,
     run: &Path,
     repo: &str,
@@ -345,7 +341,7 @@ pub fn review_stack(
             later[0]
         )
     };
-    let mut values = names(whooper)?;
+    let mut values = names(wooper)?;
     let words = wording(agent);
     values.insert("shell", words["shell"].clone());
     values.insert("file_tools", words["file_tools"].clone());
@@ -359,13 +355,13 @@ pub fn review_stack(
         if fetched {
             "which holds each head above."
         } else {
-            "which may lack the heads above: Whooper could not fetch them, so run `ask-read pr` on a PR first, which fetches its head."
+            "which may lack the heads above: Wooper could not fetch them, so run `ask-read pr` on a PR first, which fetches its head."
         }
         .into(),
     );
     values.insert("later_rule", later_rule);
     let pr_checkout = match remote {
-        true => "- `ask-read pr` doesn't run here: this review runs on a provider, whose environment can't read the checkouts it makes on Whooper's Mac. Read the other PRs with `ask-read git` instead, such as `ask-read git {{repo}} show <later head>:<path>`.".replace("{{repo}}", repo),
+        true => "- `ask-read pr` doesn't run here: this review runs on a provider, whose environment can't read the checkouts it makes on Wooper's Mac. Read the other PRs with `ask-read git` instead, such as `ask-read git {{repo}} show <later head>:<path>`.".replace("{{repo}}", repo),
         false => format!(
             "- `ask-read pr {repo} <n>` checks every file of PR n's head out read-only and prints the head's\n  commit on its first line and the folder on its second. Read and search that folder with\n  {}. A checkout of a large repo takes 10 seconds or more, so check out at most 10 PRs\n  in this review.",
             words["file_tools"]
@@ -393,7 +389,7 @@ pub fn quoted(text: &str) -> String {
 /// the run then judges the items and reviews the PR no further. Else the run reviews only what changed
 /// since when incremental (review_incremental), and the whole PR again when not.
 pub fn review_follow_up(
-    whooper: &Whooper,
+    wooper: &Wooper,
     run: &Path,
     reply_check: Option<(&Path, bool)>,
     incremental: bool,
@@ -440,7 +436,7 @@ pub fn review_follow_up(
         listed.push("The reviews posted no comment on a line, only messages.".into());
     }
     if saved.get("threads_read") != Some(&Value::Bool(true)) {
-        listed.push("Whooper couldn't find the posted review in `github.json`, so the items above come from what Whooper posted, with no replies: look for their threads in `github.json`.".into());
+        listed.push("Wooper couldn't find the posted review in `github.json`, so the items above come from what Wooper posted, with no replies: look for their threads in `github.json`.".into());
     }
     let settled_text = if settled.is_empty() {
         String::new()
@@ -485,16 +481,16 @@ pub fn review_follow_up(
         ),
         Some(words) => words,
         None => format!(
-            "Whooper could not read `{since_head}` from the repository, so there is no follow-up.patch. Tell what changed from the comments' lines and the PR's whole diff."
+            "Wooper could not read `{since_head}` from the repository, so there is no follow-up.patch. Tell what changed from the comments' lines and the PR's whole diff."
         ),
     };
-    let mut values = names(whooper)?;
+    let mut values = names(wooper)?;
     let user = values["user_name"].clone();
     let again = if since_head == reviewed {
         String::new()
     } else {
         format!(
-            " Whooper reviewed the PR again at `{since_head}`, and {user} did not post that review, so what changed since `{since_head}` is what is new; check each item against the code at the head all the same."
+            " Wooper reviewed the PR again at `{since_head}`, and {user} did not post that review, so what changed since `{since_head}` is what is new; check each item against the code at the head all the same."
         )
     };
     // Why sync queued it: new commits that change the code, new replies in the comments' threads or
@@ -532,7 +528,7 @@ pub fn review_follow_up(
                 "Its findings are the threads above now.".to_string()
             } else {
                 format!(
-                    "{user} has not posted it, so Whooper keeps its findings, in `{}`: weigh them in the verdict.",
+                    "{user} has not posted it, so Wooper keeps its findings, in `{}`: weigh them in the verdict.",
                     earlier.join("findings.json").display()
                 )
             };
@@ -556,7 +552,7 @@ pub fn review_follow_up(
     fill(&template("review-follow-up")?, &values)
 }
 
-/// The follow-up section of a review of local work that follows up on an earlier one (whooper
+/// The follow-up section of a review of local work that follows up on an earlier one (wooper
 /// review-local-work --follow-up), prompts/review-local-follow-up.md filled in from saved, run's
 /// follow-up.json: its chain's rounds, each finding not settled to check, the settled ones in a line
 /// each, how follow-up.patch holds what changed since, and the review step, of that change when
@@ -618,7 +614,7 @@ fn review_local_follow_up(
     )
     .unwrap_or_else(|| {
         format!(
-            "Whooper could not read `{since_head}` from its clone, so there is no follow-up.patch. Tell what changed from the findings' lines and the whole diff."
+            "Wooper could not read `{since_head}` from its clone, so there is no follow-up.patch. Tell what changed from the findings' lines and the whole diff."
         )
     });
     let rounds = saved
@@ -640,9 +636,9 @@ fn review_local_follow_up(
         })
         .collect();
     let rounds_text = match &each[..] {
-        [one] => format!("Whooper reviewed this work before, in {one}."),
+        [one] => format!("Wooper reviewed this work before, in {one}."),
         _ => format!(
-            "Whooper reviewed this work before in {} rounds, the first a review and each later one a follow-up of the one before: {}. A finding's ID names its round: r1-c2 is round 1's second finding.",
+            "Wooper reviewed this work before in {} rounds, the first a review and each later one a follow-up of the one before: {}. A finding's ID names its round: r1-c2 is round 1's second finding.",
             each.len(),
             each.join(", ")
         ),
@@ -715,7 +711,7 @@ fn since_words(
             "`{patch}` holds `git diff {since_head} {head}`: everything the author changed since `{since_head}`, on the same base."
         ),
         "replayed" => format!(
-            "The PR's base moved since `{since_head}`, by a rebase or a merge of the base branch. `{patch}` holds what the author changed in the PR itself: Whooper replayed the PR's change at `{since_head}` onto the new merge base and diffed that with the head, which leaves out what the base brought."
+            "The PR's base moved since `{since_head}`, by a rebase or a merge of the base branch. `{patch}` holds what the author changed in the PR itself: Wooper replayed the PR's change at `{since_head}` onto the new merge base and diffed that with the head, which leaves out what the base brought."
         ),
         "resolved" => {
             let files: Vec<String> = resolved["files"]
@@ -727,7 +723,7 @@ fn since_words(
                 .collect();
             let edits = Path::new(patch).with_file_name(crate::follow_up::BASE_EDITS);
             format!(
-                "The PR's base moved since `{since_head}`, by a rebase or a merge of the base branch, and the base's own commits edited some of the lines the PR changes. `{patch}` holds what the author changed in the PR itself: Whooper replayed the PR's change at `{since_head}` onto the new merge base, keeping the PR's side where both edited the same lines, and diffed that with the head, which leaves out what the base brought elsewhere. Where both edited the same lines, in {}, `{patch}` may show the base's edits as if the author made them. `{}` holds the base's own changes to those files since `{since_head}`'s merge base: before you call a change in those files the author's, check that the base did not make it.",
+                "The PR's base moved since `{since_head}`, by a rebase or a merge of the base branch, and the base's own commits edited some of the lines the PR changes. `{patch}` holds what the author changed in the PR itself: Wooper replayed the PR's change at `{since_head}` onto the new merge base, keeping the PR's side where both edited the same lines, and diffed that with the head, which leaves out what the base brought elsewhere. Where both edited the same lines, in {}, `{patch}` may show the base's edits as if the author made them. `{}` holds the base's own changes to those files since `{since_head}`'s merge base: before you call a change in those files the author's, check that the base did not make it.",
                 files.join(", "),
                 edits.display()
             )
@@ -746,12 +742,12 @@ fn since_words(
 /// leaves that worktree alone until the file is there.
 pub fn review_gaps_beside(path: &Path, seconds: f64, in_head: bool) -> String {
     format!(
-        "\n- test_gaps.json: {}, the changed Go, JavaScript, and TypeScript lines no test ran. Whooper measures them while you review, within its {} limit, and the file appears there once it is done. Read it before you write your final findings: if it isn't there yet, go on with the review and look again just before you finish; if it still isn't there, finish without it rather than wait for it.{}",
+        "\n- test_gaps.json: {}, the changed Go, JavaScript, and TypeScript lines no test ran. Wooper measures them while you review, within its {} limit, and the file appears there once it is done. Read it before you write your final findings: if it isn't there yet, go on with the review and look again just before you finish; if it still isn't there, finish without it rather than wait for it.{}",
         path.display(),
         fsx::limit_text(seconds),
         match in_head {
             true =>
-                " Whooper runs the tests in the head worktree, so until the file is there, don't edit or add files in the head worktree.",
+                " Wooper runs the tests in the head worktree, so until the file is there, don't edit or add files in the head worktree.",
             false => "",
         }
     )
@@ -759,7 +755,7 @@ pub fn review_gaps_beside(path: &Path, seconds: f64, in_head: bool) -> String {
 
 /// The section of a review's prompt that makes what changed since since_head, the head of the review it
 /// builds on (src/rereview.rs), its task, prompts/review-incremental.md filled in: patch, the interdiff,
-/// and how Whooper made it, found (Since) for a re-review; a follow-up's section says that instead.
+/// and how Wooper made it, found (Since) for a re-review; a follow-up's section says that instead.
 pub fn review_incremental(
     since_head: &str,
     head: &str,
@@ -777,7 +773,7 @@ pub fn review_incremental(
             &shown,
         )
         .unwrap_or_default(),
-        None => "What changed since, in the follow-up below, says how Whooper made it.".into(),
+        None => "What changed since, in the follow-up below, says how Wooper made it.".into(),
     };
     fill(
         &template("review-incremental")?,
@@ -934,7 +930,7 @@ fn message_item(m: &Value, posted_github: Option<&Path>) -> String {
     let replies = m["replies"].as_array().cloned().unwrap_or_default();
     if m["replies_read"] == false {
         text.push_str(
-            "\n\nWhooper couldn't read the PR's conversation, so whether anyone answered this message is unknown: look for answers in `github.json` if it is there, and on GitHub.",
+            "\n\nWooper couldn't read the PR's conversation, so whether anyone answered this message is unknown: look for answers in `github.json` if it is there, and on GitHub.",
         );
     } else if replies.is_empty() {
         text.push_str(
@@ -967,14 +963,14 @@ fn message_item(m: &Value, posted_github: Option<&Path>) -> String {
 /// On a provider (remote, the repo's name and the head), the agent's repository holds only the head
 /// and the merge base, so the section reads what changed since through ask-read git.
 pub fn review_carried(
-    whooper: &Whooper,
+    wooper: &Wooper,
     carry: &crate::carried::Carry,
     merge_base: &str,
     remote: Option<(&str, &str)>,
 ) -> Result<String> {
     let short = |sha: &str| sha[..sha.len().min(12)].to_string();
     let (old_head, old_base) = (short(&carry.old_head), short(&carry.old_base));
-    let mut values = names(whooper)?;
+    let mut values = names(wooper)?;
     let user = values["user_name"].clone();
     let listed: Vec<String> = carry
         .drafts
@@ -1027,7 +1023,7 @@ pub fn review_carried(
     };
     let diff_since = match remote {
         Some((repo, head)) => format!(
-            "`ask-read git {repo} diff {old_head} {} -- <path>`, which runs in Whooper's clone of the repo, since the repository here holds only the head and the merge base,",
+            "`ask-read git {repo} diff {old_head} {} -- <path>`, which runs in Wooper's clone of the repo, since the repository here holds only the head and the merge base,",
             short(head)
         ),
         None => format!("`git diff {old_head} HEAD -- <path>` in the working directory"),
@@ -1045,29 +1041,29 @@ pub fn review_carried(
 
 /// An ask run's prompt: prompts/ask.md filled in, then the record files and the question (ask_facts).
 pub fn ask(
-    whooper: &Whooper,
+    wooper: &Wooper,
     agent: &str,
     run: &Path,
     question: &str,
     context: &AskContext,
 ) -> Result<String> {
-    let mut values = common(whooper)?;
+    let mut values = common(wooper)?;
     let words = wording(agent);
     values.insert(
         "skill_reading",
-        crate::skill_source::reading(&crate::skill_source::of_run(&whooper.values, run)?),
+        crate::skill_source::reading(&crate::skill_source::of_run(&wooper.values, run)?),
     );
     values.insert(
         "skills",
-        crate::skills::quoted(&crate::skills::of_run(&whooper.values, run)),
+        crate::skills::quoted(&crate::skills::of_run(&wooper.values, run)),
     );
     values.insert("web_tools", words["web_tools"].clone());
-    values.insert("history_days", whooper.limits.history_days.to_string());
+    values.insert("history_days", wooper.limits.history_days.to_string());
     Ok(fill(&template("ask")?, &values)? + &ask_facts(run, question, context)?)
 }
 
-/// What whooper explain-code explains: the review's run directory, repo, PR, and head; the head's
-/// read-only checkout, or why Whooper has none; the code's file, name, and lines; its file's part of
+/// What wooper explain-code explains: the review's run directory, repo, PR, and head; the head's
+/// read-only checkout, or why Wooper has none; the code's file, name, and lines; its file's part of
 /// the diff; and the callers connections.json found, one line each.
 pub struct CodeToExplain<'a> {
     pub run: &'a Path,
@@ -1083,7 +1079,7 @@ pub struct CodeToExplain<'a> {
     pub callers: &'a [String],
 }
 
-/// The files of a review's record that whooper explain-code's agent may read, each with what it holds.
+/// The files of a review's record that wooper explain-code's agent may read, each with what it holds.
 const EXPLAIN_CODE_RECORD: [(&str, &str); 3] = [
     ("github.json", "the PR's title, body, reviews, and comments"),
     (
@@ -1099,10 +1095,10 @@ const EXPLAIN_CODE_RECORD: [(&str, &str); 3] = [
 /// The most characters of the file's diff the prompt quotes.
 const EXPLAIN_CODE_PATCH: usize = 40_000;
 
-/// whooper explain-code's prompt: prompts/explain-code.md filled in, then the code, the head's
-/// checkout, the callers Whooper found, the review's record files, and the file's diff.
-pub fn explain_code(whooper: &Whooper, code: &CodeToExplain) -> Result<String> {
-    let mut text = fill(&template("explain-code")?, &common(whooper)?)?;
+/// wooper explain-code's prompt: prompts/explain-code.md filled in, then the code, the head's
+/// checkout, the callers Wooper found, the review's record files, and the file's diff.
+pub fn explain_code(wooper: &Wooper, code: &CodeToExplain) -> Result<String> {
+    let mut text = fill(&template("explain-code")?, &common(wooper)?)?;
     let lines = if code.end > code.start {
         format!("lines {} to {}", code.start, code.end)
     } else {
@@ -1119,16 +1115,16 @@ pub fn explain_code(whooper: &Whooper, code: &CodeToExplain) -> Result<String> {
             tree.join(code.path).display()
         )),
         Err(why) => text.push_str(&format!(
-            "\nWhooper couldn't check out the head ({why}). Read files with `{} ask-read git {} show {}:<path>`, the one command this run may run.\n",
+            "\nWooper couldn't check out the head ({why}). Read files with `{} ask-read git {} show {}:<path>`, the one command this run may run.\n",
             crate::fsx::me()?.display(),
             code.repo,
             code.head
         )),
     }
     if code.callers.is_empty() {
-        text.push_str("\nWhooper's search for callers found none; search the checkout yourself.\n");
+        text.push_str("\nWooper's search for callers found none; search the checkout yourself.\n");
     } else {
-        text.push_str("\nCallers Whooper found before the review, by language server or by name search, which can match a different thing with the same name:\n\n");
+        text.push_str("\nCallers Wooper found before the review, by language server or by name search, which can match a different thing with the same name:\n\n");
         for caller in code.callers {
             text.push_str(&format!("- {caller}\n"));
         }
@@ -1167,7 +1163,7 @@ pub struct AskContext<'a> {
 const ASK_RECORD: [(&str, &str); 21] = [
     (
         "failure.txt",
-        "the reason whooper-review gave for stopping the review before it finished",
+        "the reason wooper-review gave for stopping the review before it finished",
     ),
     (
         "setup.log",
@@ -1191,7 +1187,7 @@ const ASK_RECORD: [(&str, &str); 21] = [
     ),
     (
         "overview.invalid.json",
-        "the overview the review wrote that Whooper dropped, and why",
+        "the overview the review wrote that Wooper dropped, and why",
     ),
     (
         "diff.patch",
@@ -1203,11 +1199,11 @@ const ASK_RECORD: [(&str, &str); 21] = [
     ),
     (
         "test_gaps.json",
-        "which changed Go, JavaScript, and TypeScript lines no test ran, as Whooper measured before the review started, and which changed Go lines tests ran still passed their tests when Whooper changed them",
+        "which changed Go, JavaScript, and TypeScript lines no test ran, as Wooper measured before the review started, and which changed Go lines tests ran still passed their tests when Wooper changed them",
     ),
     (
         "examples.json",
-        "what the Go functions the review chose returned for its example inputs at the merge base and at the head, as Whooper ran them",
+        "what the Go functions the review chose returned for its example inputs at the merge base and at the head, as Wooper ran them",
     ),
     (
         "github.json",
@@ -1215,11 +1211,11 @@ const ASK_RECORD: [(&str, &str); 21] = [
     ),
     (
         crate::details::FILE,
-        "the PR's description, labels, branches, reviewers, and CI checks on its head, as Whooper last read them",
+        "the PR's description, labels, branches, reviewers, and CI checks on its head, as Wooper last read them",
     ),
     (
         crate::stack::FILE,
-        "the PRs of the PR's stack, bottom first, with each one's title, state, and branches, as Whooper last read them",
+        "the PRs of the PR's stack, bottom first, with each one's title, state, and branches, as Wooper last read them",
     ),
     (
         "transcript.jsonl",
@@ -1254,12 +1250,12 @@ const ASK_FAILURE_RECORD: [(&str, &str); 3] = [
     ("stdout.log", "the rest of the review agent's output"),
     (
         "findings.invalid.json",
-        "the findings the review wrote, which did not fit Whooper's findings schema",
+        "the findings the review wrote, which did not fit Wooper's findings schema",
     ),
 ];
 
 /// The findings.json of the review in run as an ask reads it, or None when the review left none
-/// Whooper can read: one that holds a list of findings, each with an ID. It need not fit the schema.
+/// Wooper can read: one that holds a list of findings, each with an ID. It need not fit the schema.
 pub fn read_findings(run: &Path) -> Option<Value> {
     let result = read_json(&run.join("findings.json"))?;
     let findings = result.get("findings")?.as_array()?;
@@ -1358,7 +1354,7 @@ pub fn ask_facts(run: &Path, question: &str, context: &AskContext) -> Result<Str
 }
 
 /// The review's draft comments as the user has them now (submit::draft_comments), or None for a
-/// review whose findings.json Whooper cannot read.
+/// review whose findings.json Wooper cannot read.
 pub fn draft_comments(run: &Path) -> Option<Value> {
     let result = read_findings(run)?;
     let drafts = crate::submit::read_drafts(run).ok()?;
@@ -1374,7 +1370,7 @@ const DRAFTS_QUOTED: usize = 8000;
 
 /// The section of an ask's prompt that quotes the draft comments the user changed, with what changed:
 /// since `since`, the draft_comments of the session's last ask, for a follow-up that resumes it, where
-/// a session saved before Whooper kept them is Some(Null); else, for a whole prompt, since the review
+/// a session saved before Wooper kept them is Some(Null); else, for a whole prompt, since the review
 /// wrote them. It quotes the drafts the question is about whether or not they changed: the finding's,
 /// and those on the line `from` names, such as "Draft comment on orders.go:88". Nothing for a review
 /// with no draft comments, or when none changed and the question is about none.
@@ -1512,7 +1508,7 @@ fn finding_section(run: &Path, result: &Option<Value>, id: &str) -> Result<Vec<S
     let finished = result.is_some();
     if !finished && run.join("findings.json").exists() {
         fail!(
-            "whooper-ask: the run has no finding {id}; its findings.json holds no findings Whooper can read"
+            "wooper-ask: the run has no finding {id}; its findings.json holds no findings Wooper can read"
         );
     }
     let findings: Vec<Value> = result
@@ -1522,7 +1518,7 @@ fn finding_section(run: &Path, result: &Option<Value>, id: &str) -> Result<Vec<S
     let Some(f) = findings.iter().find(|f| f["id"].as_str() == Some(id)) else {
         let ids: Vec<String> = findings.iter().map(|f| shown_id(&f["id"])).collect();
         fail!(
-            "whooper-ask: the run has no finding {id}; its findings are {}",
+            "wooper-ask: the run has no finding {id}; its findings are {}",
             if ids.is_empty() {
                 "none".into()
             } else {
@@ -1613,7 +1609,7 @@ pub fn ask_stack(run: &Path) -> String {
             }
         }
         Err(e) => lines.push(format!(
-            "Whooper could not read the PR's stack from GitHub ({}). `gh pr view {pr} -R {repo} --json baseRefName,headRefName,body` shows its branches and description, which may list its stack.",
+            "Wooper could not read the PR's stack from GitHub ({}). `gh pr view {pr} -R {repo} --json baseRefName,headRefName,body` shows its branches and description, which may list its stack.",
             e.message.trim()
         )),
     }
@@ -1655,8 +1651,8 @@ mod tests {
         assert_eq!(bot_list(&serde_json::json!([]), "login"), "none");
     }
 
-    /// The test config's Whooper, with its notes file in a throwaway folder.
-    fn whooper(dir: &Path) -> Whooper {
+    /// The test config's Wooper, with its notes file in a throwaway folder.
+    fn wooper(dir: &Path) -> Wooper {
         let text = r#"
 [user]
 name = "Sam"
@@ -1691,7 +1687,7 @@ notes = "notes.md"
             "skills".into(),
             serde_json::json!({"repo": "", "local_dir": skills.display().to_string()}),
         );
-        Whooper {
+        Wooper {
             values,
             dir: dir.to_path_buf(),
             limits: config::Limits {
@@ -1732,7 +1728,7 @@ notes = "notes.md"
     #[test]
     fn prompts_are_filled_from_the_config() {
         let dir = tempfile::tempdir().unwrap();
-        let w = whooper(dir.path());
+        let w = wooper(dir.path());
         let text = review(
             &w,
             "example-org/example-repo",
@@ -1750,7 +1746,7 @@ notes = "notes.md"
             "Run `make test` from the service's directory.".into(),
             "as Sam would post it".into(),
             format!("`{}`", schemas.join("examples-request.json").display()),
-            "`TestWhooperExamples`".into(),
+            "`TestWooperExamples`".into(),
         ] {
             assert!(text.contains(&want), "{want}");
         }
@@ -1769,14 +1765,14 @@ notes = "notes.md"
         assert!(!poll(&w).unwrap().contains("{{"));
     }
 
-    /// A review runs the tests of what the change touches wherever it runs. On Whooper's Mac, which
+    /// A review runs the tests of what the change touches wherever it runs. On Wooper's Mac, which
     /// other reviews share, every test command names files or tests; on a provider, in an
     /// environment of its own, a whole suite runs only when the change reaches across it or it is
     /// quick, and the text names the environment's size, what its setup built, and its network.
     #[test]
     fn a_review_runs_tests_by_where_it_runs() {
         let dir = tempfile::tempdir().unwrap();
-        let w = whooper(dir.path());
+        let w = wooper(dir.path());
         let at = |remote| {
             review(
                 &w,
@@ -1825,7 +1821,7 @@ notes = "notes.md"
     #[test]
     fn review_stack_names_a_long_run_of_later_prs_by_first_and_last() {
         let dir = tempfile::tempdir().unwrap();
-        let w = whooper(dir.path());
+        let w = wooper(dir.path());
         let run = dir.path().join("run");
         fs::create_dir(&run).unwrap();
         let prs: Vec<Value> = (100..128)
@@ -1879,7 +1875,7 @@ notes = "notes.md"
     #[test]
     fn every_prompt_includes_how_to_write_and_purpose() {
         let dir = tempfile::tempdir().unwrap();
-        let w = whooper(dir.path());
+        let w = wooper(dir.path());
         let section = how_to_write(&w).unwrap();
         assert!(section.starts_with("## How to write\n\nSam reads what you write"));
         let purpose = purpose(&w).unwrap();
@@ -1980,7 +1976,7 @@ notes = "notes.md"
     /// The run's skills folder the review prompts in these tests name.
     const SKILLS: &str = "/run/skills";
 
-    fn default_skills(w: &Whooper) -> crate::skills::Selection {
+    fn default_skills(w: &Wooper) -> crate::skills::Selection {
         crate::skills::select(&w.values, &[])
     }
 
@@ -1990,7 +1986,7 @@ notes = "notes.md"
     #[test]
     fn the_review_prompt_says_which_skills_go_with_which_files() {
         let dir = tempfile::tempdir().unwrap();
-        let mut w = whooper(dir.path());
+        let mut w = wooper(dir.path());
         let review_table = w.values["review"].as_object_mut().unwrap();
         review_table.insert(
             "skills".into(),
@@ -2034,12 +2030,12 @@ notes = "notes.md"
         assert!(!text.contains("frontends/**"), "{text}");
     }
 
-    /// An ask loads the skills its review recorded in run.json, and a review from before Whooper
+    /// An ask loads the skills its review recorded in run.json, and a review from before Wooper
     /// recorded them, or one stopped before run.json, gets [review] skills.
     #[test]
     fn the_ask_prompt_loads_the_skills_its_review_loaded() {
         let dir = tempfile::tempdir().unwrap();
-        let w = whooper(dir.path());
+        let w = wooper(dir.path());
         let run = dir.path().join("run");
         fs::create_dir(&run).unwrap();
         let context = AskContext {
@@ -2073,13 +2069,13 @@ notes = "notes.md"
     }
 
     /// An Ask conversation's instructions (src/ask_chat.rs) name the finding it is about by the
-    /// fields it has, even one that doesn't fit the schema, as whooper review leaves findings.json
+    /// fields it has, even one that doesn't fit the schema, as wooper review leaves findings.json
     /// when it stops before its check; quote the text the user selected and where it sits; and end
     /// with the question, braces and all.
     #[test]
     fn the_ask_prompt_names_its_finding_by_the_fields_it_has_and_quotes_the_selected_text() {
         let dir = tempfile::tempdir().unwrap();
-        let w = whooper(dir.path());
+        let w = wooper(dir.path());
         let run = dir.path().join("run");
         fs::create_dir(&run).unwrap();
         let about = |finding: Value, quote: Option<&str>, question: &str| {
@@ -2149,7 +2145,7 @@ notes = "notes.md"
     #[test]
     fn the_review_prompt_asks_for_each_field_of_a_place() {
         let dir = tempfile::tempdir().unwrap();
-        let w = whooper(dir.path());
+        let w = wooper(dir.path());
         let text = review(
             &w,
             "example-org/example-repo",
@@ -2197,7 +2193,7 @@ notes = "notes.md"
     #[test]
     fn the_review_prompt_asks_for_each_field_the_walkthrough_draws_beside_the_places() {
         let dir = tempfile::tempdir().unwrap();
-        let w = whooper(dir.path());
+        let w = wooper(dir.path());
         let text = review(
             &w,
             "example-org/example-repo",
@@ -2236,7 +2232,7 @@ notes = "notes.md"
     #[test]
     fn the_review_prompt_asks_for_each_explainer_field() {
         let dir = tempfile::tempdir().unwrap();
-        let w = whooper(dir.path());
+        let w = wooper(dir.path());
         let rules = fill(&template("explainer").unwrap(), &names(&w).unwrap()).unwrap();
         let schema: serde_json::Value = serde_json::from_str(
             &fs::read_to_string(config::root().join("schemas").join("overview.json")).unwrap(),
@@ -2272,7 +2268,7 @@ notes = "notes.md"
             assert!(review_text.contains(&format!("`{key}`")), "{key}");
         }
         assert!(review_text.contains("`explainer`"));
-        // The explainer replaced Whooper's summary, so the review asks for none of its fields.
+        // The explainer replaced Wooper's summary, so the review asks for none of its fields.
         assert!(!review_text.contains("- `summary`"));
         assert!(!review_text.contains("- `before_after`"));
     }
@@ -2283,7 +2279,7 @@ notes = "notes.md"
     #[test]
     fn a_follow_up_lists_the_review_message_as_m_only_when_there_is_one() {
         let dir = tempfile::tempdir().unwrap();
-        let w = whooper(dir.path());
+        let w = wooper(dir.path());
         let run = dir.path().join("runs").join("20310728T010000Z-12");
         fs::create_dir_all(&run).unwrap();
         let mut saved = json!({"run_id": "20310727T010000Z-12", "reviewed_head": "a1", "since_head": "a1",
@@ -2336,7 +2332,7 @@ notes = "notes.md"
     #[test]
     fn a_follow_up_of_two_rounds_lists_round_1s_open_comment_and_its_settled_one() {
         let dir = tempfile::tempdir().unwrap();
-        let w = whooper(dir.path());
+        let w = wooper(dir.path());
         let run = dir.path().join("runs").join("20310729T020000Z-12");
         fs::create_dir_all(&run).unwrap();
         let earlier = |status: &str| {
@@ -2385,7 +2381,7 @@ notes = "notes.md"
     #[test]
     fn the_review_prompt_asks_for_each_field_of_a_left_out_candidate() {
         let dir = tempfile::tempdir().unwrap();
-        let w = whooper(dir.path());
+        let w = wooper(dir.path());
         let text = review(
             &w,
             "example-org/example-repo",
@@ -2413,7 +2409,7 @@ notes = "notes.md"
     #[test]
     fn the_review_prompt_keeps_a_check_a_missing_tool_stops_out_of_the_verdict() {
         let dir = tempfile::tempdir().unwrap();
-        let w = whooper(dir.path());
+        let w = wooper(dir.path());
         let text = review(
             &w,
             "example-org/example-repo",
@@ -2442,7 +2438,7 @@ notes = "notes.md"
     #[test]
     fn the_review_prompt_names_each_agents_tools() {
         let dir = tempfile::tempdir().unwrap();
-        let w = whooper(dir.path());
+        let w = wooper(dir.path());
         for agent in crate::agent::Agent::ALL.map(crate::agent::Agent::name) {
             let text = review(
                 &w,

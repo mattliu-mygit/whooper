@@ -3,17 +3,17 @@
 //! run (Once): the CLI with its model and options, what the run may do (a level, whose settings
 //! load, its folders, network, web, effort, and whether its session is kept), where it starts, the
 //! JSON Schema its answer fits, the session it resumes, and its prompt, which eevee gives the CLI on
-//! stdin, or in a file for Devin. While an ask runs, whooper ask reads its transcript as it grows,
+//! stdin, or in a file for Devin. While an ask runs, wooper ask reads its transcript as it grows,
 //! through the link below, for the answer so far and the steps (src/ask.rs).
 //!
 //! eevee runs the CLI in a process group of its own with a minimal environment: the platform's
-//! essentials, the CLI's login, and what Whooper adds. Whooper adds this process's whole
+//! essentials, the CLI's login, and what Wooper adds. Wooper adds this process's whole
 //! environment, as every agent got before eevee, with the caller's variables, the job's tools on
 //! PATH, and the agents' GitHub access laid over it (github::additions), which also takes out every
 //! variable that hands gh or git a credential. A run in an isolated home (a Codex poll) gets all of
 //! it but the variables that say where the CLI keeps its files (eevee's ISOLATED_HOME_ENV), which
 //! eevee refuses there. eevee writes the CLI's output to a temporary folder of the run's own. While
-//! the run goes, the files Whooper's records keep link to eevee's, so a watch of their folder sees
+//! the run goes, the files Wooper's records keep link to eevee's, so a watch of their folder sees
 //! them grow as the CLI's own files did before eevee; once it ends, eevee's files take their place.
 
 use eevee_os::signals;
@@ -36,7 +36,7 @@ use serde_json::Value;
 
 use super::broker::Broker;
 use super::{Job, Start, answered, github};
-use crate::config::{ReviewLevel, Whooper};
+use crate::config::{ReviewLevel, Wooper};
 use crate::fsx::{self, Result};
 use crate::proc::Ended;
 use crate::review::env_place::{Step, StepKind};
@@ -71,8 +71,8 @@ pub(super) struct Ran {
 }
 
 /// The effort [agents.<agent>] effort names, medium by default, as eevee takes it.
-pub(super) fn effort(whooper: &Whooper, agent: &str) -> Result<Effort> {
-    Ok(match whooper.effort(agent).as_str() {
+pub(super) fn effort(wooper: &Wooper, agent: &str) -> Result<Effort> {
+    Ok(match wooper.effort(agent).as_str() {
         // Codex's alone, as is ultra; eevee refuses both for Claude, naming them.
         "minimal" => Effort::Minimal,
         "low" => Effort::Low,
@@ -82,15 +82,15 @@ pub(super) fn effort(whooper: &Whooper, agent: &str) -> Result<Effort> {
         "max" => Effort::Max,
         "ultra" => Effort::Ultra,
         other => crate::fail!(
-            "whooper: [agents.{agent}] effort is {other}, but Whooper runs minimal (Codex only), low, medium, high, xhigh, max, or ultra (Codex only)"
+            "wooper: [agents.{agent}] effort is {other}, but Wooper runs minimal (Codex only), low, medium, high, xhigh, max, or ultra (Codex only)"
         ),
     })
 }
 
 /// The level a review on agent runs at ([agents.<agent>] review_level), and whether eevee may run it
 /// at full on this Mac, which only that setting allows.
-pub(super) fn review_level(whooper: &Whooper, agent: &str) -> (Level, bool) {
-    level(whooper.review_level(agent))
+pub(super) fn review_level(wooper: &Wooper, agent: &str) -> (Level, bool) {
+    level(wooper.review_level(agent))
 }
 
 fn level(level: ReviewLevel) -> (Level, bool) {
@@ -106,14 +106,14 @@ fn level(level: ReviewLevel) -> (Level, bool) {
 /// swarm agent's its review_level, as a review's there, and any other ask's full, the environment
 /// being the boundary (src/ask_place.rs); and any other ask at auto, whose approvals nobody answers.
 pub(super) fn ask_level(
-    whooper: &Whooper,
+    wooper: &Wooper,
     agent: &str,
     fix: bool,
     place: Option<&Step>,
 ) -> (Level, bool) {
     level(match (fix, place.map(|step| step.kind)) {
-        (true, _) => whooper.fixes_level(agent),
-        (false, Some(StepKind::Swarm)) => whooper.review_level(agent),
+        (true, _) => wooper.fixes_level(agent),
+        (false, Some(StepKind::Swarm)) => wooper.review_level(agent),
         (false, Some(_)) => ReviewLevel::Full,
         (false, None) => ReviewLevel::Auto,
     })
@@ -129,15 +129,15 @@ fn warn_full(agent: &eevee::spec::Agent) {
     let (once, warning) = match agent {
         eevee::spec::Agent::Devin { .. } => (
             &DEVIN,
-            "whooper: warning: Devin reviews and fixes run in dangerous mode with Whooper's deny list; set review_level = \"auto\" (and fixes_level = \"auto\") under [agents.devin] to be asked instead",
+            "wooper: warning: Devin reviews and fixes run in dangerous mode with Wooper's deny list; set review_level = \"auto\" (and fixes_level = \"auto\") under [agents.devin] to be asked instead",
         ),
         eevee::spec::Agent::Claude { .. } => (
             &CLAUDE,
-            "whooper: warning: Claude Code's fix agent runs in bypassPermissions mode with Whooper's deny list; set fixes_level = \"ask\" under [agents.claude] to be asked instead",
+            "wooper: warning: Claude Code's fix agent runs in bypassPermissions mode with Wooper's deny list; set fixes_level = \"ask\" under [agents.claude] to be asked instead",
         ),
         _ => (
             &CODEX,
-            "whooper: warning: Codex runs at [agents.codex] review_level or fixes_level full, with no sandbox and no approvals, so every command the agent asks for runs; set it to \"auto\" to keep Codex in its sandbox",
+            "wooper: warning: Codex runs at [agents.codex] review_level or fixes_level full, with no sandbox and no approvals, so every command the agent asks for runs; set it to \"auto\" to keep Codex in its sandbox",
         ),
     };
     once.call_once(|| eprintln!("{warning}"));
@@ -246,7 +246,7 @@ pub(super) fn run(
                     if std::time::Instant::now() >= deadline && !late.swap(true, Ordering::SeqCst) {
                         cancel.store(true, Ordering::SeqCst);
                     }
-                    // run.json records the step's environment while it lives, for whooper clean.
+                    // run.json records the step's environment while it lives, for wooper clean.
                     if listed.elapsed() >= Duration::from_secs(1) {
                         step.record_listed();
                         listed = std::time::Instant::now();
@@ -293,7 +293,7 @@ pub(super) fn run(
         {
             Some(format!(
                 "{}: provider {} didn't finish setting up the {} agent's environment within its {} setup budget, so the agent didn't start: {}",
-                place.map_or("whooper-review", Step::command),
+                place.map_or("wooper-review", Step::command),
                 place.map_or("", |step| step.name.as_str()),
                 place.map_or("review", Step::what),
                 fsx::limit_text(placement.setup_timeout.as_secs_f64().round()),
@@ -339,11 +339,11 @@ pub(super) fn run(
                     Ended::Exited(status(e.exit_code, e.signal))
                 }
                 Kind::CliMissing => {
-                    eprintln!("whooper: could not start {name}: {}", e.message);
+                    eprintln!("wooper: could not start {name}: {}", e.message);
                     Ended::Exited(127)
                 }
                 _ => {
-                    eprintln!("whooper: could not run {name}: {e}");
+                    eprintln!("wooper: could not run {name}: {e}");
                     Ended::Exited(1)
                 }
             };
@@ -365,7 +365,7 @@ pub(super) fn run(
 }
 
 /// Takes what came back of step's files from the provider's environment once its agent, run once
-/// or as a session (session.rs), ended, and fails when the bridge to Whooper's GitHub reader broke
+/// or as a session (session.rs), ended, and fails when the bridge to Wooper's GitHub reader broke
 /// while it ran.
 pub(super) fn brought_back(
     step: &Step,
@@ -377,7 +377,7 @@ pub(super) fn brought_back(
     step.take_outputs(outputs)?;
     if !bridges_failed.is_empty() {
         crate::fail!(
-            "{}: the bridge from the provider's environment to Whooper's GitHub reader broke while the {}'s agent ran, so its GitHub reads failed from then on; see {}",
+            "{}: the bridge from the provider's environment to Wooper's GitHub reader broke while the {}'s agent ran, so its GitHub reads failed from then on; see {}",
             step.command(),
             step.what(),
             once.stderr
@@ -429,7 +429,7 @@ pub(super) fn provider_spec(
             start_in: Some(step.start_in()),
             session: step.session(),
             idle: None,
-            // Whooper's environments hold no provider secret but the agent's login.
+            // Wooper's environments hold no provider secret but the agent's login.
             secrets: Vec::new(),
         }),
         login: Login::Secret,
@@ -478,7 +478,7 @@ pub(super) fn spec(
     if let Some(path) = &s.path {
         env.insert("PATH".into(), path.to_string_lossy().into_owned());
     }
-    github::additions(s.whooper, broker, &mut env);
+    github::additions(s.wooper, broker, &mut env);
     if once.profile.settings == Settings::None {
         // A Codex poll ran with them before eevee, and with the user's HOME; now it runs with its
         // login alone.

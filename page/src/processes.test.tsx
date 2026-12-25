@@ -7,7 +7,7 @@ import { renderWithFakeHost } from "./test/connect";
 import { queryStatus } from "./test/status";
 
 const fireEvent = { click: (element: Element) => (dom.click(element), flush()) };
-const nav = () => screen.getByRole("navigation", { name: "Whooper" });
+const nav = () => screen.getByRole("navigation", { name: "Wooper" });
 const tab = (name: string) => within(nav()).getByRole("button", { name: new RegExp(`^${name}`) });
 /** The titles of a list's rows, by the list's name, once it shows. */
 const rowTitles = async (name: string) => [...(await screen.findByRole("list", { name })).querySelectorAll(".w-row-title")].map((t) => t.textContent);
@@ -51,7 +51,7 @@ describe("the Processes tab", () => {
     expect(within(card).getAllByRole("button").map((b) => b.textContent)).toEqual(["Post review…", "I posted it"]);
 
     expect(await rowTitles("Running")).toEqual([
-      "whooper run",
+      "wooper run",
       "Round",
       "Review · widgets#120",
       "Fix agent · widgets#131",
@@ -178,8 +178,8 @@ describe("the Processes tab's buttons", () => {
     expect(await row("pid:61030")).toHaveTextContent("ends when its review ends");
   });
 
-  it("says why on the row's line when Whooper refuses a stop, and keeps the row", async () => {
-    const why = "whooper-processes: a review still uses the sandbox 2a51fc48";
+  it("says why on the row's line when Wooper refuses a stop, and keeps the row", async () => {
+    const why = "wooper-processes: a review still uses the sandbox 2a51fc48";
     const host = renderWithFakeHost({ openOnReady: "/processes", refuse: (action) => (action === "processes-act" ? why : null) });
     const keeper = await row("keeper:2a51fc48");
     fireEvent.click(within(keeper).getByRole("button", { name: "Delete sandbox…" }));
@@ -280,8 +280,8 @@ describe("the Processes tab's buttons", () => {
     expect(await screen.findByText("Nothing is stuck.")).toBeInTheDocument();
   });
 
-  it("says why on the card's line when Whooper refuses I posted it, and keeps the card", async () => {
-    const why = "whooper-submit: --posted-by-hand acts on a submit that did not finish";
+  it("says why on the card's line when Wooper refuses I posted it, and keeps the card", async () => {
+    const why = "wooper-submit: --posted-by-hand acts on a submit that did not finish";
     renderWithFakeHost({
       openOnReady: "/processes",
       processes: { stuck: [stuckReview] },

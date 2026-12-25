@@ -92,7 +92,7 @@ fn two_rounds() -> Value {
     github
 }
 
-/// Runs whooper review of the follow-up of round 2 at head, whose diff starts at since, with gh
+/// Runs wooper review of the follow-up of round 2 at head, whose diff starts at since, with gh
 /// answering two_rounds; returns its run folder.
 fn follow_up_of_round_2(r: &Rebases, head: &str, since: &str) -> PathBuf {
     r.w.fake_claude("");
@@ -245,7 +245,7 @@ fn a_follow_up_after_round_2_checks_round_1s_open_comment_and_settles_its_fixed_
     assert!(detail.contains(" · follow-up · 1 of 3 open · "), "{detail}");
 }
 
-/// The retractions whooper show drafts for run, as (ID, body).
+/// The retractions wooper show drafts for run, as (ID, body).
 fn retractions(r: &Rebases, run: &Path) -> Vec<(Value, Value)> {
     let id = run.file_name().unwrap().to_str().unwrap();
     let shown: Value = serde_json::from_str(&r.w.ok(&["show", id])).unwrap();
@@ -322,7 +322,7 @@ fn a_comment_found_wrong_keeps_its_retraction_until_a_submitted_follow_up_offere
     assert_eq!(retractions(&r, &last), vec![]);
 }
 
-/// Whether whooper draft gives run's retraction of r2-c1 included, and whether it lists it discarded.
+/// Whether wooper draft gives run's retraction of r2-c1 included, and whether it lists it discarded.
 fn retraction_choice(r: &Rebases, run: &Path) -> (Value, bool) {
     let id = run.file_name().unwrap().to_str().unwrap();
     let drafts: Value = serde_json::from_str(&r.w.ok(&["draft", id])).unwrap();

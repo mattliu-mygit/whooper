@@ -22,11 +22,11 @@ pub struct Selection {
 
 /// Splits the poll's items and the recheck list's into work to start and items already handled.
 ///
-/// An item is dropped when Whooper doesn't review its repo for it (crate::config::Reviewed, asked_for), or
+/// An item is dropped when Wooper doesn't review its repo for it (crate::config::Reviewed, asked_for), or
 /// its record is done, has
-/// failed MAX_FAILURES times, or is running while a live whooper review holds the PR's lock. A record
+/// failed MAX_FAILURES times, or is running while a live wooper review holds the PR's lock. A record
 /// that says running while none does is that of a review that ended without writing how, as after a
-/// SIGKILL: it becomes failed, with one more failure. A record that says retry, which whooper rerun
+/// SIGKILL: it becomes failed, with one more failure. A record that says retry, which wooper rerun
 /// writes, lets its item through whatever earlier reviews did.
 ///
 /// The user's intent holds first (crate::decide::hold), whatever the record says: while the user
@@ -43,7 +43,7 @@ pub struct Selection {
 /// GitHub review requests, then the rest of the recheck list, then Slack asks; while the user set an
 /// order (crate::queue_order), it decides first.
 ///
-/// With write false it changes nothing, for whooper status: a running record whose review is gone
+/// With write false it changes nothing, for wooper status: a running record whose review is gone
 /// counts as failed once more without being rewritten.
 pub fn select_work(
     state: &Path,
@@ -102,12 +102,7 @@ pub fn select_work(
         if record
             .as_ref()
             .is_some_and(|r| str_of(r, "status") == Some("running"))
-            && lock::holder(
-                state,
-                &crate::work::lock_path(state, item),
-                "whooper-review",
-            )
-            .is_none()
+            && lock::holder(state, &crate::work::lock_path(state, item), "wooper-review").is_none()
         {
             if write {
                 write_record(state, item, "failed")?;
@@ -166,7 +161,7 @@ pub fn select_work(
                 finished.push(item.clone());
             }
         } else if from_list && status == Some("stale") && crate::request::runs_once(item) {
-            // whooper review marked the head stale at its end and listed nothing at the new head.
+            // wooper review marked the head stale at its end and listed nothing at the new head.
             reason = Some(
                 "reviewed at this head; new commits came after, and the request runs once".into(),
             );
@@ -188,8 +183,8 @@ pub fn select_work(
     })
 }
 
-/// Whether the user asked for item's review: its source is a whooper request, or its record, whose
-/// status is status, says retry, as whooper rerun, Review anyway, and a request write it.
+/// Whether the user asked for item's review: its source is a wooper request, or its record, whose
+/// status is status, says retry, as wooper rerun, Review anyway, and a request write it.
 pub fn asked_by_user(item: &Object, status: Option<&str>) -> bool {
     str_of(item, "source") == Some("request") || status == Some("retry")
 }
@@ -205,8 +200,8 @@ pub fn asked_for(item: &Object, record: Option<&Object>) -> bool {
         || record.is_some_and(|r| r.get(crate::work::ASKED) == Some(&Value::Bool(true)))
 }
 
-/// Where an item goes in the order a round starts its work: 0 for what the user asked for, a whooper
-/// request or a record that says retry (whooper rerun, Review anyway, or a request at this head); 1 for
+/// Where an item goes in the order a round starts its work: 0 for what the user asked for, a wooper
+/// request or a record that says retry (wooper rerun, Review anyway, or a request at this head); 1 for
 /// a GitHub review request the poll lists; 2 for the rest of the recheck list; 3 for the poll's Slack
 /// asks and anything else.
 fn queue_class(item: &Object, from_list: bool, status: Option<&str>) -> u8 {
@@ -288,7 +283,7 @@ fn carry_rebased(state: &Path, rechecks: &[Object], selection: &mut Selection) -
     Ok(())
 }
 
-/// The URLs of the PRs whooper-fetch's look at the recheck list (poll/recheck-prs.json) found merged
+/// The URLs of the PRs wooper-fetch's look at the recheck list (poll/recheck-prs.json) found merged
 /// or closed, with their state.
 fn closed_prs(state: &Path) -> std::collections::HashMap<String, String> {
     let looked_up =
@@ -335,7 +330,7 @@ fn select_from(
     carry_rebased(state, &rechecks, &mut selection)?;
     for (item, reason) in &selection.drops {
         eprintln!(
-            "whooper-select: dropped {}#{} {}: {reason}",
+            "wooper-select: dropped {}#{} {}: {reason}",
             str_of(item, "repo").unwrap_or(""),
             item["pr"],
             str_of(item, "kind").unwrap_or("")
@@ -348,7 +343,7 @@ fn select_from(
     Ok(selection)
 }
 
-/// What a round would select of the recheck list now, with no poll, for whooper status: select_work's
+/// What a round would select of the recheck list now, with no poll, for wooper status: select_work's
 /// work and drops, read without the sync lock or the list folder's lock, which a round or a sync may
 /// hold for seconds, and writing nothing. It leaves out carry_rebased, which runs git: an item whose
 /// head only rebased the PR shows until the round drops it. None when a read fails.
@@ -361,15 +356,15 @@ pub fn preview_listed(state: &Path, repos: &crate::config::Reviewed) -> Option<S
     select_work(state, &[], &rechecks, repos, &closed_prs(state), false).ok()
 }
 
-/// whooper select: the work items to start, one JSON object per line, from the newest poll output and
+/// wooper select: the work items to start, one JSON object per line, from the newest poll output and
 /// the recheck list, which loses the entries that no longer wait.
 pub fn select(state: &Path, repos: &crate::config::Reviewed) -> Result<Vec<Object>> {
     let poll = state.join("poll");
     let Some(newest) = newest_poll(&poll) else {
-        fail!("whooper-select: no poll output in {}", poll.display())
+        fail!("wooper-select: no poll output in {}", poll.display())
     };
     let Some(items) = poll_output(&newest) else {
-        fail!("whooper-select: {} holds no poll output", newest.display())
+        fail!("wooper-select: {} holds no poll output", newest.display())
     };
     Ok(select_from(state, &items, |_| true, repos)?.work)
 }
@@ -398,8 +393,8 @@ pub fn poll_output(path: &Path) -> Option<Vec<Object>> {
 }
 
 /// Whether the user asked for the recheck list's item to start now and no review of it started since:
-/// its record at its head says retry, as whooper rerun, Review anyway, and whooper request --queue
-/// write it, and a review's start replaces; or a manual sync or whooper start asked for it
+/// its record at its head says retry, as wooper rerun, Review anyway, and wooper request --queue
+/// write it, and a review's start replaces; or a manual sync or wooper start asked for it
 /// (crate::work::start_asked), which lifts no hold.
 pub fn start_waits(state: &Path, item: &Object) -> bool {
     read_object(&record_path(state, item)).is_some_and(|r| str_of(&r, "status") == Some("retry"))
@@ -407,7 +402,7 @@ pub fn start_waits(state: &Path, item: &Object) -> bool {
 }
 
 /// The recheck list's items the user asked to start now (start_waits), and those whose wait for their
-/// PR to settle came to its end (crate::settle::due). A round started for the user (whooper round
+/// PR to settle came to its end (crate::settle::due). A round started for the user (wooper round
 /// --user) reviews only these, and a round that runs adds them to its queue (crate::round). It needs no
 /// poll output.
 pub fn select_user(state: &Path, repos: &crate::config::Reviewed) -> Result<Vec<Object>> {
@@ -417,7 +412,7 @@ pub fn select_user(state: &Path, repos: &crate::config::Reviewed) -> Result<Vec<
 }
 
 /// What a round would start now of the recheck list's items that keep, with no poll: its work, and
-/// each item it drops with why, as a manual sync and whooper start ask before they start them.
+/// each item it drops with why, as a manual sync and wooper start ask before they start them.
 pub fn select_listed(
     state: &Path,
     repos: &crate::config::Reviewed,
@@ -669,7 +664,7 @@ mod tests {
     fn a_record_at_this_head_and_kind_decides() {
         for (status, failures, want) in [
             ("done", 0, false),
-            // No live whooper review holds the PR's lock, so the review that wrote it is gone.
+            // No live wooper review holds the PR's lock, so the review that wrote it is gone.
             ("running", 0, true),
             ("failed", 2, true),
             ("failed", 3, false),
@@ -684,7 +679,7 @@ mod tests {
     #[test]
     fn a_request_run_once_whose_pr_got_new_commits_during_its_review_is_finished_not_reviewed_again()
      {
-        // whooper review marks the reviewed head stale and, for a request run once, lists nothing at
+        // wooper review marks the reviewed head stale and, for a request run once, lists nothing at
         // the new head, so the request's item at the reviewed head must leave the list.
         let state = State::new();
         state.record("head3.first_review.json", "stale", 0);
@@ -759,7 +754,7 @@ mod tests {
     #[test]
     fn a_running_record_a_live_review_holds_is_dropped() {
         let state = State::new();
-        let holder = state.path().join("bin/whooper");
+        let holder = state.path().join("bin/wooper");
         fs::create_dir_all(holder.parent().unwrap()).unwrap();
         fs::write(&holder, "#!/bin/sh\nsleep 30\n").unwrap();
         std::os::unix::fs::PermissionsExt::set_mode(
@@ -981,7 +976,7 @@ mod tests {
                 got(state.select(std::slice::from_ref(&newer), &[])),
                 (vec![newer], vec![], vec![])
             );
-            // Cleared, as --undo and whooper rerun leave it, nothing is held back.
+            // Cleared, as --undo and wooper rerun leave it, nothing is held back.
             crate::intent::clear(state.path(), repo, pr).unwrap();
             assert_eq!(
                 got(state.select(std::slice::from_ref(&standing), &[])),
@@ -1023,7 +1018,7 @@ mod tests {
             got(state.select(&[], std::slice::from_ref(&listed))),
             (vec![], dropped(&listed, "parked by you"), vec![])
         );
-        // A record that says retry does not get past it: whooper rerun unparks the PR first.
+        // A record that says retry does not get past it: wooper rerun unparks the PR first.
         state.record("head3.first_review.json", "retry", 0);
         assert_eq!(
             got(state.select(std::slice::from_ref(&standing), &[])),

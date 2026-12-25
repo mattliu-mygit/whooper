@@ -30,7 +30,7 @@ const GO_TEST_PARALLEL: &str = "2";
 /// 32 GiB provider sandbox out of memory and restarted it, ending the review; nothing else in that run
 /// took above 5 GB. A package past this is left out of go test, and limits says so.
 const GO_COVER_MAX_BYTES: u64 = 4_000_000;
-/// go downloads nothing and runs the Go installed on this Mac, for the questions Whooper asks go about a
+/// go downloads nothing and runs the Go installed on this Mac, for the questions Wooper asks go about a
 /// folder. Tests run with the Go their module asks for instead (GoRoot::env), which a download never
 /// fetches, so no step reaches the network.
 const GO_OFFLINE: [(&str, &str); 2] = [("GOPROXY", "off"), ("GOTOOLCHAIN", "local")];
@@ -430,7 +430,7 @@ struct GoRoot {
 
 /// The Go a folder's code asks for when the place the step runs, this Mac or the review's environment
 /// on a provider, has neither it on PATH nor in the module cache, which is where go keeps the
-/// toolchains it downloads, and Whooper downloads none.
+/// toolchains it downloads, and Wooper downloads none.
 #[derive(PartialEq, Clone, Debug)]
 pub struct MissingGo {
     wanted: String,
@@ -453,7 +453,7 @@ impl MissingGo {
             )
         } else {
             format!(
-                "{subject} needs Go {wanted}, as {source} says, and this Mac has Go {have} but not Go {wanted}, which Whooper does not download; `GOTOOLCHAIN=go{wanted} go version` downloads it once."
+                "{subject} needs Go {wanted}, as {source} says, and this Mac has Go {have} but not Go {wanted}, which Wooper does not download; `GOTOOLCHAIN=go{wanted} go version` downloads it once."
             )
         }
     }
@@ -891,7 +891,7 @@ enum Lost {
 fn lost_packages(events: &[Value], err: &str) -> Vec<(String, Lost)> {
     let guard: Vec<&str> = err
         .lines()
-        .filter_map(|l| l.strip_prefix("whooper: "))
+        .filter_map(|l| l.strip_prefix("wooper: "))
         .filter(|l| l.starts_with("the sandbox's memory guard stopped "))
         .collect();
     let failed_builds: HashSet<&str> = events
@@ -988,7 +988,7 @@ fn test_timeout(left: Duration) -> u64 {
 fn go_coverage(head: &Path, changed: &Changed, limit: &Limit, seconds: f64) -> Part {
     let mut tools: Vec<String> = vec![];
     let missed = |tools: &Vec<String>, reason: String| {
-        let text = format!("Whooper did not measure the changed Go lines. {reason}");
+        let text = format!("Wooper did not measure the changed Go lines. {reason}");
         missed_part(tools.clone(), reason, text)
     };
     let go = match find("go") {
@@ -1083,7 +1083,7 @@ fn go_coverage(head: &Path, changed: &Changed, limit: &Limit, seconds: f64) -> P
                 let bytes = go_source_bytes(&package);
                 if files.contains(&name) && bytes > GO_COVER_MAX_BYTES {
                     let text = format!(
-                        "Whooper did not measure {}: it has {:.1} MB of Go source, and compiling that much with coverage can take about 20 GB of memory.",
+                        "Wooper did not measure {}: it has {:.1} MB of Go source, and compiling that much with coverage can take about 20 GB of memory.",
                         match relative(folder, head).as_str() {
                             "." => "the package at the repository's root".to_string(),
                             folder => folder.to_string(),
@@ -1195,10 +1195,7 @@ fn go_coverage(head: &Path, changed: &Changed, limit: &Limit, seconds: f64) -> P
         Err(TimeLimit) => {
             return missed(
                 &tools,
-                format!(
-                    "The tests ran past Whooper's {} limit.",
-                    limit_text(seconds)
-                ),
+                format!("The tests ran past Wooper's {} limit.", limit_text(seconds)),
             );
         }
         Ok(Some(part)) => return part,
@@ -1215,7 +1212,7 @@ fn go_coverage(head: &Path, changed: &Changed, limit: &Limit, seconds: f64) -> P
         return missed(
             &tools,
             format!(
-                "Whooper found no package go test can run for the changed Go files: {}.",
+                "Wooper found no package go test can run for the changed Go files: {}.",
                 listed(&all, 5)
             ),
         );
@@ -1273,7 +1270,7 @@ fn go_coverage(head: &Path, changed: &Changed, limit: &Limit, seconds: f64) -> P
     if !lost.is_empty() {
         let whys: Vec<String> = lost.iter().map(|(_, why)| why.clone()).collect();
         limits.push(format!(
-            "Whooper measured the tests of {} of {} packages: {}. So it did not measure {}{}, and the other changed lines count only the tests that ran.",
+            "Wooper measured the tests of {} of {} packages: {}. So it did not measure {}{}, and the other changed lines count only the tests that ran.",
             packages_tested - lost.len(),
             packages_tested,
             whys.join("; "),
@@ -1288,7 +1285,7 @@ fn go_coverage(head: &Path, changed: &Changed, limit: &Limit, seconds: f64) -> P
     limits.extend(huge);
     if !left_out.is_empty() {
         limits.push(format!(
-            "The build {} leaves out {}, so Whooper did not measure {}: {}.",
+            "The build {} leaves out {}, so Wooper did not measure {}: {}.",
             if on_provider() {
                 "in the review's environment"
             } else {
@@ -1301,7 +1298,7 @@ fn go_coverage(head: &Path, changed: &Changed, limit: &Limit, seconds: f64) -> P
     }
     if !unreachable.is_empty() {
         limits.push(format!(
-            "Whooper found no Go module for {}, so it did not measure {}: {}.",
+            "Wooper found no Go module for {}, so it did not measure {}: {}.",
             plural(unreachable.len(), "changed Go file", "changed Go files"),
             if unreachable.len() == 1 { "it" } else { "them" },
             listed(&unreachable, 5)
@@ -1445,7 +1442,7 @@ fn node_coverage(
                 .then_some(bin)
             });
         let Some(program) = program else {
-            ready.push(Err(missed(&format!("its dependencies are not installed: Whooper found no node_modules/.bin/{runner} there or in a folder above it, which the repo's setup script would install"))));
+            ready.push(Err(missed(&format!("its dependencies are not installed: Wooper found no node_modules/.bin/{runner} there or in a folder above it, which the repo's setup script would install"))));
             continue;
         };
         if let Err(not) = find("node") {
@@ -1453,7 +1450,7 @@ fn node_coverage(
             continue;
         }
         let Ok(scratch) = tempfile::tempdir() else {
-            ready.push(Err(missed("Whooper could not make a temporary folder")));
+            ready.push(Err(missed("Wooper could not make a temporary folder")));
             continue;
         };
         let prefix = format!("{folder_name}/");
@@ -1473,7 +1470,7 @@ fn node_coverage(
                 Ok(found) => Some(found),
                 Err(e) => {
                     ready.push(Err(missed(&format!(
-                        "Whooper could not find the tests that import {them}: {e}"
+                        "Wooper could not find the tests that import {them}: {e}"
                     ))));
                     continue;
                 }
@@ -1548,7 +1545,7 @@ fn node_coverage(
             Err(TimeLimit) => {
                 parts.push(missed(
                     &tools,
-                    &format!("its tests ran past Whooper's {} limit", limit_text(seconds)),
+                    &format!("its tests ran past Wooper's {} limit", limit_text(seconds)),
                 ));
                 continue;
             }
@@ -1620,13 +1617,13 @@ fn node_coverage(
                 ),
             };
             limits.push(format!(
-                "Whooper ran {} of the {} test files in {where_} that import the changed files, directly or through other files, the nearest first, as it runs {most} so one change's tests fit the step's time limit.",
+                "Wooper ran {} of the {} test files in {where_} that import the changed files, directly or through other files, the nearest first, as it runs {most} so one change's tests fit the step's time limit.",
                 tests.len(),
                 tests.len() + farther,
             ));
         } else if farther > 0 {
             limits.push(format!(
-                "Whooper ran the {} in {where_} nearest the changed files and left out {farther} more that import them only through more files, as one change can reach most of a large package's tests that way.",
+                "Wooper ran the {} in {where_} nearest the changed files and left out {farther} more that import them only through more files, as one change can reach most of a large package's tests that way.",
                 plural(tests.len(), "test file", "test files"),
             ));
         }
@@ -1636,7 +1633,7 @@ fn node_coverage(
         if !absent.is_empty() {
             let it = if absent.len() == 1 { "it" } else { "them" };
             limits.push(format!(
-                "{name}'s report in {where_} covers none of {}, as when the package's coverage settings leave {it} out, so Whooper did not measure {it}: {}.",
+                "{name}'s report in {where_} covers none of {}, as when the package's coverage settings leave {it} out, so Wooper did not measure {it}: {}.",
                 plural(absent.len(), "changed file", "changed files"),
                 listed(&absent, 5)
             ));
@@ -1668,17 +1665,17 @@ struct Ready {
 }
 
 /// The part of the package at folder, None when no package.json is above its changed paths, that
-/// Whooper did not measure, since why.
+/// Wooper did not measure, since why.
 fn node_missed(folder: Option<&str>, paths: &[String], tools: Vec<String>, why: &str) -> Part {
     let files = listed(paths, 5);
     let count = plural(paths.len(), "changed file", "changed files");
     let them = if paths.len() == 1 { "it" } else { "them" };
     let text = match folder {
         None => format!(
-            "Whooper did not measure {count}, since no package.json is above {them}: {files}."
+            "Wooper did not measure {count}, since no package.json is above {them}: {files}."
         ),
         Some(f) => format!(
-            "Whooper did not measure {count} in {}, since {why}: {files}.",
+            "Wooper did not measure {count} in {}, since {why}: {files}.",
             if f.is_empty() { "the root package" } else { f }
         ),
     };
@@ -1705,7 +1702,7 @@ pub fn measures(run: &Path) -> bool {
     !go.is_empty() || !node.is_empty()
 }
 
-/// whooper step test-gaps: writes test_gaps.json in run. The changed Go lines and each package's
+/// wooper step test-gaps: writes test_gaps.json in run. The changed Go lines and each package's
 /// changed JavaScript and TypeScript lines are each a part, measured in that order within one limit, and
 /// the file holds them all. It is measured when a part is, and otherwise not, with the first part's
 /// reason. A PR whose diff adds no such line gets no file.
@@ -1749,7 +1746,7 @@ pub fn test_gaps_within(run: &Path, seconds: f64) -> Result<()> {
         .collect();
     if !others.is_empty() {
         limits.push(format!(
-            "Whooper measures only Go, JavaScript, and TypeScript code so far, so it left out {}: {}.",
+            "Wooper measures only Go, JavaScript, and TypeScript code so far, so it left out {}: {}.",
             plural(others.len(), "changed file in another language", "changed files in other languages"),
             listed(&others, 5)
         ));
@@ -1846,19 +1843,19 @@ const MUTATION_GIT: [(&str, &str); 20] = [
 /// <gremlins> <args>`, with a git and a go first on PATH that answer two of its commands, and run every
 /// other as it is. The environment's repository holds the head and the merge base without their
 /// history, where git finds no merge base, so gremlins' `git diff --merge-base <merge base>` runs as
-/// `git diff <merge base>`, the same diff, since the merge base is Whooper's own (gremlins 0.7's
+/// `git diff <merge base>`, the same diff, since the merge base is Wooper's own (gremlins 0.7's
 /// `git -C <folder> diff --relative --merge-base <merge base>` too). And the setup fetched
 /// the modules there, with no network since, whose zips it may have deleted, which only `go mod
 /// download` reads; so gremlins' `go mod download`, which it runs only so the download's time stays out
 /// of its coverage run's, does nothing, and a module the build lacks fails its tests instead. gremlins
 /// gets GOROOT, the Go that go runs in the folder it starts in: it tests each change in a copy of the
 /// module in a temporary folder, where an image's go that picks its Go by the nearest .go-version, as
-/// Whooper's review images' does, finds none and runs its default Go, unless given a GOROOT.
+/// Wooper's review images' does, finds none and runs its default Go, unless given a GOROOT.
 const ON_PROVIDER: &str = r#"base=$1
 shift
 git=$(command -v git) || { echo "ERROR: git is not on PATH" >&2; exit 127; }
 go=$(command -v go) || { echo "ERROR: go is not on PATH" >&2; exit 127; }
-fail() { echo "ERROR: Whooper could not make the git and go it runs gremlins with" >&2; exit 125; }
+fail() { echo "ERROR: Wooper could not make the git and go it runs gremlins with" >&2; exit 125; }
 goroot=$("$go" env GOROOT) && [ -n "$goroot" ] || fail
 shim=$(mktemp -d) || fail
 trap 'rm -rf "$shim"' EXIT
@@ -1869,25 +1866,25 @@ while [ "$n" -gt 0 ]; do
   a=$1
   shift
   n=$((n - 1))
-  if [ "$a" = --merge-base ] && [ "$n" -gt 0 ] && [ "$1" = "$WHOOPER_MERGE_BASE" ]; then
+  if [ "$a" = --merge-base ] && [ "$n" -gt 0 ] && [ "$1" = "$WOOPER_MERGE_BASE" ]; then
     continue
   fi
   set -- "$@" "$a"
 done
-exec "$WHOOPER_GIT" "$@"
+exec "$WOOPER_GIT" "$@"
 SHIM
 cat > "$shim/go" <<'SHIM' || fail
 #!/bin/sh
 if [ "$#" = 2 ] && [ "$1" = mod ] && [ "$2" = download ]; then
   exit 0
 fi
-exec "$WHOOPER_GO" "$@"
+exec "$WOOPER_GO" "$@"
 SHIM
 chmod +x "$shim/git" "$shim/go" || fail
-GOROOT=$goroot WHOOPER_MERGE_BASE=$base WHOOPER_GIT=$git WHOOPER_GO=$go PATH=$shim:$PATH "$@""#;
+GOROOT=$goroot WOOPER_MERGE_BASE=$base WOOPER_GIT=$git WOOPER_GO=$go PATH=$shim:$PATH "$@""#;
 
 /// What gremlins changed at line and column, a byte offset counted from 1, of text, in a change of kind,
-/// in words, such as `>` to `>=`, or the kind's name when Whooper does not know what it changes there.
+/// in words, such as `>` to `>=`, or the kind's name when Wooper does not know what it changes there.
 pub fn mutation_change(text: &str, line: i64, column: i64, kind: &str) -> String {
     let lines: Vec<&str> = text.split('\n').collect();
     let at = if line > 0 && line as usize <= lines.len() {
@@ -1926,7 +1923,7 @@ fn outermost(head: &Path, folders: Vec<String>) -> Vec<String> {
         .collect()
 }
 
-/// whooper step mutation: adds to test_gaps.json which of the changed Go lines tests ran gremlins
+/// wooper step mutation: adds to test_gaps.json which of the changed Go lines tests ran gremlins
 /// changed in one small way with the tests of the line's package passing all the same, survived, or one
 /// failing, caught. gremlins runs once in the folder of each changed Go file, but for one inside another
 /// such folder, with --diff at the merge base, which on a provider reaches it through ON_PROVIDER, so it
@@ -2036,7 +2033,7 @@ pub fn mutation_within(run: &Path, seconds: f64) -> Result<()> {
                 format!("{package}, below it, has")
             };
             skipped.push(format!(
-                "Whooper did not run gremlins in {place}: {which} {:.1} MB of Go source, and building that much with coverage can take about 20 GB of memory.",
+                "Wooper did not run gremlins in {place}: {which} {:.1} MB of Go source, and building that much with coverage can take about 20 GB of memory.",
                 bytes as f64 / 1e6
             ));
         }
@@ -2049,14 +2046,14 @@ pub fn mutation_within(run: &Path, seconds: f64) -> Result<()> {
                 folder.clone()
             };
             let late = format!(
-                "gremlins ran past Whooper's {} limit, so Whooper has no survived or caught lines in {place}.",
+                "gremlins ran past Wooper's {} limit, so Wooper has no survived or caught lines in {place}.",
                 limit_text(seconds)
             );
             let go_env = match go_env_in(&go, &head.join(folder), &limit) {
                 Ok(Ok(env)) => env,
                 Ok(Err(missing)) => {
                     problems.push(format!(
-                        "Whooper did not run gremlins in {place}. {}",
+                        "Wooper did not run gremlins in {place}. {}",
                         missing.needs("Its Go code")
                     ));
                     continue;
@@ -2116,7 +2113,7 @@ pub fn mutation_within(run: &Path, seconds: f64) -> Result<()> {
             ];
             args.push(report.display().to_string());
             args.extend(options.iter().cloned());
-            // On a provider gremlins gets the merge base Whooper knows, and no download.
+            // On a provider gremlins gets the merge base Wooper knows, and no download.
             let (run_program, run_args) = if on_provider() {
                 let mut given = vec![
                     "-c".to_string(),
@@ -2173,7 +2170,7 @@ pub fn mutation_within(run: &Path, seconds: f64) -> Result<()> {
                     }
                 }
                 Err(e) => problems.push(format!(
-                    "Whooper could not read gremlins's report for {place}: {e}."
+                    "Wooper could not read gremlins's report for {place}: {e}."
                 )),
                 Ok(text) => match serde_json::from_str::<Value>(&text) {
                     Ok(found) if found["files"].is_array() => {
@@ -2190,10 +2187,10 @@ pub fn mutation_within(run: &Path, seconds: f64) -> Result<()> {
                         }
                     }
                     Ok(_) => problems.push(format!(
-                        "Whooper could not read gremlins's report for {place}: 'files'."
+                        "Wooper could not read gremlins's report for {place}: 'files'."
                     )),
                     Err(e) => problems.push(format!(
-                        "Whooper could not read gremlins's report for {place}: {e}."
+                        "Wooper could not read gremlins's report for {place}: {e}."
                     )),
                 },
             }
@@ -2260,18 +2257,18 @@ pub fn mutation_within(run: &Path, seconds: f64) -> Result<()> {
         }
         if entries.len() > MUTATION_LINES_PER_FILE {
             limits.push(format!(
-                "Whooper shows at most {MUTATION_LINES_PER_FILE} survived or caught lines a file, survived first, so it left out {} of {path}.",
+                "Wooper shows at most {MUTATION_LINES_PER_FILE} survived or caught lines a file, survived first, so it left out {} of {path}.",
                 plural(entries.len() - MUTATION_LINES_PER_FILE, "line", "lines")
             ));
         }
     }
     if let Some(missing) = missing {
-        limits.push(format!("{missing}, so Whooper did not change the changed Go lines on purpose to see whether a test catches the change (mutation testing)."));
+        limits.push(format!("{missing}, so Wooper did not change the changed Go lines on purpose to see whether a test catches the change (mutation testing)."));
     } else if problems.len() < folders.len() {
-        limits.insert(0, "Whooper changed each changed Go line that tests ran with gremlins, one small change at a time, such as `>` to `>=`, and ran the tests of the line's package again: survived when every test still passed, caught when one failed. gremlins changes only arithmetic, comparisons, increments, and negative signs, so other lines, and lines only another package's tests run, show neither.".into());
+        limits.insert(0, "Wooper changed each changed Go line that tests ran with gremlins, one small change at a time, such as `>` to `>=`, and ran the tests of the line's package again: survived when every test still passed, caught when one failed. gremlins changes only arithmetic, comparisons, increments, and negative signs, so other lines, and lines only another package's tests run, show neither.".into());
     }
     if !node_changed.is_empty() {
-        limits.push("Whooper changes only Go lines on purpose, so JavaScript and TypeScript lines show neither survived nor caught.".into());
+        limits.push("Wooper changes only Go lines on purpose, so JavaScript and TypeScript lines show neither survived nor caught.".into());
     }
     let order = order_of(&patch);
     let survived = lines.iter().filter(|l| l["status"] == "survived").count();
@@ -2375,7 +2372,7 @@ mod tests {
         .iter()
         .map(|e| serde_json::from_str(e).unwrap())
         .collect();
-        let err = "whooper: the sandbox's memory guard stopped compile of ex/big (12000 MiB), as the sandbox used 29000 of its 32768 MiB, which past its limit would stop the whole sandbox\n";
+        let err = "wooper: the sandbox's memory guard stopped compile of ex/big (12000 MiB), as the sandbox used 29000 of its 32768 MiB, which past its limit would stop the whole sandbox\n";
         assert_eq!(
             lost_packages(&events, err),
             vec![
@@ -2411,7 +2408,7 @@ mod tests {
             serde_json::from_str::<Value>(r#"{"Action":"fail","Package":"ex/app","FailedBuild":"ex/app [ex/app.test]"}"#).unwrap(),
             serde_json::from_str::<Value>(r#"{"ImportPath":"ex/app [ex/app.test]","Action":"build-output","Output":"app/app.go:3:1: syntax error\n"}"#).unwrap(),
         ];
-        let test_stop = "whooper: the sandbox's memory guard stopped calc.test (3000 MiB), as the sandbox used 29000 of its 32768 MiB, which past its limit would stop the whole sandbox\n";
+        let test_stop = "wooper: the sandbox's memory guard stopped calc.test (3000 MiB), as the sandbox used 29000 of its 32768 MiB, which past its limit would stop the whole sandbox\n";
         let lost = lost_packages(&hang, test_stop);
         assert!(
             matches!(&lost[0].1, Lost::Stopped(w) if w.starts_with("as the sandbox's memory guard stopped calc.test (")),
@@ -2422,7 +2419,7 @@ mod tests {
             Lost::Build("app/app.go:3:1: syntax error".into())
         );
         // A link's line names no package; it is the one failed build's.
-        let link = "whooper: the sandbox's memory guard stopped link (3000 MiB), as the sandbox used 29000 of its 32768 MiB, which past its limit would stop the whole sandbox\n";
+        let link = "wooper: the sandbox's memory guard stopped link (3000 MiB), as the sandbox used 29000 of its 32768 MiB, which past its limit would stop the whole sandbox\n";
         assert!(
             matches!(&lost_packages(&events[..3], link)[0].1, Lost::Build(w) if w.starts_with("the sandbox's memory guard stopped link (")),
         );

@@ -14,7 +14,7 @@ use serde_json::{Value, json};
 /// with each PR's state from the file state-<number> beside the fakes, OPEN without one, or fail it
 /// with HTTP 502 while look-fails exists. Each look adds a line to looks with the PRs it asked about.
 /// Any other call goes to the gh the test made before. Returns the path of looks.
-fn fake_states(w: &Whooper) -> PathBuf {
+fn fake_states(w: &Wooper) -> PathBuf {
     fs::rename(w.fakes.join("gh"), w.fakes.join("gh-before")).unwrap();
     w.fake(
         "gh",
@@ -38,7 +38,7 @@ esac"#,
 }
 
 /// The round's output, stdout then stderr, failing the test unless it exited 0.
-fn round(w: &Whooper, args: &[&str]) -> String {
+fn round(w: &Wooper, args: &[&str]) -> String {
     let out = w.run(args);
     let text =
         String::from_utf8_lossy(&out.stdout).into_owned() + &String::from_utf8_lossy(&out.stderr);
@@ -47,7 +47,7 @@ fn round(w: &Whooper, args: &[&str]) -> String {
 }
 
 /// The names of the run folders.
-fn runs(w: &Whooper) -> Vec<String> {
+fn runs(w: &Wooper) -> Vec<String> {
     let mut names: Vec<String> = fs::read_dir(w.state.join("runs"))
         .map(|d| {
             d.map(|e| e.unwrap().file_name().to_string_lossy().into_owned())
@@ -59,7 +59,7 @@ fn runs(w: &Whooper) -> Vec<String> {
 }
 
 /// Each review in last-round.json as (PR, outcome), in the order the round noted them.
-fn outcomes(w: &Whooper) -> Vec<(String, String)> {
+fn outcomes(w: &Wooper) -> Vec<(String, String)> {
     read_json(&w.state.join("last-round.json"))["reviews"]
         .as_array()
         .unwrap()
@@ -73,7 +73,7 @@ fn outcomes(w: &Whooper) -> Vec<(String, String)> {
         .collect()
 }
 
-fn notifications(w: &Whooper) -> Vec<String> {
+fn notifications(w: &Wooper) -> Vec<String> {
     lines(&w.root().join("notifications.log"))
 }
 
@@ -90,7 +90,7 @@ fn item_of(status: &Value, run_id: &str) -> Value {
 
 #[test]
 fn a_round_starts_no_review_of_a_pr_github_merged_since_its_data_was_read() {
-    let w = Whooper::new();
+    let w = Wooper::new();
     fake_prs(&w, &[12, 13], 2, "");
     let looks = fake_states(&w);
     fs::write(w.fakes.join("state-12"), "MERGED").unwrap();
@@ -115,14 +115,14 @@ fn a_round_starts_no_review_of_a_pr_github_merged_since_its_data_was_read() {
     let sent = notifications(&w);
     assert_eq!(sent.len(), 1, "{sent:?}");
     assert!(
-        sent[0].starts_with("Whooper reviewed sample-org/plain-repo#13 | "),
+        sent[0].starts_with("Wooper reviewed sample-org/plain-repo#13 | "),
         "{sent:?}"
     );
 }
 
 #[test]
 fn a_round_starts_no_review_of_a_pr_github_closed() {
-    let w = Whooper::new();
+    let w = Wooper::new();
     fake_prs(&w, &[12], 1, "");
     fake_states(&w);
     fs::write(w.fakes.join("state-12"), "CLOSED").unwrap();
@@ -141,12 +141,12 @@ fn a_round_starts_no_review_of_a_pr_github_closed() {
 
 #[test]
 fn a_queued_review_of_a_merged_pr_leaves_the_recheck_list_and_its_last_review_is_done() {
-    let w = Whooper::new();
+    let w = Wooper::new();
     let head = fake_prs(&w, &[12], 1, "");
     fake_states(&w);
     fs::write(w.fakes.join("state-12"), "MERGED").unwrap();
     // The PR's earlier review, and a rerun of it at the head it has now that the user queued, as
-    // whooper rerun leaves it: the item on the recheck list and its record saying retry.
+    // wooper rerun leaves it: the item on the recheck list and its record saying retry.
     let earlier = "20310727T010000Z-12";
     w.finished_run(
         earlier,
@@ -212,7 +212,7 @@ fn a_queued_review_of_a_merged_pr_leaves_the_recheck_list_and_its_last_review_is
 
 #[test]
 fn a_round_whose_look_at_github_fails_starts_the_reviews_as_before() {
-    let w = Whooper::new();
+    let w = Wooper::new();
     fake_prs(&w, &[12], 1, "");
     let looks = fake_states(&w);
     fs::write(w.fakes.join("state-12"), "MERGED").unwrap();
@@ -231,7 +231,7 @@ fn a_round_whose_look_at_github_fails_starts_the_reviews_as_before() {
 
 #[test]
 fn a_review_whose_fetch_fails_on_a_pr_github_merged_meanwhile_is_not_reviewed_not_failed() {
-    let w = Whooper::new();
+    let w = Wooper::new();
     let (item_path, _) = w.pull_request(&[("a.txt", "1\n")], &[("a.txt", "2\n")]);
     let looks = fake_states(&w);
     fs::write(w.fakes.join("state-12"), "MERGED").unwrap();
@@ -314,20 +314,20 @@ fn a_review_whose_fetch_fails_on_a_pr_github_merged_meanwhile_is_not_reviewed_no
 
 #[test]
 fn a_failed_reviews_error_output_is_kept_where_its_page_shows_it_and_its_notification_says_why() {
-    let w = Whooper::new();
-    // The review's agent fails with no findings, a cause whooper-review saves no log for.
+    let w = Wooper::new();
+    // The review's agent fails with no findings, a cause wooper-review saves no log for.
     fake_prs(&w, &[12], 1, "echo 'the agent lost its way' >&2; exit 3");
     let text = round(&w, &["round"]);
     let names = runs(&w);
     assert_eq!(names.len(), 1, "{text}");
     let run: &Path = &w.state.join("runs").join(&names[0]);
-    let log = run.join("whooper-review.log");
+    let log = run.join("wooper-review.log");
     let kept = fs::read_to_string(&log).unwrap();
     assert!(!kept.trim().is_empty());
     let failure = read_json(&run.join("failure.json"));
     assert_eq!(
         (&failure["id"], &failure["log"]),
-        (&json!("agent_no_findings"), &json!("whooper-review.log"))
+        (&json!("agent_no_findings"), &json!("wooper-review.log"))
     );
     let last = kept.trim_end().lines().last().unwrap();
     assert!(failure["detail"].as_str().unwrap().ends_with(last));
@@ -344,7 +344,7 @@ fn a_failed_reviews_error_output_is_kept_where_its_page_shows_it_and_its_notific
     assert_eq!(
         notifications(&w),
         [
-            "Whooper: sample-org/plain-repo#12 review failed | The review agent left no usable findings. Its review page says more."
+            "Wooper: sample-org/plain-repo#12 review failed | The review agent left no usable findings. Its review page says more."
         ]
     );
 }

@@ -12,7 +12,7 @@ import { Inline, shortSha } from "../text";
 /**
  * Explain this code: a quiet row under each changed function's declaration in the Diff and in the
  * walkthrough's code, "? Explain header", that opens in place into a card explaining it, written by
- * whooper explain-code on the first click and saved per run, file, function, and head: what it does,
+ * wooper explain-code on the first click and saved per run, file, function, and head: what it does,
  * what this PR changed in it and why, its callers, each a link to its line, and two or three questions
  * that go to the Ask panel with the code attached. A function is a region of the outline (regions.ts)
  * the change touches, or any region of a new file; a hunk with a change outside every region, or a file
@@ -24,7 +24,7 @@ export interface ExplainUnit {
   /** path and name, which keys the row's annotation. */
   key: string;
   path: string;
-  /** What whooper explain-code saves it under: the outline's name, or "lines 40–58" for a hunk. */
+  /** What wooper explain-code saves it under: the outline's name, or "lines 40–58" for a hunk. */
   name: string;
   /** Its lines in the head, first and last, of those the diff draws. */
   start: number;
@@ -125,7 +125,7 @@ function inPatch(patch: string, path: string, line: number) {
   return !!file && file.hunks.some((hunk) => line >= hunk.additionStart && line < hunk.additionStart + hunk.additionCount);
 }
 
-const TAG = "whooper-explain-code: ";
+const TAG = "wooper-explain-code: ";
 
 /** The row, and its card when open, for one unit: what a Diff's annotation draws. */
 export function ExplainRow(props: { store: PageStore; unit: ExplainUnit }) {
@@ -149,7 +149,7 @@ export function ExplainRow(props: { store: PageStore; unit: ExplainUnit }) {
     try {
       await props.store.explainCode(props.unit.path, props.unit.name, props.unit.start, props.unit.end);
     } catch (e) {
-      // The record says why once whooper explain-code saved one; a refusal before that says it here.
+      // The record says why once wooper explain-code saved one; a refusal before that says it here.
       setRefused(message(e).replace(TAG, ""));
     } finally {
       setStarting(false);

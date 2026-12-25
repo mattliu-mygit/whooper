@@ -14,9 +14,9 @@ const SHORT = 8;
 /** How many of the file's functions get a color: the ones the diff's code names most. */
 const COLORS = 3;
 /** Each color's highlight name, which the Diff's css styles: an underline in --w-helper-1 to --w-helper-3. */
-const colorName = (index: number) => `whooper-helper-${index + 1}`;
+const colorName = (index: number) => `wooper-helper-${index + 1}`;
 const colorVar = (index: number) => `var(--w-helper-${index + 1})`;
-const ACTIVE = "whooper-helper-picked";
+const ACTIVE = "wooper-helper-picked";
 
 const isShort = (region: Region) => region.kind === "functions" && region.end - region.start + 1 < SHORT;
 const linesOf = (region: Region) => region.end - region.start + 1;

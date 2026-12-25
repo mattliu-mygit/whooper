@@ -1,7 +1,7 @@
 import { onSettled } from "solid-js";
 import type { HostLink } from "solid-ditto/plugin-page";
 import { App } from "../App";
-import { createFakeWhooper, type FakeHostOptions } from "../fakeHost";
+import { createFakeWooper, type FakeHostOptions } from "../fakeHost";
 import { createPageStore } from "../store";
 import { render } from "./render";
 
@@ -19,7 +19,7 @@ export function inMicrotasks(link: HostLink): HostLink {
 
 /** Renders the page wired to the fake host, with messages going both ways in a microtask. */
 export function renderWithFakeHost(options: FakeHostOptions = {}) {
-  const host = createFakeWhooper(options);
+  const host = createFakeWooper(options);
   render(() => {
     const store = createPageStore(inMicrotasks(host.link));
     onSettled(() => {

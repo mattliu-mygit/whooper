@@ -80,7 +80,7 @@ describe("Request a review", () => {
     click(within(box).getByRole("button", { name: "Queue 2 reviews" }));
     await waitFor(() => expect(screen.getByText("Queued 2 reviews; they start as slots free.")).toBeInTheDocument());
     expect(screen.queryByRole("region", { name: "Request a review" })).toBeNull();
-    // whooper request reads the same stack again by its references, and queues the two picks.
+    // wooper request reads the same stack again by its references, and queues the two picks.
     expect(host.calls("request")[1]).toEqual([
       "example-org/widgets#301 example-org/widgets#302 example-org/widgets#303 example-org/widgets#304",
       "--queue",
@@ -179,7 +179,7 @@ describe("Request a review", () => {
   it("shows a merged PR with its box disabled, and why finding or queuing failed in red", async () => {
     renderWithFakeHost({
       openOnReady: "/",
-      refuse: (action, args) => (action === "request" && args.includes("--queue") ? "whooper-request: gh api graphql failed: HTTP 401" : null),
+      refuse: (action, args) => (action === "request" && args.includes("--queue") ? "wooper-request: gh api graphql failed: HTTP 401" : null),
     });
     const box = await openBox();
     ask(box, "#290");
@@ -191,13 +191,13 @@ describe("Request a review", () => {
 
     ask(box, "the frobnicator work");
     const failed = await screen.findByRole("alert");
-    expect(failed).toHaveTextContent("Failed: whooper-request: the agent found no pull requests for “the frobnicator work”: none: no open pull request fits");
+    expect(failed).toHaveTextContent("Failed: wooper-request: the agent found no pull requests for “the frobnicator work”: none: no open pull request fits");
     expect(failed.closest("[data-failed]")?.querySelector("strong")).toHaveTextContent("Failed:");
 
     ask(box, "#302");
     await within(box).findByRole("list", { name: "Pull requests found" });
     click(within(box).getByRole("button", { name: "Queue 3 reviews" }));
-    expect(await screen.findByRole("alert")).toHaveTextContent("Failed: whooper-request: gh api graphql failed: HTTP 401");
+    expect(await screen.findByRole("alert")).toHaveTextContent("Failed: wooper-request: gh api graphql failed: HTTP 401");
     // The box stays open with what it found, to try again.
     expect(within(box).getByRole("list", { name: "Pull requests found" })).toBeInTheDocument();
   });

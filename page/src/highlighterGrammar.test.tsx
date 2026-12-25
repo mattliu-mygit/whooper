@@ -5,7 +5,7 @@ import { reviewRecords } from "./fixtures";
 import { renderWithFakeHost } from "./test/connect";
 
 // A file of its own, as in highlighter.test.tsx.
-const STALE = "Couldn't show the diff: Whooper's page changed on disk since it opened, so the diff's highlighter couldn't load.";
+const STALE = "Couldn't show the diff: Wooper's page changed on disk since it opened, so the diff's highlighter couldn't load.";
 // A review without an overview, which opens on its Diff.
 const RECORD = reviewRecords().find((r) => r.run_id === "20310727T010246Z-101")!;
 

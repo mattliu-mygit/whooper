@@ -42,7 +42,7 @@ const confirmed = (confirmSubmit: Mock) => {
 /** What the list says once the retry review's approval posted. */
 const APPROVED = "Approved example-org/widgets#131.";
 const NOTHING_TO_SUBMIT = "Add a comment or a message to submit a comment review";
-/** A place Whooper trimmed to the first change its lines reach, as whooper-show lists it. */
+/** A place Wooper trimmed to the first change its lines reach, as wooper-show lists it. */
 const TRIMMED = {
   action: "trimmed",
   item: "place",
@@ -183,7 +183,7 @@ describe("a follow-up review's walkthrough", () => {
     await waitFor(() => expect(within(items[0]).queryByRole("region", { name: "Draft reply to your comment c1" })).toBeNull());
   }, 30_000);
 
-  it("shows a comment the follow-up found wrong with the retraction Whooper drafted in its thread, which counts for nothing to address", async () => {
+  it("shows a comment the follow-up found wrong with the retraction Wooper drafted in its thread, which counts for nothing to address", async () => {
     const overview = {
       ...retryOverview(),
       follow_up: {
@@ -355,7 +355,7 @@ describe("a review's walkthrough", () => {
     expect(screen.getByRole("button", { name: "Diff" })).toHaveAttribute("aria-pressed", "true");
     expect(screen.getByRole("region", { name: "Submit review" })).toBeInTheDocument();
     expect(screen.getByRole("region", { name: "Verdict" })).toHaveTextContent("Approve once CI passes");
-    // The banner says Whooper's reason, so the diff's own line for it goes.
+    // The banner says Wooper's reason, so the diff's own line for it goes.
     expect(document.querySelector(".w-summary")).toBeNull();
   }, 30_000);
 
@@ -504,7 +504,7 @@ describe("a review's walkthrough", () => {
     expect(screen.getAllByRole("button", { name: /retry\.rs/ })).toHaveLength(1);
   }, 30_000);
 
-  it("starts a layer Whooper says to skip folded", async () => {
+  it("starts a layer Wooper says to skip folded", async () => {
     const { retryOverview } = await import("../fixtures");
     const overview = retryOverview();
     overview.layers[1].read_hint = "skip";
@@ -514,12 +514,12 @@ describe("a review's walkthrough", () => {
     expect(within(layer).getByRole("button", { expanded: false })).toHaveTextContent("1 file · skip");
   }, 30_000);
 
-  it("folds what Whooper checked and didn't behind its title, which says how many, and shows the files that usually change with these", async () => {
+  it("folds what Wooper checked and didn't behind its title, which says how many, and shows the files that usually change with these", async () => {
     renderReview();
     await walkthrough();
-    const section = screen.getByRole("region", { name: "What Whooper checked and didn't" });
-    const fold = within(section).getByRole("button", { name: "What Whooper checked and didn't Checked 1 thing · 1 not checked" });
-    expect(screen.getByRole("heading", { name: "What Whooper checked and didn't Checked 1 thing · 1 not checked" })).toContainElement(fold);
+    const section = screen.getByRole("region", { name: "What Wooper checked and didn't" });
+    const fold = within(section).getByRole("button", { name: "What Wooper checked and didn't Checked 1 thing · 1 not checked" });
+    expect(screen.getByRole("heading", { name: "What Wooper checked and didn't Checked 1 thing · 1 not checked" })).toContainElement(fold);
     expect(fold).toHaveAttribute("aria-expanded", "false");
     const list = document.getElementById(fold.getAttribute("aria-controls")!)!;
     expect(list).toContainElement(screen.getByText("Ran the client tests at head and base"));
@@ -545,10 +545,10 @@ describe("a review's walkthrough", () => {
     expect(fold).toHaveFocus();
   }, 30_000);
 
-  it("keeps what Whooper checked and didn't open or folded for every review while the page stays loaded", async () => {
+  it("keeps what Wooper checked and didn't open or folded for every review while the page stays loaded", async () => {
     const host = renderReview();
     await walkthrough();
-    const fold = () => screen.getByRole("button", { name: /^What Whooper checked and didn't/ });
+    const fold = () => screen.getByRole("button", { name: /^What Wooper checked and didn't/ });
     fireEvent.click(fold());
     expect(fold()).toHaveAttribute("aria-expanded", "true");
     host.open(`/reviews/${NAME_RUN}`);
@@ -563,11 +563,11 @@ describe("a review's walkthrough", () => {
     expect(screen.getByText("Ran the client tests at head and base")).not.toBeVisible();
   }, 30_000);
 
-  it("shows Whooper's draft comment under its line with its actions, saying whether it is included", async () => {
+  it("shows Wooper's draft comment under its line with its actions, saying whether it is included", async () => {
     renderReview();
     await walkthrough();
     const card = await draftCard("retry.rs:7");
-    expect(card).toHaveTextContent("Whooper's draft comment · nit · retry.rs:7 · included");
+    expect(card).toHaveTextContent("Wooper's draft comment · nit · retry.rs:7 · included");
     for (const name of ["Leave out", "Edit"]) expect(within(card).getByRole("button", { name })).toBeEnabled();
     expect(within(card).queryByRole("button", { name: "Discard" })).not.toBeInTheDocument();
     // Edit sits beside Leave out in the header, not under the comment.
@@ -575,7 +575,7 @@ describe("a review's walkthrough", () => {
     expect(within(card).getAllByRole("button").map((button) => button.textContent)).toEqual(["Leave out", "Edit"]);
   }, 30_000);
 
-  it("leaves Whooper's draft comment out from its card and includes it again, which the decision bar and the Diff show", async () => {
+  it("leaves Wooper's draft comment out from its card and includes it again, which the decision bar and the Diff show", async () => {
     const waiting: Array<() => void> = [];
     const release = async () => {
       await waitFor(() => expect(waiting).toHaveLength(1));
@@ -610,7 +610,7 @@ describe("a review's walkthrough", () => {
     ]);
   }, 30_000);
 
-  it("edits Whooper's draft comment in its card, where Esc cancels and ⌘↵ saves, and the Diff shows the saved text", async () => {
+  it("edits Wooper's draft comment in its card, where Esc cancels and ⌘↵ saves, and the Diff shows the saved text", async () => {
     const host = renderReview();
     await walkthrough();
     const card = await draftCard("retry.rs:7");
@@ -639,14 +639,14 @@ describe("a review's walkthrough", () => {
     expect(await draftCard("retry.rs:7")).toHaveTextContent("2u64.saturating_pow(n)");
   }, 30_000);
 
-  it("says Failed: in red on the card and keeps the editor open when whooper-draft refuses an edit", async () => {
-    renderReview({}, { refuse: (action, args) => (action === "draft" && args[1] === "text" ? "whooper-draft: the drafts are busy" : null) });
+  it("says Failed: in red on the card and keeps the editor open when wooper-draft refuses an edit", async () => {
+    renderReview({}, { refuse: (action, args) => (action === "draft" && args[1] === "text" ? "wooper-draft: the drafts are busy" : null) });
     await walkthrough();
     const card = await draftCard("retry.rs:7");
     fireEvent.click(within(card).getByRole("button", { name: "Edit" }));
     fireEvent.input(within(card).getByRole("textbox", { name: "Comment" }), { target: { value: "**nit:** cap it" } });
     fireEvent.click(within(card).getByRole("button", { name: "Save" }));
-    expect(await within(card).findByRole("alert")).toHaveTextContent("Failed: whooper-draft: the drafts are busy");
+    expect(await within(card).findByRole("alert")).toHaveTextContent("Failed: wooper-draft: the drafts are busy");
     expect(within(card).getByRole("textbox", { name: "Comment" })).toHaveValue("**nit:** cap it");
   }, 30_000);
 
@@ -735,7 +735,7 @@ describe("a review's walkthrough", () => {
     expect(within(card).getByRole("button", { name: "Edit" })).toHaveAccessibleDescription("The review was submitted, so its drafts no longer change.");
   }, 30_000);
 
-  it("saves Comment or Approve with whooper-draft, and asks before an approval of a run that is not safe to approve, which Approve anyway sends", async () => {
+  it("saves Comment or Approve with wooper-draft, and asks before an approval of a run that is not safe to approve, which Approve anyway sends", async () => {
     const confirmSubmit = vi.fn().mockResolvedValue(true);
     const host = renderReview({ findings: findingsOf("question") }, { confirmSubmit });
     await walkthrough();
@@ -744,13 +744,13 @@ describe("a review's walkthrough", () => {
     // A run not safe to approve starts as a comment with its comment included.
     expect(bar).toHaveTextContent("1 draft comment: 1 included · 0 left out");
     expect(within(bar).getByRole("radio", { name: "Comment" })).toBeChecked();
-    expect(await draftCard("retry.rs:7")).toHaveTextContent("Whooper's draft comment · question · retry.rs:7 · included");
+    expect(await draftCard("retry.rs:7")).toHaveTextContent("Wooper's draft comment · question · retry.rs:7 · included");
     fireEvent.click(within(bar).getByRole("radio", { name: "Approve" }));
     await waitFor(() => expect(host.calls("draft").filter((args) => args.length > 1)).toEqual([[RUN, "approve"]]));
     fireEvent.click(await enabled(() => within(bar).getByRole("button", { name: "Submit review" })));
     // The page asks itself, before Prompting Time's confirmation, which could only show the refusal.
     const anyway = await within(bar).findByRole("button", { name: "Approve anyway" });
-    expect(within(bar).getByText(/^Whooper flagged a question on this PR: The delay overflows$/)).toBeInTheDocument();
+    expect(within(bar).getByText(/^Wooper flagged a question on this PR: The delay overflows$/)).toBeInTheDocument();
     expect(within(bar).getByRole("button", { name: "Post as comment" })).toBeInTheDocument();
     // The refusal's buttons ask what to do, in place of Submit review.
     expect(within(bar).queryByRole("button", { name: "Submit review" })).not.toBeInTheDocument();
@@ -772,7 +772,7 @@ describe("a review's walkthrough", () => {
     fireEvent.click(within(bar).getByRole("radio", { name: "Approve" }));
     await waitFor(() => expect(host.calls("draft").filter((args) => args.length > 1)).toEqual([[RUN, "approve"]]));
     fireEvent.click(await enabled(() => within(bar).getByRole("button", { name: "Submit review" })));
-    expect(await within(bar).findByText(/Whooper flagged a bug on this PR: The delay overflows/)).toBeInTheDocument();
+    expect(await within(bar).findByText(/Wooper flagged a bug on this PR: The delay overflows/)).toBeInTheDocument();
     fireEvent.click(await enabled(() => within(bar).getByRole("button", { name: "Post as comment" })));
     // It goes back to the list, which says it posted.
     expect(await screen.findByText("Posted review for example-org/widgets#131.", {}, SLOW)).toBeInTheDocument();
@@ -800,14 +800,14 @@ describe("a review's walkthrough", () => {
     await waitFor(() => expect(within(bar).getByRole("radio", { name: "Approve" })).toBeChecked());
     await waitFor(() => expect(bar).toHaveTextContent("0 included · 2 left out"));
     fireEvent.click(await enabled(() => within(bar).getByRole("button", { name: "Submit review" })));
-    expect(await within(bar).findByText(/Whooper flagged a CI failure and a question on this PR:/)).toBeInTheDocument();
+    expect(await within(bar).findByText(/Wooper flagged a CI failure and a question on this PR:/)).toBeInTheDocument();
     expect(within(bar).getAllByRole("listitem").map((item) => item.textContent)).toEqual(["The delay overflows", "The jitter is unseeded"]);
     expect(within(bar).getByRole("button", { name: "Post as comment" })).toBeDisabled();
   }, 30_000);
 
-  it("asks the same when whooper-submit refuses an approval the page thought safe, as after the drafts changed elsewhere", async () => {
+  it("asks the same when wooper-submit refuses an approval the page thought safe, as after the drafts changed elsewhere", async () => {
     const confirmSubmit = vi.fn().mockResolvedValue(true);
-    // The page read the run as safe to approve; whooper-submit, which judges the findings, refuses it.
+    // The page read the run as safe to approve; wooper-submit, which judges the findings, refuses it.
     const host = renderReview({ findings: findingsOf("question"), safe_to_approve: true }, { confirmSubmit });
     await walkthrough();
     fireEvent.click(screen.getByRole("button", { name: /^Decide / }));
@@ -815,7 +815,7 @@ describe("a review's walkthrough", () => {
     fireEvent.click(within(bar).getByRole("radio", { name: "Approve" }));
     await waitFor(() => expect(host.calls("draft").filter((args) => args.length > 1)).toEqual([[RUN, "approve"]]));
     fireEvent.click(await enabled(() => within(bar).getByRole("button", { name: "Submit review" })));
-    expect(await within(bar).findByText(/Whooper flagged a question on this PR: The delay overflows/)).toBeInTheDocument();
+    expect(await within(bar).findByText(/Wooper flagged a question on this PR: The delay overflows/)).toBeInTheDocument();
     expect(host.refusals).toEqual([11]);
     expect(within(bar).queryByRole("alert")).not.toBeInTheDocument();
     fireEvent.click(await enabled(() => within(bar).getByRole("button", { name: "Approve anyway" })));
@@ -823,7 +823,7 @@ describe("a review's walkthrough", () => {
     expect(host.calls("submit")).toEqual([[RUN], [RUN, "--approve-anyway"]]);
   }, 30_000);
 
-  it("saves the decision bar's message with whooper-draft and submits an approval with no comments that says lgtm", async () => {
+  it("saves the decision bar's message with wooper-draft and submits an approval with no comments that says lgtm", async () => {
     const confirmSubmit = vi.fn().mockResolvedValue(true);
     const host = renderReview({ findings: { ...findingsOf("nit"), findings: [] } }, { confirmSubmit });
     await walkthrough();
@@ -875,7 +875,7 @@ describe("a review's walkthrough", () => {
     expect([request.event, request.body, request.comments]).toEqual(["COMMENT", "Thanks, nothing from me.", []]);
   }, 30_000);
 
-  it("names the included comments outside the PR's change when whooper-submit refuses them, with no button to send them anyway", async () => {
+  it("names the included comments outside the PR's change when wooper-submit refuses them, with no button to send them anyway", async () => {
     const confirmSubmit = vi.fn().mockResolvedValue(true);
     // A nit on a line of src/client.rs the PR leaves alone, which the review run marked outside the diff.
     const host = renderReview({ findings: findingsOf("nit", "approve_once_ci_passes", { path: "src/client.rs", line: 9, in_diff: false }) }, { confirmSubmit });
@@ -907,7 +907,7 @@ describe("a review's walkthrough", () => {
     expect(bar).toHaveTextContent("1 draft comment: 0 included · 1 left out");
     expect(within(bar).getByRole("radio", { name: "Comment" })).toBeChecked();
     fireEvent.click(within(bar).getByRole("button", { name: "Edit drafts in Diff" }));
-    expect(await draftCard("client.rs:9")).toHaveTextContent("Whooper's draft comment · question · client.rs:9 · left out: line isn't in the PR's diff");
+    expect(await draftCard("client.rs:9")).toHaveTextContent("Wooper's draft comment · question · client.rs:9 · left out: line isn't in the PR's diff");
   }, 30_000);
 
   it("opens the decision bar once you scroll to the end", async () => {
@@ -970,14 +970,14 @@ describe("a review's walkthrough", () => {
     expect(screen.getByRole("group", { name: "Your decision" })).toBeInTheDocument();
   }, 30_000);
 
-  it("opens a hidden decision bar when whooper-submit refuses the submit, for @-mentions or an approval not safe to approve", async () => {
+  it("opens a hidden decision bar when wooper-submit refuses the submit, for @-mentions or an approval not safe to approve", async () => {
     const confirmSubmit = vi.fn().mockResolvedValue(true);
     renderReview({ findings: { ...findingsOf("nit"), findings: [] } }, { confirmSubmit });
     await walkthrough();
     fireEvent.click(screen.getByRole("button", { name: /^Decide / }));
     fireEvent.input(within(screen.getByRole("group", { name: "Your decision" })).getByRole("textbox", { name: "Review message" }), { target: { value: "cc @sam" } });
     fireEvent.click(await enabled(() => screen.getByRole("button", { name: "Submit review" })));
-    // Hidden while whooper-submit checks the review.
+    // Hidden while wooper-submit checks the review.
     fireEvent.click(screen.getByRole("button", { name: "Hide" }));
     expect(screen.queryByRole("group", { name: "Your decision" })).not.toBeInTheDocument();
     const bar = await screen.findByRole("group", { name: "Your decision" });
@@ -986,7 +986,7 @@ describe("a review's walkthrough", () => {
     expect(confirmSubmit).not.toHaveBeenCalled();
   }, 30_000);
 
-  it("opens a hidden decision bar when whooper-submit refuses an approval the page thought safe", async () => {
+  it("opens a hidden decision bar when wooper-submit refuses an approval the page thought safe", async () => {
     const host = renderReview({ findings: findingsOf("question"), safe_to_approve: true });
     await walkthrough();
     fireEvent.click(screen.getByRole("button", { name: /^Decide / }));
@@ -1009,36 +1009,36 @@ describe("a review's walkthrough", () => {
     expect(screen.getByRole("note")).toHaveTextContent("New commits since this review");
   }, 30_000);
 
-  it("says why on the diff when Whooper dropped the whole overview", async () => {
+  it("says why on the diff when Wooper dropped the whole overview", async () => {
     renderReview({ overview: null, overview_dropped: "overview lacks layers" });
     expect(await screen.findByRole("region", { name: "Submit review" }, SLOW)).toBeInTheDocument();
     expect(screen.queryByRole("navigation", { name: "Walkthrough" })).not.toBeInTheDocument();
-    expect(screen.getByText("Whooper dropped this review's overview, so it has no walkthrough: overview lacks layers.")).toBeInTheDocument();
+    expect(screen.getByText("Wooper dropped this review's overview, so it has no walkthrough: overview lacks layers.")).toBeInTheDocument();
   }, 30_000);
 
-  it("says in one quiet line under the verdict what Whooper left out or trimmed of the overview, and a click lists each part with why", async () => {
+  it("says in one quiet line under the verdict what Wooper left out or trimmed of the overview, and a click lists each part with why", async () => {
     renderReview({ overview_problems: [TRIMMED] });
     await walkthrough();
     const verdict = document.querySelector<HTMLElement>('[data-part="verdict"]')!;
-    const line = within(verdict).getByText("Whooper trimmed 1 place: its lines 82–98 span 2 changes in the diff (60–88 and 92–98), so the walkthrough shows 82–88.");
-    const detail = within(verdict).getByText("Place “Existing callers”: its lines 82–98 span 2 changes in the diff (60–88 and 92–98), so the walkthrough shows 82–88. Whooper trimmed it.");
+    const line = within(verdict).getByText("Wooper trimmed 1 place: its lines 82–98 span 2 changes in the diff (60–88 and 92–98), so the walkthrough shows 82–88.");
+    const detail = within(verdict).getByText("Place “Existing callers”: its lines 82–98 span 2 changes in the diff (60–88 and 92–98), so the walkthrough shows 82–88. Wooper trimmed it.");
     expect(detail).not.toBeVisible();
     fireEvent.click(line);
     expect(detail).toBeVisible();
   }, 30_000);
 
-  it("counts each kind of part Whooper left out or trimmed when there is more than one", async () => {
+  it("counts each kind of part Wooper left out or trimmed when there is more than one", async () => {
     const range = (at: string) => ({ action: "left out", item: "layer range", at, title: "Client", reason: "it names src/other.rs, which the diff does not change" });
     renderReview({ overview_problems: [range("layers[1].ranges[0]"), TRIMMED, range("layers[1].ranges[1]")] });
     await walkthrough();
-    expect(document.querySelector(".walk-problems summary")).toHaveTextContent("Whooper left out 2 layer ranges and trimmed 1 place.");
+    expect(document.querySelector(".walk-problems summary")).toHaveTextContent("Wooper left out 2 layer ranges and trimmed 1 place.");
     expect(document.querySelectorAll(".walk-problems li")).toHaveLength(3);
     expect(document.querySelector(".walk-problems li")).toHaveTextContent(
-      "Layer range “Client”: it names src/other.rs, which the diff does not change. Whooper left it out.",
+      "Layer range “Client”: it names src/other.rs, which the diff does not change. Wooper left it out.",
     );
   }, 30_000);
 
-  it("says nothing of problems when Whooper kept every part of the overview", async () => {
+  it("says nothing of problems when Wooper kept every part of the overview", async () => {
     renderReview();
     await walkthrough();
     expect(document.querySelector(".walk-problems")).toBeNull();
@@ -1211,7 +1211,7 @@ describe("Places to look", () => {
     }
   }, 30_000);
 
-  it("shows a review's place from diff.patch when the review saved no places.patch, as an older Whooper's", async () => {
+  it("shows a review's place from diff.patch when the review saved no places.patch, as an older Wooper's", async () => {
     openReview(NAME_RUN, { places_patch: null });
     await walkthrough();
     expect((await codeLines())[0]).toBe("10 context");
@@ -1238,7 +1238,7 @@ describe("draft comments in Places to look", () => {
     const host = renderReview();
     await walkthrough();
     const card = await placeDraft("retry.rs:7");
-    expect(card).toHaveTextContent("Whooper's draft comment · nit · retry.rs:7 · included");
+    expect(card).toHaveTextContent("Wooper's draft comment · nit · retry.rs:7 · included");
     expect(headButtons(card)).toEqual(["Leave out", "Edit"]);
     expect(within(panel()).queryByRole("button", { name: "Comment here" })).not.toBeInTheDocument();
     fireEvent.click(within(card).getByRole("button", { name: "Leave out" }));
@@ -1288,14 +1288,14 @@ describe("draft comments in Places to look", () => {
     expect(tab(2)).toHaveTextContent("client.rs:2–3 · 1 draft comment");
   }, 30_000);
 
-  it("says Failed: and keeps what was typed when whooper-draft refuses the comment", async () => {
-    renderReview({}, { refuse: (action, args) => (action === "draft" && args[1] === "add" ? "whooper-draft: the drafts are busy" : null) });
+  it("says Failed: and keeps what was typed when wooper-draft refuses the comment", async () => {
+    renderReview({}, { refuse: (action, args) => (action === "draft" && args[1] === "add" ? "wooper-draft: the drafts are busy" : null) });
     await walkthrough();
     press("j");
     fireEvent.click(within(panel()).getByRole("button", { name: "Comment here" }));
     fireEvent.input(within(panel()).getByRole("textbox", { name: "Comment" }), { target: { value: "Why five?" } });
     fireEvent.click(within(panel()).getByRole("button", { name: /^Save draft/ }));
-    expect(await within(panel()).findByRole("alert")).toHaveTextContent("Failed: whooper-draft: the drafts are busy");
+    expect(await within(panel()).findByRole("alert")).toHaveTextContent("Failed: wooper-draft: the drafts are busy");
     expect(within(panel()).getByRole("textbox", { name: "Comment" })).toHaveValue("Why five?");
   }, 30_000);
 
@@ -1320,7 +1320,7 @@ describe("a place's suggested comment in Places to look", () => {
   const panel = () => screen.getByRole("tabpanel");
   const suggestion = () => within(panel()).queryByRole("region", { name: /^Suggested comment on/ });
   const offered = () => within(panel()).findByRole("region", { name: "Suggested comment on client.rs:2" }, SLOW);
-  /** The retry review's overview with a suggested comment at each place: place 1's lines already hold Whooper's draft comment, place 2's none. */
+  /** The retry review's overview with a suggested comment at each place: place 1's lines already hold Wooper's draft comment, place 2's none. */
   const suggesting = async () => {
     const { retryOverview } = await import("../fixtures");
     const overview = retryOverview();
@@ -1345,7 +1345,7 @@ describe("a place's suggested comment in Places to look", () => {
 
     fireEvent.click(within(card).getByRole("button", { name: "Add as draft" }));
     const draft = await within(panel()).findByRole("region", { name: "Draft comment on client.rs:2" }, SLOW);
-    expect(draft).toHaveTextContent("Suggested by Whooper · draft comment · client.rs:2 · included");
+    expect(draft).toHaveTextContent("Suggested by Wooper · draft comment · client.rs:2 · included");
     expect(headButtons(draft)).toEqual(["Leave out", "Edit", "Discard"]);
     expect(suggestion()).toBeNull();
     expect(host.calls("draft").filter((args) => args.length > 1)).toEqual([
@@ -1360,7 +1360,7 @@ describe("a place's suggested comment in Places to look", () => {
     expect(await offered()).toBeInTheDocument();
   }, 30_000);
 
-  it("Dismiss hides it for the review, through whooper draft dismiss", async () => {
+  it("Dismiss hides it for the review, through wooper draft dismiss", async () => {
     const host = renderReview({ overview: await suggesting() });
     await walkthrough();
     press("j");
@@ -1399,10 +1399,10 @@ describe("the PR's description at the top of the walkthrough", () => {
     expect(within(description).getByText("3").tagName).toBe("STRONG");
     expect(within(description).getAllByRole("listitem").map((item) => item.textContent)).toEqual(["Adds RetryPolicy, which waits twice as long before each try.", "The client tries 5 times."]);
     expect(sectionFold("description")).toHaveTextContent(/^Description \d+ words$/);
-    // The verdict keeps Whooper's reason.
+    // The verdict keeps Wooper's reason.
     expect(screen.getByRole("region", { name: "Verdict" })).toHaveTextContent("The policy is small and its tests pass.");
 
-    expect(screen.queryByRole("region", { name: "Whooper's summary" })).toBeNull();
+    expect(screen.queryByRole("region", { name: "Wooper's summary" })).toBeNull();
   }, 30_000);
 
   it("cuts a long description to about 8 lines, which Show all opens and Show less cuts again", async () => {
@@ -1499,7 +1499,7 @@ describe("the overview's parts beyond the places", () => {
 });
 
 describe("folding the walkthrough's sections", () => {
-  it("starts every section open but what Whooper checked and didn't", async () => {
+  it("starts every section open but what Wooper checked and didn't", async () => {
     renderReview();
     await walkthrough();
     expect(folds()).toEqual(["explainer open", "description open", "places open", "calls open", "checked folded", "co-change open", "layers open"]);

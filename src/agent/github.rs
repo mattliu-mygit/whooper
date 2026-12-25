@@ -1,20 +1,20 @@
 //! The GitHub access of every program an agent job runs (agent::run) and of every program a review
 //! runs for its run, the repo's setup and teardown scripts and the steps that run the PR's tests
 //! (src/review.rs): never the user's own login. An agent job's programs read GitHub through the job's
-//! broker instead (broker.rs), which Whooper's own process answers with the user's gh login, for an
+//! broker instead (broker.rs), which Wooper's own process answers with the user's gh login, for an
 //! allowlist of reads only; the setup and teardown scripts and the steps get no GitHub access at all.
 //!
 //! seal takes away each credential the user's own programs find: the GitHub tokens in the environment;
-//! gh's config folder, which names the user's keychain login, for an empty folder of Whooper's own; the
+//! gh's config folder, which names the user's keychain login, for an empty folder of Wooper's own; the
 //! user's and the system's git config, whose credential helpers hand git the user's login (gh auth
-//! git-credential and osxkeychain), for a git config of Whooper's own, whose credential helper says
+//! git-credential and osxkeychain), for a git config of Wooper's own, whose credential helper says
 //! how to read instead; the SSH agent; and git's ssh, which would read the user's key files through
-//! ~/.ssh/config. It puts a gh of Whooper's own first on PATH, which runs `whooper ask-read github`,
+//! ~/.ssh/config. It puts a gh of Wooper's own first on PATH, which runs `wooper ask-read github`,
 //! so `gh pr view 12 -R owner/repo` reads through the broker, and names the broker, or none, in
 //! broker::VAR. Agents' shells are often the user's zsh, which reads the user's startup files, and
-//! those put folders such as /opt/homebrew/bin, with the real gh, ahead of Whooper's gh (Devin's
-//! shell did, 2026-12-09); so ZDOTDIR names startup files of Whooper's own, which read the user's and
-//! then put Whooper's gh first again.
+//! those put folders such as /opt/homebrew/bin, with the real gh, ahead of Wooper's gh (Devin's
+//! shell did, 2026-12-09); so ZDOTDIR names startup files of Wooper's own, which read the user's and
+//! then put Wooper's gh first again.
 //!
 //! What it does not stop: the programs run as the user, so one that means to can still unset
 //! GH_CONFIG_DIR, read gh's token from the keychain with `security`, or run ssh with the user's key
@@ -28,13 +28,13 @@ use std::path::Path;
 use std::process::{Command, Stdio};
 
 use super::broker::{self, Broker};
-use crate::config::Whooper;
+use crate::config::Wooper;
 use crate::fsx::Result;
 use eevee_os::spawn::Spawn;
 
 /// What git's credential helper prints in an agent's program, which holds no GitHub login. The
 /// script quotes it in single quotes, so it holds none.
-const NO_LOGIN: &str = "whooper: Whooper gives its agents no GitHub login, so git cannot fetch from or push to GitHub here. Fetch the head of a PR with ask-read pr <owner/repo> <n>, and read history with ask-read git <owner/repo> <command>, which Whooper runs for you with its own login.";
+const NO_LOGIN: &str = "wooper: Wooper gives its agents no GitHub login, so git cannot fetch from or push to GitHub here. Fetch the head of a PR with ask-read pr <owner/repo> <n>, and read history with ask-read git <owner/repo> <command>, which Wooper runs for you with its own login.";
 
 /// The environment variables that hand gh or git a credential, or that git reads extra config from,
 /// and the Forge key, which no agent program inherits.
@@ -52,14 +52,14 @@ pub(crate) const REMOVED: [&str; 10] = [
 ];
 
 /// The variable eevee's CoreWeave provider reads its Forge API key from, which Prompting Time's
-/// cloud instance sets for Whooper once the user allows it the forge_key need.
+/// cloud instance sets for Wooper once the user allows it the forge_key need.
 pub const FORGE_KEY: &str = "WANDB_API_KEY";
 
 /// Sets command up to run with only the agents' GitHub access (see the module's comment): reads
 /// through broker, or none without one. Call it after every other change to command's environment,
 /// so nothing put back a credential. Each file it needs is made when missing; one it can't make
 /// leaves gh or git with no config, which reads no login either.
-pub fn seal(command: &mut Command, whooper: &Whooper, broker: Option<&Broker>) {
+pub fn seal(command: &mut Command, wooper: &Wooper, broker: Option<&Broker>) {
     for name in REMOVED {
         command.env_remove(name);
     }
@@ -71,7 +71,7 @@ pub fn seal(command: &mut Command, whooper: &Whooper, broker: Option<&Broker>) {
             .or_else(|| std::env::var_os(key))
     };
     let (path, zdotdir) = (set("PATH"), set("ZDOTDIR"));
-    for (key, value) in sealed(whooper, broker, path, zdotdir) {
+    for (key, value) in sealed(wooper, broker, path, zdotdir) {
         command.env(key, value);
     }
 }
@@ -79,8 +79,8 @@ pub fn seal(command: &mut Command, whooper: &Whooper, broker: Option<&Broker>) {
 /// What seal does to a command, done to env, the variables an agent job's run that eevee starts adds
 /// to eevee's minimal environment (this process's, with the job's own over them): without any that
 /// hands gh or git a credential, with those seal sets laid over them. env's PATH and ZDOTDIR, else
-/// this process's, are the ones Whooper's gh goes ahead of and the user's zsh startup files are in.
-pub fn additions(whooper: &Whooper, broker: Option<&Broker>, env: &mut BTreeMap<String, String>) {
+/// this process's, are the ones Wooper's gh goes ahead of and the user's zsh startup files are in.
+pub fn additions(wooper: &Wooper, broker: Option<&Broker>, env: &mut BTreeMap<String, String>) {
     for name in REMOVED {
         env.remove(name);
     }
@@ -90,21 +90,21 @@ pub fn additions(whooper: &Whooper, broker: Option<&Broker>, env: &mut BTreeMap<
             .or_else(|| std::env::var_os(key))
     };
     let (path, zdotdir) = (set("PATH"), set("ZDOTDIR"));
-    for (key, value) in sealed(whooper, broker, path, zdotdir) {
+    for (key, value) in sealed(wooper, broker, path, zdotdir) {
         env.insert(key.to_string(), value.to_string_lossy().into_owned());
     }
 }
 
 /// The variables seal sets, given the PATH and ZDOTDIR a program would otherwise have: gh's and
-/// git's config and the broker, and, once Whooper's gh is written, PATH with it first and zsh's
+/// git's config and the broker, and, once Wooper's gh is written, PATH with it first and zsh's
 /// startup files that keep it so.
 fn sealed(
-    whooper: &Whooper,
+    wooper: &Wooper,
     broker: Option<&Broker>,
     path: Option<OsString>,
     zdotdir: Option<OsString>,
 ) -> Vec<(&'static str, OsString)> {
-    let folder = whooper.state.join("agent-github");
+    let folder = wooper.state.join("agent-github");
     let gh = folder.join("gh");
     let gitconfig = folder.join("gitconfig");
     let _ = prepare(&gh, &gitconfig);
@@ -124,7 +124,7 @@ fn sealed(
     let zsh = folder.join("zsh");
     let shim = crate::fsx::me().map(|me| {
         format!(
-            "#!/bin/sh\n# Whooper writes this file: its agents' gh, which reads through Whooper (src/agent/github.rs).\nexec '{}' ask-read github \"$@\"\n",
+            "#!/bin/sh\n# Wooper writes this file: its agents' gh, which reads through Wooper (src/agent/github.rs).\nexec '{}' ask-read github \"$@\"\n",
             me.display().to_string().replace('\'', "'\\''")
         )
     });
@@ -137,9 +137,9 @@ fn sealed(
             vars.push(("PATH", joined));
         }
         if zsh_startup(&zsh, &bin).is_ok() {
-            // The user's own ZDOTDIR, unless it is a Whooper's already, this one's or another's with
-            // a state folder of its own, as in an agent's program that runs whooper: its
-            // WHOOPER_USER_ZDOTDIR then still names the user's, and naming the other Whooper's would
+            // The user's own ZDOTDIR, unless it is a Wooper's already, this one's or another's with
+            // a state folder of its own, as in an agent's program that runs wooper: its
+            // WOOPER_USER_ZDOTDIR then still names the user's, and naming the other Wooper's would
             // make that folder's .zshenv read itself.
             let user = zdotdir
                 .filter(|z| Path::new(z) != zsh && !Path::new(z).ends_with("agent-github/zsh"));
@@ -153,11 +153,11 @@ fn sealed(
 }
 
 /// The variable that names the folder of the user's own zsh startup files while ZDOTDIR names
-/// Whooper's; unset, they are in HOME.
-const USER_ZDOTDIR: &str = "WHOOPER_USER_ZDOTDIR";
+/// Wooper's; unset, they are in HOME.
+const USER_ZDOTDIR: &str = "WOOPER_USER_ZDOTDIR";
 
 /// zsh's startup files in folder, which ZDOTDIR names for agents' programs: each reads the user's file
-/// of the same name, then puts bin, Whooper's gh, first on PATH again, as the user's files may have
+/// of the same name, then puts bin, Wooper's gh, first on PATH again, as the user's files may have
 /// put the real gh ahead of it. ZDOTDIR names folder again after each, so zsh reads the next one
 /// here, and stays so, so a zsh an agent's program starts does the same.
 fn zsh_startup(folder: &Path, bin: &Path) -> std::io::Result<()> {
@@ -173,13 +173,13 @@ fn zsh_startup(folder: &Path, bin: &Path) -> std::io::Result<()> {
             (format!("ZDOTDIR=${USER_ZDOTDIR}"), String::new())
         };
         let text = format!(
-            "# Whooper writes this file: zsh's {name} for its agents' programs, which reads yours and keeps Whooper's gh first on PATH (src/agent/github.rs).\n\
-             _whooper_zdotdir=$ZDOTDIR\n\
+            "# Wooper writes this file: zsh's {name} for its agents' programs, which reads yours and keeps Wooper's gh first on PATH (src/agent/github.rs).\n\
+             _wooper_zdotdir=$ZDOTDIR\n\
              {find}\n\
              [[ -f $ZDOTDIR/{name} ]] && source $ZDOTDIR/{name}\n\
              {found}\
-             ZDOTDIR=$_whooper_zdotdir\n\
-             unset _whooper_zdotdir\n\
+             ZDOTDIR=$_wooper_zdotdir\n\
+             unset _wooper_zdotdir\n\
              [[ $PATH == '{bin}':* ]] || export PATH='{bin}':$PATH\n"
         );
         write_once(&folder.join(name), &text, 0o644)?;
@@ -187,7 +187,7 @@ fn zsh_startup(folder: &Path, bin: &Path) -> std::io::Result<()> {
     Ok(())
 }
 
-/// gh's empty config folder, which gh can't write in, and Whooper's git config: the user's name and
+/// gh's empty config folder, which gh can't write in, and Wooper's git config: the user's name and
 /// email from their own git config, for a commit an ask makes in its checkout, and a credential helper
 /// that gives git no login and prints NO_LOGIN.
 fn prepare(gh: &Path, gitconfig: &Path) -> std::io::Result<()> {
@@ -196,7 +196,7 @@ fn prepare(gh: &Path, gitconfig: &Path) -> std::io::Result<()> {
         fs::set_permissions(gh, fs::Permissions::from_mode(0o500))?;
     }
     let mut text = String::from(
-        "# Whooper writes this file: the git config of its agents' programs (src/agent/github.rs).\n",
+        "# Wooper writes this file: the git config of its agents' programs (src/agent/github.rs).\n",
     );
     let user: Vec<String> = ["name", "email"]
         .iter()
@@ -246,24 +246,24 @@ fn write_once(path: &Path, text: &str, mode: u32) -> std::io::Result<()> {
     Ok(())
 }
 
-/// whooper agent-env <command> [args]: runs a command as an agent's program would run, with only the
+/// wooper agent-env <command> [args]: runs a command as an agent's program would run, with only the
 /// agents' GitHub access and a broker of its own, whose log is agent-env.github-reads.jsonl in
-/// <state>/agent-github, so `whooper agent-env gh pr view 12 -R owner/repo` shows that agents read
-/// through Whooper, and `whooper agent-env gh api user` that they hold no login.
+/// <state>/agent-github, so `wooper agent-env gh pr view 12 -R owner/repo` shows that agents read
+/// through Wooper, and `wooper agent-env gh api user` that they hold no login.
 pub fn agent_env(args: &[String]) -> Result<()> {
     let Some((program, rest)) = args.split_first() else {
-        crate::fail!("usage: whooper agent-env <command> [args]");
+        crate::fail!("usage: wooper agent-env <command> [args]");
     };
-    let whooper = Whooper::load()?;
-    let folder = whooper.state.join("agent-github");
+    let wooper = Wooper::load()?;
+    let folder = wooper.state.join("agent-github");
     fs::create_dir_all(&folder)?;
     let broker = Broker::start(folder.join("agent-env.github-reads.jsonl"))?;
     let mut command = Command::new(program);
     command.args(rest);
-    seal(&mut command, &whooper, Some(&broker));
+    seal(&mut command, &wooper, Some(&broker));
     let status = command
         .status_locked()
-        .map_err(|e| crate::fsx::Exit::new(127, format!("whooper-agent-env: {program}: {e}")))?;
+        .map_err(|e| crate::fsx::Exit::new(127, format!("wooper-agent-env: {program}: {e}")))?;
     drop(broker);
     match status.code() {
         Some(0) => Ok(()),

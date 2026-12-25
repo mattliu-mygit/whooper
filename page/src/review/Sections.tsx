@@ -60,7 +60,7 @@ export function FoldSection(props: FoldSectionProps) {
 }
 
 /**
- * The PR's description as GitHub draws it, or as Markdown before Whooper saved that, cut to about 8
+ * The PR's description as GitHub draws it, or as Markdown before Wooper saved that, cut to about 8
  * lines; Show all opens the rest and Show less cuts it again. The find bar opens it when the current match is in the cut part.
  */
 export function DescriptionText(props: { store: PageStore; text: string; id: string }) {

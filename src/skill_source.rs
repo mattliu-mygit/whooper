@@ -1,5 +1,5 @@
-//! Where a review's skills come from: a public skills repository at a pinned ref, which Whooper
-//! fetches into $XDG_CACHE_HOME/whooper/skills (default ~/.cache), and [skills] local_dir, whose
+//! Where a review's skills come from: a public skills repository at a pinned ref, which Wooper
+//! fetches into $XDG_CACHE_HOME/wooper/skills (default ~/.cache), and [skills] local_dir, whose
 //! skills win over same-named public ones and add the ones the repository lacks. Each review links
 //! every skill it can load into <run>/skills, and its prompt has the agent read the skills there, so
 //! Claude, Devin, and Codex read the same copies whatever skills each would find on its own.
@@ -66,21 +66,21 @@ pub fn check(values: &Object) -> Result<()> {
     let see = config_path().display().to_string();
     for key in ["repo", "ref", "local_dir"] {
         if skills.get(key).is_some_and(|v| !v.is_string()) {
-            fail!("whooper: [skills] {key} takes a string; see {see}")
+            fail!("wooper: [skills] {key} takes a string; see {see}")
         }
     }
     if text(values, "ref") == Some("") {
         fail!(
-            "whooper: [skills] ref takes a tag, branch, or commit of the skills repository; see {see}"
+            "wooper: [skills] ref takes a tag, branch, or commit of the skills repository; see {see}"
         )
     }
     if text(values, "local_dir") == Some("") {
-        fail!("whooper: [skills] local_dir takes the path of a folder of skills; see {see}")
+        fail!("wooper: [skills] local_dir takes the path of a folder of skills; see {see}")
     }
     let s = settings(values);
     if s.repo.is_none() && s.local_dir.is_none() {
         fail!(
-            "whooper: [skills] repo = \"\" turns the skills repository off, so [skills] local_dir must name a folder of skills; see {see}"
+            "wooper: [skills] repo = \"\" turns the skills repository off, so [skills] local_dir must name a folder of skills; see {see}"
         )
     }
     Ok(())
@@ -177,7 +177,7 @@ fn fetch(repo: &str, git_ref: &str) -> Result<(PathBuf, String)> {
         && let Err(e) = run(git(&dir).args(["init", "--bare", "-q", "repo.git"]))
     {
         fail!(
-            "whooper: could not make the skills cache at {}: {e}",
+            "wooper: could not make the skills cache at {}: {e}",
             dir.display()
         )
     }
@@ -213,12 +213,12 @@ fn fetch(repo: &str, git_ref: &str) -> Result<(PathBuf, String)> {
         Err(e) => match last.filter(|(sha, _)| tree(sha).is_dir()) {
             Some((sha, _)) => {
                 eprintln!(
-                    "whooper: could not fetch the skills from {repo} at {git_ref} ({e}); using the copy fetched before, at {sha}"
+                    "wooper: could not fetch the skills from {repo} at {git_ref} ({e}); using the copy fetched before, at {sha}"
                 );
                 Ok((tree(&sha), sha))
             }
             None => fail!(
-                "whooper: could not fetch the skills from {repo} at {git_ref}, and no copy was fetched before: {e}"
+                "wooper: could not fetch the skills from {repo} at {git_ref}, and no copy was fetched before: {e}"
             ),
         },
     }
@@ -317,7 +317,7 @@ pub fn prepare(values: &Object, run: &Path, needed: &[String]) -> Result<Object>
         .filter(|n| !sources.contains_key(*n))
         .collect();
     if !missing.is_empty() {
-        // Where Whooper looked, such as "mattliu-mygit/skills at v1 or ~/.claude/skills".
+        // Where Wooper looked, such as "mattliu-mygit/skills at v1 or ~/.claude/skills".
         let s = settings(values);
         let mut places: Vec<String> = s
             .repo
@@ -326,7 +326,7 @@ pub fn prepare(values: &Object, run: &Path, needed: &[String]) -> Result<Object>
             .collect();
         places.extend(s.local_dir.iter().map(|d| d.display().to_string()));
         fail!(
-            "whooper: the review loads {}, which {} does not have; add it there or change [review] skills; see {}",
+            "wooper: the review loads {}, which {} does not have; add it there or change [review] skills; see {}",
             crate::skills::quoted(&missing.into_iter().cloned().collect::<Vec<_>>()),
             places.join(" or "),
             config_path().display()
@@ -335,7 +335,7 @@ pub fn prepare(values: &Object, run: &Path, needed: &[String]) -> Result<Object>
     Ok(sources)
 }
 
-/// The folder of a review's skills, linking them first for a review from before Whooper linked them.
+/// The folder of a review's skills, linking them first for a review from before Wooper linked them.
 pub fn of_run(values: &Object, run: &Path) -> Result<PathBuf> {
     let dir = run.join(FOLDER);
     if !dir.is_dir() {

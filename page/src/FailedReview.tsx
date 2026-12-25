@@ -14,7 +14,7 @@ function ColumnTitle(props: { shown: Shown }) {
 }
 
 /** A chat's first question, which names its conversation on the screen: of a long chat, whose
- * newest items alone the page holds, the one whooper show gives as first_message. */
+ * newest items alone the page holds, the one wooper show gives as first_message. */
 function chatTitle(chat: AskChat): string {
   const first = chat.chat.has_older ? chat.first_message : chat.chat.items.find((i) => i.kind === "user")?.text;
   return first?.split("\n")[0] ?? "Ask why";
@@ -29,8 +29,8 @@ function reviewedWords(shown: Shown): string {
 
 /**
  * A review that failed or waits, which has no findings to draw, as Prompting Time drew it itself
- * before page protocol 2: the PR, the cause whooper-show names, why the review failed as
- * whooper-review recorded it, and the answers to earlier questions. Ask why asks the user's question
+ * before page protocol 2: the PR, the cause wooper-show names, why the review failed as
+ * wooper-review recorded it, and the answers to earlier questions. Ask why asks the user's question
  * in the review's newest Ask conversation on eevee-chat, or starts one, which the screen draws with
  * AgentChat, as the Ask panel does, so its answers stay, and its Stop and the approvals its agent's
  * mode asks about work here; the form waits until the turn ends or waits on the user. Answers to
@@ -42,7 +42,7 @@ function reviewedWords(shown: Shown): string {
 /** Whether a queued rerun starts within moments, which its dot shows as running. */
 const rerunStarts = (review: StatusReview) => (review.rerun_start === undefined ? review.rerun_runs_now === true : review.rerun_start === "starting");
 
-/** How a queued rerun starts, as Whooper words it, "Rerun starting…"; an older Whooper says only
+/** How a queued rerun starts, as Wooper words it, "Rerun starting…"; an older Wooper says only
  * whether the round that runs reviews it. */
 const rerunWords = (review: StatusReview, word: string) =>
   review.rerun_words ?? (review.rerun_runs_now ? startWords(word, "starting") : `${word} queued · next round`);
@@ -64,7 +64,7 @@ export function FailedReview(props: { store: PageStore; shown: Shown }) {
   };
   const turnAsking = () => busy() || turnRuns();
   const blocking = () => (props.shown.cause?.scope === "all" ? props.shown.cause : null);
-  // The rerun whooper-reviews lists for this review, queued and not yet started.
+  // The rerun wooper-reviews lists for this review, queued and not yet started.
   const rerun = () =>
     [...(store.state.listed?.reviews ?? []), ...store.versions()].find((review) => review.run_id === props.shown.run_id && review.rerun_queued_at);
   // The PRs whose newest review waits or failed at the same cause, which the cause's screen lists.
@@ -116,13 +116,13 @@ export function FailedReview(props: { store: PageStore; shown: Shown }) {
         </h2>
         <Show when={!waiting() && props.shown.cause}>{(cause) => <p>{cause().summary}</p>}</Show>
         <Show when={waiting()}>
-          <p>Whooper stopped its round when this cause stopped every review, so this review waits for the next round.</p>
+          <p>Wooper stopped its round when this cause stopped every review, so this review waits for the next round.</p>
         </Show>
         <Show
           when={props.shown.failure?.trim()}
           fallback={
             <Show when={!waiting() && !props.shown.cause}>
-              <p>Whooper didn't record why this review failed.</p>
+              <p>Wooper didn't record why this review failed.</p>
             </Show>
           }
         >
@@ -158,7 +158,7 @@ export function FailedReview(props: { store: PageStore; shown: Shown }) {
               <Button disabled={turnAsking()} onClick={() => setAsking(false)}>
                 Cancel
               </Button>
-              <span class="w-hint">Whooper's agent answers from the review's record. Nothing posts.</span>
+              <span class="w-hint">Wooper's agent answers from the review's record. Nothing posts.</span>
             </div>
           </form>
         </Show>
@@ -188,7 +188,7 @@ export function FailedReview(props: { store: PageStore; shown: Shown }) {
 
 /**
  * A review the review agent declined, whose findings.json says skipped: the PR, why the agent skipped
- * it, and Review anyway, which queues a full review the agent may not skip and asks whooper run to start
+ * it, and Review anyway, which queues a full review the agent may not skip and asks wooper run to start
  * it now, in place of a walkthrough with nothing in it. Its line says at once that it starts one, then
  * whether it started or waits, or "Failed:" and why. Once the review is queued, the card says how it
  * starts.
@@ -197,7 +197,7 @@ export function NotReviewed(props: { store: PageStore; shown: Shown }) {
   const store = props.store;
   const feedback = createFeedback();
   const reason = () => props.shown.findings?.skip_reason?.trim() || "The review agent didn't say why.";
-  // The review whooper-reviews lists for this run, with the rerun it queued, not yet started.
+  // The review wooper-reviews lists for this run, with the rerun it queued, not yet started.
   const queued = () =>
     [...(store.state.listed?.reviews ?? []), ...store.versions()].find((review) => review.run_id === props.shown.run_id && review.rerun_queued_at);
   const busy = () => store.held() || feedback.pending();
@@ -224,7 +224,7 @@ export function NotReviewed(props: { store: PageStore; shown: Shown }) {
           <StatusDot status="idle" />
           Not reviewed
         </h2>
-        <p>Whooper's review agent skipped this pull request:</p>
+        <p>Wooper's review agent skipped this pull request:</p>
         <blockquote class="w-not-reviewed-reason">{reason()}</blockquote>
         <div class="w-thread-actions">
           <Button variant="primary" disabled={busy() || queued() !== undefined} onClick={reviewAnyway}>
@@ -240,7 +240,7 @@ export function NotReviewed(props: { store: PageStore; shown: Shown }) {
 
 /**
  * A review whose PR GitHub merged or closed before the review got its commits: nothing was left to
- * review, which is no failure, so the card says so in Whooper's words, such as "Merged before the
+ * review, which is no failure, so the card says so in Wooper's words, such as "Merged before the
  * review started · nothing to review", with no Ask why or Rerun.
  */
 export function NothingToReview(props: { shown: Shown }) {
@@ -252,7 +252,7 @@ export function NothingToReview(props: { shown: Shown }) {
           <StatusDot status="idle" />
           {props.shown.nothing_to_review ?? "Merged or closed before the review started · nothing to review"}
         </h2>
-        <p>GitHub no longer had the pull request open when Whooper went to fetch its commits, so Whooper didn't review it.</p>
+        <p>GitHub no longer had the pull request open when Wooper went to fetch its commits, so Wooper didn't review it.</p>
       </section>
     </section>
   );
@@ -269,7 +269,7 @@ export function RunningReview(props: { shown: Shown }) {
           Reviewing…
         </h2>
         <p>
-          Whooper is reviewing {reviewedWords(props.shown)}
+          Wooper is reviewing {reviewedWords(props.shown)}
           {props.shown.head_sha ? ` at ${shortSha(props.shown.head_sha)}` : ""}. Its findings open here when it finishes.
         </p>
         <ReviewSteps shown={props.shown} />

@@ -134,7 +134,7 @@ describe("the posted review's decision", () => {
     expect(await enabled(() => within(section).getByRole("button", { name: "Approve" }))).toBeInTheDocument();
   }, 30_000);
 
-  it("says Whooper requested changes instead when GitHub refused to dismiss the approval", async () => {
+  it("says Wooper requested changes instead when GitHub refused to dismiss the approval", async () => {
     const confirmDecision = vi.fn().mockResolvedValue(true);
     open(posted("APPROVE"), { confirmDecision, dismissRefused: "HTTP 403: Must have admin rights to Repository." });
     const section = await region();
@@ -145,7 +145,7 @@ describe("the posted review's decision", () => {
     fireEvent.keyDown(box, { key: "Enter", metaKey: true });
     expect(
       await within(section).findByText(
-        "GitHub refused to dismiss your approval (HTTP 403: Must have admin rights to Repository.), so Whooper requested changes instead, which replaces the approval.",
+        "GitHub refused to dismiss your approval (HTTP 403: Must have admin rights to Repository.), so Wooper requested changes instead, which replaces the approval.",
         {},
         SLOW,
       ),
@@ -153,7 +153,7 @@ describe("the posted review's decision", () => {
     expect(confirmed(confirmDecision).if_github_refuses).toEqual({ commit_id: REVIEWED, event: "REQUEST_CHANGES", body: "Found a bug." });
     await waitFor(() => expect(section).toHaveTextContent("Your review on GitHub · Changes requested"));
     expect(within(section).getByRole("list", { name: "Decision history" })).toHaveTextContent(
-      /Withdrew the approval (at|on) .*: GitHub refused to dismiss it \(HTTP 403: Must have admin rights to Repository.\), so Whooper requested changes, which replaces it · Open on GitHub/,
+      /Withdrew the approval (at|on) .*: GitHub refused to dismiss it \(HTTP 403: Must have admin rights to Repository.\), so Wooper requested changes, which replaces it · Open on GitHub/,
     );
     // The review submit posted was not dismissed, so its message can still be edited.
     expect(within(section).getByRole("button", { name: "Edit message" })).toBeInTheDocument();

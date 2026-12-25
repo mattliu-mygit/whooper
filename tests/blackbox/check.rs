@@ -1,7 +1,7 @@
-//! Black-box tests of whooper check, the page's Check now: it asks whooper run for a whole round now,
+//! Black-box tests of wooper check, the page's Check now: it asks wooper run for a whole round now,
 //! outside the [schedule] hours and while paused too, says each step as the round goes, and returns once
 //! the round started the reviews that may start, saying what it started; while a round runs its
-//! reviews, that round checks beside them and adds only new reviews to its own queue; without whooper
+//! reviews, that round checks beside them and adds only new reviews to its own queue; without wooper
 //! run it fails.
 
 use std::fs;
@@ -13,7 +13,7 @@ use serde_json::json;
 
 #[test]
 fn check_outside_the_hours_and_paused_runs_a_whole_round_and_says_what_it_started() {
-    let w = Whooper::new();
+    let w = Wooper::new();
     let agents = w.root().join("agents");
     let gate = w.root().join("gate");
     // Two review requests, one review at a time: one starts, one waits for its slot.
@@ -21,7 +21,7 @@ fn check_outside_the_hours_and_paused_runs_a_whole_round_and_says_what_it_starte
     outside_hours(&w);
     let log = w.root().join("log");
     let _run = w.start(&["run"], &log);
-    wait_for("whooper run to wait for the next round", || {
+    wait_for("wooper run to wait for the next round", || {
         fs::read_to_string(&log)
             .unwrap()
             .contains("outside the [schedule] hours")
@@ -51,12 +51,12 @@ fn check_outside_the_hours_and_paused_runs_a_whole_round_and_says_what_it_starte
         .contains(s)),
         "{stderr}"
     );
-    // It returned while the review runs, and the round is whooper run's, a whole one with a poll.
+    // It returned while the review runs, and the round is wooper run's, a whole one with a poll.
     wait_for("PR 12's review to run", || {
         lines(&agents.join("order")).len() == 1
     });
     assert!(
-        text.contains("checking now, as whooper check asked"),
+        text.contains("checking now, as wooper check asked"),
         "{text}"
     );
     assert!(text.contains(" poll\n"), "{text}");
@@ -79,7 +79,7 @@ fn check_outside_the_hours_and_paused_runs_a_whole_round_and_says_what_it_starte
 }
 
 /// Has gh list prs, of those fake_prs made, as the review requests waiting now.
-fn requested(w: &Whooper, prs: &[i64]) {
+fn requested(w: &Wooper, prs: &[i64]) {
     let urls: String = prs
         .iter()
         .map(|n| format!("https://github.com/sample-org/plain-repo/pull/{n}\n"))
@@ -90,7 +90,7 @@ fn requested(w: &Whooper, prs: &[i64]) {
 #[test]
 fn check_while_a_round_runs_its_reviews_checks_beside_them_and_starts_the_new_review_in_that_round()
 {
-    let w = Whooper::new();
+    let w = Wooper::new();
     let agents = w.root().join("agents");
     let gate = w.root().join("gate");
     // Two reviews at a time; the round finds only PR 12, and PR 13's request comes after.
@@ -158,7 +158,7 @@ fn check_while_a_round_runs_its_reviews_checks_beside_them_and_starts_the_new_re
 
 #[test]
 fn check_beside_a_full_round_queues_only_the_new_review_for_a_free_slot() {
-    let w = Whooper::new();
+    let w = Wooper::new();
     let agents = w.root().join("agents");
     let gate = w.root().join("gate");
     // One review at a time: PR 12's runs and PR 13's waits; PR 14's request comes after.
@@ -196,12 +196,12 @@ fn check_beside_a_full_round_queues_only_the_new_review_for_a_free_slot() {
 }
 
 #[test]
-fn check_without_whooper_run_fails_and_asks_for_nothing() {
-    let w = Whooper::new();
+fn check_without_wooper_run_fails_and_asks_for_nothing() {
+    let w = Wooper::new();
     let out = w.run(&["check"]);
     assert_eq!(out.status.code(), Some(1));
     assert!(
-        String::from_utf8_lossy(&out.stderr).contains("whooper run is not running"),
+        String::from_utf8_lossy(&out.stderr).contains("wooper run is not running"),
         "{}",
         String::from_utf8_lossy(&out.stderr)
     );
@@ -210,7 +210,7 @@ fn check_without_whooper_run_fails_and_asks_for_nothing() {
 
 #[test]
 fn check_with_a_command_or_done_names_the_sandbox_command_and_asks_for_nothing() {
-    let w = Whooper::new();
+    let w = Wooper::new();
     let refused = |args: &[&str], says: &str| {
         let out = w.run(args);
         let stderr = String::from_utf8_lossy(&out.stderr);
@@ -219,22 +219,22 @@ fn check_with_a_command_or_done_names_the_sandbox_command_and_asks_for_nothing()
     };
     refused(
         &["check", "--", "cargo", "test"],
-        "whooper sandbox run -- <command>",
+        "wooper sandbox run -- <command>",
     );
     refused(
         &["check", "--fresh", "--pr", "12", "--", "make"],
-        "whooper sandbox run -- <command>",
+        "wooper sandbox run -- <command>",
     );
-    refused(&["check", "--done"], "whooper sandbox delete");
-    // whooper sandbox takes run or delete.
-    refused(&["sandbox"], "usage: whooper sandbox run");
-    refused(&["sandbox", "run"], "usage: whooper sandbox run");
+    refused(&["check", "--done"], "wooper sandbox delete");
+    // wooper sandbox takes run or delete.
+    refused(&["sandbox"], "usage: wooper sandbox run");
+    refused(&["sandbox", "run"], "usage: wooper sandbox run");
     assert!(!w.state.join("check-now").exists());
 }
 
 #[test]
 fn a_round_whose_reviews_run_past_the_interval_polls_beside_them_and_starts_the_new_review() {
-    let w = Whooper::new();
+    let w = Wooper::new();
     let agents = w.root().join("agents");
     let gate = w.root().join("gate");
     // Two reviews at a time; the round finds only PR 12, and PR 13's request comes after.
@@ -246,8 +246,8 @@ fn a_round_whose_reviews_run_past_the_interval_polls_beside_them_and_starts_the_
         lines(&agents.join("order")).len() == 1
     });
     requested(&w, &[12, 13]);
-    // [schedule] interval_minutes passes, by whooper run's clock for the next poll, while PR 12's
-    // review runs: whooper run asks the round to check beside it, with no whooper check.
+    // [schedule] interval_minutes passes, by wooper run's clock for the next poll, while PR 12's
+    // review runs: wooper run asks the round to check beside it, with no wooper check.
     let next = w.state.join("next-check");
     assert!(next.exists());
     fs::write(
@@ -283,7 +283,7 @@ fn a_round_whose_reviews_run_past_the_interval_polls_beside_them_and_starts_the_
 
 #[test]
 fn a_paused_round_whose_reviews_run_past_the_interval_does_not_poll_beside_them() {
-    let w = Whooper::new();
+    let w = Wooper::new();
     let agents = w.root().join("agents");
     let gate = w.root().join("gate");
     fake_prs(&w, &[12, 13], 2, &gated(&agents, &gate));
@@ -315,8 +315,8 @@ fn a_paused_round_whose_reviews_run_past_the_interval_does_not_poll_beside_them(
 }
 
 #[test]
-fn whooper_run_starts_the_next_rounds_poll_an_interval_after_the_last_poll_started_not_ended() {
-    let w = Whooper::new();
+fn wooper_run_starts_the_next_rounds_poll_an_interval_after_the_last_poll_started_not_ended() {
+    let w = Wooper::new();
     let agents = w.root().join("agents");
     let gate = w.root().join("gate");
     fake_prs(&w, &[12], 1, &gated(&agents, &gate));
@@ -335,7 +335,7 @@ fn whooper_run_starts_the_next_rounds_poll_an_interval_after_the_last_poll_start
         round["ended_at"].as_i64().unwrap(),
     );
     assert!(ended - started >= 5, "{round}");
-    wait_for("whooper run to set the next round", || {
+    wait_for("wooper run to set the next round", || {
         w.state.join("next-round").exists()
     });
     let next: i64 = fs::read_to_string(w.state.join("next-round"))
@@ -343,6 +343,6 @@ fn whooper_run_starts_the_next_rounds_poll_an_interval_after_the_last_poll_start
         .trim()
         .parse()
         .unwrap();
-    // [schedule] interval_minutes is 15, from the round's start, give or take whooper run's start of it.
+    // [schedule] interval_minutes is 15, from the round's start, give or take wooper run's start of it.
     assert!((next - (started + 15 * 60)).abs() <= 3, "{next} {round}");
 }

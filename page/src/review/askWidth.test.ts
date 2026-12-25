@@ -31,7 +31,7 @@ describe("the Ask panel's width", () => {
     first.save(512.4);
     flush();
     expect(first.width()).toBe(512);
-    expect(storage.items.get("whooper.ask-width")).toBe("512");
+    expect(storage.items.get("wooper.ask-width")).toBe("512");
     expect(createAskWidth().width()).toBe(512);
   });
 
@@ -55,7 +55,7 @@ describe("the Ask panel's width", () => {
 
   it("shows a drag's width without keeping it, and starts at 420 for a stored width that is not a number", () => {
     const storage = memoryStorage();
-    storage.setItem("whooper.ask-width", "wide");
+    storage.setItem("wooper.ask-width", "wide");
     vi.stubGlobal("localStorage", storage);
     const width = createAskWidth();
     expect(width.width()).toBe(ASK_WIDTH.initial);

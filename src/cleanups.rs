@@ -1,18 +1,18 @@
 //! Failed cleanups: a teardown script that exits other than 0, or runs past LIMIT and is stopped, after
 //! a review's session or when an Ask conversation lets its folder go, leaves a record in
 //! <state>/cleanups/<id>.json: what ran, with which variables, in which checkout folder, why it failed,
-//! and its log. whooper status lists them (cleanups, with each log's last lines), and whooper processes
-//! under stuck, which the page's Processes tab shows, and its Clean up button runs `whooper cleanup <id>`: the script again with the
+//! and its log. wooper status lists them (cleanups, with each log's last lines), and wooper processes
+//! under stuck, which the page's Processes tab shows, and its Clean up button runs `wooper cleanup <id>`: the script again with the
 //! same variables once nothing holds the folder, which forgets the record when it succeeds. The script
 //! removes what the setup script started, such as containers, so one that failed leaves them running.
 //!
 //! A review that runs its repo's setup script on this Mac first leaves its teardown script pending
 //! for the session's checkout folder, in <state>/cleanups/pending/ (pending): what the script would
-//! run with, as such a record. It starts whooper cleanup --pending <folder> beside it, in a session of
+//! run with, as such a record. It starts wooper cleanup --pending <folder> beside it, in a session of
 //! its own, which a stop of the review doesn't reach (after_review), and forgets the pending script
-//! once its teardown script ran, failed or not. A review its round or whooper run kills (stop_tree's
+//! once its teardown script ran, failed or not. A review its round or wooper run kills (stop_tree's
 //! SIGKILL, 4 seconds after its TERM) cannot, so once its flock on the folder goes with its process,
-//! the waiting whooper cleanup --pending runs the teardown script itself, and what the setup script
+//! the waiting wooper cleanup --pending runs the teardown script itself, and what the setup script
 //! started, such as a container or a dev server, stops. A review that finds an earlier review's
 //! teardown script still pending for the folder it took, as when that process was killed too, runs it
 //! before its own setup script.
@@ -32,7 +32,7 @@ use crate::fsx::{self, Exit, Result};
 use crate::lock;
 use crate::proc::{self, Ended};
 
-/// How long a teardown script may run before Whooper stops it and records a failed cleanup, so a
+/// How long a teardown script may run before Wooper stops it and records a failed cleanup, so a
 /// script that hangs, such as a `docker compose down` that never returns, can't hold a round.
 pub const LIMIT: Duration = Duration::from_secs(10 * 60);
 
@@ -54,7 +54,7 @@ pub fn why(ended: Ended) -> Option<String> {
         Ended::Exited(0) => None,
         Ended::Exited(code) => Some(format!("exited {code}")),
         Ended::TimedOut => Some(format!(
-            "ran over {} minutes, so Whooper stopped it",
+            "ran over {} minutes, so Wooper stopped it",
             LIMIT.as_secs() / 60
         )),
         Ended::Stopped => Some("was stopped".into()),
@@ -125,7 +125,7 @@ fn env_of(entry: &Value) -> Vec<(String, String)> {
 /// The file that says the teardown script of the review holding checkout folder folder,
 /// <checkouts>/<owner>-<repo>/<n>, has yet to run, as a record of failed without why, from before
 /// the setup script starts until the teardown script ran: <state>/cleanups/pending/<owner>-<repo>-<n>.json.
-/// It is in Whooper's state, which no review's agent may write, and not in the checkout folder: the
+/// It is in Wooper's state, which no review's agent may write, and not in the checkout folder: the
 /// script it names runs after the review, beyond the agent's sandbox and deny rules.
 fn pending(folder: &Path) -> Option<PathBuf> {
     let top = folder.parent().map(fsx::name_of).unwrap_or_default();
@@ -157,7 +157,7 @@ pub fn unpend(folder: &Path) {
 
 /// The runs whose teardown script is pending in state, which the sweep keeps the PR locks of
 /// (clean::sweep): the script runs with the variables file in its review's lock's work/
-/// (WHOOPER_SETUP_ENV).
+/// (WOOPER_SETUP_ENV).
 pub fn pending_runs(state: &Path) -> HashSet<String> {
     fsx::entries(&state.join(DIR).join("pending"))
         .iter()
@@ -165,7 +165,7 @@ pub fn pending_runs(state: &Path) -> HashSet<String> {
         .collect()
 }
 
-/// The teardown scripts pending in state, each record's file with the record (pend), for whooper
+/// The teardown scripts pending in state, each record's file with the record (pend), for wooper
 /// processes.
 pub fn pending_list(state: &Path) -> Vec<(PathBuf, Value)> {
     fsx::entries(&state.join(DIR).join("pending"))
@@ -183,7 +183,7 @@ fn pending_run(folder: &Path) -> Option<String> {
 
 /// Runs the teardown script pending for folder, whose flock the caller holds, as run does, records
 /// it when it fails, and forgets it. Whether one was pending.
-pub fn run_pending(whooper: &config::Whooper, folder: &Path) -> bool {
+pub fn run_pending(wooper: &config::Wooper, folder: &Path) -> bool {
     let Some(entry) = pending(folder).and_then(|path| fsx::read_json(&path)) else {
         return false;
     };
@@ -192,7 +192,7 @@ pub fn run_pending(whooper: &config::Whooper, folder: &Path) -> bool {
         if let Some(parent) = log.parent() {
             let _ = fs::create_dir_all(parent);
         }
-        if let Some(why) = run(whooper, &script, &env_of(&entry), &log) {
+        if let Some(why) = run(wooper, &script, &env_of(&entry), &log) {
             save(entry, &why);
         }
     }
@@ -200,7 +200,7 @@ pub fn run_pending(whooper: &config::Whooper, folder: &Path) -> bool {
     true
 }
 
-/// Starts whooper cleanup --pending folder in a session of its own (proc::spawn_apart), for the
+/// Starts wooper cleanup --pending folder in a session of its own (proc::spawn_apart), for the
 /// teardown script a review just left pending in folder (after_review).
 pub fn watch(folder: &Path) {
     let args = [
@@ -210,7 +210,7 @@ pub fn watch(folder: &Path) {
     ];
     if let Err(e) = proc::spawn_apart(&args, Path::new("/dev/null")) {
         eprintln!(
-            "whooper-review: couldn't start whooper cleanup --pending {}, so a stop that kills the review leaves its teardown script for the next review of the folder: {e}",
+            "wooper-review: couldn't start wooper cleanup --pending {}, so a stop that kills the review leaves its teardown script for the next review of the folder: {e}",
             folder.display()
         );
     }
@@ -219,7 +219,7 @@ pub fn watch(folder: &Path) {
 /// How often after_review looks whether the review let its checkout folder go.
 const LOOK_EVERY: Duration = Duration::from_millis(250);
 
-/// whooper cleanup --pending <folder>: waits while the review whose teardown script is pending for
+/// wooper cleanup --pending <folder>: waits while the review whose teardown script is pending for
 /// folder holds the folder's flock, and once its process let the flock go, runs that teardown script
 /// if it is still the review's that is pending: a review that ran its teardown script, or handed the
 /// folder's services to a fix conversation, forgot it, and one a stop killed first did not. Ends as
@@ -233,7 +233,7 @@ fn after_review(folder: &Path) -> Result<()> {
     while pending_run(folder).as_ref() == Some(&run) {
         if let Some(_held) = lock::try_exclusive(folder)? {
             if pending_run(folder).as_ref() == Some(&run) {
-                run_pending(&config::Whooper::load()?, folder);
+                run_pending(&config::Wooper::load()?, folder);
             }
             break;
         }
@@ -276,7 +276,7 @@ pub fn list(state: &Path) -> Vec<Value> {
 /// Runs script with env, its output in log, for at most LIMIT, with the GitHub access a setup script
 /// gets (agent::github::seal); a stop doesn't cut it short. Why it failed, or None.
 pub fn run(
-    whooper: &config::Whooper,
+    wooper: &config::Wooper,
     script: &Path,
     env: &[(String, String)],
     log: &Path,
@@ -293,7 +293,7 @@ pub fn run(
         .stdin(Stdio::null())
         .stdout(out)
         .stderr(err);
-    crate::agent::github::seal(&mut command, whooper, None);
+    crate::agent::github::seal(&mut command, wooper, None);
     match eevee_os::process::spawn_in_session(&mut command) {
         Ok(mut child) => {
             let limits = eevee_os::process::Limits {
@@ -306,11 +306,11 @@ pub fn run(
     }
 }
 
-/// whooper cleanup <id> [--json]: runs the failed cleanup id's teardown script again, as it ran, once
+/// wooper cleanup <id> [--json]: runs the failed cleanup id's teardown script again, as it ran, once
 /// no review or ask holds its checkout folder; forgets it when the script succeeds, and otherwise saves
 /// why it failed again.
 pub fn cleanup(args: &[String]) -> Result<()> {
-    let usage = || Exit::new(1, "whooper-cleanup: usage: whooper cleanup <id> [--json]");
+    let usage = || Exit::new(1, "wooper-cleanup: usage: wooper cleanup <id> [--json]");
     let (id, json) = match args {
         [flag, folder] if flag == "--pending" => return after_review(Path::new(folder)),
         [id] => (id, false),
@@ -324,7 +324,7 @@ pub fn cleanup(args: &[String]) -> Result<()> {
     let Some(mut entry) = fsx::read_json(&path) else {
         return Err(Exit::new(
             1,
-            format!("whooper-cleanup: no failed cleanup {id}; whooper status lists them"),
+            format!("wooper-cleanup: no failed cleanup {id}; wooper status lists them"),
         ));
     };
     let field = |key: &str| entry[key].as_str().map(PathBuf::from);
@@ -332,10 +332,7 @@ pub fn cleanup(args: &[String]) -> Result<()> {
     else {
         return Err(Exit::new(
             1,
-            format!(
-                "whooper-cleanup: {} is not a failed cleanup",
-                path.display()
-            ),
+            format!("wooper-cleanup: {} is not a failed cleanup", path.display()),
         ));
     };
     let env = env_of(&entry);
@@ -347,7 +344,7 @@ pub fn cleanup(args: &[String]) -> Result<()> {
             return Err(Exit::new(
                 1,
                 format!(
-                    "whooper-cleanup: a review or ask uses {} now; try again once it ends",
+                    "wooper-cleanup: a review or ask uses {} now; try again once it ends",
                     folder.display()
                 ),
             ));
@@ -355,7 +352,7 @@ pub fn cleanup(args: &[String]) -> Result<()> {
         Err(e) => {
             return Err(Exit::new(
                 1,
-                format!("whooper-cleanup: {}: {e}", folder.display()),
+                format!("wooper-cleanup: {}: {e}", folder.display()),
             ));
         }
     };
@@ -367,16 +364,16 @@ pub fn cleanup(args: &[String]) -> Result<()> {
         return Err(Exit::new(
             1,
             format!(
-                "whooper-cleanup: a conversation's services run in {} now; try again once it ends",
+                "wooper-cleanup: a conversation's services run in {} now; try again once it ends",
                 folder.display()
             ),
         ));
     }
-    let whooper = config::Whooper::load()?;
+    let wooper = config::Wooper::load()?;
     if let Some(parent) = log.parent() {
         let _ = fs::create_dir_all(parent);
     }
-    match run(&whooper, &script, &env, &log) {
+    match run(&wooper, &script, &env, &log) {
         None => {
             forget(id);
             if json {
@@ -393,7 +390,7 @@ pub fn cleanup(args: &[String]) -> Result<()> {
             Err(Exit::new(
                 1,
                 format!(
-                    "whooper-cleanup: {} {why}; see {}",
+                    "wooper-cleanup: {} {why}; see {}",
                     script.display(),
                     log.display()
                 ),

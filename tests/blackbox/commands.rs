@@ -8,7 +8,7 @@ use serde_json::{Value, json};
 
 #[test]
 fn status_on_an_empty_state_folder_reports_no_reviews_and_no_round() {
-    let w = Whooper::new();
+    let w = Wooper::new();
     let status = w.status();
     assert_eq!(status["paused"], false);
     assert_eq!(status["reviews"], json!([]));
@@ -17,7 +17,7 @@ fn status_on_an_empty_state_folder_reports_no_reviews_and_no_round() {
 
 #[test]
 fn pause_and_resume_change_the_status() {
-    let w = Whooper::new();
+    let w = Wooper::new();
     w.ok(&["pause"]);
     assert_eq!(w.status()["paused"], true);
     w.ok(&["resume"]);
@@ -26,7 +26,7 @@ fn pause_and_resume_change_the_status() {
 
 #[test]
 fn a_config_whose_job_names_an_unknown_agent_fails() {
-    let w = Whooper::new();
+    let w = Wooper::new();
     w.set_config("poll = \"claude\"", "poll = \"gpt\"");
     let out = w.run(&["status"]);
     assert_eq!(out.status.code(), Some(1));
@@ -35,7 +35,7 @@ fn a_config_whose_job_names_an_unknown_agent_fails() {
 
 #[test]
 fn settings_get_fills_in_defaults_and_set_changes_only_its_line() {
-    let w = Whooper::new();
+    let w = Wooper::new();
     let got: Value = serde_json::from_str(&w.ok(&["settings", "get"])).unwrap();
     assert_eq!(got["poll"]["timeout_minutes"], 10);
     w.set_config("timeout_minutes = 45", "timeout_minutes = 45 # the limit");
@@ -53,7 +53,7 @@ fn settings_get_fills_in_defaults_and_set_changes_only_its_line() {
 
 #[test]
 fn show_prints_a_finished_review_and_refuses_an_unknown_run() {
-    let w = Whooper::new();
+    let w = Wooper::new();
     w.finished_run(
         "20310727T010246Z-12",
         "sample-org/plain-repo",
@@ -68,7 +68,7 @@ fn show_prints_a_finished_review_and_refuses_an_unknown_run() {
 
 #[test]
 fn show_lists_a_big_diffs_files_and_prints_the_parts_asked_for() {
-    let w = Whooper::new();
+    let w = Wooper::new();
     let id = "20310727T010246Z-12";
     let run = w.finished_run(
         id,
@@ -144,7 +144,7 @@ fn show_lists_a_big_diffs_files_and_prints_the_parts_asked_for() {
 
 #[test]
 fn draft_changes_are_recorded_and_submit_print_gives_a_fingerprint_expect_checks() {
-    let w = Whooper::new();
+    let w = Wooper::new();
     let id = "20310727T010246Z-12";
     w.finished_run(
         id,
@@ -176,7 +176,7 @@ fn draft_changes_are_recorded_and_submit_print_gives_a_fingerprint_expect_checks
 
 #[test]
 fn submit_refuses_a_mention_and_new_commits() {
-    let w = Whooper::new();
+    let w = Wooper::new();
     let id = "20310727T010246Z-12";
     w.finished_run(
         id,
@@ -203,7 +203,7 @@ fn submit_refuses_a_mention_and_new_commits() {
 
 #[test]
 fn park_done_and_remove_mark_a_pr_until_undone() {
-    let w = Whooper::new();
+    let w = Wooper::new();
     let id = "20310727T010246Z-12";
     let run = w.finished_run(
         id,
@@ -225,7 +225,7 @@ fn park_done_and_remove_mark_a_pr_until_undone() {
     }
 }
 
-fn poll_output(w: &Whooper, items: Vec<Value>) {
+fn poll_output(w: &Wooper, items: Vec<Value>) {
     fs::create_dir_all(w.state.join("poll")).unwrap();
     fs::write(
         w.state.join("poll/20310727T010000Z.json"),
@@ -234,7 +234,7 @@ fn poll_output(w: &Whooper, items: Vec<Value>) {
     .unwrap();
 }
 
-fn selected(w: &Whooper) -> (Vec<Value>, String) {
+fn selected(w: &Wooper) -> (Vec<Value>, String) {
     let out = w.run(&["select"]);
     assert!(
         out.status.success(),
@@ -250,7 +250,7 @@ fn selected(w: &Whooper) -> (Vec<Value>, String) {
 
 #[test]
 fn select_drops_handled_work_and_repos_without_a_table() {
-    let w = Whooper::new();
+    let w = Wooper::new();
     let done = work_item("sample-org/plain-repo", 1, &"1".repeat(40));
     let fresh = work_item("sample-org/plain-repo", 2, &"2".repeat(40));
     let unknown = work_item("other-org/repo", 3, &"3".repeat(40));
@@ -276,7 +276,7 @@ fn select_drops_handled_work_and_repos_without_a_table() {
 
 #[test]
 fn select_fails_a_running_record_no_live_review_holds_and_retries_it() {
-    let w = Whooper::new();
+    let w = Wooper::new();
     let item = work_item("sample-org/plain-repo", 1, &"1".repeat(40));
     let record = w
         .state
@@ -297,7 +297,7 @@ fn select_fails_a_running_record_no_live_review_holds_and_retries_it() {
 
 #[test]
 fn select_drops_a_listed_pr_github_reported_merged_and_takes_it_off_the_list() {
-    let w = Whooper::new();
+    let w = Wooper::new();
     poll_output(&w, vec![]);
     let listed = work_item("sample-org/plain-repo", 5, &"5".repeat(40));
     fs::create_dir_all(w.state.join("rechecks")).unwrap();
@@ -324,7 +324,7 @@ fn select_drops_a_listed_pr_github_reported_merged_and_takes_it_off_the_list() {
 
 #[test]
 fn rerun_queues_the_pr_at_its_head_now() {
-    let w = Whooper::new();
+    let w = Wooper::new();
     let id = "20310727T010246Z-12";
     w.finished_run(
         id,
@@ -342,12 +342,12 @@ fn rerun_queues_the_pr_at_its_head_now() {
 }
 
 #[test]
-fn the_manifest_names_only_bin_whooper_and_files_in_the_checkout() {
+fn the_manifest_names_only_bin_wooper_and_files_in_the_checkout() {
     let root = std::path::Path::new(env!("CARGO_MANIFEST_DIR"));
     let manifest = read_json(&root.join("prompting-time-plugin.json"));
-    assert_eq!(manifest["start"], json!(["bin/whooper", "run"]));
+    assert_eq!(manifest["start"], json!(["bin/wooper", "run"]));
     for action in manifest["actions"].as_array().unwrap() {
-        assert_eq!(action["command"][0], "bin/whooper");
+        assert_eq!(action["command"][0], "bin/wooper");
         // The actions that write to GitHub, and the answer to an approval a review's agent asks
         // for, which lets the agent run the call, and only they, ask the user to confirm first.
         let confirms = matches!(
@@ -378,7 +378,7 @@ fn the_manifest_names_only_bin_whooper_and_files_in_the_checkout() {
 }
 
 #[test]
-fn the_manifest_declares_the_groups_and_row_actions_whooper_status_uses() {
+fn the_manifest_declares_the_groups_and_row_actions_wooper_status_uses() {
     let root = std::path::Path::new(env!("CARGO_MANIFEST_DIR"));
     let manifest = read_json(&root.join("prompting-time-plugin.json"));
     let status = &manifest["status"];
@@ -416,8 +416,8 @@ fn the_manifest_declares_the_groups_and_row_actions_whooper_status_uses() {
     }
     // Each blocker's action is one the manifest declares.
     assert!(names.contains(&"check"));
-    // Each action's command is one bin/whooper takes.
-    let w = Whooper::new();
+    // Each action's command is one bin/wooper takes.
+    let w = Wooper::new();
     for action in actions {
         let command: Vec<&str> = action["command"].as_array().unwrap()[1..]
             .iter()
@@ -449,7 +449,7 @@ fn each_agents_cli_is_needed_only_when_a_job_runs_on_it_and_the_page_speaks_the_
     assert_eq!(conditional, [&programs[..], &agents[..]].concat());
     // settings get prints runs_on, the CLI each job runs on, and programs, the Slack poll's with
     // [slack], which the manifest's only_when reads.
-    let w = Whooper::new();
+    let w = Wooper::new();
     w.set_config("poll = \"claude\"", "poll = \"codex\"");
     let settings: Value = serde_json::from_str(&w.ok(&["settings", "get"])).unwrap();
     assert_eq!(
@@ -471,7 +471,7 @@ fn each_agents_cli_is_needed_only_when_a_job_runs_on_it_and_the_page_speaks_the_
 
 #[test]
 fn select_starts_what_the_user_asked_for_then_github_requests_then_the_recheck_list_then_slack() {
-    let w = Whooper::new();
+    let w = Wooper::new();
     let head = |n: i64| format!("{n:0>40}");
     let item = |pr: i64, source: &str| {
         let mut item = work_item("sample-org/plain-repo", pr, &head(pr));
@@ -504,7 +504,7 @@ fn select_starts_what_the_user_asked_for_then_github_requests_then_the_recheck_l
         r#"{"status": "retry", "failures": 0, "started_at": "2031-07-27T01:00:00+00:00"}"#,
     )
     .unwrap();
-    // The recheck list: a whooper request's stack of #6 then #5, which the list holds by number, and
+    // The recheck list: a wooper request's stack of #6 then #5, which the list holds by number, and
     // a failed Slack ask's retry.
     let stack = json!({"size": 2, "prs": [{"repo": "sample-org/plain-repo", "pr": 6},
                                           {"repo": "sample-org/plain-repo", "pr": 5}]});
@@ -538,8 +538,8 @@ fn select_starts_what_the_user_asked_for_then_github_requests_then_the_recheck_l
 }
 
 #[test]
-fn check_overview_prints_each_part_whooper_would_change_and_fails_until_none_is_left() {
-    let w = Whooper::new();
+fn check_overview_prints_each_part_wooper_would_change_and_fails_until_none_is_left() {
+    let w = Wooper::new();
     let run = w.root().join("run");
     fs::create_dir_all(&run).unwrap();
     // Two hunks of app.go: lines 1 to 3 and 10 to 12 in the head.
@@ -562,9 +562,9 @@ fn check_overview_prints_each_part_whooper_would_change_and_fails_until_none_is_
     assert_eq!(out.status.code(), Some(1));
     assert_eq!(
         String::from_utf8_lossy(&out.stdout),
-        "Whooper would change 2 parts of the overview. Fix each in the file, then run this again:\n\
-         - places[0] (place “The new lines”): its lines 2–11 span 2 changes in the diff (1–3 and 10–12), so the walkthrough shows 2–3. Whooper trimmed it.\n\
-         - layers[0].ranges[0] (layer range “App”): its lines 1–12 of app.go span 2 changes in the diff (1–3 and 10–12), so the walkthrough shows 1–3 and 10–12. Whooper split it.\n"
+        "Wooper would change 2 parts of the overview. Fix each in the file, then run this again:\n\
+         - places[0] (place “The new lines”): its lines 2–11 span 2 changes in the diff (1–3 and 10–12), so the walkthrough shows 2–3. Wooper trimmed it.\n\
+         - layers[0].ranges[0] (layer range “App”): its lines 1–12 of app.go span 2 changes in the diff (1–3 and 10–12), so the walkthrough shows 1–3 and 10–12. Wooper split it.\n"
     );
     // With lines inside one hunk each, it passes, given the file or its run directory; it changes
     // nothing in the run directory.
@@ -590,25 +590,25 @@ fn check_overview_prints_each_part_whooper_would_change_and_fails_until_none_is_
         .collect();
     names.sort();
     assert_eq!(names, ["diff.patch", "overview.json"]);
-    // An overview Whooper would drop whole says why.
+    // An overview Wooper would drop whole says why.
     overview.as_object_mut().unwrap().remove("layers");
     write(&overview);
     let out = check(&run);
     assert_eq!(out.status.code(), Some(1));
     assert_eq!(
         String::from_utf8_lossy(&out.stdout),
-        "Whooper would drop the whole overview: overview lacks layers. Fix it, then run this again.\n"
+        "Wooper would drop the whole overview: overview lacks layers. Fix it, then run this again.\n"
     );
     fs::write(run.join("overview.json"), r#"{"summary": "s""#).unwrap();
     let out = check(&run);
     assert_eq!(out.status.code(), Some(1));
     assert!(
         String::from_utf8_lossy(&out.stdout)
-            .starts_with("Whooper would drop the whole overview: overview.json is not JSON: ")
+            .starts_with("Wooper would drop the whole overview: overview.json is not JSON: ")
     );
     // Without the overview, or without the diff beside it, it says what is missing.
     fs::remove_file(run.join("overview.json")).unwrap();
     let out = check(&run);
     assert_eq!(out.status.code(), Some(1));
-    assert!(String::from_utf8_lossy(&out.stderr).starts_with("whooper-check-overview: no "));
+    assert!(String::from_utf8_lossy(&out.stderr).starts_with("wooper-check-overview: no "));
 }

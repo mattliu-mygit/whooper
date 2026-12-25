@@ -3,7 +3,7 @@ import type { Review } from "../protocol";
 
 /**
  * The views of a review beyond its walkthrough. Each adds a short summary where its question comes up
- * in the walkthrough, and only when Whooper printed data for it in this review. The Views menu lists
+ * in the walkthrough, and only when Wooper printed data for it in this review. The Views menu lists
  * every view, saying when one has nothing for this review, except one marked `onlyWithData`, which it
  * lists only for a review that has its data.
  */

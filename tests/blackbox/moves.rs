@@ -1,4 +1,4 @@
-//! Black-box tests of whooper done and remove, which hold a PR at one head, unlike park: a review
+//! Black-box tests of wooper done and remove, which hold a PR at one head, unlike park: a review
 //! marked done sits in Done and waits on no one, and one removed leaves the lists, until new commits
 //! bring the PR back. The PR lives in a local origin (rebases::Rebases), and the helpers come from
 //! follow_ups.rs.

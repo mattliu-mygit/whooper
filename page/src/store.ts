@@ -31,7 +31,7 @@ import {
   type StatusReview,
   type RoundStep,
   type ThreadReply,
-  type WhooperStatus,
+  type WooperStatus,
 } from "./protocol";
 import type { FeedbackState } from "solid-ditto";
 import { keepSame } from "./same";
@@ -53,8 +53,8 @@ export type Place =
   | { kind: "cause"; cause: string }
   | null;
 
-/** The place a route names: / for the reviews, which Prompting Time opens from Whooper's name, /past,
- * /causes, /processes, and /settings for the page's other tabs, and the routes of whooper-status's
+/** The place a route names: / for the reviews, which Prompting Time opens from Wooper's name, /past,
+ * /causes, /processes, and /settings for the page's other tabs, and the routes of wooper-status's
  * items and blockers; null for any other route. */
 export function placeOf(route: string | null): Place {
   if (route === "/") return { kind: "home" };
@@ -74,7 +74,7 @@ export type Span = "today" | "week" | "month" | "all";
 /** The days each span covers, today among them; all time has none. */
 const SPAN_DAYS: Record<Span, number | null> = { today: 1, week: 7, month: 30, all: null };
 
-/** The start of span's first day at midnight here, as whooper-reviews' --since takes it, or null for all time. */
+/** The start of span's first day at midnight here, as wooper-reviews' --since takes it, or null for all time. */
 export function sinceOf(span: Span, now = new Date()): string | null {
   const days = SPAN_DAYS[span];
   return days === null ? null : new Date(now.getFullYear(), now.getMonth(), now.getDate() - (days - 1)).toISOString();
@@ -83,14 +83,14 @@ export function sinceOf(span: Span, now = new Date()): string | null {
 export interface PageState {
   /** The route Prompting Time opened, or the page moved to since, or null until it opens one. */
   route: string | null;
-  /** What whooper-status printed last, or null before the first read. */
-  status: WhooperStatus | null;
-  /** What whooper processes printed last, which the Processes tab reads while it shows, or null
+  /** What wooper-status printed last, or null before the first read. */
+  status: WooperStatus | null;
+  /** What wooper processes printed last, which the Processes tab reads while it shows, or null
    * before its first read. */
   processes: Processes | null;
   /** How far back the lists go; today until the user picks another span. */
   span: Span;
-  /** What whooper-reviews printed for listedSpan, or null before the first read. */
+  /** What wooper-reviews printed for listedSpan, or null before the first read. */
   listed: ReviewList | null;
   /** The span listed holds, which the lists' counts name: it trails span while the read of a span the
    * user just picked runs, so the rows of the span before stay until the new ones arrive. */
@@ -102,7 +102,7 @@ export interface PageState {
   pastFor: { span: Span; query: string } | null;
   /** Whether a read of Past reviews runs: the first page's or a next page's. */
   pastReading: boolean;
-  /** What whooper-show printed for the open review, or null while it is read. */
+  /** What wooper-show printed for the open review, or null while it is read. */
   shown: Shown | null;
   /** Every review of the open review's PR, or of its checkout's branch for local work, newest first, as
    * `show-review <run> --versions` printed them for run, or null before the first read. */
@@ -118,7 +118,7 @@ export interface PageState {
    * on …" or "Discarded. …", which the Submit bar and the decision bar show once the box or the card is
    * gone; null before one. */
   draftsSaid: string | null;
-  /** The runs whose submit the user confirmed and whooper-submit still posts, whose rows say
+  /** The runs whose submit the user confirmed and wooper-submit still posts, whose rows say
    * "Sending…". */
   sending: string[];
   /** The last submit that failed after the user confirmed it and the page went back to the list:
@@ -134,7 +134,7 @@ export interface PageState {
 
 export type PageStore = ReturnType<typeof createPageStore>;
 
-/** What whooper ask --json prints when it starts an Ask conversation on eevee-chat, as it does for
+/** What wooper ask --json prints when it starts an Ask conversation on eevee-chat, as it does for
  * every conversation the user starts: the chat's id (the state it prints too goes unread; the
  * review's chats are read again). */
 export interface StartedChat {
@@ -142,7 +142,7 @@ export interface StartedChat {
 }
 
 /** What AgentChat calls for one Ask conversation (store.chat), each a promise that rejects with why
- * Whooper refused. */
+ * Wooper refused. */
 export interface AskChatActions {
   send(text: string): Promise<void>;
   steer(message: { text: string } | { queued: string }): Promise<void>;
@@ -158,7 +158,7 @@ export interface AskChatActions {
 /** What one call of an action printed for run `id`, or the host's error message when it failed. */
 export type Outcome = { id: string; printed: string; error?: undefined } | { id: string; printed?: undefined; error: string };
 
-/** The review whose findings the diff draws, from what whooper-show printed, or null for a review that
+/** The review whose findings the diff draws, from what wooper-show printed, or null for a review that
  * runs, waits, or failed, which has none; for a review with several sessions, with the overview of
  * session, when the user switched to one (withSession). */
 function reviewOf(shown: Shown, session?: number): Review | null {
@@ -210,7 +210,7 @@ export function droppedComments(review: Review): DroppedComment[] {
 export const isMessage = (id: string) => id === "m" || id.endsWith("-m");
 
 /** How the page names item id: "your comment c1" and "your review message" from before rounds, "your
- * round 1 comment c2" and "your round 2 review message" since, as whooper-submit does. */
+ * round 1 comment c2" and "your round 2 review message" since, as wooper-submit does. */
 export function itemName(id: string): string {
   const match = /^r(\d+)-(.+)$/.exec(id);
   const [round, rest] = match ? [match[1], match[2]] : [null, id];
@@ -226,15 +226,15 @@ export function threadReplies(review: Review): ThreadReply[] {
 }
 
 /** The IDs of the candidates the review left out, and of the drafts carried in from the PR's previous
- * review that Whooper started left out, that the user hasn't included or left out since: the drafts
- * don't name them. The page counts these as "left out by Whooper", apart from the user's. */
-export function leftOutByWhooper(review: Review): string[] {
+ * review that Wooper started left out, that the user hasn't included or left out since: the drafts
+ * don't name them. The page counts these as "left out by Wooper", apart from the user's. */
+export function leftOutByWooper(review: Review): string[] {
   return [...droppedComments(review), ...(review.drafts.comments ?? []).filter((c) => c.carried)]
     .filter((d) => review.drafts.findings[d.id] === undefined)
     .map((d) => d.id);
 }
 
-/** Why Whooper started draft `id` left out, while the user hasn't included or left it out: the
+/** Why Wooper started draft `id` left out, while the user hasn't included or left it out: the
  * review's reason for a candidate it left out, or for a carried draft, the review's "Fixed in …" or
  * "line gone — check placement". Undefined for any other draft. */
 export function whyLeftOut(review: Review, id: string): string | undefined {
@@ -248,13 +248,13 @@ export function droppedComment(review: Review, id: string): DroppedComment | und
 }
 
 /** The kind of finding a comment's text posts as, from its label: issue, question, evidence, or nit,
- * and for any other label, or none, which whooper-submit posts as a suggestion, other. */
+ * and for any other label, or none, which wooper-submit posts as a suggestion, other. */
 export function labelKind(text: string): Finding["kind"] {
   const label = commentLabel(text);
   return label === "issue" ? "caller_visible_bug" : label === "question" || label === "evidence" || label === "nit" ? label : "other";
 }
 
-/** whooper draft's arguments for change on run `id`. */
+/** wooper draft's arguments for change on run `id`. */
 function draftArgs(id: string, change: DraftChange): string[] {
   const args = [id, change.op];
   if ("finding" in change) args.push(change.finding);
@@ -267,7 +267,7 @@ function draftArgs(id: string, change: DraftChange): string[] {
 }
 
 /** How many drafts the review carried in from the PR's earlier reviews still apply: each carried
- * comment the drafts include, as whooper status counts them in carried_drafts (src/carried.rs). */
+ * comment the drafts include, as wooper status counts them in carried_drafts (src/carried.rs). */
 export function carriedApply(review: Review): number {
   return (review.drafts.comments ?? []).filter((c) => c.carried && review.drafts.findings[c.id]?.included).length;
 }
@@ -299,14 +299,14 @@ export function countedDrafts(review: Review): Finding[] {
   return [...dropped, ...replies, ...carried];
 }
 
-/** Whether Whooper judges the review safe to approve: whooper-show's safe_to_approve, as of the page's
+/** Whether Wooper judges the review safe to approve: wooper-show's safe_to_approve, as of the page's
  * last read of the review, and since then no draft countedDrafts counts argues against it, as including
  * one changes only the drafts, which the page reads alone. */
 export function safeToApprove(shown: Pick<Shown, "safe_to_approve"> | null, review: Review): boolean {
   return !!shown?.safe_to_approve && !countedDrafts(review).some((f) => f.kind !== "nit");
 }
 
-/** The IDs of the comments whose fixes whooper submit --with-fixes pushes, as fixes::included in
+/** The IDs of the comments whose fixes wooper submit --with-fixes pushes, as fixes::included in
  * src/fixes.rs picks them: fixed, with a patch, the fix included (fixIncluded) by the drafts, which
  * the page reads apart from the fixes, and the comment included too. */
 export function includedFixes(review: Review): string[] {
@@ -316,7 +316,7 @@ export function includedFixes(review: Review): string[] {
     .map(([id]) => id);
 }
 
-/** The IDs of the comments whooper fixes would fix, as fixes::wanted in src/fixes.rs picks them from
+/** The IDs of the comments wooper fixes would fix, as fixes::wanted in src/fixes.rs picks them from
  * draft_comments in src/submit.rs: included, not a question or a request for evidence by its text's
  * label, else its kind's, and with no fix, or one that isn't fixed or is stale. */
 export function wantedFixes(review: Review): string[] {
@@ -340,7 +340,7 @@ function asFinding(d: DroppedComment): Finding {
   return { id: d.id, path: d.path, line: d.line ?? 0, side: d.side, in_diff: d.in_diff, title: d.title, draft: d.body, kind: "dropped" };
 }
 
-/** The review's draft comments: Whooper's findings, the candidates the review left out, as findings of
+/** The review's draft comments: Wooper's findings, the candidates the review left out, as findings of
  * kind dropped, then the comments the user added on lines of the diff, as findings of kind comment,
  * which DraftThread and the walkthrough show the same way. */
 export function draftFindings(review: Review): Finding[] {
@@ -354,7 +354,7 @@ function asAdded(c: AddedComment): Finding {
   return { id: c.id, path: c.path, line: c.line ?? 0, side: c.side, in_diff: c.line !== null, title, draft: c.text, kind: "comment" };
 }
 
-/** The comment added as `id`, the user's or an Ask answer's, or undefined for Whooper's finding. */
+/** The comment added as `id`, the user's or an Ask answer's, or undefined for Wooper's finding. */
 export function addedComment(review: Review, id: string): AddedComment | undefined {
   return (review.drafts.comments ?? []).find((c) => c.id === id);
 }
@@ -371,14 +371,14 @@ export const message = (error: unknown) => (error instanceof Error ? error.messa
  * calls at once, and the user's actions go at once beside the reads. */
 export const READS_AT_ONCE = 6;
 
-/** How long Start keeps running whooper check after Prompting Time started whooper-run, every
- * START_RETRY_MS, while whooper check says whooper run is not running: whooper-run takes run.lock
+/** How long Start keeps running wooper check after Prompting Time started wooper-run, every
+ * START_RETRY_MS, while wooper check says wooper run is not running: wooper-run takes run.lock
  * within moments of starting, and one that stops at once, as on a bad config, never does. */
 export const START_UP_MS = 10_000;
 const START_RETRY_MS = 250;
 
-/** Whether a call failed because whooper-run isn't running, as whooper check fails without it. */
-export const notRunning = (error: unknown) => message(error).includes("whooper run is not running");
+/** Whether a call failed because wooper-run isn't running, as wooper check fails without it. */
+export const notRunning = (error: unknown) => message(error).includes("wooper run is not running");
 /** How long after the page's check of a review's PR head another may start, as the review opens again
  * or the page gets the focus back. */
 export const HEAD_CHECK_MS = 60_000;
@@ -388,28 +388,28 @@ export const HEAD_CHECK_MS = 60_000;
  * can take seconds. */
 export const GATHER_MS = 300;
 
-/** How many Past reviews a page of whooper reviews --past holds, the most a read of the pages the page
+/** How many Past reviews a page of wooper reviews --past holds, the most a read of the pages the page
  * holds asks for again, and how long after the last keystroke in its search box the page searches. */
 export const PAST_PAGE = 50;
 export const PAST_MAX = 500;
 export const PAST_SEARCH_MS = 250;
 /** How many times a read runs before the page says why it failed, and how long it waits between
- * them, since a read may fail for a moment, as when Whooper's status meets a review rewriting a file. */
+ * them, since a read may fail for a moment, as when Wooper's status meets a review rewriting a file. */
 export const READ_TRIES = 3;
 export const READ_RETRY_MS = 1000;
 
-/** The files in Whooper's state folder that no read prints anything from: what a running review's
+/** The files in Wooper's state folder that no read prints anything from: what a running review's
  * agent writes as it works (its transcript, output logs, and prompt), the review's log
  * and its steps' logs, the clones and temporary files of a review in head/, base/, and tmp/ (and a
  * session's in sessions/<n>/tmp/, where its agent's tests and package caches write), a review
- * lock's work folder, and Whooper's own logs; the open review's steps, activity.jsonl, and setup.log
+ * lock's work folder, and Wooper's own logs; the open review's steps, activity.jsonl, and setup.log
  * read alone (ACTIVITY), and the chats (CHAT_CHANGED). They change many times a second while reviews
  * run, so the page reads nothing again for them. */
 export const UNREAD =
   /^chats\/|^runs\/[^/]+\/((head|base|tmp|sessions\/[^/]+\/tmp)(\/|$)|(log\.md|setup\.log|teardown\.log|fetch\.log|activity\.jsonl)$|(.*\/)?([^/]*\.)?(transcript\.jsonl?|stdout\.log|stderr\.log|prompt\.md)$|captures\/\d+\/boxes\.json$)|^locks\/[^/]+\/work(\/|$)|^[^/]+\.log$/;
 
 /** A chat of an Ask conversation on eevee-chat as its host writes it, chats/<id>/chat.json or
- * items.jsonl in Whooper's state folder, a few times a second while its agent works. Its path names no
+ * items.jsonl in Wooper's state folder, a few times a second while its agent works. Its path names no
  * review, so the page reads the open review's chats alone, at once, when that review has chats. The
  * chats' other files, such as the session's transcript, are UNREAD. */
 export const CHAT_CHANGED = /^chats\/[0-9a-f]{32}\/\.?(chat\.json|items\.jsonl)(\.[^/]*)?$/;
@@ -428,10 +428,10 @@ const same = <T>(before: T, next: T) => {
 };
 
 /**
- * The page's state, read from Whooper through the host with page protocol 2: each read and change
+ * The page's state, read from Wooper through the host with page protocol 2: each read and change
  * calls one of the manifest's actions and returns a promise that settles with what it printed, or
  * rejects with the host's error message. The page shows the route Prompting Time opens, and reads
- * again when files in Whooper's state folder change.
+ * again when files in Wooper's state folder change.
  */
 /** Where a move in the queue puts a review (PageStore.moveQueued): before another PR's review, or at
  * the bottom of the queue for null, or after another PR's review; each PR as owner/repo#123. */
@@ -530,7 +530,7 @@ export function createPageStore(link: HostLink) {
 
   const readStatus = async () => {
     try {
-      const status = (await retried(() => read("status"))) as WhooperStatus | null;
+      const status = (await retried(() => read("status"))) as WooperStatus | null;
       // A read that finds what the page shows changes nothing, so no list draws again.
       if (status && !same(state.status, status))
         setState((s) => {
@@ -543,7 +543,7 @@ export function createPageStore(link: HostLink) {
     }
   };
 
-  /** Reads what whooper processes lists, for the Processes tab, which reads it as it opens and again
+  /** Reads what wooper processes lists, for the Processes tab, which reads it as it opens and again
    * for each change of files while it shows. */
   const readProcesses = async () => {
     try {
@@ -584,18 +584,18 @@ export function createPageStore(link: HostLink) {
     }
   }
 
-  // The moves in the queue the page sent, how many wait for Whooper's answer, and the chain that sends
-  // them one after another, so Whooper applies them in the order the user made them.
+  // The moves in the queue the page sent, how many wait for Wooper's answer, and the chain that sends
+  // them one after another, so Wooper applies them in the order the user made them.
   let movesSent = 0;
   let moving = 0;
   let moveChain: Promise<unknown> = Promise.resolve();
   /**
    * Moves pr's waiting review, owner/repo#123, to `to`: before another PR's review, to the bottom of
    * the queue for before null, or after another PR's review. The list shows it at once, in the running
-   * round when `to` is next to a review of that round and pr's waits for a later one, as Whooper pulls
-   * it in; then whooper queue move saves it, after the moves sent before it. A move that fails puts the
+   * round when `to` is next to a review of that round and pr's waits for a later one, as Wooper pulls
+   * it in; then wooper queue move saves it, after the moves sent before it. A move that fails puts the
    * list's queue back as it was before it, unless a later move changed it since, and rejects with why;
-   * the lists read again once the last move ends, which gives Whooper's queue.
+   * the lists read again once the last move ends, which gives Wooper's queue.
    */
   function moveQueued(pr: string, to: QueueTo): Promise<void> {
     const was = state.listed ? (snapshot(state.listed) as ReviewList) : null;
@@ -635,7 +635,7 @@ export function createPageStore(link: HostLink) {
       });
   }
 
-  /** Reads Whooper's status and the lists' reviews again, as after anything that may change them. */
+  /** Reads Wooper's status and the lists' reviews again, as after anything that may change them. */
   function readLists() {
     void readStatus();
     void readReviews();
@@ -689,14 +689,14 @@ export function createPageStore(link: HostLink) {
     }
   }
 
-  // The runs whose PR details whooper details reads now, for the page's Refresh or on its own.
+  // The runs whose PR details wooper details reads now, for the page's Refresh or on its own.
   const [detailsReads, setDetailsReads] = createSignal<readonly string[]>([]);
   // The conversation a job the user just started asks the Ask panel to show, such as the fix agent's.
   const [chatToShow, setChatToShow] = createSignal<{ chat: string } | null>(null);
   // The runs whose PR details the page read on its own as it opened them, each once a page load.
   const detailsOnOpen = new Set<string>();
 
-  /** Reads run `id`'s PR details from GitHub with whooper details, which saves them in its run folder,
+  /** Reads run `id`'s PR details from GitHub with wooper details, which saves them in its run folder,
    * then reads the review again for them. */
   async function readDetails(id: string) {
     setDetailsReads((ids) => [...ids, id]);
@@ -708,7 +708,7 @@ export function createPageStore(link: HostLink) {
     await readReview(id);
   }
 
-  // The page's own checks of a review's PR head (whooper sync --run): when each run's last check
+  // The page's own checks of a review's PR head (wooper sync --run): when each run's last check
   // started, which spaces them out, the runs one runs for now, and when each run's last check that read
   // GitHub ended, which the new-commits line says as "checked just now".
   const headTried = new Map<string, number>();
@@ -716,7 +716,7 @@ export function createPageStore(link: HostLink) {
   const [headChecked, setHeadChecked] = createSignal<Readonly<Record<string, number>>>({});
 
   /**
-   * Reads run `id`'s PR head from GitHub now with whooper sync --run, which saves it as a sync would and
+   * Reads run `id`'s PR head from GitHub now with wooper sync --run, which saves it as a sync would and
    * fetches a moved head, so the review's new-commits line and what the commits change are as of now,
    * not of the last sync, up to 15 minutes old. One check of a run runs at a time, and another starts
    * only HEAD_CHECK_MS after the last started. It holds no button; once it read GitHub, the status and
@@ -749,7 +749,7 @@ export function createPageStore(link: HostLink) {
   window.addEventListener("focus", onFocus);
 
   /** Reads the open review, again once it shows, when it waits while the user types (whenNotTyping);
-   * what arrives after the user opened another route is dropped. A review whose PR details Whooper
+   * what arrives after the user opened another route is dropped. A review whose PR details Wooper
    * never read, such as one a sync couldn't read, gets them read once, so its description shows its
    * images within seconds; the PR tab's Refresh reads them again, and says why when that fails. */
   // The reviews whose files' grammars the page warmed, once each.
@@ -792,7 +792,7 @@ export function createPageStore(link: HostLink) {
     }
   }
 
-  /** Reads every review of the open review's PR (whooper show --versions), which the version menu
+  /** Reads every review of the open review's PR (wooper show --versions), which the version menu
    * numbers and the page reads the open review's hold, PR head, and queued review from: they change
    * outside its run folder, so it reads them again on every change of files, as it does the lists. */
   async function readVersions(id: string) {
@@ -867,7 +867,7 @@ export function createPageStore(link: HostLink) {
   }
 
   /**
-   * Reads only the open review's chats, as whooper show --asks lists them, for a turn that streams
+   * Reads only the open review's chats, as wooper show --asks lists them, for a turn that streams
    * in: the whole review takes a second to read, and a chat changes a few times a second while its
    * agent works. It shows at once, even while the user types in a box: only the Ask panel's chat
    * grows, which moves no box, as the panel's message box sits below its conversation and the review
@@ -891,7 +891,7 @@ export function createPageStore(link: HostLink) {
   // Each chat's items the page holds since the reader asked for items before its newest window
   // (loadOlderChat), by the chat's id, which every read of the chat's newest window keeps in front.
   const heldChats = new Map<string, Held>();
-  /** chats, each its newest window as Whooper read it, with the older items the page holds in front. */
+  /** chats, each its newest window as Wooper read it, with the older items the page holds in front. */
   function withOlder(chats: AskChat[]): AskChat[] {
     return chats.map((chat) => {
       const held = heldChats.get(chat.id);
@@ -926,10 +926,10 @@ export function createPageStore(link: HostLink) {
   // The review whose Steps view shows (watchSteps), whose steps the page reads though it ended.
   let stepsShown: string | null = null;
   /** Whether the open review's steps are read as activity.jsonl or setup.log change: while it runs or
-   * once it failed, which whooper show lists them for, and while its Steps view shows. */
+   * once it failed, which wooper show lists them for, and while its Steps view shows. */
   const followsSteps = (id: string) => stepsShown === id || (state.shown?.run_id === id && state.shown.outcome !== "reviewed" && state.shown.outcome !== "not_reviewed");
 
-  /** Reads only the open review's steps and the end of its setup.log, as whooper show --activity
+  /** Reads only the open review's steps and the end of its setup.log, as wooper show --activity
    * lists them, as a running review's steps grow: the whole review takes a second to read. */
   async function readActivity(id: string) {
     if (openRun() !== id) return;
@@ -947,7 +947,7 @@ export function createPageStore(link: HostLink) {
     }
   }
 
-  /** Starts whooper swarm's agents on the open review, each an ask that tries to break the PR from one
+  /** Starts wooper swarm's agents on the open review, each an ask that tries to break the PR from one
    * angle, then reads the asks again, so their conversations show; resolves with the asks it started. */
   async function startSwarm(): Promise<SwarmStarted> {
     const id = runId();
@@ -958,7 +958,7 @@ export function createPageStore(link: HostLink) {
     }
   }
 
-  /** Starts whooper fixes on the open review, an agent that fixes the included comments with no fix
+  /** Starts wooper fixes on the open review, an agent that fixes the included comments with no fix
    * yet, then reads the review and its chats again, so the fix job and its chat show; resolves with what it
    * started. */
   async function startFixes(): Promise<FixesStarted> {
@@ -975,7 +975,7 @@ export function createPageStore(link: HostLink) {
     }
   }
 
-  /** Starts whooper capture on the open review, an agent that shows what the change does by running
+  /** Starts wooper capture on the open review, an agent that shows what the change does by running
    * it, then reads the review and its chats again, so the capture and its chat show; resolves with what it
    * started. */
   async function startCapture(): Promise<CaptureStarted> {
@@ -997,7 +997,7 @@ export function createPageStore(link: HostLink) {
         if (state.review?.run_id === id && !same(state.review.drafts, drafts)) setDrafts(id, drafts);
       });
     } catch {
-      // whooper-show reads the drafts again on the next change.
+      // wooper-show reads the drafts again on the next change.
     }
   }
 
@@ -1053,7 +1053,7 @@ export function createPageStore(link: HostLink) {
   // drop what the first saved, and a reply that came back out of order would draw older drafts.
   const draftWrites = new Map<string, Promise<Drafts | null>>();
 
-  /** Runs whooper draft on run `id` once the run's writes before it end, with the change `make` builds
+  /** Runs wooper draft on run `id` once the run's writes before it end, with the change `make` builds
    * from the drafts the last of them printed, or from the drafts the page shows when none runs (null
    * once another review is open); draws
    * and resolves with the drafts it prints. A write that failed leaves the next to start from the
@@ -1083,8 +1083,8 @@ export function createPageStore(link: HostLink) {
   // While an action the user pressed runs, and for HOLD_MS after its reply, the page holds every
   // action button disabled. Prompting Time may open the next item in that time, and an open in that
   // time holds them HOLD_MS more, so a second click can't act on the item it opened. Ask, which can
-  // take Whooper's agent a long time, holds no button while it runs, not even another Ask, since
-  // whooper ask runs several at once, and holds every action button for HOLD_MS after its reply. The
+  // take Wooper's agent a long time, holds no button while it runs, not even another Ask, since
+  // wooper ask runs several at once, and holds every action button for HOLD_MS after its reply. The
   // plain variables decide; the signals only draw, since the store applies a write at its next flush.
   const [held, setHeld] = createSignal(false);
   let running = 0;
@@ -1129,7 +1129,7 @@ export function createPageStore(link: HostLink) {
   }
 
   // The reviews whose submit runs, by run, each with what takes it back to the list once Prompting
-  // Time says whooper-submit claimed it; and the run the page last went back from that way, whose row's
+  // Time says wooper-submit claimed it; and the run the page last went back from that way, whose row's
   // neighbor the list focuses.
   const accepting = new Map<string, () => void>();
   let returnedFrom: string | null = null;
@@ -1142,8 +1142,8 @@ export function createPageStore(link: HostLink) {
     });
   }
 
-  /** The list a review belongs to: that of its PR's newest review, as whooper-reviews or the 30 days
-   * whooper-status lists say: Past reviews once the user removed it, else Reviews, which an earlier
+  /** The list a review belongs to: that of its PR's newest review, as wooper-reviews or the 30 days
+   * wooper-status lists say: Past reviews once the user removed it, else Reviews, which an earlier
    * review, no row of either, opens from through the newest's version menu; Reviews for a review
    * neither lists. */
   function listOf(runId: string): "reviews" | "past" {
@@ -1210,7 +1210,7 @@ export function createPageStore(link: HostLink) {
   /** Reads again what changed files bear on, once for all those that change in GATHER_MS, skipping
    * those no read prints anything from. */
   function filesChanged(files: string[] | null) {
-    // whooper-submit claims submit.json, saying posting, once the user confirmed and before it posts:
+    // wooper-submit claims submit.json, saying posting, once the user confirmed and before it posts:
     // that review goes back to the list now, which reads everything again as it opens.
     const claimed = files === null ? [] : [...accepting].filter(([id]) => files.includes(`runs/${id}/submit.json`));
     for (const [, leave] of claimed) leave();
@@ -1264,14 +1264,14 @@ export function createPageStore(link: HostLink) {
     const read = state.versions?.versions ?? [];
     return read.some((review) => review.run_id === shownRun()) ? read : [];
   };
-  /** The open review as whooper show --versions lists it, or before that read arrives as the lists
+  /** The open review as wooper show --versions lists it, or before that read arrives as the lists
    * do, or null. */
   const entry = (): StatusReview | null =>
     shownVersions().find((review) => review.run_id === shownRun()) ?? state.listed?.reviews.find((review) => review.run_id === shownRun()) ?? null;
   /** Every review of the open review's PR, or of local work's checkout's branch, oldest first, so the
    * first is Review 1. */
   const versions = (): StatusReview[] => [...shownVersions()].reverse();
-  /** Whether the open review is of local work (whooper review-local-work), which has no PR to submit
+  /** Whether the open review is of local work (wooper review-local-work), which has no PR to submit
    * to and only shows here, read-only, since the agent that ran it reads its results. */
   const isLocal = () => !!(entry()?.local ?? (state.shown?.run_id === shownRun() ? state.shown?.run?.local : null));
   /** Whether a newer run of the PR supersedes the open one, which then only shows. */
@@ -1350,12 +1350,12 @@ export function createPageStore(link: HostLink) {
       return all;
     });
     // The call returns with the lists read again, so a row goes from what the action is doing straight
-    // to what Whooper now lists, such as "Rerun starting…", never back to what it said before.
+    // to what Wooper now lists, such as "Rerun starting…", never back to what it said before.
     await Promise.all([readStatus(), readReviews()]);
     return outcomes;
   }
 
-  /** Asks for a whole round now with whooper check, which returns once the round started the reviews
+  /** Asks for a whole round now with wooper check, which returns once the round started the reviews
    * that may start, a minute or more as it reads GitHub and Slack, and resolves with what it started.
    * It opens nothing in Prompting Time, so it holds no button but Check now. */
   async function check(): Promise<string> {
@@ -1364,13 +1364,13 @@ export function createPageStore(link: HostLink) {
     return printedText(printed);
   }
 
-  /** Asks Prompting Time to start whooper-run, as its Start does, which does nothing while it runs.
-   * Rejects with Prompting Time's refusal, such as "Prompting Time did not start Whooper: Missing gh.",
+  /** Asks Prompting Time to start wooper-run, as its Start does, which does nothing while it runs.
+   * Rejects with Prompting Time's refusal, such as "Prompting Time did not start Wooper: Missing gh.",
    * or after ANSWER_TIMEOUT_MS without an answer. */
   const start = () => host.start();
 
-  /** check, once whooper-run, which Prompting Time just started, holds run.lock, which whooper check
-   * needs. Rejects when whooper-run still isn't running after START_UP_MS. */
+  /** check, once wooper-run, which Prompting Time just started, holds run.lock, which wooper check
+   * needs. Rejects when wooper-run still isn't running after START_UP_MS. */
   async function checkOnceRunning(): Promise<string> {
     const deadline = Date.now() + START_UP_MS;
     for (;;) {
@@ -1379,7 +1379,7 @@ export function createPageStore(link: HostLink) {
       } catch (e) {
         if (!notRunning(e)) throw e;
         if (Date.now() >= deadline) {
-          throw new Error("Prompting Time started whooper-run, but it isn't running; it may have stopped at once. Whooper's Logs in Prompting Time say why.");
+          throw new Error("Prompting Time started wooper-run, but it isn't running; it may have stopped at once. Wooper's Logs in Prompting Time say why.");
         }
         await new Promise((go) => setTimeout(go, START_RETRY_MS));
       }
@@ -1421,8 +1421,8 @@ export function createPageStore(link: HostLink) {
       });
     },
     /** Whether the open review takes no more changes: submitted, its fixes pushed but the review not
-     * posted, which whooper-submit won't submit again, or superseded by a newer run. */
-    // A review of local work only shows here: the agent that ran whooper review-local-work acts on it.
+     * posted, which wooper-submit won't submit again, or superseded by a newer run. */
+    // A review of local work only shows here: the agent that ran wooper review-local-work acts on it.
     locked: () => isLocal() || state.shown?.submitted != null || state.shown?.unposted != null || earlier(),
     ready: () => host.ready(),
     /** Shows another route, as a link inside the page does. */
@@ -1443,23 +1443,23 @@ export function createPageStore(link: HostLink) {
         s.notice = null;
       });
     },
-    /** Reads the open review's PR details from GitHub again, with whooper details, which saves them
+    /** Reads the open review's PR details from GitHub again, with wooper details, which saves them
      * in its run folder, then reads the review again for them. Holds no other button: it changes
      * nothing on GitHub or in the review. */
     refreshDetails: () => readDetails(runId()),
-    /** Whether whooper details reads the open review's PR details now, as on Refresh or as the review
+    /** Whether wooper details reads the open review's PR details now, as on Refresh or as the review
      * opened without them. */
     readingDetails: () => {
       const id = shownRun();
       return id !== null && detailsReads().includes(id);
     },
-    /** Image index of the open review's PR description, as Whooper saved it: a data URL, and the
+    /** Image index of the open review's PR description, as Wooper saved it: a data URL, and the
      * saved file's path for Open in Preview. */
     descriptionImage: async (index: number) => (await readCall("show-review", [runId(), "--image", String(index)])) as SavedImage,
     /** Lines start to end of path, a file the open review changes, at its head commit, for Show more lines. */
     fileLines: async (path: string, start: number, end: number) =>
       (await readCall("show-review", [runId(), "--file", path, "--side", "head", "--lines", `${start}-${end}`])) as FileLines,
-    /** Changes the open review's drafts with whooper draft, after the draft writes before it. */
+    /** Changes the open review's drafts with wooper draft, after the draft writes before it. */
     changeDraft: (change: DraftChange) => writeDraft(runId(), () => change),
     /** Sets the open review's message to what `build` makes of the message as the draft write before
      * it saved it, or as the page last read it when no write runs. The decision's box and the Ask
@@ -1470,11 +1470,11 @@ export function createPageStore(link: HostLink) {
         if (!drafts) throw new Error("Another review opened before the message saved.");
         return { op: "message", text: build(drafts.message) };
       }),
-    /** Reads the open review's posted message from GitHub now, with whooper review-message show,
+    /** Reads the open review's posted message from GitHub now, with wooper review-message show,
      * before the user edits it, so an edit starts from GitHub's copy. */
     readPostedMessage: async () => (await readCall("review-message", [runId()])) as PostedMessage,
     /** Asks Prompting Time to replace the posted review's message on GitHub with text, which it does
-     * only after the user confirms; `was` is what readPostedMessage printed, so whooper refuses, with
+     * only after the user confirms; `was` is what readPostedMessage printed, so wooper refuses, with
      * exit 13, a message that changed on GitHub since. Resolves with what it printed. */
     editPostedMessage: async (text: string, was: string) =>
       String(await holding(() => call("edit-review-message", [runId(), "--was", was, text]))).trim(),
@@ -1482,22 +1482,22 @@ export function createPageStore(link: HostLink) {
      * the user confirms, for a review submitted without a message, which GitHub can't add one to.
      * Resolves with what it printed. */
     commentOnPr: async (text: string) => String(await holding(() => call("comment-on-pr", [runId(), text]))).trim(),
-    /** Reads the open review's decision from Whooper and the PR's head from GitHub now, with whooper
+    /** Reads the open review's decision from Wooper and the PR's head from GitHub now, with wooper
      * review-decision show, before the user approves, so the page says which commit it approves. */
     readDecision: async () => (await readCall("review-decision", [runId()])) as ReviewDecision,
     /** Asks Prompting Time to approve the open review's PR with a new review at head, the PR's head
      * readDecision read, with the message when there is one, which it does only after the user
-     * confirms; whooper refuses, with exit 13, a head that moved since. Resolves with what it printed. */
+     * confirms; wooper refuses, with exit 13, a head that moved since. Resolves with what it printed. */
     approveReview: async (head: string, message: string) =>
       String(await holding(() => call("approve-review", [runId(), "--head", head, ...(message.trim() ? ["--message", message] : [])]))).trim(),
     /** Asks Prompting Time to withdraw the open review's approval with message, which it does only
-     * after the user confirms: whooper dismisses it, or requests changes when GitHub refuses that.
+     * after the user confirms: wooper dismisses it, or requests changes when GitHub refuses that.
      * Resolves with what it printed, which says which it did. */
     withdrawApproval: async (message: string) => String(await holding(() => call("withdraw-approval", [runId(), "--message", message]))).trim(),
-    /** Asks Prompting Time to run whooper-submit, which it does only after the user confirms, with
+    /** Asks Prompting Time to run wooper-submit, which it does only after the user confirms, with
      * flags such as --approve-anyway that the user chose after the page asked or after a refusal.
      * The review goes back to the list as Back to the list does once Prompting Time says
-     * whooper-submit claimed submit.json, which it does once the user confirmed and its checks
+     * wooper-submit claimed submit.json, which it does once the user confirmed and its checks
      * passed, or once it replies if it never says; its row says "Sending…" and `notice` says it
      * posts, then what it did. When posting then fails, the review opens again with why, if the
      * user is still on that list, else `notice` says why; its drafts stay as they were either way.
@@ -1563,7 +1563,7 @@ export function createPageStore(link: HostLink) {
     },
     /** The Ask panel's new question, and Ask why's on a failed review: about text the user selected,
      * with where it sits, or else about the whole review. Reads the review's chats again, so the
-     * conversation shows, and resolves with the chat whooper ask started. When it fails, it reads the
+     * conversation shows, and resolves with the chat wooper ask started. When it fails, it reads the
      * review again before it rejects. */
     askInPanel: async (question: string, quote: { quote: string; from: string } | null): Promise<StartedChat> => {
       const id = runId();
@@ -1580,7 +1580,7 @@ export function createPageStore(link: HostLink) {
       return { chat: started.chat };
     },
     /** What AgentChat does to Ask conversation `chat` of the open review (AskChatActions), each a call
-     * of whooper ask --chat, after which the review's asks are read again. Rejects with why it refused. */
+     * of wooper ask --chat, after which the review's asks are read again. Rejects with why it refused. */
     chat: (chat: string): AskChatActions => {
       const id = runId();
       const on = async (args: string[]) => {
@@ -1614,7 +1614,7 @@ export function createPageStore(link: HostLink) {
     captureSide: async (capture: number, frame: number, side: "base" | "head") =>
       (await readCall("show-review", [runId(), "--capture", String(capture), String(frame), side])) as CaptureSide,
     /** Explains `name`, lines start to end of path, a changed function or hunk of the open review, with
-     * whooper explain-code, which takes the agent a minute or so, so like Ask it holds no button while it
+     * wooper explain-code, which takes the agent a minute or so, so like Ask it holds no button while it
      * runs; a saved explanation returns at once. The review is read again as its record changes;
      * resolves with what it printed, or rejects with why it failed or that it was stopped. */
     explainCode: async (path: string, name: string, start: number, end: number) => {
@@ -1637,7 +1637,7 @@ export function createPageStore(link: HostLink) {
     /** Asks Prompting Time to open url in the user's browser, which it does only for an origin the
      * manifest's page.open_urls lists; rejects with its refusal. */
     openUrl: (url: string) => host.openUrl(url),
-    /** Asks Prompting Time to open path, an image Whooper saved under runs/, in the Mac's default app
+    /** Asks Prompting Time to open path, an image Wooper saved under runs/, in the Mac's default app
      * for it, such as Preview, which it does only for a folder the manifest's page.open_files lists;
      * rejects with its refusal, or after ANSWER_TIMEOUT_MS without an answer. */
     openFile: (path: string) => host.openFile(path),
@@ -1646,7 +1646,7 @@ export function createPageStore(link: HostLink) {
     remove: (undo = false) => act("remove", [runId(), ...(undo ? ["--undo"] : [])]),
     rerun: () => act("rerun", [runId()]),
     /** Review again as a follow-up: starts a review of the open review's checkout, local work's, that
-     * follows up on it (whooper review-local-work --from-page), judging its findings and reviewing what
+     * follows up on it (wooper review-local-work --from-page), judging its findings and reviewing what
      * changed since. */
     followUpLocal: () => act("local-follow-up", [runId()]),
     /** Stop: stops the open review, which stalled; the next round retries it, as any failed review,
@@ -1657,10 +1657,10 @@ export function createPageStore(link: HostLink) {
     answerApproval: (id: string, option: string, guidance?: string) =>
       act("answer-approval", [runId(), id, option, ...(guidance === undefined ? [] : ["--guide", guidance])]),
     /** Post review…: posts the review that run `id`'s submit saved once it pushed the fixes and GitHub
-     * refused the review (whooper submit --post-only), after Prompting Time's confirmation, then reads
+     * refused the review (wooper submit --post-only), after Prompting Time's confirmation, then reads
      * the lists and the review again, so its banner goes. */
     postUnposted: (id: string) => actOnUnposted("post-review", id),
-    /** I posted it: records that the user posted run `id`'s review on GitHub themselves (whooper submit
+    /** I posted it: records that the user posted run `id`'s review on GitHub themselves (wooper submit
      * --posted-by-hand), then reads the lists and the review again; Submit stays locked. */
     markPosted: (id: string) => actOnUnposted("mark-posted", id),
     /** Start now: starts the re-review or follow-up queued for the open review's PR now. */
@@ -1682,7 +1682,7 @@ export function createPageStore(link: HostLink) {
       void readReviews();
       if (placeOf(route)?.kind === "past") void readPast();
     },
-    /** Searches Past reviews for query through whooper reviews --past, PAST_SEARCH_MS after the last
+    /** Searches Past reviews for query through wooper reviews --past, PAST_SEARCH_MS after the last
      * change, so typing a word reads once. */
     searchPast: (query: string) => {
       pastQuery = query.trim();
@@ -1695,22 +1695,22 @@ export function createPageStore(link: HostLink) {
     listData: (list: "reviews" | "past"): ListData | null => (list === "past" ? state.past : state.listed),
     /** Both lists' reads, for a stack map that finds a PR's review in either. */
     lists: (): (ListData | null)[] => [state.listed, state.past],
-    /** The settings whooper-settings get prints, with Whooper's defaults for what config.toml leaves out. */
+    /** The settings wooper-settings get prints, with Wooper's defaults for what config.toml leaves out. */
     readSettings: async () => (await call("get-settings")) as Record<string, unknown>,
-    /** Saves changed settings with whooper-settings set, which checks them and rejects with its reason. */
+    /** Saves changed settings with wooper-settings set, which checks them and rejects with its reason. */
     saveSettings: (changes: Record<string, unknown>) => call("save-settings", [JSON.stringify(changes)]),
     pause: () => act("pause", []),
     resume: () => act("resume", []),
-    /** Finds the PRs text names and the rest of their stacks with whooper request, which may run the
+    /** Finds the PRs text names and the rest of their stacks with wooper request, which may run the
      * review agent for a description, so it holds no button. The text follows "--", so text that
      * starts with "-" is still the request. */
     findRequest: async (text: string) => (await call("request", ["--", text])) as RequestResult,
     /** Queues reviews of picks, each owner/repo#n, of the PRs text names, in calls of as many picks as
      * Prompting Time's MAX_CALL_ARGS lets through, one after another, then reads the lists, which then
-     * show them as queued. whooper request asks whooper run to start them now, and with rereview, to
+     * show them as queued. wooper request asks wooper run to start them now, and with rereview, to
      * review each PR again once new commits change its code (--rereview). Resolves with how many
-     * it queued, how many of those started at once, whether any waits for a resume or for whooper run,
-     * and a line for each pick it could not queue: the PR and whooper request's notes on it, or the
+     * it queued, how many of those started at once, whether any waits for a resume or for wooper run,
+     * and a line for each pick it could not queue: the PR and wooper request's notes on it, or the
      * call's error. */
     queueRequest: async (
       text: string,
@@ -1744,25 +1744,25 @@ export function createPageStore(link: HostLink) {
       return { queued, started, paused, stopped, refused };
     },
     check,
-    /** Runs failed cleanup `id`'s teardown script again (whooper cleanup), then reads the status and
+    /** Runs failed cleanup `id`'s teardown script again (wooper cleanup), then reads the status and
      * the processes, so one that succeeded leaves the Processes tab's Stuck. Rejects with why it
      * failed again. */
     cleanUp: (id: string) => actOnProcesses("cleanup", [id, "--json"]),
     /** Run teardown now: runs the teardown script left pending for checkout folder `folder`, which no
-     * process will run (whooper cleanup --pending); one that fails again lists as a failed teardown. */
+     * process will run (wooper cleanup --pending); one that fails again lists as a failed teardown. */
     runPendingTeardown: (folder: string) => actOnProcesses("cleanup", ["--pending", folder]),
     /** Stop… or Delete sandbox…: stops what the Processes tab lists as `id`, such as review:<run>,
-     * ask:<run>/<n>, keeper:<sandbox>, or pid:<pid> (whooper processes --stop); rejects with why
-     * Whooper refused, as for a helper that ends on its own or a sandbox still in use. */
+     * ask:<run>/<n>, keeper:<sandbox>, or pid:<pid> (wooper processes --stop); rejects with why
+     * Wooper refused, as for a helper that ends on its own or a sandbox still in use. */
     stopProcess: (id: string) => actOnProcesses("processes-act", ["--stop", id]),
-    /** Clear all: removes what the Processes tab lists as left behind (whooper processes --clear). */
+    /** Clear all: removes what the Processes tab lists as left behind (wooper processes --clear). */
     clearLeftBehind: () => actOnProcesses("processes-act", ["--clear"]),
     start,
     checkOnceRunning,
-    /** How far the round that runs got, as whooper-status says, or null while none runs or for a
-     * Whooper from before steps. */
+    /** How far the round that runs got, as wooper-status says, or null while none runs or for a
+     * Wooper from before steps. */
     roundStep: (): RoundStep | null => (state.status?.round.running ? (state.status.round.step ?? null) : null),
-    /** Deletes an added comment, the user's or an Ask answer's, from the drafts with whooper draft
+    /** Deletes an added comment, the user's or an Ask answer's, from the drafts with wooper draft
      * remove, or discards a candidate the review left out the same way, so its card goes, and says so
      * in `draftsSaid`; resolves with those words. */
     discard: async (finding: string) => {

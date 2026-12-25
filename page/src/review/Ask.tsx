@@ -18,7 +18,7 @@ import { anchorText, readSelection, withQuote, type Anchor, type Rect, type Sele
  * or Ask conversation `id` on eevee-chat, which AgentChat draws (AskChatView). */
 type Current = { kind: "new"; quote: { text: string; from: string } | null } | { kind: "chat"; id: string };
 
-/** The Ask panel's tabs: Ask, the conversation with Whooper's ask agent, and PR, what GitHub says of
+/** The Ask panel's tabs: Ask, the conversation with Wooper's ask agent, and PR, what GitHub says of
  * the pull request (PrTab). */
 export type PanelTab = "ask" | "pr";
 
@@ -495,7 +495,7 @@ export function ResizeHandle(props: { width: AskWidth; shown: () => number; max:
   );
 }
 
-/** The names of the jobs Whooper starts as chats that aren't the swarm's, by the chat's kind: the
+/** The names of the jobs Wooper starts as chats that aren't the swarm's, by the chat's kind: the
  * change capture's and the fix agent's (src/swarm.rs CAPTURE, FIXES). */
 const OWN_AGENTS = { capture: "Change capture", fixes: "Fixes" };
 
@@ -511,12 +511,12 @@ const ANGLE_TITLES: Record<string, string> = {
 };
 
 /**
- * An Ask conversation on eevee-chat (src/ask_chat.rs): AgentChat draws the chat whooper show read,
+ * An Ask conversation on eevee-chat (src/ask_chat.rs): AgentChat draws the chat wooper show read,
  * with its composer, queue, Stop, and the approvals and questions its agent's mode asks about, whose
  * answers go through Prompting Time's confirmation (answer-approval). Once its turn ended with an
  * answer, the answer adds as a draft comment on the line the conversation's quote sits on, or to the
  * review's message, as an ask's does, unless `drafts` is false, as on a failed review's screen,
- * which has no drafts. Why Whooper refused an action shows under it.
+ * which has no drafts. Why Wooper refused an action shows under it.
  */
 export function AskChatView(props: { store: PageStore; chat: AskChat; drafts?: boolean }) {
   const feedback = createFeedback();
@@ -535,7 +535,7 @@ export function AskChatView(props: { store: PageStore; chat: AskChat; drafts?: b
     queueRemove: (id: string) => go(() => on().queueRemove(id)),
     queueResume: () => go(() => on().queueResume()),
   };
-  // AgentChat draws the newest 80 rows of the chat, and asks for the items before the window Whooper
+  // AgentChat draws the newest 80 rows of the chat, and asks for the items before the window Wooper
   // read as the reader scrolls up past them.
   const anchor = () => codeAnchor(props.store.state.review!, props.chat.from);
   // The agent's last message, once its turn ended as completed, with nothing after it but that end.
@@ -575,13 +575,13 @@ export function AskChatView(props: { store: PageStore; chat: AskChat; drafts?: b
         )}
       </Show>
       <FeedbackLine line={feedback.line()} held={false} />
-      <Show when={refused()}>{(why) => <ErrorNotice title="Whooper refused that">{why()}</ErrorNotice>}</Show>
+      <Show when={refused()}>{(why) => <ErrorNotice title="Wooper refused that">{why()}</ErrorNotice>}</Show>
     </>
   );
 }
 
 /** A chat's name in Other conversations: a job's by what it does, as a swarm agent's by its angle's
- * title, and a question's by its first message, cut to a line, which Whooper names when the items the
+ * title, and a question's by its first message, cut to a line, which Wooper names when the items the
  * page holds leave it out. */
 export function chatName(chat: AskChat): string {
   if (chat.kind === "capture") return OWN_AGENTS.capture;
@@ -603,7 +603,7 @@ function chatLabel(chat: AskChat): string {
 /** What a new question the panel sends is about: text the user selected, or the whole review. */
 type About = { quote: string; from: string } | null;
 
-/** The Ask panel at the review's right: a conversation with Whooper's ask agent about this PR, which
+/** The Ask panel at the review's right: a conversation with Wooper's ask agent about this PR, which
  * folds to a rail, and which its left edge resizes. */
 export function AskPanel(props: { ask: AskState; width?: AskWidth }) {
   const store = props.ask.store;
@@ -649,7 +649,7 @@ export function AskPanel(props: { ask: AskState; width?: AskWidth }) {
 
   /** Sends the question in the box, or `asked` in its place, as a question queued from elsewhere: in
    * the shown conversation, or as a new one, which the panel then shows. A new question refused before
-   * whooper ask started it goes back in the box, to send again. */
+   * wooper ask started it goes back in the box, to send again. */
   async function send(asked?: string) {
     const text = (asked ?? untrack(question)).trim();
     if (!text) return;
@@ -798,7 +798,7 @@ export function AskPanel(props: { ask: AskState; width?: AskWidth }) {
           <FeedbackLine line={swarming.line()} held={false} />
           <Show when={!quote() && !asked()}>
             <EmptyState>
-              <Show when={!store.isLocal()} fallback="Your agent reviewed this local work. Its swarm and capture agents' conversations show here; ask from the agent with whooper review-local-work.">
+              <Show when={!store.isLocal()} fallback="Your agent reviewed this local work. Its swarm and capture agents' conversations show here; ask from the agent with wooper review-local-work.">
               {/* A narrow pane's panel covers the review, where no text can be selected, so the hint hides there (review.css). */}
               Ask anything about this pull request<span class="ask-select-hint">, or select text in the review and press A</span>. {TITLE}'s agent answers from the review's record. Swarm starts agents that each try to break the PR from one angle, as many as Settings sets. Nothing posts.
               </Show>

@@ -1,4 +1,4 @@
-// The messages between Whooper's page and the program that shows it, Prompting Time, page protocol
+// The messages between Wooper's page and the program that shows it, Prompting Time, page protocol
 // 2, which prompting-time-plugin.json names as page.protocol. Prompting Time hosts the page in an
 // iframe sandboxed to scripts only (sandbox="allow-scripts"), so the page reaches nothing else: no
 // network, no Tauri, no local server. Every message is a JSON object with `version` 2, `type`, and
@@ -19,12 +19,12 @@
 //                              and answers with result (json null) or error, with the id as reply_to.
 //   open_file {id, path}       Opens the file at the absolute path in the Mac's default app for it, such
 //                              as Preview, for Open in Preview on an image of a PR's description.
-//                              Prompting Time opens only an image or PDF inside a folder of Whooper's
+//                              Prompting Time opens only an image or PDF inside a folder of Wooper's
 //                              state folder that prompting-time-plugin.json lists in page.open_files
 //                              (runs), and answers as for open_url. solid-ditto's connectHost stops
 //                              waiting for the answer after its ANSWER_TIMEOUT_MS.
-//   start {id}                 Asks Prompting Time to start bin/whooper-run, Whooper's start command, as
-//                              its Start does, for Check now's Start while whooper-run isn't running.
+//   start {id}                 Asks Prompting Time to start bin/wooper-run, Wooper's start command, as
+//                              its Start does, for Check now's Start while wooper-run isn't running.
 //                              Prompting Time starts only the page's own plugin's start command, does
 //                              nothing while it runs, and answers with result (json null) once it
 //                              runs, or error with why it did not start, such as a missing program,
@@ -33,16 +33,16 @@
 //   result {reply_to, json}    What the action printed: JSON when it printed JSON, else the text.
 //   error {reply_to?, message, stage?, exit_code?, stderr?}
 //                              The action failed or was refused, with its message to show, such as
-//                              whooper-draft's refusal, or the user cancelled the confirmation. stage
+//                              wooper-draft's refusal, or the user cancelled the confirmation. stage
 //                              says how far the call got: cancelled (the user cancelled the
 //                              confirmation), preview (submit's --print refused, which the
 //                              confirmation showed), or run; absent when Prompting Time refused the
-//                              call itself. When Whooper's command refused, exit_code (null on a
-//                              signal) and stderr say how, such as whooper-submit's exit 11 or 12.
-//   open {route}               The user opened an item or blocker of whooper-status's status format 2,
+//                              call itself. When Wooper's command refused, exit_code (null on a
+//                              signal) and stderr say how, such as wooper-submit's exit 11 or 12.
+//   open {route}               The user opened an item or blocker of wooper-status's status format 2,
 //                              from a row or Command-J: /reviews/<run-id> or /causes/<cause-id>, or
-//                              Whooper's name, which opens the home route /.
-//   changed {files}            Files changed in Whooper's state folder, relative to it, such as
+//                              Wooper's name, which opens the home route /.
+//   changed {files}            Files changed in Wooper's state folder, relative to it, such as
 //                              runs/<run-id>/drafts.json, or null when more changed than one event
 //                              lists. The page reads again with call.
 //   theme {mode}               Whether Prompting Time shows light or dark ("light" or "dark"), once
@@ -51,82 +51,82 @@
 //                              follows the system's setting.
 //
 // The actions the page calls, each with the arguments it adds:
-//   status                     bin/whooper-status --json: Whooper's row, the causes, and the reviews
+//   status                     bin/wooper-status --json: Wooper's row, the causes, and the reviews
 //                              of the last 30 days, for the open review's header
-//   reviews [--since <time>]   bin/whooper reviews: every review since the start of the span the
+//   reviews [--since <time>]   bin/wooper reviews: every review since the start of the span the
 //                              lists show, and each older one that still waits on you, for the
 //                              Reviews tab; with --past [--query <text>] [--limit <n>]
 //                              [--cursor <c>], a page of those the user removed, for Past reviews
-//   show-review <run-id>       bin/whooper-show --json <run-id>: the review the page shows
+//   show-review <run-id>       bin/wooper-show --json <run-id>: the review the page shows
 //   show-review <run-id> --asks [--chat <id> --before <seq>]
-//                              bin/whooper-show --asks: only the review's chats, each its newest
+//                              bin/wooper-show --asks: only the review's chats, each its newest
 //                              80 items, for an answer that streams in; with --chat and --before,
 //                              that chat's items before seq, for AgentChat's onLoadOlder
 //   show-review <run-id> --activity
-//                              bin/whooper show --activity: only the review's steps and the end of
+//                              bin/wooper show --activity: only the review's steps and the end of
 //                              its setup.log, for a running review's step list and the Steps
 //                              view of any review
 //   show-review <run-id> --file <path> --side head --lines <first>-<last>
-//                              bin/whooper show --file: lines of a changed file at the review's head
+//                              bin/wooper show --file: lines of a changed file at the review's head
 //                              commit, read from the repo's clone, for Show more lines; a FileLines
 //   draft <run-id> [<op> [<finding>] [<text>]], draft <run-id> add <path> <side> <line> <text>
 //   [--from-chat <chat-id>], draft <run-id> remove <id>
-//                              bin/whooper-draft: changes the drafts and prints them; add puts a
+//                              bin/wooper-draft: changes the drafts and prints them; add puts a
 //                              comment on a line of the diff, the user's own or, with
 //                              --from-chat, an Ask answer's; remove deletes an added comment
 //   ask <run-id> <question> (--quote <text> --from <where>)? --json
-//                              bin/whooper-ask: the Ask panel's question, about selected text,
+//                              bin/wooper-ask: the Ask panel's question, about selected text,
 //                              and Ask why on a failed or waiting review; prints {chat, state}:
 //                              the Ask conversation on eevee-chat it started (AskChat)
 //   ask <run-id> --chat <id> (<message> | --stop | --steer <text> | --steer-queued <qid> |
 //   --queue-edit <qid> <text> | --queue-remove <qid> | --queue-resume)
-//                              bin/whooper-ask: what AgentChat does to an Ask conversation on
+//                              bin/wooper-ask: what AgentChat does to an Ask conversation on
 //                              eevee-chat: a message runs now or queues behind the running turn
 //   answer-approval <run-id> <request> <option> --chat <id> [--guide <text>] [--answer <text>]...
-//                              bin/whooper approval, after Prompting Time's confirmation: answers
+//                              bin/wooper approval, after Prompting Time's confirmation: answers
 //                              what an Ask conversation's agent asks
 //   submit <run-id> [--approve-anyway] [--allow-mentions] [--with-fixes]
-//                              bin/whooper-submit, after Prompting Time's confirmation; with
+//                              bin/wooper-submit, after Prompting Time's confirmation; with
 //                              --with-fixes, it pushes the included fixes to the PR's branch first
-//   review-message <run-id>    bin/whooper review-message show: the posted review's message as
+//   review-message <run-id>    bin/wooper review-message show: the posted review's message as
 //                              GitHub has it now, a PostedMessage, before the user edits it
 //   edit-review-message <run-id> --was <sha256> <text>
-//                              bin/whooper review-message edit, after Prompting Time's confirmation:
+//                              bin/wooper review-message edit, after Prompting Time's confirmation:
 //                              replaces the posted review's message on GitHub; exit 13 when GitHub's
 //                              message changed since review-message printed was; refuses an empty
 //                              text and a review GitHub has without a message, which GitHub can't
 //                              add one to
 //   comment-on-pr <run-id> <text>
-//                              bin/whooper review-message comment, after Prompting Time's
+//                              bin/wooper review-message comment, after Prompting Time's
 //                              confirmation: posts the text as a comment on the PR, in place of a
 //                              message for a review submitted without one
-//   stop <run-id>              bin/whooper stop: stops a stalled review; the next round retries
+//   stop <run-id>              bin/wooper stop: stops a stalled review; the next round retries
 //                              it, as any failed review, until 3 reviews failed at its head
 //   park <run-id> [--undo], remove <run-id> [--undo], rerun <run-id>
-//                              bin/whooper park, bin/whooper-remove, bin/whooper rerun, which queue a
-//                              review and ask whooper run to start it now, and print how it starts:
+//                              bin/wooper park, bin/wooper-remove, bin/wooper rerun, which queue a
+//                              review and ask wooper run to start it now, and print how it starts:
 //                              "started …", or "queued …; it starts when a review finishes (2 ahead)",
-//                              "…; Whooper is paused, …", and the like; for several
+//                              "…; Wooper is paused, …", and the like; for several
 //                              reviews, --item <run-id> for each instead of the run ID, which prints
 //                              a BatchResults
 //   request <text> [--queue [--pick <owner/repo#n>]...]
-//                              bin/whooper request: the PRs the text names and the rest of their
+//                              bin/wooper request: the PRs the text names and the rest of their
 //                              stacks, a RequestResult; with --queue, queues reviews of the picked ones
-//                              and asks whooper run to start them now
-//   check                      bin/whooper check: asks whooper run for a whole round now, whatever the
+//                              and asks wooper run to start them now
+//   check                      bin/wooper check: asks wooper run for a whole round now, whatever the
 //                              hours and a pause, and prints what it started once it started the
 //                              reviews that may start, such as "2 reviews started, 1 queued until its
 //                              PR settles", or, while a round runs its reviews, which checks beside
 //                              them, "Checked while a round runs: …"; status's round.step says how
 //                              far the round, or its check, got meanwhile
-//   start-now <run-id>         bin/whooper start: starts the re-review or follow-up queued for the
+//   start-now <run-id>         bin/wooper start: starts the re-review or follow-up queued for the
 //                              review's PR now, and prints how it starts, as rerun's line does
-//   sync --run <run-id>        bin/whooper sync --run: reads only that review's PR's head now, as the
+//   sync --run <run-id>        bin/wooper sync --run: reads only that review's PR's head now, as the
 //                              page does when the review opens, and saves it as a sync would; prints a
 //                              HeadCheck
-//   pause, resume              bin/whooper-pause, bin/whooper-resume
-//   get-settings               bin/whooper-settings get: the settings, for the Settings tab
-//   save-settings <json>       bin/whooper-settings set: saves the changed settings, or refuses why
+//   pause, resume              bin/wooper-pause, bin/wooper-resume
+//   get-settings               bin/wooper-settings get: the settings, for the Settings tab
+//   save-settings <json>       bin/wooper-settings set: saves the changed settings, or refuses why
 
 import type { ChatState } from "solid-ditto/chat";
 
@@ -140,20 +140,20 @@ export interface Cause {
   scope: "all" | "pr";
 }
 
-/** `bin/whooper-status`; its header describes each field. */
-export interface WhooperStatus {
+/** `bin/wooper-status`; its header describes each field. */
+export interface WooperStatus {
   paused: boolean;
   next_round: string | null;
   round: {
     running: boolean;
     started_at: string | null;
     /** How far the running round got: it syncs, fetches the review requests, polls Slack, starts
-     * reviews, then runs them once it started those that may start now. A Whooper from before steps
+     * reviews, then runs them once it started those that may start now. A Wooper from before steps
      * leaves it out. */
     step?: RoundStep | null;
     reviewing: string[];
   };
-  /** The reviews that start soon, in the order they start. An older Whooper leaves it out. */
+  /** The reviews that start soon, in the order they start. An older Wooper leaves it out. */
   queued?: QueuedReview[];
   last_round: {
     started_at: string;
@@ -164,31 +164,31 @@ export interface WhooperStatus {
     reviews: { pr: string; outcome: "reviewed" | "failed" | "interrupted" | "waiting" | "not_reviewed" | "rebased" }[];
   } | null;
   /** The last sync, without its PRs, or null before the first, and how many PRs a sync would ask
-   * GitHub about now. An older Whooper leaves it out. */
+   * GitHub about now. An older Wooper leaves it out. */
   sync?: { last: Omit<SyncResult, "prs"> | null; to_ask: number };
   /** What stops every review now, or null; since is null for a cause the settings give (no_github_login, no_review_model). */
   blocked: (Cause & { scope: "all"; since: string | null; waiting: number }) | null;
   /** The home folder, which local work's checkout path shows as ~, such as ~/code/widgets; null when
-   * HOME is unset or empty. An older Whooper leaves it out. */
+   * HOME is unset or empty. An older Wooper leaves it out. */
   home?: string | null;
   /** The newest review of each PR, or of each branch of local work, that waits or failed at a
    * cause, leaving out one the user removed, posted, parked, or marked done, newest first: the reviews
-   * the Causes tab lists under the cause that holds them back. An older Whooper leaves it out and gives
+   * the Causes tab lists under the cause that holds them back. An older Wooper leaves it out and gives
    * every review of the last 30 days in reviews instead, which this page no longer reads. */
   cause_reviews?: StatusReview[];
   /** How many rounds started on each of the last 15 local days, oldest first and today last, by how
-   * they ended: date is the local day, such as 2031-07-30. An older Whooper leaves it out. */
+   * they ended: date is the local day, such as 2031-07-30. An older Wooper leaves it out. */
   rounds_by_day?: { date: string; done: number; poll_failed: number; interrupted: number; skipped: number }[];
   /** Teardown scripts that failed or ran over their limit, newest first, which the Processes tab lists
    * from `processes`.
-   * An older Whooper leaves it out. */
+   * An older Wooper leaves it out. */
   cleanups?: FailedCleanup[];
-  /** How many items the Processes tab lists as stuck, which its sidebar count shows. An older Whooper
+  /** How many items the Processes tab lists as stuck, which its sidebar count shows. An older Wooper
    * leaves it out. */
   stuck?: number;
   // Prompting Time's status format 2 (schemas/prompting-time-status.json), beside format 1.
   format: 2;
-  /** Whooper's row in Prompting Time, such as "Running · next poll 3:45 PM". */
+  /** Wooper's row in Prompting Time, such as "Running · next poll 3:45 PM". */
   agent: { words: string; dot: Dot };
   /** Each cause that stops every review. */
   blockers: { id: string; title: string; dot: Dot; route: string; action?: string }[];
@@ -214,12 +214,12 @@ export interface FailedCleanup {
   at: string;
 }
 
-/** `bin/whooper processes --json` (src/processes.rs), which the Processes tab shows: what waits on the
- * user, the Whooper processes that run, and what stopped reviews left behind. */
+/** `bin/wooper processes --json` (src/processes.rs), which the Processes tab shows: what waits on the
+ * user, the Wooper processes that run, and what stopped reviews left behind. */
 export interface Processes {
   /** Newest first. */
   stuck: StuckItem[];
-  /** whooper run, then its round, then the rest, oldest first. */
+  /** wooper run, then its round, then the rest, oldest first. */
   running: RunningItem[];
   left_behind: LeftItem[];
 }
@@ -243,7 +243,7 @@ export interface StuckItem {
   cleanup?: FailedCleanup;
 }
 
-/** A live Whooper process: what it is, its ID ("run", "round", "review:<run>", "ask:<run>/<n>",
+/** A live Wooper process: what it is, its ID ("run", "round", "review:<run>", "ask:<run>/<n>",
  * "host:<run>/<thread>", "keeper:<sandbox>", or "pid:<pid>"), what it does, and since when. A
  * helper says when it ends on its own in `ends`, and `place` names the provider it works on. */
 export interface RunningItem {
@@ -295,13 +295,13 @@ export interface StatusItem {
   route: string;
   actions?: string[];
   /** For a running review, the part of detail its progress gave, "Agent since 3:42", which the page
-   * replaces with words that change by the second (progressWords). An older Whooper leaves it out. */
+   * replaces with words that change by the second (progressWords). An older Wooper leaves it out. */
   progress_words?: string | null;
 }
 
 /** What the watchdog of a running review, or of an ask being answered, says (src/watch.rs): its step,
  * by name and in words; when that step started; the command it waits on, if any; the newest line the
- * step printed, for a step whose output Whooper reads as it runs, as a setup's on a provider; its newest activity;
+ * step printed, for a step whose output Wooper reads as it runs, as a setup's on a provider; its newest activity;
  * whether it shows none since stalled_since, for stall_minutes or more; whether the Mac is offline
  * meanwhile; and when and why the watchdog started the agent again. Times are ISO 8601 in UTC. */
 export interface Progress {
@@ -309,10 +309,10 @@ export interface Progress {
   label: string;
   phase_started_at: string;
   command: string | null;
-  /** An older Whooper leaves it out. */
+  /** An older Wooper leaves it out. */
   last_output?: string | null;
   /** The provider's name, as "coreweave", while the step waits on the provider's own process, whose
-   * command says nothing of the step; else null. An older Whooper leaves it out. */
+   * command says nothing of the step; else null. An older Wooper leaves it out. */
   provider?: string | null;
   last_activity_at: string;
   stall_minutes: number;
@@ -321,14 +321,14 @@ export interface Progress {
   recoveries: { at: string; why: string }[];
   recoveries_left: number;
   /** A running review's approvals its agent waits on, at [agents.<agent>] review_level ask or at auto
-   * on Devin, oldest first (src/answer.rs), which whooper-status adds; an ask's progress and an
-   * older Whooper leave it out. */
+   * on Devin, oldest first (src/answer.rs), which wooper-status adds; an ask's progress and an
+   * older Wooper leave it out. */
   approvals?: Approval[];
 }
 
-/** One approval a review's agent, or its fix agent, waits on: Whooper's id for it, what the agent asks to do, its
+/** One approval a review's agent, or its fix agent, waits on: Wooper's id for it, what the agent asks to do, its
  * details when the agent gives any, the options the user picks from, and when it asked, in UTC.
- * `bin/whooper approval <run-id> <id> <option_id>` answers it, and `--guide <text>` with the
+ * `bin/wooper approval <run-id> <id> <option_id>` answers it, and `--guide <text>` with the
  * reject_once option rejects the call and gives the agent text as its next message. */
 export interface Approval {
   id: string;
@@ -338,7 +338,7 @@ export interface Approval {
   asked_at: string;
 }
 
-/** One file of a big diff.patch as whooper show lists it: its part's number in the patch, its paths,
+/** One file of a big diff.patch as wooper show lists it: its part's number in the patch, its paths,
  * its part's size in bytes, and the lines it adds and removes. */
 export interface DiffFileEntry {
   index: number;
@@ -357,28 +357,28 @@ export interface DiffParts {
   parts: { index: number; text: string }[];
 }
 
-/** What `bin/whooper status --reviews` prints, for a terminal or a test: the status with every review
+/** What `bin/wooper status --reviews` prints, for a terminal or a test: the status with every review
  * of the last 30 days, each PR's older ones too, newest first, then local work's newest. The page reads
  * the status without them, and the fake host keeps its reviews in this form. */
-export type StatusWithReviews = WhooperStatus & { reviews: StatusReview[] };
+export type StatusWithReviews = WooperStatus & { reviews: StatusReview[] };
 
-/** A review as `bin/whooper-status --reviews`, whooper-reviews, and `show-review --versions` give it. */
+/** A review as `bin/wooper-status --reviews`, wooper-reviews, and `show-review --versions` give it. */
 export interface StatusReview {
   run_id: string;
   /** <owner>/<repo> */
   repo: string | null;
   /** The PR's number; null for a review of local work, which local says. */
   pr: number | null;
-  /** For a review of work in one of the user's checkouts (whooper review-local-work), the checkout,
+  /** For a review of work in one of the user's checkouts (wooper review-local-work), the checkout,
    * its branch, and whether the review took in uncommitted changes; absent for a PR's review. */
   local?: LocalWork | null;
   /** The provider the review ran on, as run.json's place names it once the review starts there,
-   * such as "coreweave"; null for a review that ran on this Mac. An older Whooper leaves it out. */
+   * such as "coreweave"; null for a review that ran on this Mac. An older Wooper leaves it out. */
   provider?: string | null;
   title: string | null;
   author: string | null;
   /** The lines the run's diff.patch adds and removes and the files it changes, null before the run
-   * fetched it. An older Whooper leaves them out. */
+   * fetched it. An older Wooper leaves them out. */
   additions?: number | null;
   deletions?: number | null;
   changed_files?: number | null;
@@ -386,23 +386,23 @@ export interface StatusReview {
   started_at: string;
   ended_at: string | null;
   /** not_reviewed when GitHub merged or closed the PR before the review got its commits; an older
-   * Whooper never says it. */
+   * Wooper never says it. */
   outcome: "running" | "waiting" | "reviewed" | "failed" | "not_reviewed";
   /** For a not_reviewed review, what its row says, such as "Merged before the review started ·
-   * nothing to review"; else null. An older Whooper leaves it out. */
+   * nothing to review"; else null. An older Wooper leaves it out. */
   nothing_to_review?: string | null;
   verdict: Verdict | null;
   /** Why the verdict is what it is, as the review's verdict banner says it: the overview's reason,
-   * else findings.json's; null without findings. An older Whooper leaves it out. */
+   * else findings.json's; null without findings. An older Wooper leaves it out. */
   verdict_reason?: string | null;
   skipped: boolean;
   /** The findings the review itself drafted; a re-review's carried drafts are carried_drafts. */
   findings: number;
   /** The drafts carried in from the PR's earlier reviews that still apply: each carried comment the
-   * drafts include, as whooper draft lists them. An older Whooper leaves it out. */
+   * drafts include, as wooper draft lists them. An older Wooper leaves it out. */
   carried_drafts?: number;
   safe_to_approve: boolean;
-  /** A running review's progress, else null; an older Whooper leaves it out. */
+  /** A running review's progress, else null; an older Wooper leaves it out. */
   progress?: Progress | null;
   /** The user's review on GitHub and its decision now, as Decision says; null before a submit. */
   submitted: { event: Decision; at: string } | null;
@@ -410,8 +410,8 @@ export interface StatusReview {
   cause: Cause | null;
   head_sha: string | null;
   pr_head_sha: string | null;
-  /** "parked" while the user parked the review's PR (whooper park); "done" or "removed" while the user
-   * marked it done (whooper done) or took it off the lists (whooper remove) at this review's head; else
+  /** "parked" while the user parked the review's PR (wooper park); "done" or "removed" while the user
+   * marked it done (wooper done) or took it off the lists (wooper remove) at this review's head; else
    * null. */
   hold: "parked" | "done" | "removed" | null;
   removed_by_user: boolean;
@@ -420,58 +420,58 @@ export interface StatusReview {
   /** How many commits the PR has after this review's head, by the last sync, or null. */
   new_commits?: number | null;
   /** rebased.json: the newer head of the PR a rebase that changed no code carried this review to, which
-   * Submit posts on, else null. An older Whooper leaves it out. */
+   * Submit posts on, else null. An older Wooper leaves it out. */
   rebased?: Rebased | null;
-  /** When whooper-rerun queued another review of the PR, while this is the PR's newest review and
-   * that review has not started; else null. An older Whooper leaves it out. */
+  /** When wooper-rerun queued another review of the PR, while this is the PR's newest review and
+   * that review has not started; else null. An older Wooper leaves it out. */
   rerun_queued_at?: string | null;
   /** Whether the round that runs now runs that queued review, rather than the next round. */
   rerun_runs_now?: boolean;
   /** How that queued review starts: starting, within moments; waits in the running round's queue
-   * for a review to finish, behind rerun_ahead others; paused; or stopped while whooper run isn't
-   * running. Null without a queued review; an older Whooper leaves them out. */
+   * for a review to finish, behind rerun_ahead others; paused; or stopped while wooper run isn't
+   * running. Null without a queued review; an older Wooper leaves them out. */
   rerun_start?: UserStart | null;
   rerun_ahead?: number | null;
   /** How its row words that, such as "Rerun starting…" or "Rerun queued · 2 ahead"; null without a
-   * queued review. An older Whooper leaves it out. */
+   * queued review. An older Wooper leaves it out. */
   rerun_words?: string | null;
-  /** Whether whooper request queued that review, which its item's line says with its place in the
-   * stack. An older Whooper leaves it out. */
+  /** Whether wooper request queued that review, which its item's line says with its place in the
+   * stack. An older Wooper leaves it out. */
   rerun_requested?: boolean;
   /** Where that requested review's PR sits in its stack, such as "2 of 4 in stack", or null. */
   stack_words?: string | null;
   /** Whether Review anyway queued that review, a full review the agent may not skip. An older
-   * Whooper leaves it out. */
+   * Wooper leaves it out. */
   rerun_forced?: boolean;
   /** Why the review agent declined to review the PR, for a review in Not reviewed; else null. An
-   * older Whooper leaves it out. */
+   * older Wooper leaves it out. */
   not_reviewed_reason?: string | null;
   /** For a failed review with a known head, whether a later round reviews the PR again on its own:
    * next_round, head_sha, the head that review takes, or this review's when none comes, and
    * failures, how many reviews failed at that head, of the max_failures select allows. Else null.
-   * An older Whooper leaves it out. */
+   * An older Wooper leaves it out. */
   retry?: { next_round: boolean; head_sha: string; failures: number; max_failures: number } | null;
   /** For a PR's newest review, the re-review or follow-up the recheck list holds for its PR at a
    * newer head, such as one a sync queued after new commits, until it starts; else null. An older
-   * Whooper leaves it out. */
+   * Wooper leaves it out. */
   next_review?: NextReview | null;
   /** Where the PR sits in a stack of two or more of the PRs its list shows, for a PR's newest
-   * review; else null. An older Whooper leaves it out. */
+   * review; else null. An older Wooper leaves it out. */
   stack?: ListStack | null;
 }
 
-/** One review of `bin/whooper reviews`, its PR's newest run: the fields whooper-status gives it, and
+/** One review of `bin/wooper reviews`, its PR's newest run: the fields wooper-status gives it, and
  * its status format 2 item, or null once the user removed it. */
 export type ListedReview = StatusReview & { item: StatusItem | null };
 
-/** The list of the page's that holds a review for the span, as whooper reviews decides it: Reviews',
+/** The list of the page's that holds a review for the span, as wooper reviews decides it: Reviews',
  * Past reviews' (those the user removed), or neither, as one before the span that waits on no one. */
 export type ListName = "reviews" | "past";
 
 /** A review of a stack's PR that a list's rows leave out, with the list that holds it, null for neither. */
 export type StackReview = ListedReview & { list?: ListName | null };
 
-/** What every list of `bin/whooper reviews` gives beside its rows: the stacks of its rows, by id,
+/** What every list of `bin/wooper reviews` gives beside its rows: the stacks of its rows, by id,
  * with every PR of each, those the rows leave out among them, and the newest review of each such PR
  * that has one, which the stack panel opens and counts in the other list. */
 export interface ListStacks {
@@ -479,24 +479,24 @@ export interface ListStacks {
   stack_reviews?: StackReview[];
 }
 
-/** `bin/whooper reviews [--since <time>]`: the reviews the Reviews tab shows, one per PR, its newest
+/** `bin/wooper reviews [--since <time>]`: the reviews the Reviews tab shows, one per PR, its newest
  * run, newest first: each that started since `since`, every one when it is null, and each that started
  * earlier and waits on the user; none the user removed, which a page of `--past` gives. A PR's older
- * runs are in whooper-status's reviews. */
+ * runs are in wooper-status's reviews. */
 export interface ReviewList extends ListStacks {
   since: string | null;
   reviews: ListedReview[];
   /** How many reviews of the span the user removed, which Past reviews holds. */
   removed?: number;
-  /** The reviews whooper request queued for PRs with no review in the lists yet, until each starts.
-   * An older Whooper leaves it out. */
+  /** The reviews wooper request queued for PRs with no review in the lists yet, until each starts.
+   * An older Wooper leaves it out. */
   requests?: QueuedRequest[];
-  /** The reviews that start soon, in the order they start, as whooper-status gives them. An older
-   * Whooper leaves it out. */
+  /** The reviews that start soon, in the order they start, as wooper-status gives them. An older
+   * Wooper leaves it out. */
   queued?: QueuedReview[];
 }
 
-/** `bin/whooper reviews --past [--since <time>] [--query <text>] [--limit <n>] [--cursor <c>]`: a page
+/** `bin/wooper reviews --past [--since <time>] [--query <text>] [--limit <n>] [--cursor <c>]`: a page
  * of the reviews of the span the user removed whose title, repo, PR number, author, or branch hold
  * every word of query, newest first, and next_cursor for the page after it, null after the last;
  * total, how many match. The page holds every page it read, in order. */
@@ -508,15 +508,15 @@ export interface PastList extends ListStacks {
   total: number;
 }
 
-/** One stack of a list, as whooper reviews gives it: prs, bottom first, each with the title and
+/** One stack of a list, as wooper reviews gives it: prs, bottom first, each with the title and
  * draft its stack.json saved, null for a PR none saved, and the user's own review of it on GitHub,
- * null without one (an older Whooper leaves it out); cut, when the read stopped at 40 PRs. */
+ * null without one (an older Wooper leaves it out); cut, when the read stopped at 40 PRs. */
 export interface ListedStack {
   prs: { repo: string; pr: number; title: string | null; draft: boolean | null; github?: GithubReview | null }[];
   cut: boolean;
 }
 
-/** The user's own review of a PR on GitHub, as Whooper last read it: its state; commit, the head it
+/** The user's own review of a PR on GitHub, as Wooper last read it: its state; commit, the head it
  * read, null when unknown; head_moved, whether the PR's head moved past that commit since; and
  * new_commits, how many commits came after it by the last sync, null when unknown. */
 export interface GithubReview {
@@ -529,15 +529,15 @@ export interface GithubReview {
 /** How a review the user queued starts (see rerun_start). */
 export type UserStart = "starting" | "waits" | "paused" | "stopped";
 
-/** One review whooper request queued for a PR with no review in the lists: never reviewed, or its
+/** One review wooper request queued for a PR with no review in the lists: never reviewed, or its
  * newest review removed. */
 export interface QueuedRequest {
   repo: string;
   pr: number;
   title: string | null;
   author: string | null;
-  /** The PR's size as GitHub gave it when whooper request read it, null for a request an older
-   * Whooper queued, and left out by an older Whooper. */
+  /** The PR's size as GitHub gave it when wooper request read it, null for a request an older
+   * Wooper queued, and left out by an older Wooper. */
   additions?: number | null;
   deletions?: number | null;
   changed_files?: number | null;
@@ -546,7 +546,7 @@ export interface QueuedRequest {
   queued_at: string | null;
   /** Whether the round that runs now runs it, rather than the next round. */
   runs_now: boolean;
-  /** How it starts, as rerun_start, and how its row words that, "Review starting…". An older Whooper
+  /** How it starts, as rerun_start, and how its row words that, "Review starting…". An older Wooper
    * leaves them out. */
   start?: UserStart;
   ahead?: number;
@@ -556,14 +556,14 @@ export interface QueuedRequest {
   /** Its place in the stack the request read, such as "2 of 4 in stack", or null outside a stack. */
   stack_words: string | null;
   /** Its section: reviewing, or parked while the user parked its PR, which shows no other row then.
-   * An older Whooper leaves it out, and lists no parked request. */
+   * An older Wooper leaves it out, and lists no parked request. */
   group?: "reviewing" | "parked";
   /** What its row offers, as status format 2 names them: park and unqueue in Reviewing, rerun in
-   * Parked, where park --undo unparks it. An older Whooper leaves them out. */
+   * Parked, where park --undo unparks it. An older Wooper leaves them out. */
   actions?: string[];
 }
 
-/** One PR of `bin/whooper request`: what GitHub says of it, its place in its stack, bottom first, and
+/** One PR of `bin/wooper request`: what GitHub says of it, its place in its stack, bottom first, and
  * whether --queue can queue it, with why not in notes. */
 export interface RequestedPr {
   repo: string;
@@ -577,7 +577,7 @@ export interface RequestedPr {
   head_ref: string;
   head_sha: string;
   /** The lines the PR adds and removes and the files it changes, as GitHub gave them, or null. An
-   * older Whooper leaves them out. */
+   * older Wooper leaves them out. */
   additions?: number | null;
   deletions?: number | null;
   changed_files?: number | null;
@@ -589,14 +589,14 @@ export interface RequestedPr {
   notes: string[];
   /** With --queue, whether it queued this PR; else null. */
   queued: boolean | null;
-  /** With --queue, for a PR it queued, how its review starts, which whooper request asks whooper run
+  /** With --queue, for a PR it queued, how its review starts, which wooper request asks wooper run
    * to do now: started; waits in the running round's queue behind `ahead` others; paused; stopped
-   * while whooper run isn't running; or pending, neither yet. An older Whooper leaves them out. */
+   * while wooper run isn't running; or pending, neither yet. An older Wooper leaves them out. */
   start?: "started" | "waits" | "paused" | "stopped" | "pending";
   ahead?: number | null;
 }
 
-/** What `bin/whooper request` prints: the PRs in stack order, whether the text's references or the
+/** What `bin/wooper request` prints: the PRs in stack order, whether the text's references or the
  * agent named them, notes on what it could not read, and with --queue how many it queued. */
 export interface RequestResult {
   format: 1;
@@ -605,7 +605,7 @@ export interface RequestResult {
   prs: RequestedPr[];
   notes: string[];
   queued?: number;
-  /** With --queue, how many of the queued reviews started at once. An older Whooper leaves it out. */
+  /** With --queue, how many of the queued reviews started at once. An older Wooper leaves it out. */
   started?: number;
 }
 
@@ -622,11 +622,11 @@ export interface QueuedReview {
   author: string | null;
   url: string;
   reason: string | null;
-  /** The PR's newest review, which Start now (start-now) names, or null for a PR Whooper never reviewed. */
+  /** The PR's newest review, which Start now (start-now) names, or null for a PR Wooper never reviewed. */
   run_id: string | null;
   /** Which round starts it: the running round's queue holds it, or the next round takes it. A move in
    * the queue (queue-move) keeps it in that round, except that a next round's review moved next to one
-   * of the running round's joins that round, unless something holds it back. An older Whooper leaves
+   * of the running round's joins that round, unless something holds it back. An older Wooper leaves
    * it out. */
   when?: "this-round" | "next-round";
   /** How it starts, as NextReview's start; ahead counts the reviews before it in the running round's queue. */
@@ -644,7 +644,7 @@ export interface NextReview {
   kind: "re-review" | "follow-up";
   head_sha: string;
   /** How it starts: as a queued rerun does, once the user asked it to start now or the round that runs
-   * reviews it; paused; stopped while whooper run isn't running;
+   * reviews it; paused; stopped while wooper run isn't running;
    * settles, until starts_at, while a re-review or follow-up a sync queued waits for its PR to have no
    * new activity for [sync] settle_minutes, which Start now skips; else scheduled, at starts_at, the
    * next round's time, or null when unknown. */
@@ -657,7 +657,7 @@ export interface NextReview {
   can_start: boolean;
 }
 
-/** What `bin/whooper sync` prints and saves in sync/last.json; its README section describes each field. */
+/** What `bin/wooper sync` prints and saves in sync/last.json; its README section describes each field. */
 export interface SyncResult {
   format: 1;
   started_at: string;
@@ -672,8 +672,8 @@ export interface SyncResult {
   errors: string[];
   prs: { repo: string; pr: number; run_id: string; state: string | null; outcome: string; new_commits: number | null; error: string | null }[];
   /** What a sync the user ran started of the queued reviews, which last.json leaves out: words, such
-   * as "started 2 re-reviews" or "1 re-review queued (Whooper is paused)", or null for none. An older
-   * Whooper leaves it out. */
+   * as "started 2 re-reviews" or "1 re-review queued (Wooper is paused)", or null for none. An older
+   * Wooper leaves it out. */
   start?: { words: string | null };
 }
 
@@ -683,8 +683,8 @@ export interface BatchResults {
   results: ({ item: string; result: string } | { item: string; error: string })[];
 }
 
-/** One day in the rounds_by_day of `bin/whooper-status --json`. */
-export type RoundsOfDay = NonNullable<WhooperStatus["rounds_by_day"]>[number];
+/** One day in the rounds_by_day of `bin/wooper-status --json`. */
+export type RoundsOfDay = NonNullable<WooperStatus["rounds_by_day"]>[number];
 
 /** What a review carries to a newer head of its PR when a rebase changed none of the PR's code. */
 export interface Rebased {
@@ -692,7 +692,7 @@ export interface Rebased {
   reviewed_head: string | null;
   merge_base: string;
   at: string;
-  /** The command that found the rebase; review when whooper-review found it as a review the user asked
+  /** The command that found the rebase; review when wooper-review found it as a review the user asked
    * for started. */
   by: "select" | "sync" | "review";
   /** Each hunk whose unchanged lines the base changed, at its first line at the new head; no finding
@@ -700,7 +700,7 @@ export interface Rebased {
   beside?: { path: string; line: number }[];
 }
 
-/** One edit of the posted review's message made from Whooper, from submit.json's message_edits:
+/** One edit of the posted review's message made from Wooper, from submit.json's message_edits:
  * when, GitHub's message before, and the new one. */
 export interface MessageEdit {
   at: string;
@@ -708,7 +708,7 @@ export interface MessageEdit {
   new: string;
 }
 
-/** One comment posted on the PR from Whooper for a review submitted without a message, from
+/** One comment posted on the PR from Wooper for a review submitted without a message, from
  * submit.json's added_comments: when, its text, and its address on GitHub. */
 export interface PrComment {
   at: string;
@@ -716,12 +716,12 @@ export interface PrComment {
   url: string;
 }
 
-/** The decision of the user's review on GitHub now: the event whooper-submit posted, COMMENT or
- * APPROVE, or since the newest change made from Whooper (DecisionChange): APPROVE, REQUEST_CHANGES (an
+/** The decision of the user's review on GitHub now: the event wooper-submit posted, COMMENT or
+ * APPROVE, or since the newest change made from Wooper (DecisionChange): APPROVE, REQUEST_CHANGES (an
  * approval withdrawn by requesting changes), or DISMISSED (an approval withdrawn by dismissing it). */
 export type Decision = "APPROVE" | "COMMENT" | "REQUEST_CHANGES" | "DISMISSED";
 
-/** One change of the posted review's decision made from Whooper, from submit.json's decision_changes,
+/** One change of the posted review's decision made from Wooper, from submit.json's decision_changes,
  * since GitHub can't change a submitted review's state: approve posted a new review that approves;
  * dismiss dismissed the approval; request_changes posted a review that requests changes, which
  * replaces the approval, after GitHub refused the dismissal for dismiss_refused. review_id and url
@@ -738,9 +738,9 @@ export interface DecisionChange {
   dismiss_refused?: string;
 }
 
-/** `bin/whooper review-decision show <run-id>`: the posted review's decision now, the button the page
+/** `bin/wooper review-decision show <run-id>`: the posted review's decision now, the button the page
  * offers for it, the commit the posted review was on, the PR's head on GitHub now, which an approval
- * approves, whether they differ, and the changes made from Whooper. */
+ * approves, whether they differ, and the changes made from Wooper. */
 export interface ReviewDecision {
   run_id: string;
   review_id: number;
@@ -753,7 +753,7 @@ export interface ReviewDecision {
   changes: DecisionChange[];
 }
 
-/** submit.json once whooper-submit posted: the request it posted (event, message, and commit), GitHub's
+/** submit.json once wooper-submit posted: the request it posted (event, message, and commit), GitHub's
  * answer, null when it posted only thread replies, the edits of the message since, the comments
  * posted on the PR in place of a message, and the changes of its decision, each oldest first; a
  * review submitted before edits, comments, or changes has none. */
@@ -766,10 +766,10 @@ export interface Submitted {
   decision_changes?: DecisionChange[];
 }
 
-/** `bin/whooper review-message show <run-id>`: the posted review as GitHub has it now: its message
- * (body), the one Whooper last set (posted), whether someone changed it on GitHub since, the
+/** `bin/wooper review-message show <run-id>`: the posted review as GitHub has it now: its message
+ * (body), the one Wooper last set (posted), whether someone changed it on GitHub since, the
  * SHA-256 of GitHub's message that edit-review-message's --was takes (was), and the edits made from
- * Whooper. */
+ * Wooper. */
 export interface PostedMessage {
   run_id: string;
   review_id: number;
@@ -786,14 +786,14 @@ export interface PostedMessage {
 /** run.json's scope: whether the review read only what changed since since_head, the head of the PR's
  * earlier review it builds on, null when it has none, and else why it read the whole PR, such as "the
  * reviewed head is gone" (src/rereview.rs). A replay, local work, a reply check, and a review by an older
- * Whooper have none. */
+ * Wooper have none. */
 export interface ReviewScope {
   incremental: boolean;
   since_head: string | null;
   reason: string | null;
 }
 
-/** `bin/whooper-show <run-id>`; its header describes each field. */
+/** `bin/wooper-show <run-id>`; its header describes each field. */
 /** One step of a review, as activity.jsonl lists it (src/activity.rs), such as Setup or Agent: its
  * status, when it started and ended in Unix seconds, what it found, such as "12 of 40 changed lines
  * untested", and its newest 300 lines, such as one per tool call of the agent. */
@@ -812,20 +812,20 @@ export interface ActivityStep {
 
 export interface Shown {
   run_id: string;
-  /** run.json, or null when whooper-review stopped before it wrote the file. */
+  /** run.json, or null when wooper-review stopped before it wrote the file. */
   /** The review's work item (run.json). base_change, when the round found the PR's base changed on
    * GitHub since the review was queued, as after its parent PR merged, holds the note the review page
-   * shows, such as "Base changed since queued: #4510 merged, now based on master"; an older Whooper
+   * shows, such as "Base changed since queued: #4510 merged, now based on master"; an older Wooper
    * leaves it out. environment_generated, when the review on a provider wrote its repo's environment
    * file, holds the note the review page shows, such as "Generated an environment for owner/repo: check
-   * it, <path>. ..."; an older Whooper leaves it out. A review of local work has local and no pr. */
+   * it, <path>. ..."; an older Wooper leaves it out. A review of local work has local and no pr. */
   run: { repo: string; pr?: number; head_sha?: string; agent?: string; base_change?: { note: string } | null; environment_generated?: { note: string; path: string } | null; local?: LocalWork | null; scope?: ReviewScope } | null;
   title: string | null;
   author: string | null;
   /** not_reviewed when GitHub merged or closed the PR before the review got its commits. */
   outcome: "running" | "waiting" | "reviewed" | "failed" | "not_reviewed";
   /** For a not_reviewed review, what it says, such as "Merged before the review started · nothing to
-   * review"; else null. An older Whooper leaves it out. */
+   * review"; else null. An older Wooper leaves it out. */
   nothing_to_review?: string | null;
   findings: FindingsResult | null;
   safe_to_approve: boolean;
@@ -835,60 +835,60 @@ export interface Shown {
    * parts it read so far, in the patch's order. */
   diff: string | null;
   /** A big diff.patch's files, each by the number of its part in the patch, which --diff reads; null
-   * for a diff printed whole. An older Whooper leaves it out. */
+   * for a diff printed whole. An older Wooper leaves it out. */
   diff_files?: DiffFileEntry[] | null;
   /** What tells this diff.patch from a later one, which --diff's parts carry. */
   diff_stamp?: unknown;
-  /** failure.txt, the reason whooper-review gave when it stopped the review. */
+  /** failure.txt, the reason wooper-review gave when it stopped the review. */
   failure: string | null;
   /** The run directory's log of the step the review failed at, such as setup.log with everything the
    * repo's setup script printed, whose last lines end failure; null when it has none. */
   failure_log: string | null;
   /** The review's chats on eevee-chat (src/ask_chat.rs), oldest first: each Ask conversation the
-   * user started and each job Whooper started as one, such as a swarm agent's; an older Whooper
+   * user started and each job Wooper started as one, such as a swarm agent's; an older Wooper
    * leaves it out. */
   chats?: AskChat[];
-  /** The agents' captures of what the change does (whooper capture), oldest first; an older Whooper
+  /** The agents' captures of what the change does (wooper capture), oldest first; an older Wooper
    * leaves it out. */
   captures?: Capture[];
-  /** The fixes made for the review's comments (whooper fixes); an older Whooper leaves it out. */
+  /** The fixes made for the review's comments (wooper fixes); an older Wooper leaves it out. */
   fixes?: Fixes;
-  /** The review's steps, in the order they started; an older Whooper, and a review from before
+  /** The review's steps, in the order they started; an older Wooper, and a review from before
    * activity.jsonl, leave none. Given while the review runs or once it failed: one that ended with
    * findings or with nothing to review leaves them and setup_tail out, for show-review --activity. */
   activity?: ActivityStep[];
   /** The last 40 lines of setup.log, the Setup step's log, or null without one. */
   setup_tail?: string | null;
-  /** submit.json once whooper-submit posted. */
+  /** submit.json once wooper-submit posted. */
   submitted: Submitted | null;
-  /** Whether the user, the login Whooper posts as, wrote the PR. GitHub refuses an approval of one's
-   * own PR, so the page offers only Comment on it. An older Whooper leaves it out. */
+  /** Whether the user, the login Wooper posts as, wrote the PR. GitHub refuses an approval of one's
+   * own PR, so the page offers only Comment on it. An older Wooper leaves it out. */
   own_pr?: boolean;
   /** A submit that pushed its fixes and then failed to post the review, so submit.json still says
    * posting and no submit pushes them again: what it pushed, and GitHub's answer, error, null from a
-   * Whooper before it saved one. null for any other review; an older Whooper leaves it out. */
+   * Wooper before it saved one. null for any other review; an older Wooper leaves it out. */
   unposted?: { fixes: unknown; error: string | null } | null;
   cause: Cause | null;
   head_sha: string | null;
   /** rebased.json, with where each finding and added comment sits at the new head by ID, or null for
    * one whose line has no place there; null when no rebase carried the review. */
   rebased?: (Rebased & { lines: Record<string, { path: string; side: "LEFT" | "RIGHT"; line: number } | null> }) | null;
-  /** "parked" while the user parked the review's PR (whooper park); "done" or "removed" while the user
-   * marked it done (whooper done) or took it off the lists (whooper remove) at this review's head; else
+  /** "parked" while the user parked the review's PR (wooper park); "done" or "removed" while the user
+   * marked it done (wooper done) or took it off the lists (wooper remove) at this review's head; else
    * null. */
   hold: "parked" | "done" | "removed" | null;
   removed_by_user: boolean;
   overview: Overview | null;
-  /** Each part of overview.json Whooper left out or trimmed; left out by an older Whooper. */
+  /** Each part of overview.json Wooper left out or trimmed; left out by an older Wooper. */
   overview_problems?: OverviewProblem[];
-  /** Why Whooper dropped the whole overview, when it did; left out by an older Whooper. */
+  /** Why Wooper dropped the whole overview, when it did; left out by an older Wooper. */
   overview_dropped?: string | null;
-  /** Each candidate in findings.json's dropped that Whooper skipped, and why; left out by an older
-   * Whooper. */
+  /** Each candidate in findings.json's dropped that Wooper skipped, and why; left out by an older
+   * Wooper. */
   dropped_problems?: OverviewProblem[];
   commits_since_review: CommitSinceReview[] | null;
-  /** What the commits since the review change of it, while Whooper saved that at the PR's newest head;
-   * null otherwise, and left out by an older Whooper. */
+  /** What the commits since the review change of it, while Wooper saved that at the PR's newest head;
+   * null otherwise, and left out by an older Wooper. */
   since_impact?: SinceImpact | null;
   co_change: CoChange[];
   connections: Connections | null;
@@ -896,33 +896,33 @@ export interface Shown {
   examples: Examples | null;
   /** places.patch: the diff of the files the overview's places name, with 6 unchanged lines around
    * each change where diff.patch has 3; null while the review runs and for a review from before
-   * whooper-review saved it, and left out by an older Whooper. */
+   * wooper-review saved it, and left out by an older Wooper. */
   places_patch?: string | null;
   /** code-explain/*.json: the explanations of changed functions the page asked for, oldest first; left
-   * out by an older Whooper. */
+   * out by an older Wooper. */
   code_explains?: CodeExplainRecord[];
   /** The PR's description as the last read of its details found it, else as the review's github.json
-   * holds it; null when neither has one, and left out by an older Whooper. */
+   * holds it; null when neither has one, and left out by an older Wooper. */
   description?: string | null;
   /** The same description as GitHub draws it, as HTML, with each image's address replaced by
-   * whooper-image:<n>; null when Whooper saved none for this description, and left out by an older
-   * Whooper. It is GitHub's sanitized HTML, which the page still sanitizes again as it draws it. */
+   * wooper-image:<n>; null when Wooper saved none for this description, and left out by an older
+   * Wooper. It is GitHub's sanitized HTML, which the page still sanitizes again as it draws it. */
   description_html?: string | null;
-  /** For each image n of description_html, its type when Whooper saved it, which whooper show
+  /** For each image n of description_html, its type when Wooper saved it, which wooper show
    * --image n reads, or why it didn't. */
   description_images?: DescriptionImage[];
-  /** pr-details.json without the body: the PR's labels, branches, reviewers, and CI checks as Whooper
-   * last read them; null before the first read, and left out by an older Whooper. */
+  /** pr-details.json without the body: the PR's labels, branches, reviewers, and CI checks as Wooper
+   * last read them; null before the first read, and left out by an older Wooper. */
   pr_details?: PrDetails | null;
-  /** stack.json, the PR's stack, which the walkthrough's stack map draws; null before Whooper read
-   * one, and left out by an older Whooper. */
+  /** stack.json, the PR's stack, which the walkthrough's stack map draws; null before Wooper read
+   * one, and left out by an older Wooper. */
   stack?: SavedStack | null;
   /** follow-up.json, for a follow-up review: the comments the user posted that it checks; null for
-   * any other review, and left out by an older Whooper. */
+   * any other review, and left out by an older Wooper. */
   follow_up?: FollowUp | null;
   /** sessions.json, for a review with several sessions of its agent: which sessions found each
    * comment, the disputed ones and their checks, and each other session's overview, examples, and
-   * places; null for a review with one session, and left out by an older Whooper. */
+   * places; null for a review with one session, and left out by an older Wooper. */
   sessions?: SessionsRecord | null;
 }
 
@@ -969,11 +969,11 @@ export interface SessionsRecord {
 
 /** follow-up.json: the review a follow-up checks, the head the user posted it on, the head its diff
  * starts at (since_head: the posted head, or a later one a follow-up the user did not post read; left
- * out by an older Whooper), and what it checks. Since rounds, `rounds` lists each review of the user's
+ * out by an older Wooper), and what it checks. Since rounds, `rounds` lists each review of the user's
  * that is no approval, oldest first, and `items` every round's review message (r1-m, ...) and comments
  * (r1-c1, ...), by the ID the overview's follow_up names them by. A follow-up from before rounds has
  * `comments` (c1, c2, ...) and `review_message` (m) instead, from the newest review alone. A follow-up
- * of local work (whooper review-local-work --follow-up) has `local`: its rounds are the chain of local
+ * of local work (wooper review-local-work --follow-up) has `local`: its rounds are the chain of local
  * reviews it builds on, and its items (r1-c1, ...) their findings, with no link, replies, or thread. */
 export interface FollowUp {
   run_id: string;
@@ -1026,15 +1026,15 @@ export type FollowUpReply = { author: string; created_at: string; body: string; 
 /** What a follow-up review says became of one comment the user posted: fixed and answered when the
  * fix or answer holds, fixed_incorrectly and answer_wrong when it doesn't, which an older follow-up
  * never says, for a review message alone (m, r1-m, ...), no_ask when it asks nothing, and for a
- * comment alone, doesnt_hold when the comment itself was wrong, which Whooper drafts a retraction of. */
+ * comment alone, doesnt_hold when the comment itself was wrong, which Wooper drafts a retraction of. */
 export type FollowUpStatus = "fixed" | "fixed_incorrectly" | "answered" | "answer_wrong" | "open" | "no_ask" | "doesnt_hold";
 
-/** One image of a PR's description: its type, such as image/png, once Whooper saved it, or why it
+/** One image of a PR's description: its type, such as image/png, once Wooper saved it, or why it
  * didn't, such as "GitHub answered HTTP 404". */
 export type DescriptionImage = { type: string } | { error: string };
 
-/** whooper show <run-id> --image <n>: the saved image as a data URL, and the saved file's absolute
- * path, which an older Whooper leaves out. */
+/** wooper show <run-id> --image <n>: the saved image as a data URL, and the saved file's absolute
+ * path, which an older Wooper leaves out. */
 export interface SavedImage {
   data_url: string;
   path?: string;
@@ -1051,9 +1051,9 @@ export interface PrCheck {
   summary: string | null;
 }
 
-/** What whooper details, whooper sync, and whooper review read of a PR for the PR tab. */
+/** What wooper details, wooper sync, and wooper review read of a PR for the PR tab. */
 export interface PrDetails {
-  /** When Whooper read them, as an ISO 8601 time. */
+  /** When Wooper read them, as an ISO 8601 time. */
   fetched_at: string;
   /** The PR's head commit the checks ran on. */
   head_sha: string | null;
@@ -1061,7 +1061,7 @@ export interface PrDetails {
   base_ref: string | null;
   head_ref: string | null;
   /** Each reviewer's latest review, lowercase: approved, changes_requested, commented, or dismissed,
-   * and the head it read; an older Whooper leaves commit out. */
+   * and the head it read; an older Wooper leaves commit out. */
   reviewers: { login: string; state: string; commit?: string | null }[];
   /** The users and teams (org/team) asked to review who have not yet. */
   requested_reviewers: string[];
@@ -1069,7 +1069,7 @@ export interface PrDetails {
   checks: { state: string | null; total: number; items: PrCheck[] };
 }
 
-/** What whooper show --file prints: lines start to end of path at the review's head (or merge base),
+/** What wooper show --file prints: lines start to end of path at the review's head (or merge base),
  * without line endings, and how many lines the file has. Past the file's end, lines is empty. */
 export interface FileLines {
   path: string;
@@ -1081,14 +1081,14 @@ export interface FileLines {
   lines: string[];
 }
 
-/** The line whooper-submit opens an AI-written comment with, a finding's or an Ask answer's, and the
+/** The line wooper-submit opens an AI-written comment with, a finding's or an Ask answer's, and the
  * page writes before an Ask answer it adds to the review's message. */
 export const VETTED = "AI comment (vetted)";
 
-/** An Ask conversation on eevee-chat, as whooper show --asks lists it: its settings, the line the
+/** An Ask conversation on eevee-chat, as wooper show --asks lists it: its settings, the line the
  * confirmation of each answer names it by, and the chat in eevee-chat's format 1, which AgentChat draws. */
 export interface AskChat {
-  /** The chat's id, 32 hex digits, which whooper ask --chat names. */
+  /** The chat's id, 32 hex digits, which wooper ask --chat names. */
   id: string;
   run_id: string;
   /** The AI the conversation runs on, such as claude. */
@@ -1098,17 +1098,17 @@ export interface AskChat {
   from: string | null;
   finding: string | null;
   started_at: string;
-  /** "Whooper review: owner/repo#123". */
+  /** "Wooper review: owner/repo#123". */
   context: string | null;
   /** The chat in eevee-chat's format 1, with only a window of its items, its newest 80 unless the
    * page read older ones (show-review <run> --asks --chat <id> --before <seq>): `items[i]` is the
-   * chat's item `first_seq + i`. An older Whooper sends every item and none of the window's fields. */
+   * chat's item `first_seq + i`. An older Wooper sends every item and none of the window's fields. */
   chat: ChatState & ChatWindowFields;
   /** For an Ask conversation whose window leaves out its first item, the question it started with. */
   first_message?: string;
-  /** What the chat is for: a question the user asked (ask, or left out by an older Whooper), or a
-   * job Whooper started with a brief of its own: a swarm agent (whooper swarm) with its angle, a
-   * capture of the change (whooper capture) with its number, or the review's fix agent (whooper fixes). */
+  /** What the chat is for: a question the user asked (ask, or left out by an older Wooper), or a
+   * job Wooper started with a brief of its own: a swarm agent (wooper swarm) with its angle, a
+   * capture of the change (wooper capture) with its number, or the review's fix agent (wooper fixes). */
   kind?: "ask" | "swarm" | "capture" | "fixes";
   angle?: string;
   capture?: number;
@@ -1122,7 +1122,7 @@ export interface ChatWindowFields {
   total?: number;
 }
 
-/** What stands in for the PR in a review of local work (whooper review-local-work). */
+/** What stands in for the PR in a review of local work (wooper review-local-work). */
 export interface LocalWork {
   path: string;
   branch: string;
@@ -1135,20 +1135,20 @@ export interface SwarmAngle {
   title: string;
 }
 
-/** What whooper swarm --json prints: the chat each agent it started is. */
+/** What wooper swarm --json prints: the chat each agent it started is. */
 export interface SwarmStarted {
   run_id: string;
   asks: (SwarmAngle & { chat: string })[];
 }
 
-/** What whooper capture --json prints: the capture it started and the chat that makes it. */
+/** What wooper capture --json prints: the capture it started and the chat that makes it. */
 export interface CaptureStarted {
   run_id: string;
   capture: number;
   chat: string;
 }
 
-/** What whooper fixes --json prints: the generation it started, the fix agent's chat, and how many
+/** What wooper fixes --json prints: the generation it started, the fix agent's chat, and how many
  * comments it fixes. */
 export interface FixesStarted {
   run_id: string;
@@ -1157,8 +1157,8 @@ export interface FixesStarted {
   comments: number;
 }
 
-/** One run of the fix agent (whooper fixes), a turn of its chat: fixing until Whooper read its
- * fixes.json, then done, or failed with why; dropped lists the entries Whooper dropped and why, and
+/** One run of the fix agent (wooper fixes), a turn of its chat: fixing until Wooper read its
+ * fixes.json, then done, or failed with why; dropped lists the entries Wooper dropped and why, and
  * needs_you says what the agent asks waits in its chat for the user's answer, at [agents.<agent>]
  * fixes_level ask. */
 export interface FixJob {
@@ -1171,7 +1171,7 @@ export interface FixJob {
 }
 
 /** The newest fix of one comment, as the fix agent listed it in fixes.json (schemas/fixes.json), with
- * what Whooper found: its patch, whether it applies alone on the head, the fixes it depends on, whether
+ * what Wooper found: its patch, whether it applies alone on the head, the fixes it depends on, whether
  * the comment's text changed since (stale), whether submitting with fixes committed pushes it
  * (included), and, for one a re-review carried from the PR's earlier review because it still applies
  * on the new head, the run, generation, and comment there it came from (carried_from). */
@@ -1187,7 +1187,7 @@ export interface Fix {
   stale: boolean;
   included: boolean;
   generation: number;
-  /** An older Whooper leaves it out. */
+  /** An older Wooper leaves it out. */
   carried_from?: { run_id: string; generation: number; comment: string } | null;
 }
 
@@ -1222,7 +1222,7 @@ export interface CaptureBox {
 }
 
 /** One frame of a capture: the same scenario at the merge base and at the head, as capture.json
- * lists it (schemas/capture.json), with what Whooper found differs between its sides, or the problem
+ * lists it (schemas/capture.json), with what Wooper found differs between its sides, or the problem
  * that keeps it from showing. */
 export interface CaptureFrame {
   title: string;
@@ -1242,7 +1242,7 @@ export interface CaptureFrame {
   head_changed?: number[];
 }
 
-/** A capture of what the change does (whooper capture): capturing while its chat's turn runs, then
+/** A capture of what the change does (wooper capture): capturing while its chat's turn runs, then
  * captured with its frames, not_showable when running code shows nothing the change does, or failed
  * with why. */
 export interface Capture {
@@ -1254,7 +1254,7 @@ export interface Capture {
   problem: string | null;
 }
 
-/** One side of a capture's frame as whooper show --capture prints it: a screenshot as a data URL, or
+/** One side of a capture's frame as wooper show --capture prints it: a screenshot as a data URL, or
  * an output's text, with the file's path. */
 export type CaptureSide = { data_url: string; path: string; text?: undefined } | { text: string; path: string; data_url?: undefined };
 
@@ -1267,7 +1267,7 @@ export interface Finding {
   line: number;
   side: "LEFT" | "RIGHT";
   /** Whether the line is inside a hunk of the PR's diff, where GitHub takes an inline comment, which
-   * whooper-show adds from diff.patch; whooper-submit refuses a review that includes a comment
+   * wooper-show adds from diff.patch; wooper-submit refuses a review that includes a comment
    * elsewhere (exit 14), and a safe run's first drafts leave such a comment out. */
   in_diff: boolean;
   title: string;
@@ -1278,7 +1278,7 @@ export interface Finding {
 }
 
 /** A candidate comment the review considered and left out, from findings.json's dropped as
- * whooper-show keeps it: the page shows it as a draft comment that starts left out, with why. */
+ * wooper-show keeps it: the page shows it as a draft comment that starts left out, with why. */
 export interface DroppedComment {
   /** d1, d2, and so on. */
   id: string;
@@ -1286,7 +1286,7 @@ export interface DroppedComment {
   /** Absent when the point is about no line of the diff. */
   line?: number;
   side: "LEFT" | "RIGHT";
-  /** Whether the line is inside a hunk of the PR's diff, which whooper-show adds; false without a line. */
+  /** Whether the line is inside a hunk of the PR's diff, which wooper-show adds; false without a line. */
   in_diff: boolean;
   title: string;
   /** The comment as it would post, opened with its Conventional Comments label. */
@@ -1296,15 +1296,15 @@ export interface DroppedComment {
 }
 
 /** A reply a follow-up drafted in the thread of a comment the user posted whose fix or answer doesn't
- * hold, from findings.json's thread_replies as whooper-show keeps it, or the retraction Whooper drafts
- * of a comment that was wrong itself: whooper-submit posts it as a reply in that thread on GitHub, and
+ * hold, from findings.json's thread_replies as wooper-show keeps it, or the retraction Wooper drafts
+ * of a comment that was wrong itself: wooper-submit posts it as a reply in that thread on GitHub, and
  * resolves the thread after a retraction. */
 export interface ThreadReply {
   /** reply-r1-c2 for the reply to r1-c2, reply-r2-m for the reply to round 2's review message (reply-c1
    * and reply-m from before rounds), retract-r1-c2 for the retraction of r1-c2. */
   id: string;
   /** retraction for a retraction, which posts as written, counts for nothing against approving, and
-   * resolves its thread; thread_reply, or absent from an older Whooper, for any other. */
+   * resolves its thread; thread_reply, or absent from an older Wooper, for any other. */
   kind?: "thread_reply" | "retraction";
   /** The item it answers, by its ID in follow-up.json, such as r1-c2, or r2-m for a review message. */
   comment: string;
@@ -1327,29 +1327,29 @@ export interface FindingsResult {
   skip_reason: string;
   approval: { verdict: Verdict; reason: string };
   findings: Finding[];
-  /** The candidates the review left out that Whooper keeps; absent for a review from before Whooper
+  /** The candidates the review left out that Wooper keeps; absent for a review from before Wooper
    * read them. */
   dropped?: DroppedComment[];
-  /** A follow-up's replies in the threads of the user's comments that Whooper keeps; absent for any
+  /** A follow-up's replies in the threads of the user's comments that Wooper keeps; absent for any
    * other review. */
   thread_replies?: ThreadReply[];
 }
 
-/** What `bin/whooper-draft <run_id>` prints: the review's event and message, and per finding ID
+/** What `bin/wooper-draft <run_id>` prints: the review's event and message, and per finding ID
  * whether its comment is included and, once edited, its text. */
 export interface Drafts {
   event: "APPROVE" | "COMMENT";
   message: string;
   /** Per finding or added comment ID. */
   findings: Record<string, { included: boolean; text?: string; fix_included?: boolean }>;
-  /** The comments added on lines of the diff, `whooper draft add`, as you-1, you-2, and so on, in
+  /** The comments added on lines of the diff, `wooper draft add`, as you-1, you-2, and so on, in
    * the order added; absent before the first. */
   comments?: AddedComment[];
-  /** The IDs of the places to look whose suggested comment the user dismissed, `whooper draft
+  /** The IDs of the places to look whose suggested comment the user dismissed, `wooper draft
    * dismiss`; absent before the first. */
   dismissed?: string[];
   /** The IDs of the candidates the review left out, and of a follow-up's thread replies, that the user
-   * discarded, `whooper draft remove`, which the page no longer shows and which never post; absent
+   * discarded, `wooper draft remove`, which the page no longer shows and which never post; absent
    * before the first. */
   discarded?: string[];
 }
@@ -1368,7 +1368,7 @@ export interface AddedComment {
    * Absent, from before comments had an origin, it is the user's. `finding` is a carried comment that
    * was a finding or left-out candidate of the previous review, which posts as that finding would. */
   origin?: "user" | "ask" | "place" | "finding";
-  /** For origin ask: the Ask conversation on eevee-chat whose answer it is (whooper draft --from-chat). */
+  /** For origin ask: the Ask conversation on eevee-chat whose answer it is (wooper draft --from-chat). */
   chat?: string;
   place?: string;
   /** For origin finding: the finding's kind, which labels a text without a label, and its title. */
@@ -1380,11 +1380,11 @@ export interface AddedComment {
 
 /** Where a draft carried in from the PR's previous review came from: that review's run and draft ID;
  * whether it still applies, may need a look (check_nearby), is fixed, or doesn't hold, as the review
- * said, or when it said nothing, unchecked or line_gone as Whooper moved it by line (a review from
+ * said, or when it said nothing, unchecked or line_gone as Wooper moved it by line (a review from
  * before unchecked says still_applies by line); the quiet note the card shows, such as "Check this
- * still applies: lines 40–48 changed"; for one Whooper starts left out, why; and the head the draft
+ * still applies: lines 40–48 changed"; for one Wooper starts left out, why; and the head the draft
  * was first written at, which the next review's agent compares against (none for a draft carried
- * before Whooper saved it). */
+ * before Wooper saved it). */
 export interface Carried {
   run_id: string;
   id: string;
@@ -1403,8 +1403,8 @@ export interface LineRange {
   end_line: number;
 }
 
-/** One part of overview.json that Whooper left out, trimmed, or split because it broke a rule, or a
- * file it found no layer for. `reason` follows "Whooper <action> 1 <item>: ", as in "Whooper trimmed
+/** One part of overview.json that Wooper left out, trimmed, or split because it broke a rule, or a
+ * file it found no layer for. `reason` follows "Wooper <action> 1 <item>: ", as in "Wooper trimmed
  * 1 place: its lines 82–98 span 2 changes in the diff (60–88 and 92–98), so the walkthrough shows
  * 82–88". */
 export interface OverviewProblem {
@@ -1418,7 +1418,7 @@ export interface OverviewProblem {
   reason: string;
 }
 
-/** The overview a review wrote in overview.json (schemas/overview.json), as Whooper keeps it: without
+/** The overview a review wrote in overview.json (schemas/overview.json), as Wooper keeps it: without
  * the parts that broke a rule checked against diff.patch, which overview_problems lists. */
 export interface Overview {
   verdict_reason: string;
@@ -1481,7 +1481,7 @@ export interface Overview {
   };
 }
 
-/** stack.json: the PR's stack as Whooper last read it from GitHub, bottom first: the PRs below the
+/** stack.json: the PR's stack as Wooper last read it from GitHub, bottom first: the PRs below the
  * PR, the PR, and the PRs built on it. */
 export interface SavedStack {
   prs: { pr: number; title: string; state: "open" | "merged" | "closed"; draft: boolean; base_ref: string; head_ref: string }[];
@@ -1498,7 +1498,7 @@ export interface SinceParts {
   changed: string[];
 }
 
-/** whooper show's since_impact, from since.json, which whooper sync and the page's check of one PR
+/** wooper show's since_impact, from since.json, which wooper sync and the page's check of one PR
  * (sync --run) save once they fetch the PR's new head: which of the overview's places (by their
  * lines), its layers (by their files), and the draft comments on a line (findings, the left-out
  * candidates not discarded, and added comments) sit where the author's commits since the review
@@ -1506,13 +1506,13 @@ export interface SinceParts {
  * moved base (replayed) or the base did not move (same_base), or that the replay conflicted, so the
  * counts may include the base branch's changes (base_changes), or that it kept the reviewed side where
  * the base edited the same lines (resolved), so in resolved's files they may include the base's edits.
- * files is how many files the commits change; at is when Whooper worked it out. */
+ * files is how many files the commits change; at is when Wooper worked it out. */
 export interface SinceImpact {
   reviewed_head: string;
   head: string;
   base: "same_base" | "replayed" | "resolved" | "base_changes";
   /** For base resolved: the files where the base and the reviewed change edited the same lines, and
-   * the merge bases the base moved between. Null otherwise; an older Whooper leaves it out. */
+   * the merge bases the base moved between. Null otherwise; an older Wooper leaves it out. */
   resolved?: { files: string[]; old_base: string; new_base: string } | null;
   at: string;
   files: number;
@@ -1521,7 +1521,7 @@ export interface SinceImpact {
   drafts: SinceParts;
 }
 
-/** What `whooper sync --run <run-id>` prints: whether it read the PR's head now (checked), why not,
+/** What `wooper sync --run <run-id>` prints: whether it read the PR's head now (checked), why not,
  * and the PR's entry it saved in sync/last.json. */
 export interface HeadCheck {
   run_id: string;
@@ -1573,12 +1573,12 @@ export interface Connections {
  * from go test with coverage of the changed packages and one Vitest or Jest run with coverage in each changed
  * package.json's folder, run before the review run started. */
 export interface TestGaps {
-  /** false when Whooper could measure nothing, such as when the head does not build; reason then says why. */
+  /** false when Wooper could measure nothing, such as when the head does not build; reason then says why. */
   measured: boolean;
   reason: string | null;
-  /** The commands Whooper ran, joined by "; ", each that runs in another folder as (cd <folder> && <command>). */
+  /** The commands Wooper ran, joined by "; ", each that runs in another folder as (cd <folder> && <command>). */
   tool: string;
-  /** Each changed line no test ran, in the head, and each changed Go line tests ran that Whooper changed with
+  /** Each changed line no test ran, in the head, and each changed Go line tests ran that Wooper changed with
    * gremlins: survived when every test of its package still passed, caught when one failed, with change saying what
    * changed, such as "`>` to `>=`". At most 7 survived or caught lines a file; gremlins names no test. */
   lines: { path: string; line: number; status: "not_run" | "survived" | "caught"; change?: string }[];
@@ -1590,7 +1590,7 @@ export interface TestGaps {
 }
 
 /** What the Go functions a review run chose return for the inputs it chose (examples.json), from the test it
- * wrote, which Whooper ran once at the head and twice at the merge base. Only what the test printed fills a row. */
+ * wrote, which Wooper ran once at the head and twice at the merge base. Only what the test printed fills a row. */
 export interface Examples {
   /** In the head. */
   functions: { name: string; path: string; line: number }[];
@@ -1611,7 +1611,7 @@ export interface Examples {
   limits: string[];
 }
 
-/** A review that finished with findings, as the page draws it, from what whooper-show prints. */
+/** A review that finished with findings, as the page draws it, from what wooper-show prints. */
 export interface Review {
   run_id: string;
   /** <owner>/<repo> */
@@ -1624,14 +1624,14 @@ export interface Review {
   drafts: Drafts;
   /** diff.patch: the PR's change, git diff <merge base> HEAD. */
   patch: string;
-  /** The overview is null when the review wrote none or Whooper dropped all of it, and the commits
-   * since are null when Whooper cannot tell. */
+  /** The overview is null when the review wrote none or Wooper dropped all of it, and the commits
+   * since are null when Wooper cannot tell. */
   overview: Overview | null;
-  /** Each part of the overview Whooper left out or trimmed, which the walkthrough lists. */
+  /** Each part of the overview Wooper left out or trimmed, which the walkthrough lists. */
   overview_problems: OverviewProblem[];
-  /** Why Whooper dropped the whole overview, which the Diff says; null when it didn't. */
+  /** Why Wooper dropped the whole overview, which the Diff says; null when it didn't. */
   overview_dropped: string | null;
-  /** Each candidate the review left out that Whooper skipped, as it broke the schema, and why. */
+  /** Each candidate the review left out that Wooper skipped, as it broke the schema, and why. */
   dropped_problems: OverviewProblem[];
   commits_since_review: CommitSinceReview[] | null;
   since_impact: SinceImpact | null;
@@ -1648,7 +1648,7 @@ export interface Review {
   /** The fixes made for the review's comments (Shown's fixes). */
   fixes: Fixes;
   /** places.patch, which shows each place's lines with 3 lines around them; null for a review from
-   * before whooper-review saved it, whose places show from `patch`. */
+   * before wooper-review saved it, whose places show from `patch`. */
   places_patch: string | null;
   /** The explanations of changed functions the page asked for, oldest first. */
   code_explains: CodeExplainRecord[];
@@ -1688,10 +1688,10 @@ export interface Explainer {
   glossary?: { term: string; definition: string }[];
 }
 
-/** One code-explain/<key>.json, as whooper show reads it: whooper explain-code's explanation of one
+/** One code-explain/<key>.json, as wooper show reads it: wooper explain-code's explanation of one
  * changed function, or hunk, `name` in `path`, at the review's head. explaining with the steps its
  * agent took so far (Claude's and Codex's only), then explained with the explanation and each part
- * Whooper left out and why; failed with why; stopped by the user; or interrupted when its process
+ * Wooper left out and why; failed with why; stopped by the user; or interrupted when its process
  * went away. */
 export interface CodeExplainRecord {
   status: "explaining" | "explained" | "failed" | "stopped" | "interrupted";
@@ -1709,7 +1709,7 @@ export interface CodeExplainRecord {
   error?: string;
 }
 
-/** What whooper explain-code saves: what the code does, what the PR changed in it, its callers with
+/** What wooper explain-code saves: what the code does, what the PR changed in it, its callers with
  * the change's effect on each, and questions to ask next. */
 export interface CodeExplanation {
   does: string;
@@ -1718,7 +1718,7 @@ export interface CodeExplanation {
   questions: string[];
 }
 
-/** One whooper-draft change: include <id>, leave-out <id>, text <id> <text>, add <path> <side> <line>
+/** One wooper-draft change: include <id>, leave-out <id>, text <id> <text>, add <path> <side> <line>
  * <text> [--from-chat <chat> | --from-place <place>], remove <id>, approve, comment, or message <text>. */
 export type DraftChange =
   | { op: "include" | "leave-out" | "include-fix" | "leave-out-fix"; finding: string }

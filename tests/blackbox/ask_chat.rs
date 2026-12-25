@@ -1,9 +1,9 @@
-//! Black-box tests of Ask conversations on eevee-chat (src/ask_chat.rs): whooper run's host keeps
+//! Black-box tests of Ask conversations on eevee-chat (src/ask_chat.rs): wooper run's host keeps
 //! each conversation about a review that ran on this Mac on an eevee session, with eevee's own
 //! stand-ins as the CLIs (`eevee::fake`: `claude-session` as `claude`, `acp-agent` as `devin`), each
 //! logging what it saw to agent-log.jsonl in its working folder, the conversation's checkout. A question runs
 //! as a chat whose follow-ups resume its session in the same checkout, at the level an ask always
-//! ran at, with no GitHub login and Whooper's GitHub reads as tools; a stop holds the queue; what the
+//! ran at, with no GitHub login and Wooper's GitHub reads as tools; a stop holds the queue; what the
 //! mode asks about waits for the confirmed answer-approval; and the old asks of a review convert
 //! once into chats, swarm agents' staying as they were.
 
@@ -17,21 +17,21 @@ use serde_json::{Value, json};
 
 const RUN_ID: &str = "20310727T010246Z-12";
 
-/// The fields drop in order: whooper run stops before the Whooper checks that nothing it started
+/// The fields drop in order: wooper run stops before the Wooper checks that nothing it started
 /// is left.
 struct Chat {
     _host: Option<Started>,
-    w: Whooper,
+    w: Wooper,
     log: PathBuf,
 }
 
 impl Chat {
     /// A finished Claude review of sample-org/plain-repo#12 that a conversation can check out, and
-    /// whooper run, outside the schedule's hours, so it runs no round.
+    /// wooper run, outside the schedule's hours, so it runs no round.
     fn new() -> Chat {
         let mut chat = Chat::without_run();
         let host = chat.w.start(&["run"], &chat.log);
-        wait_for("whooper run to wait for the next round", || {
+        wait_for("wooper run to wait for the next round", || {
             fs::read_to_string(&chat.log)
                 .unwrap_or_default()
                 .contains("outside the [schedule] hours")
@@ -40,9 +40,9 @@ impl Chat {
         chat
     }
 
-    /// The same review with no whooper run, so the commands' own hosts run the turns.
+    /// The same review with no wooper run, so the commands' own hosts run the turns.
     fn without_run() -> Chat {
-        let w = Whooper::new();
+        let w = Wooper::new();
         let (_, base) = w.pull_request(&[("a.txt", "one\n")], &[("a.txt", "one\ntwo\n")]);
         let head = w.git(&w.root().join("origin"), &["rev-parse", "pr-12"]);
         let run = w.state.join("runs").join(RUN_ID);
@@ -104,7 +104,7 @@ impl Chat {
         out["chat"].as_str().unwrap().to_string()
     }
 
-    /// The review's chats as whooper show --asks lists them.
+    /// The review's chats as wooper show --asks lists them.
     fn chats(&self) -> Vec<Value> {
         let shown: Value = serde_json::from_str(&self.w.ok(&["show", RUN_ID, "--asks"])).unwrap();
         shown["chats"].as_array().cloned().unwrap_or_default()
@@ -148,7 +148,7 @@ impl Chat {
             .set_config("[jobs]\n", &format!("[jobs]\nask = \"{agent}\"\n"));
     }
 
-    /// Sets [ask] timeout_minutes, which whooper run reads as each session opens.
+    /// Sets [ask] timeout_minutes, which wooper run reads as each session opens.
     fn ask_limit(&self, minutes: &str) {
         fs::write(
             &self.w.config,
@@ -173,7 +173,7 @@ impl Chat {
     fn folder(&self) -> PathBuf {
         self.w
             .root()
-            .join("cache/whooper/checkouts/sample-org-plain-repo/ask-0")
+            .join("cache/wooper/checkouts/sample-org-plain-repo/ask-0")
     }
 
     /// What the stand-in logged in the conversation's checkout, one entry a line.
@@ -203,12 +203,12 @@ impl Chat {
 }
 
 /// eevee's stand-ins, written into the test's folder.
-fn stand_ins(w: &Whooper) -> eevee::fake::StandIns {
+fn stand_ins(w: &Wooper) -> eevee::fake::StandIns {
     eevee::fake::stand_ins(&w.root().join("stand-ins")).unwrap()
 }
 
 /// name, which runs eevee's stand-in script with python3.
-fn stand_in(w: &Whooper, name: &str, script: &Path) {
+fn stand_in(w: &Wooper, name: &str, script: &Path) {
     w.fake(name, &format!("exec python3 '{}' \"$@\"", script.display()));
 }
 
@@ -236,7 +236,7 @@ fn a_question_runs_as_a_chat_whose_follow_ups_resume_its_session_in_its_checkout
     assert_eq!(chats[0]["finding"], "1");
     assert_eq!(
         chats[0]["context"],
-        "Whooper review: sample-org/plain-repo#12"
+        "Wooper review: sample-org/plain-repo#12"
     );
     assert_eq!(c.kinds(&id), ["user", "assistant", "ended"]);
 
@@ -341,7 +341,7 @@ fn show_asks_reads_a_window_of_each_chat_and_older_items_by_seq() {
 }
 
 #[test]
-fn without_whooper_run_the_command_hosts_the_chat_until_it_has_no_work() {
+fn without_wooper_run_the_command_hosts_the_chat_until_it_has_no_work() {
     let c = Chat::without_run();
     let answer = c.ok(&["hi there", "--wait"]);
     assert_eq!(answer, "Hello.\n");
@@ -358,7 +358,7 @@ fn without_whooper_run_the_command_hosts_the_chat_until_it_has_no_work() {
 }
 
 #[test]
-fn a_chats_agent_holds_no_github_login_and_reads_github_through_whoopers_tools() {
+fn a_chats_agent_holds_no_github_login_and_reads_github_through_woopers_tools() {
     let c = Chat::new();
     c.w.fake(
         "gh",
@@ -366,7 +366,7 @@ fn a_chats_agent_holds_no_github_login_and_reads_github_through_whoopers_tools()
 case "$*" in *"pr view --repo=sample-org/plain-repo -- 12"*) echo "PR 12 adds a second line" ;; *) exit 1 ;; esac"#,
     );
     let tool =
-        r#"mcp whooper github_read {"args": ["pr", "view", "12", "-R", "sample-org/plain-repo"]}"#;
+        r#"mcp wooper github_read {"args": ["pr", "view", "12", "-R", "sample-org/plain-repo"]}"#;
     let answer = c.ok(&[tool, "--wait"]);
     assert_eq!(
         answer.trim_end(),
@@ -380,28 +380,28 @@ case "$*" in *"pr view --repo=sample-org/plain-repo -- 12"*) echo "PR 12 adds a 
             .collect::<Vec<_>>()
     );
     let first = &c.starts()[0];
-    // Whooper's tools run without asking, and the server is whooper mcp.
+    // Wooper's tools run without asking, and the server is wooper mcp.
     assert!(
-        after(first, "--allowedTools").is_some_and(|a| a.contains("mcp__whooper")),
+        after(first, "--allowedTools").is_some_and(|a| a.contains("mcp__wooper")),
         "{first:?}"
     );
     let config = after(first, "--mcp-config").unwrap();
     assert!(config.contains("\"mcp\""), "{config}");
     // No GitHub login reaches the agent; its reads go to its broker.
     let env = &c.agent_log()[0]["env"];
-    // gh's config is Whooper's own, which holds no login (src/agent/github.rs).
+    // gh's config is Wooper's own, which holds no login (src/agent/github.rs).
     assert_eq!(
         env["GH_CONFIG_DIR"],
         json!(c.w.state.join("agent-github/gh"))
     );
     assert!(env.get("GH_TOKEN").is_none_or(|t| t == ""), "{env}");
     assert!(
-        env["WHOOPER_GITHUB_READER"]
+        env["WOOPER_GITHUB_READER"]
             .as_str()
             .is_some_and(|r| r.contains('@')),
         "{env}"
     );
-    // And its file tools may not write Whooper's chats, where answers wait.
+    // And its file tools may not write Wooper's chats, where answers wait.
     let denied = after(first, "--disallowedTools").unwrap_or_default();
     assert!(denied.contains("/chats/**)"), "{denied}");
 }
@@ -481,7 +481,7 @@ fn what_the_mode_asks_about_waits_for_the_confirmed_answer() {
     ));
     let shown = fs::read_to_string(&file).unwrap();
     assert!(
-        shown.contains("Whooper review: sample-org/plain-repo#12"),
+        shown.contains("Wooper review: sample-org/plain-repo#12"),
         "{shown}"
     );
     assert_eq!(c.chat(&id)["chat"]["status"], "needs_you");
@@ -558,7 +558,7 @@ fn the_confirmed_actions_refuse_a_chats_agent() {
         assert_eq!(out.status.code(), Some(1), "{args:?}: {said}");
         assert!(
             said.contains(&format!(
-                "refused: an agent Whooper started ran this (EEVEE_CHAT_AGENT={id})"
+                "refused: an agent Wooper started ran this (EEVEE_CHAT_AGENT={id})"
             )),
             "{args:?}: {said}"
         );
@@ -599,7 +599,7 @@ fn a_devin_conversation_runs_in_smart_mode_on_its_ask_model() {
         new["params"]["cwd"],
         json!(fs::canonicalize(c.folder()).unwrap().join("head"))
     );
-    assert_eq!(new["params"]["mcpServers"][0]["name"], "whooper");
+    assert_eq!(new["params"]["mcpServers"][0]["name"], "wooper");
     // The review's instructions came with the first message.
     let prompted = log
         .iter()
@@ -611,7 +611,7 @@ fn a_devin_conversation_runs_in_smart_mode_on_its_ask_model() {
     // and its folder, whose IDLE time starts; a follow-up loads the session in a new process.
     let pid = log[0]["pid"].as_i64().unwrap() as i32;
     assert!(ends_within(pid, 30), "Devin's process {pid} still runs");
-    wait_for("whooper run to let the folder go", || {
+    wait_for("wooper run to let the folder go", || {
         let folder = fs::File::open(c.folder()).unwrap();
         let fd = std::os::fd::AsRawFd::as_raw_fd(&folder);
         unsafe { libc::flock(fd, libc::LOCK_EX | libc::LOCK_NB) == 0 }

@@ -1,4 +1,4 @@
-//! A throwaway Whooper for black-box tests: a made-up config, a state folder, and fake gh, slackdump,
+//! A throwaway Wooper for black-box tests: a made-up config, a state folder, and fake gh, slackdump,
 //! claude, devin, and curl on PATH that fail unless a test says otherwise, so no test reaches GitHub,
 //! Slack, a model, or the web.
 
@@ -123,8 +123,8 @@ notes = "notes.md"
 [repos."sample-org/plain-repo"]
 "#;
 
-pub struct Whooper {
-    /// The throwaway folder, kept only so TempDir deletes it when the test drops the Whooper.
+pub struct Wooper {
+    /// The throwaway folder, kept only so TempDir deletes it when the test drops the Wooper.
     #[allow(dead_code)]
     pub tmp: tempfile::TempDir,
     /// The commands' TMPDIR, beside the throwaway folder rather than in it, as the user's is: a round
@@ -139,8 +139,8 @@ pub struct Whooper {
     limit: TimeLimit,
 }
 
-/// How long a black-box test may run, from its Whooper::new, before TimeLimit kills its processes;
-/// WHOOPER_TEST_SECONDS sets another. The slowest tests took up to 41 seconds with 4 test threads at
+/// How long a black-box test may run, from its Wooper::new, before TimeLimit kills its processes;
+/// WOOPER_TEST_SECONDS sets another. The slowest tests took up to 41 seconds with 4 test threads at
 /// a load average near 25 (ask_provider, env_reviews, gaps; 2026-12-23), so 300 leaves room for a
 /// loaded Mac and still stops a hang long before the 17 minutes one ask_provider test once waited.
 const TEST_SECONDS: u64 = 300;
@@ -148,7 +148,7 @@ const TEST_SECONDS: u64 = 300;
 /// A black-box test's time limit. libtest has none, so one test waiting on a process that never ends
 /// would stall the whole run. Past the limit, a thread kills each process whose command line or
 /// environment names the test's folder, which ends the test's waits on them, and says so in the
-/// test's output; dropping the Whooper then fails the test. Other tests go on. It cannot stop a test
+/// test's output; dropping the Wooper then fails the test. Other tests go on. It cannot stop a test
 /// that waits on no process, such as a loop of its own, nor kill what running_in cannot see.
 struct TimeLimit {
     done: Option<mpsc::Sender<()>>,
@@ -158,7 +158,7 @@ struct TimeLimit {
 
 impl TimeLimit {
     fn start(root: &Path) -> TimeLimit {
-        let seconds = std::env::var("WHOOPER_TEST_SECONDS")
+        let seconds = std::env::var("WOOPER_TEST_SECONDS")
             .ok()
             .and_then(|s| s.parse().ok())
             .unwrap_or(TEST_SECONDS);
@@ -215,7 +215,7 @@ impl TimeLimit {
 /// software checks each program that starts, a call to a fake takes about 9 ms instead of 26. The
 /// script goes in a file of its own that replaces path whole: Linux refuses to start a program whose
 /// file is open for writing, and to open one for writing while it runs ("Text file busy"), as a
-/// test that changes a fake while Whooper runs it would.
+/// test that changes a fake while Wooper runs it would.
 pub fn script(path: &Path, body: &str) {
     let folder = path.parent().unwrap();
     fs::create_dir_all(folder).unwrap();
@@ -325,7 +325,7 @@ while (my $line = <STDIN>) {
   next unless $type eq 'user';
   my $content = $m->{message}{content};
   my $text = ref $content ? join('', map { defined $_->{text} ? $_->{text} : '' } @$content) : $content;
-  my $run = defined $ENV{WHOOPER_RUN} ? $ENV{WHOOPER_RUN} : '';
+  my $run = defined $ENV{WOOPER_RUN} ? $ENV{WOOPER_RUN} : '';
   out({type => 'system', subtype => 'init', session_id => $sid});
   out({type => 'assistant', parent_tool_use_id => undef, session_id => $sid,
        message => {role => 'assistant', content => [{type => 'tool_use', id => 'read-1', name => 'Read', input => {file_path => "$run/diff.patch"}}]}});
@@ -370,7 +370,7 @@ while (my $line = <STDIN>) {
     my $turn = {id => "turn-$n", items => [], status => 'inProgress'};
     out({method => 'turn/started', params => {threadId => 'thread-1', turn => $turn}});
     out({id => $m->{id}, result => {turn => $turn}});
-    my $read = {type => 'commandExecution', id => "read-$n", command => "/bin/bash -lc 'cat $ENV{WHOOPER_RUN}/diff.patch'",
+    my $read = {type => 'commandExecution', id => "read-$n", command => "/bin/bash -lc 'cat $ENV{WOOPER_RUN}/diff.patch'",
                 commandActions => [], cwd => '/', status => 'inProgress'};
     out({method => 'item/started', params => {%at, item => $read}});
     system('sh', "$fakes/codex-review.sh");
@@ -405,8 +405,8 @@ pub fn read_json(path: &Path) -> Value {
     .unwrap()
 }
 
-impl Whooper {
-    pub fn new() -> Whooper {
+impl Wooper {
+    pub fn new() -> Wooper {
         let tmp = tempfile::tempdir().unwrap();
         let root = fs::canonicalize(tmp.path()).unwrap();
         let fakes = root.join("bin");
@@ -435,9 +435,9 @@ impl Whooper {
         let mode = home.join("Library/Application Support/go/telemetry/mode");
         fs::create_dir_all(mode.parent().unwrap()).unwrap();
         fs::write(mode, "off").unwrap();
-        Whooper {
+        Wooper {
             limit: TimeLimit::start(&root),
-            state: root.join("whooper"),
+            state: root.join("wooper"),
             tmp,
             temp: tempfile::tempdir().unwrap(),
             fakes,
@@ -451,7 +451,7 @@ impl Whooper {
     }
 
     pub fn command(&self, args: &[&str]) -> Command {
-        let mut command = Command::new(env!("CARGO_BIN_EXE_whooper"));
+        let mut command = Command::new(env!("CARGO_BIN_EXE_wooper"));
         command
             .args(args)
             // In the test's folder, not the repository's: a review's image checks the repository out
@@ -466,7 +466,7 @@ impl Whooper {
                     std::env::var("PATH").unwrap()
                 ),
             )
-            .env("WHOOPER_CONFIG", &self.config)
+            .env("WOOPER_CONFIG", &self.config)
             .env("XDG_STATE_HOME", self.root())
             .env("XDG_CACHE_HOME", self.root().join("cache"))
             .env("HOME", &self.home)
@@ -479,14 +479,14 @@ impl Whooper {
             .env("GIT_COMMITTER_EMAIL", "sam@example.com")
             .env("GOTELEMETRY", "off")
             .env("GOCACHE", go_cache())
-            // Waits that give up on a process too slow to answer, such as whooper ask --stop's for the
+            // Waits that give up on a process too slow to answer, such as wooper ask --stop's for the
             // ask's record, last 4 times as long, so a loaded machine doesn't run them out.
-            .env("WHOOPER_WAIT_SCALE", "4")
-            .env_remove("WHOOPER_RUN")
+            .env("WOOPER_WAIT_SCALE", "4")
+            .env_remove("WOOPER_RUN")
             // The settings a review-local-work or swarm run lays over the config reach its agents, which
             // may run these tests; each test reads only its own config.
-            .env_remove("WHOOPER_SETTINGS")
-            // Any agent Whooper started that runs these tests has it, which the confirmed actions
+            .env_remove("WOOPER_SETTINGS")
+            // Any agent Wooper started that runs these tests has it, which the confirmed actions
             // refuse.
             .env_remove("EEVEE_CHAT_AGENT")
             // The confirmed actions run --expect only when Prompting Time is their parent; a debug
@@ -497,7 +497,7 @@ impl Whooper {
         command
     }
 
-    /// Starts whooper with args as a Started, its output in the file log.
+    /// Starts wooper with args as a Started, its output in the file log.
     pub fn start(&self, args: &[&str], log: &Path) -> Started {
         let out = fs::File::create(log).unwrap();
         Started::spawn(
@@ -522,8 +522,8 @@ impl Whooper {
         String::from_utf8_lossy(&out.stdout).into_owned()
     }
 
-    /// whooper status with --reviews, which adds every review of the last 30 days that the page
-    /// reads elsewhere (whooper reviews, show --versions) and these tests check.
+    /// wooper status with --reviews, which adds every review of the last 30 days that the page
+    /// reads elsewhere (wooper reviews, show --versions) and these tests check.
     pub fn status(&self) -> Value {
         serde_json::from_str(&self.ok(&["status", "--reviews"])).unwrap()
     }
@@ -630,7 +630,7 @@ echo '{"type":"turn.completed","usage":{"input_tokens":1,"output_tokens":1}}'"#,
                 "rawInput": {"file_path": "RUN/diff.patch"},
                 "_meta": {"cognition.ai/inferenceToolName": "read"}}}})
         .to_string()
-        .replace("RUN", "'\"$WHOOPER_RUN\"'");
+        .replace("RUN", "'\"$WOOPER_RUN\"'");
         let stopped = json!({"jsonrpc": "2.0", "method": "_cognition.ai/agent_stopped",
             "params": {"sessionId": "s1", "cause": "complete", "stats": {"acuCost": 1.25,
                 "responseDimensions": [{"uid": "agent_messages", "kind": {"value": 3.0}}]}}})
@@ -653,7 +653,7 @@ while IFS= read -r line; do
     *'"method":"session/prompt"'*)
       {prompt}
       printf '%s\n' '{read}'
-      cp "$fakes/findings.json" "$WHOOPER_RUN/findings.json"
+      cp "$fakes/findings.json" "$WOOPER_RUN/findings.json"
       printf '%s\n' '{stopped}'
       reply "$id" '{{"stopReason":"end_turn"}}' ;;
   esac
@@ -713,9 +713,7 @@ done"#
         self.git(&origin, &["commit", "--quiet", "-m", "the PR"]);
         let sha = self.git(&origin, &["rev-parse", "HEAD"]);
         self.git(&origin, &["checkout", "--quiet", "main"]);
-        let clone = self
-            .root()
-            .join("cache/whooper/repos/sample-org-plain-repo");
+        let clone = self.root().join("cache/wooper/repos/sample-org-plain-repo");
         fs::create_dir_all(clone.parent().unwrap()).unwrap();
         self.git(
             &self.root(),
@@ -780,7 +778,7 @@ done"#
         run
     }
 
-    /// Runs whooper step name on run, within seconds when given, with env added, and returns its output.
+    /// Runs wooper step name on run, within seconds when given, with env added, and returns its output.
     pub fn step(
         &self,
         name: &str,
@@ -822,7 +820,7 @@ done"#
         path.exists().then(|| read_json(&path))
     }
 
-    /// Starts a process whose command line names command, such as whooper-review, as `whooper review`,
+    /// Starts a process whose command line names command, such as wooper-review, as `wooper review`,
     /// standing in for a live copy of it. It is sleep itself, under that name, so a kill ends it, where
     /// a script would leave its sleep running.
     pub fn holder(&self, command: &str) -> Holder {
@@ -858,7 +856,7 @@ done"#
         run
     }
 
-    /// The intent whooper park left for repo's PR pr, {"state": "parked", "at": ...}, or null.
+    /// The intent wooper park left for repo's PR pr, {"state": "parked", "at": ...}, or null.
     pub fn intent(&self, repo: &str, pr: i64) -> Value {
         let path = self
             .state
@@ -873,7 +871,7 @@ done"#
     }
 }
 
-/// The intent file of the PR of the run folder run, as whooper park writes it.
+/// The intent file of the PR of the run folder run, as wooper park writes it.
 fn intent_of(run: &Path) -> PathBuf {
     let item = read_json(&run.join("run.json"));
     let state = run.parent().unwrap().parent().unwrap();
@@ -887,14 +885,14 @@ fn intent_of(run: &Path) -> PathBuf {
         .join("intent.json")
 }
 
-/// Parks the PR of the run folder run, as whooper park does.
+/// Parks the PR of the run folder run, as wooper park does.
 pub fn park(run: &Path) {
     let path = intent_of(run);
     fs::create_dir_all(path.parent().unwrap()).unwrap();
     fs::write(path, r#"{"state": "parked", "at": 1}"#).unwrap();
 }
 
-/// Takes the PR of the run folder run off the lists at the run's head, as whooper remove does.
+/// Takes the PR of the run folder run off the lists at the run's head, as wooper remove does.
 pub fn remove(run: &Path) {
     let path = intent_of(run);
     let head = read_json(&run.join("run.json"))["head_sha"].clone();
@@ -903,12 +901,12 @@ pub fn remove(run: &Path) {
     fs::write(path, removed.to_string()).unwrap();
 }
 
-/// Unparks the PR of the run folder run, as whooper park --undo does.
+/// Unparks the PR of the run folder run, as wooper park --undo does.
 pub fn unpark(run: &Path) {
     fs::remove_file(intent_of(run)).unwrap();
 }
 
-/// A stand-in for a live copy of a Whooper command, from Whooper::holder, which is killed when the test
+/// A stand-in for a live copy of a Wooper command, from Wooper::holder, which is killed when the test
 /// drops it, even after a failed assertion.
 pub struct Holder(Child);
 
@@ -925,7 +923,7 @@ impl std::ops::DerefMut for Holder {
     }
 }
 
-impl Drop for Whooper {
+impl Drop for Wooper {
     /// Fails the test if it left a process running whose command line or environment names the
     /// throwaway folder, and kills it; then gives back write permission on the asks' read-only
     /// checkouts, without which TempDir could not delete them; then fails the test if it ran past its
@@ -958,7 +956,7 @@ impl Drop for Whooper {
                 );
             }
         }
-        let trees = self.root().join("cache/whooper/ask-trees");
+        let trees = self.root().join("cache/wooper/ask-trees");
         if trees.exists() {
             let _ = Command::new("chmod")
                 .arg("-R")
@@ -975,7 +973,7 @@ impl Drop for Whooper {
     }
 }
 
-/// The processes still running whose command line or environment names folder: a whooper command
+/// The processes still running whose command line or environment names folder: a wooper command
 /// the test started has HOME=<folder>/home, and a fake runs as bash <folder>/bin/<name>. ps shows no
 /// environment for macOS's own programs, such as a fake's sleep, so those go unseen there; Started's
 /// process group stops them. The BSD form `axeww` shows the environment on both macOS and Linux, whose
@@ -999,10 +997,10 @@ fn running_in(folder: &Path) -> Vec<i32> {
         .collect()
 }
 
-/// A long-running whooper command, such as whooper run or round, started by Started::spawn in a process
+/// A long-running wooper command, such as wooper run or round, started by Started::spawn in a process
 /// group of its own. Dropping it, when the test ends or an assertion fails first, sends the group a TERM,
 /// so the command stops the groups it started, then a SIGKILL to what is left, so no test leaves a
-/// whooper run polling. A restart in place keeps the process and its group.
+/// wooper run polling. A restart in place keeps the process and its group.
 ///
 /// A test process that ends without unwinding, as on a SIGKILL from a harness that timed it out or a
 /// Ctrl-C, drops nothing, and its own group's signal misses the command's group. So a watchdog in a
@@ -1102,7 +1100,7 @@ pub fn go_cache() -> PathBuf {
                 .filter(|p| !p.is_empty())
                 .map(PathBuf::from);
             let Some(cache) = cache else {
-                return std::env::temp_dir().join("whooper-test-go-cache");
+                return std::env::temp_dir().join("wooper-test-go-cache");
             };
             let module = tempfile::tempdir().unwrap();
             fs::write(module.path().join("go.mod"), "module warm\n\ngo 1.21\n").unwrap();
@@ -1185,8 +1183,8 @@ pub fn path_without(names: &[&str]) -> String {
 }
 
 /// A folder that holds only a link to the git on PATH, for a test that keeps the rest of PATH's
-/// folders out: /usr/bin's git can be too old for Whooper, as Debian bookworm's 2.39 is in a review's
-/// image, where the git Whooper needs is in /usr/local/bin.
+/// folders out: /usr/bin's git can be too old for Wooper, as Debian bookworm's 2.39 is in a review's
+/// image, where the git Wooper needs is in /usr/local/bin.
 pub fn git_alone() -> &'static Path {
     static FOLDER: std::sync::OnceLock<PathBuf> = std::sync::OnceLock::new();
     FOLDER.get_or_init(|| {
@@ -1340,7 +1338,7 @@ pub const GH_PULL_REQUESTS: &str = r#"  "api graphql "*u0=*)
 /// branch's name as %. It answers a request's lookups, aliased a0, a1, ..., and a sync's PRs, aliased
 /// p0, p1, ..., with a rate limit, from those files. Each read goes to github/reads.log. A query with
 /// no lookup it knows fails, as for a review's conversation read.
-pub fn fake_github(w: &Whooper) {
+pub fn fake_github(w: &Wooper) {
     w.fake(
         "gh",
         r#"dir="${0%/*}/github"
@@ -1397,7 +1395,7 @@ pub fn head_of(number: i64) -> String {
 }
 
 /// Puts each PR of repo in fake_github, by alice, titled "Change <n>", with main as the trunk.
-pub fn github(w: &Whooper, repo: &str, prs: &[Pr]) {
+pub fn github(w: &Wooper, repo: &str, prs: &[Pr]) {
     let dir = w.fakes.join("github");
     let dashed = repo.replace('/', "-");
     for pr in prs {
@@ -1424,7 +1422,7 @@ pub fn github(w: &Whooper, repo: &str, prs: &[Pr]) {
 
 /// Makes numbers, PRs of repo that github put in fake_github, GitHub stack number, bottom first: the
 /// stacks REST API's answer, and each PR's GraphQL stack field.
-pub fn github_stack(w: &Whooper, repo: &str, number: i64, numbers: &[i64]) {
+pub fn github_stack(w: &Wooper, repo: &str, number: i64, numbers: &[i64]) {
     let dir = w.fakes.join("github");
     let dashed = repo.replace('/', "-");
     let path = |n: i64| dir.join("pr").join(format!("{dashed}-{n}.json"));
@@ -1469,10 +1467,10 @@ pub fn open<'a>(number: i64, head: &'a str, base: &'a str) -> Pr<'a> {
 
 /// The rules of the reject hook in the Devin config the stand-in saved last, after the hook's
 /// command (`exec perl '<script>'`), as `<command> -- 'rule' ...`. Its script is the file the
-/// command names, which Whooper's own ACP client keeps beside its config in the ask's folder, or
+/// command names, which Wooper's own ACP client keeps beside its config in the ask's folder, or
 /// eevee's devin-reject.pl beside a run's config, which the stand-in copies, as eevee removes its
 /// own folder once the run ends.
-pub fn reject_hook(w: &Whooper) -> String {
+pub fn reject_hook(w: &Wooper) -> String {
     let config = read_json(&w.fakes.join("config.json"));
     let hooks = config["hooks"]["PreToolUse"]
         .as_array()

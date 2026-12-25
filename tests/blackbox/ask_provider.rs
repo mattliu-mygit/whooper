@@ -1,5 +1,5 @@
 //! Asks on a provider (src/ask_place.rs, src/ask_chat.rs): a conversation about a review that ran on
-//! a provider is a chat that runs there too, one eevee Session from a setup snapshot, which whooper
+//! a provider is a chat that runs there too, one eevee Session from a setup snapshot, which wooper
 //! run's host holds between messages, so a follow-up goes to the live environment. The review deletes
 //! its own snapshot as it ends, so the first conversation sets the review's environment up again and
 //! keeps that snapshot for the run's later asks until it is removed, cleaned, or evicted. Once the
@@ -7,7 +7,7 @@
 //! provider/state.tar.gz in the chat's folder and the checkouts' patches in provider/workspace/, and
 //! deletes the environment; the next message resumes it in a new one.
 //!
-//! The provider is whooper-fake-provider, as in env_reviews.rs: each environment is a folder on this
+//! The provider is wooper-fake-provider, as in env_reviews.rs: each environment is a folder on this
 //! Mac under $FAKE_PROVIDER_ROOT. The ask's AI is Devin, a stand-in `devin acp`
 //! (env_reviews::devin_acp), whose answer says what it found: "turns <n>, agent <n>, loaded <session>,
 //! a.txt <its lines>, new.txt <yes or no>".
@@ -23,8 +23,8 @@ use crate::env_reviews::{OnProvider, devin_acp, environment, reviewed};
 use eevee_os::spawn::Spawn;
 
 /// A claude that reviews as env_reviews' agent does, and Devin answering the asks (DEVIN_ACP).
-fn asker(w: &Whooper) {
-    w.fake_claude(r#"cat > /dev/null; echo '# Log' > "$FAKE_PROVIDER_ROOT$WHOOPER_RUN/log.md";"#);
+fn asker(w: &Wooper) {
+    w.fake_claude(r#"cat > /dev/null; echo '# Log' > "$FAKE_PROVIDER_ROOT$WOOPER_RUN/log.md";"#);
     devin_acp(w);
     w.set_config(
         "review = \"claude\"\n",
@@ -44,8 +44,8 @@ fn run_id(run: &Path) -> String {
     run.file_name().unwrap().to_str().unwrap().to_string()
 }
 
-/// The fields drop in order: whooper run stops, closing every chat's session, which saves it and
-/// deletes its environment, before the Whooper checks that nothing it started is left.
+/// The fields drop in order: wooper run stops, closing every chat's session, which saves it and
+/// deletes its environment, before the Wooper checks that nothing it started is left.
 struct Asking {
     host: Option<Started>,
     log: PathBuf,
@@ -54,7 +54,7 @@ struct Asking {
 }
 
 impl Asking {
-    /// provider_review, and whooper run, outside the schedule's hours, so it runs no round.
+    /// provider_review, and wooper run, outside the schedule's hours, so it runs no round.
     fn new() -> Asking {
         let (p, run) = provider_review();
         Asking::on(p, run)
@@ -82,27 +82,27 @@ impl Asking {
         asking
     }
 
-    /// Starts whooper run, whose provider reads <root>/quota (FAKE_PROVIDER_QUOTA).
+    /// Starts wooper run, whose provider reads <root>/quota (FAKE_PROVIDER_QUOTA).
     fn start_host(&mut self) {
         let out = fs::OpenOptions::new()
             .create(true)
             .append(true)
             .open(&self.log)
             .unwrap();
-        let mut command = self.p.whooper(&["run"]);
+        let mut command = self.p.wooper(&["run"]);
         command
             .env("FAKE_PROVIDER_QUOTA", self.p.w.root().join("quota"))
             .stdout(out.try_clone().unwrap())
             .stderr(out);
         self.host = Some(Started::spawn(&mut command));
-        wait_for("whooper run to wait for the next round", || {
+        wait_for("wooper run to wait for the next round", || {
             fs::read_to_string(&self.log)
                 .unwrap_or_default()
                 .contains("outside the [schedule] hours")
         });
     }
 
-    /// Stops whooper run, which closes each chat's session, and waits for their environments to go.
+    /// Stops wooper run, which closes each chat's session, and waits for their environments to go.
     fn stop_host(&mut self) {
         drop(self.host.take());
         wait_for("the conversations' environments to go", || {
@@ -110,17 +110,17 @@ impl Asking {
         });
     }
 
-    fn whooper(&self, args: &[&str]) -> std::process::Output {
-        self.p.whooper(args).output_locked().unwrap()
+    fn wooper(&self, args: &[&str]) -> std::process::Output {
+        self.p.wooper(args).output_locked().unwrap()
     }
 
-    /// Runs whooper ask <run> args, which must succeed, and returns what it printed as JSON.
+    /// Runs wooper ask <run> args, which must succeed, and returns what it printed as JSON.
     fn ok(&self, args: &[&str]) -> Value {
         let id = run_id(&self.run);
         let mut all = vec!["ask", id.as_str()];
         all.extend(args);
         all.push("--json");
-        let out = self.whooper(&all);
+        let out = self.wooper(&all);
         assert!(
             out.status.success(),
             "{args:?}: {}{}",
@@ -153,7 +153,7 @@ impl Asking {
         self.answered(id)
     }
 
-    /// The chat as whooper show --asks lists it.
+    /// The chat as wooper show --asks lists it.
     fn chat(&self, id: &str) -> Value {
         let shown: Value =
             serde_json::from_str(&self.p.w.ok(&["show", &run_id(&self.run), "--asks"])).unwrap();
@@ -285,7 +285,7 @@ fn a_follow_up_reuses_the_live_environment() {
     let snapshot = read_json(&a.run.join("run.json"))["place"]["snapshot"].clone();
     assert!(snapshot.is_string());
     assert_eq!(created[0]["from_snapshot"], snapshot);
-    assert_eq!(created[0]["labels"]["product"], "whooper");
+    assert_eq!(created[0]["labels"]["product"], "wooper");
     assert_eq!(created[0]["labels"]["run"], run_id(&a.run).as_str());
     assert_eq!(created[0]["labels"]["ask"], "1");
     assert!(a.run.join("asks/1.prompt.md").is_file());
@@ -308,7 +308,7 @@ fn a_follow_up_reuses_the_live_environment() {
         assert!(agent.get(login).is_none_or(|t| t == ""), "{agent}");
     }
     assert!(
-        agent["WHOOPER_GITHUB_READER"]
+        agent["WOOPER_GITHUB_READER"]
             .as_str()
             .is_some_and(|r| r.contains('@')),
         "{agent}"
@@ -319,7 +319,7 @@ fn a_follow_up_reuses_the_live_environment() {
     for part in [
         "## Your workspace",
         "an environment of your own on provider fake",
-        "/whooper/run",
+        "/wooper/run",
         "## This conversation",
     ] {
         assert!(instructions.contains(part), "no {part} in {instructions}");
@@ -409,7 +409,7 @@ fn edits_that_cant_carry_keep_the_answer_and_tell_the_user_and_the_agent() {
             "EDIT, and NESTED.",
             "git couldn't record the edits in the head checkout",
         ),
-        ("EDIT, and BIG.", "over the 32 MiB Whooper carries"),
+        ("EDIT, and BIG.", "over the 32 MiB Wooper carries"),
     ] {
         let (id, first) = a.ask(question);
         assert!(first.ends_with("a.txt 2 edited, new.txt yes"), "{first}");
@@ -516,10 +516,7 @@ fn a_provider_without_room_at_resume_fails_the_message_and_keeps_the_session_for
 fn fixes_on_a_provider_is_refused() {
     let (p, run) = provider_review();
     p.place("review = \"fake\"\nask = \"fake\"\n");
-    let out = p
-        .whooper(&["fixes", &run_id(&run)])
-        .output_locked()
-        .unwrap();
+    let out = p.wooper(&["fixes", &run_id(&run)]).output_locked().unwrap();
     assert!(!out.status.success());
     let err = String::from_utf8_lossy(&out.stderr);
     assert!(
@@ -553,13 +550,13 @@ fn an_ask_whose_environment_lacks_its_cli_says_so() {
 fn a_review_on_the_mac_asks_on_the_mac() {
     let p = OnProvider::new(Some(environment("true", "true")));
     asker(&p.w);
-    // [whooper] ask doesn't move an ask: a review that ran on this Mac asks here.
+    // [wooper] ask doesn't move an ask: a review that ran on this Mac asks here.
     p.place("ask = \"fake\"\n");
     let run = reviewed(&p.review());
     // It is a chat on this Mac (tests/blackbox/ask_chat.rs); no environment starts for it, and it
     // takes no ask number.
     let out = p
-        .whooper(&["ask", &run_id(&run), "What does a.txt hold?", "--json"])
+        .wooper(&["ask", &run_id(&run), "What does a.txt hold?", "--json"])
         .output_locked()
         .unwrap();
     assert!(
@@ -635,8 +632,8 @@ fn a_provider_review_deletes_its_snapshot_and_the_first_ask_sets_up_again_keepin
         created[1]["from_snapshot"], place["snapshot"],
         "{created:?}"
     );
-    // whooper clean --yes leaves a young one alone.
-    let out = a.whooper(&["clean", "--yes"]);
+    // wooper clean --yes leaves a young one alone.
+    let out = a.wooper(&["clean", "--yes"]);
     assert!(
         out.status.success(),
         "{}",
@@ -649,7 +646,7 @@ fn a_provider_review_deletes_its_snapshot_and_the_first_ask_sets_up_again_keepin
 fn remove_deletes_the_snapshot() {
     let a = asked();
     assert_eq!(a.p.left().1.len(), 1);
-    let out = a.whooper(&["remove", &run_id(&a.run)]);
+    let out = a.wooper(&["remove", &run_id(&a.run)]);
     assert!(
         out.status.success(),
         "{}",
@@ -672,7 +669,7 @@ fn clean_deletes_snapshots_older_than_the_setting() {
     ran["place"]["snapshot_at"] = json!(days_ago(3));
     fs::write(&file, ran.to_string()).unwrap();
     let clean = |args: &[&str]| {
-        let out = a.whooper(args);
+        let out = a.wooper(args);
         assert!(
             out.status.success(),
             "{}",
@@ -689,7 +686,7 @@ fn clean_deletes_snapshots_older_than_the_setting() {
     );
     clean(&["clean", "--yes"]);
     assert_eq!(a.p.left().1.len(), 1);
-    // At 2 days it is old: whooper clean says so, and --yes deletes it.
+    // At 2 days it is old: wooper clean says so, and --yes deletes it.
     a.p.w.set_config(
         "provider_snapshot_days = 9223372036854775807\n",
         "provider_snapshot_days = 2\n",
@@ -714,7 +711,7 @@ fn a_follow_up_whose_snapshot_is_gone_sets_the_environment_up_again() {
     let a = Asking::pausing(0.02);
     let (id, _) = a.ask("First.");
     a.closed();
-    let out = a.whooper(&["clean", "--run", &run_id(&a.run), "--snapshot"]);
+    let out = a.wooper(&["clean", "--run", &run_id(&a.run), "--snapshot"]);
     assert!(
         out.status.success(),
         "{}",
@@ -747,7 +744,7 @@ fn the_store_budget_counts_the_snapshots_chats_keep_and_deletes_one_nothing_uses
     };
     fs::write(&eevee, text).unwrap();
     let sync = |a: &Asking| {
-        let out = a.whooper(&["store", "sync"]);
+        let out = a.wooper(&["store", "sync"]);
         assert!(
             out.status.success(),
             "{}",
@@ -755,7 +752,7 @@ fn the_store_budget_counts_the_snapshots_chats_keep_and_deletes_one_nothing_uses
         );
         String::from_utf8_lossy(&out.stdout).into_owned()
     };
-    // whooper run's chat uses it while its session is open, so it stays.
+    // wooper run's chat uses it while its session is open, so it stays.
     let said = sync(&a);
     assert!(!said.contains("deleted"), "{said}");
     assert_eq!(a.p.left().1.len(), 1);

@@ -1,10 +1,10 @@
-//! Sandboxes kept for follow-ups (src/kept.rs) and `whooper sandbox` (src/sandbox_check.rs): a
+//! Sandboxes kept for follow-ups (src/kept.rs) and `wooper sandbox` (src/sandbox_check.rs): a
 //! review's sandbox on the provider stays after the review for its follow-ups, the fix agent's
 //! checks and asks run there, it goes after [review] sandbox_keep_minutes without one, and
-//! `whooper sandbox run` runs a checkout's command in it, or in a check sandbox from the repo's
+//! `wooper sandbox run` runs a checkout's command in it, or in a check sandbox from the repo's
 //! store.
 //!
-//! The provider is whooper-fake-provider, as in env_reviews.rs: each environment is a folder on
+//! The provider is wooper-fake-provider, as in env_reviews.rs: each environment is a folder on
 //! this Mac under the test's provider/envs/.
 
 use std::fs;
@@ -49,7 +49,7 @@ fn end_kept(p: &OnProvider) {
         match record["run_id"].as_str() {
             Some(run_id) => {
                 let out = p
-                    .whooper(&["sandbox-keeper", "--run", run_id])
+                    .wooper(&["sandbox-keeper", "--run", run_id])
                     .output_locked()
                     .unwrap();
                 assert!(out.status.success(), "{}", err(&out));
@@ -89,7 +89,7 @@ fn env_root(p: &OnProvider, id: &str) -> PathBuf {
 fn kept_review(minutes: f64) -> (OnProvider, PathBuf) {
     let p = OnProvider::new(Some(environment("true", "true")));
     keep(&p, minutes);
-    p.w.fake_claude(r#"cat > /dev/null; echo '# Log' > "$FAKE_PROVIDER_ROOT$WHOOPER_RUN/log.md";"#);
+    p.w.fake_claude(r#"cat > /dev/null; echo '# Log' > "$FAKE_PROVIDER_ROOT$WOOPER_RUN/log.md";"#);
     let out = p.review();
     let run = reviewed(&out);
     assert!(
@@ -111,7 +111,7 @@ fn a_reviews_sandbox_stays_for_its_follow_ups_and_goes_once_none_came_for_its_ti
     assert_eq!(kept[0]["pr"], 12);
     assert_eq!(kept[0]["keep_ms"], 3000);
     // It asked for the review's lifetime and the keep's, and run.json no longer names it, so the
-    // review's cleanup and whooper clean leave it to its keeper.
+    // review's cleanup and wooper clean leave it to its keeper.
     let sandbox = p
         .sent("create")
         .into_iter()
@@ -144,7 +144,7 @@ fn a_reviews_sandbox_stays_for_its_follow_ups_and_goes_once_none_came_for_its_ti
 }
 
 #[test]
-fn whooper_run_starting_deletes_a_kept_sandbox_whose_keeper_a_restart_ended() {
+fn wooper_run_starting_deletes_a_kept_sandbox_whose_keeper_a_restart_ended() {
     let (p, _run) = kept_review(0.05);
     let id = records(&p)[0]["id"].as_str().unwrap().to_string();
     // Its keeper is killed, as a restart of the Mac would; past its time, nothing deletes it.
@@ -160,9 +160,9 @@ fn whooper_run_starting_deletes_a_kept_sandbox_whose_keeper_a_restart_ended() {
     assert!(out.status.success());
     std::thread::sleep(Duration::from_secs(4));
     assert_eq!(p.left().0, vec![id.clone()]);
-    // The sweep whooper run starts as it starts deletes it.
+    // The sweep wooper run starts as it starts deletes it.
     let out = p
-        .whooper(&["sandbox-keeper", "--sweep", "--list"])
+        .wooper(&["sandbox-keeper", "--sweep", "--list"])
         .output_locked()
         .unwrap();
     assert!(out.status.success(), "{}", err(&out));
@@ -191,7 +191,7 @@ fn an_automatic_fix_agents_checks_run_in_the_reviews_kept_sandbox_without_openin
         "[agents.claude]\n",
         "[agents.claude]\nfixes_level = \"auto\"\n",
     );
-    p.w.fake_claude(r#"cat > /dev/null; echo '# Log' > "$FAKE_PROVIDER_ROOT$WHOOPER_RUN/log.md";"#);
+    p.w.fake_claude(r#"cat > /dev/null; echo '# Log' > "$FAKE_PROVIDER_ROOT$WOOPER_RUN/log.md";"#);
     let mut result = read_json(&p.w.fakes.join("result.json"));
     result["structured_output"]["findings"] = json!([nit()]);
     fs::write(p.w.fakes.join("result.json"), result.to_string()).unwrap();
@@ -201,7 +201,7 @@ fn an_automatic_fix_agents_checks_run_in_the_reviews_kept_sandbox_without_openin
     let stand_ins = eevee::fake::stand_ins(&p.w.root().join("stand-ins")).unwrap();
     let check_cmd = format!(
         "{} sandbox run --pr 12 --repo sample-org/plain-repo",
-        env!("CARGO_BIN_EXE_whooper")
+        env!("CARGO_BIN_EXE_wooper")
     );
     p.w.fake(
         "claude",
@@ -214,7 +214,7 @@ case "$PWD" in */swarm-*/head)
   exec python3 '{}' "$@" ;;
 esac
 {CLAUDE_SESSION_FIRST}case "$*" in
-  *--json-schema*) cat > /dev/null; echo '# Log' > "$FAKE_PROVIDER_ROOT$WHOOPER_RUN/log.md"; cat "$fakes/result.json" ;;
+  *--json-schema*) cat > /dev/null; echo '# Log' > "$FAKE_PROVIDER_ROOT$WOOPER_RUN/log.md"; cat "$fakes/result.json" ;;
 esac"#,
             stand_ins.claude_session.display()
         ),
@@ -259,7 +259,7 @@ esac"#,
     // Marking the review done deletes it at once.
     let id = kept[0]["id"].as_str().unwrap().to_string();
     let out = p
-        .whooper(&["done", "sample-org/plain-repo#12"])
+        .wooper(&["done", "sample-org/plain-repo#12"])
         .output_locked()
         .unwrap();
     assert!(out.status.success(), "{}", err(&out));
@@ -277,7 +277,7 @@ fn an_ask_runs_in_the_reviews_kept_sandbox_with_what_the_follow_up_before_left_g
     // The agent notes where it runs, a.txt there, and whether leftover.txt is.
     let seen = p.w.fakes.join("seen");
     p.w.fake_claude(&format!(
-        r#"cat > /dev/null; echo '# Log' > "$FAKE_PROVIDER_ROOT$WHOOPER_RUN/log.md" 2>/dev/null; echo "$(pwd -P) $(cat a.txt) $([ -e leftover.txt ] && echo leftover)" >> '{}';"#,
+        r#"cat > /dev/null; echo '# Log' > "$FAKE_PROVIDER_ROOT$WOOPER_RUN/log.md" 2>/dev/null; echo "$(pwd -P) $(cat a.txt) $([ -e leftover.txt ] && echo leftover)" >> '{}';"#,
         seen.display()
     ));
     // Claude's session answers each message with text, as an ask needs.
@@ -296,16 +296,16 @@ fn an_ask_runs_in_the_reviews_kept_sandbox_with_what_the_follow_up_before_left_g
     fs::write(head.join("leftover.txt"), "x\n").unwrap();
     fs::write(head.join("a.txt"), "junk\n").unwrap();
     let run_id = run.file_name().unwrap().to_str().unwrap().to_string();
-    // The conversation is a chat, which whooper run's host answers (src/ask_chat.rs).
+    // The conversation is a chat, which wooper run's host answers (src/ask_chat.rs).
     crate::run_now::outside_hours(&p.w);
     let log = p.w.root().join("run.log");
     let host = Started::spawn(
-        p.whooper(&["run"])
+        p.wooper(&["run"])
             .stdout(fs::File::create(&log).unwrap())
             .stderr(fs::File::options().append(true).open(&log).unwrap()),
     );
     let out = p
-        .whooper(&["ask", &run_id, "Hello.", "--wait", "--json"])
+        .wooper(&["ask", &run_id, "Hello.", "--wait", "--json"])
         .output_locked()
         .unwrap();
     assert!(
@@ -335,7 +335,7 @@ fn an_ask_runs_in_the_reviews_kept_sandbox_with_what_the_follow_up_before_left_g
     assert!(!head.join("leftover.txt").exists());
     let kept = records(&p);
     assert_eq!(kept[0]["follow_up"], format!("ask:{run_id}:1"));
-    // whooper run's stop closes the chat's session, which gives the sandbox back.
+    // wooper run's stop closes the chat's session, which gives the sandbox back.
     drop(host);
     end_kept(&p);
 }
@@ -370,11 +370,11 @@ fn with_store(checkouts: &[&str]) -> OnProvider {
     p
 }
 
-/// whooper sandbox's action with args, from the checkout folder named.
+/// wooper sandbox's action with args, from the checkout folder named.
 fn sandbox(p: &OnProvider, from: &str, action: &str, args: &[&str]) -> std::process::Command {
     let mut all = vec!["sandbox", action, "--repo", REPO];
     all.extend(args);
-    let mut command = p.whooper(&all);
+    let mut command = p.wooper(&all);
     command.current_dir(p.w.root().join(from));
     command
 }
@@ -524,23 +524,23 @@ fn check_sandboxes_share_provider_parallel_with_reviews_and_one_waits_for_a_slot
     );
     assert_eq!(creates(&p, "check"), 2);
     // A check sandbox whose record is lost, as a crash as it opened could leave, goes with the
-    // sweep whooper run starts as it starts.
+    // sweep wooper run starts as it starts.
     end_kept(&p);
     assert_eq!(p.left().0.len(), 1);
     let out = p
-        .whooper(&["sandbox-keeper", "--sweep", "--list"])
+        .wooper(&["sandbox-keeper", "--sweep", "--list"])
         .output_locked()
         .unwrap();
     assert!(out.status.success(), "{}", err(&out));
     assert!(p.left().0.is_empty(), "{:?}", p.left());
 }
 
-/// An invented Forge key, which only whooper run's environment holds.
+/// An invented Forge key, which only wooper run's environment holds.
 const FORGE_KEY: &str = "forge-key-for-tests-0000";
 
-/// whooper run with key, or none, as its WANDB_API_KEY, outside the [schedule] hours so it starts no
-/// round, once it serves whooper sandbox for agents.
-fn run_with_key(w: &Whooper, command: std::process::Command, key: Option<&str>) -> Started {
+/// wooper run with key, or none, as its WANDB_API_KEY, outside the [schedule] hours so it starts no
+/// round, once it serves wooper sandbox for agents.
+fn run_with_key(w: &Wooper, command: std::process::Command, key: Option<&str>) -> Started {
     outside_hours(w);
     let mut command = command;
     match key {
@@ -549,7 +549,7 @@ fn run_with_key(w: &Whooper, command: std::process::Command, key: Option<&str>) 
     };
     let log = fs::File::create(w.root().join("run.log")).unwrap();
     let run = Started::spawn(command.stdout(log.try_clone().unwrap()).stderr(log));
-    wait_for("whooper run to serve whooper sandbox", || {
+    wait_for("wooper run to serve wooper sandbox", || {
         w.state.join("sandbox-host.json").exists()
     });
     run
@@ -563,7 +563,7 @@ fn as_agent(command: &mut std::process::Command) -> &mut std::process::Command {
 }
 
 #[test]
-fn an_agents_sandbox_run_without_a_key_runs_through_whooper_run_whose_key_never_reaches_it() {
+fn an_agents_sandbox_run_without_a_key_runs_through_wooper_run_whose_key_never_reaches_it() {
     let p = with_store(&["work"]);
     // The provider notes the key it got and drops it, as CoreWeave's sandboxes don't get it.
     let keys = p.w.root().join("provider-keys");
@@ -573,18 +573,18 @@ fn an_agents_sandbox_run_without_a_key_runs_through_whooper_run_whose_key_never_
         format!(
             "#!/bin/sh\nprintf '%s\\n' \"${{WANDB_API_KEY:-none}}\" >> '{}'\nunset WANDB_API_KEY\nexec '{}' \"$@\"\n",
             keys.display(),
-            env!("CARGO_BIN_EXE_whooper-fake-provider")
+            env!("CARGO_BIN_EXE_wooper-fake-provider")
         ),
     )
     .unwrap();
     fs::set_permissions(&provider, PermissionsExt::from_mode(0o755)).unwrap();
     let eevee = p.w.root().join("eevee.toml");
     let config = fs::read_to_string(&eevee).unwrap().replace(
-        env!("CARGO_BIN_EXE_whooper-fake-provider"),
+        env!("CARGO_BIN_EXE_wooper-fake-provider"),
         provider.to_str().unwrap(),
     );
     fs::write(&eevee, config).unwrap();
-    let run = run_with_key(&p.w, p.whooper(&["run"]), Some(FORGE_KEY));
+    let run = run_with_key(&p.w, p.wooper(&["run"]), Some(FORGE_KEY));
     fs::write(p.w.root().join("work/a.txt"), "local\n").unwrap();
     let out = as_agent(&mut sandbox(
         &p,
@@ -607,7 +607,7 @@ fn an_agents_sandbox_run_without_a_key_runs_through_whooper_run_whose_key_never_
         stderr.contains("opening a check sandbox from sample-org/plain-repo's store"),
         "{stderr}"
     );
-    // Only the provider whooper run started got the key; nothing the agent sees holds it.
+    // Only the provider wooper run started got the key; nothing the agent sees holds it.
     let noted = fs::read_to_string(&keys).unwrap();
     assert!(
         !noted.is_empty() && noted.lines().all(|k| k == FORGE_KEY),
@@ -624,8 +624,8 @@ fn an_agents_sandbox_run_without_a_key_runs_through_whooper_run_whose_key_never_
 }
 
 #[test]
-fn an_agents_sandbox_run_without_a_key_says_what_to_do_when_whooper_run_has_none_or_isnt_running() {
-    let w = Whooper::new();
+fn an_agents_sandbox_run_without_a_key_says_what_to_do_when_wooper_run_has_none_or_isnt_running() {
+    let w = Wooper::new();
     let check = || {
         let out = as_agent(&mut w.command(&["sandbox", "run", "--", "true"]))
             .output_locked()
@@ -636,10 +636,10 @@ fn an_agents_sandbox_run_without_a_key_says_what_to_do_when_whooper_run_has_none
     let run = run_with_key(&w, w.command(&["run"]), None);
     let said = check();
     assert!(
-        said.contains("Allow Whooper your Forge key in Prompting Time → Settings → Access"),
+        said.contains("Allow Wooper your Forge key in Prompting Time → Settings → Access"),
         "{said}"
     );
     drop(run);
     let said = check();
-    assert!(said.contains("whooper run isn't running"), "{said}");
+    assert!(said.contains("wooper run isn't running"), "{said}");
 }

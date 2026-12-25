@@ -8,7 +8,7 @@ use std::path::{Path, PathBuf};
 use crate::common::*;
 use serde_json::json;
 
-fn review(w: &Whooper, item: &Path) -> (std::process::Output, PathBuf) {
+fn review(w: &Wooper, item: &Path) -> (std::process::Output, PathBuf) {
     let out = w.run(&["review", item.to_str().unwrap()]);
     let run = PathBuf::from(String::from_utf8_lossy(&out.stdout).trim());
     (out, run)
@@ -20,7 +20,7 @@ fn err(out: &std::process::Output) -> String {
 
 /// A skills repository at <root>/skills-origin whose skills/ holds each (name, SKILL.md text), committed
 /// on main. Returns its file:// address.
-fn skills_repo(w: &Whooper, skills: &[(&str, &str)]) -> String {
+fn skills_repo(w: &Wooper, skills: &[(&str, &str)]) -> String {
     let origin = w.root().join("skills-origin");
     fs::create_dir_all(&origin).unwrap();
     w.git(&origin, &["init", "--quiet", "--initial-branch=main"]);
@@ -29,7 +29,7 @@ fn skills_repo(w: &Whooper, skills: &[(&str, &str)]) -> String {
 }
 
 /// Writes each skill into the skills repository and commits; returns the commit.
-fn commit_skills(w: &Whooper, skills: &[(&str, &str)]) -> String {
+fn commit_skills(w: &Wooper, skills: &[(&str, &str)]) -> String {
     let origin = w.root().join("skills-origin");
     for (name, text) in skills {
         let folder = origin.join("skills").join(name);
@@ -41,7 +41,7 @@ fn commit_skills(w: &Whooper, skills: &[(&str, &str)]) -> String {
     w.git(&origin, &["rev-parse", "HEAD"])
 }
 
-fn use_skills(w: &Whooper, table: &str) {
+fn use_skills(w: &Wooper, table: &str) {
     w.set_config(
         "[skills]\nrepo = \"\"\nlocal_dir = \"~/.claude/skills\"\n",
         &format!("[skills]\n{table}\n"),
@@ -49,9 +49,9 @@ fn use_skills(w: &Whooper, table: &str) {
 }
 
 /// A PR for the review tests, with claude answering.
-fn pr(w: &Whooper) -> PathBuf {
+fn pr(w: &Wooper) -> PathBuf {
     let (item, _) = w.pull_request(&[("app.py", "x = 1\n")], &[("app.py", "x = 2\n")]);
-    w.fake_claude("echo '# log' > \"$WHOOPER_RUN/log.md\";");
+    w.fake_claude("echo '# log' > \"$WOOPER_RUN/log.md\";");
     item
 }
 
@@ -59,7 +59,7 @@ fn pr(w: &Whooper) -> PathBuf {
 /// load too. run.json records each skill's source and hash, and the prompt points at the run's copies.
 #[test]
 fn local_skills_override_the_repositorys_and_run_json_records_each_source() {
-    let w = Whooper::new();
+    let w = Wooper::new();
     let url = skills_repo(
         &w,
         &[
@@ -119,7 +119,7 @@ fn local_skills_override_the_repositorys_and_run_json_records_each_source() {
 /// repository gone, the next review still reads the copy fetched before, without a warning.
 #[test]
 fn without_local_dir_the_review_reads_the_repositorys_copy_and_a_tag_is_fetched_once() {
-    let w = Whooper::new();
+    let w = Wooper::new();
     let url = skills_repo(
         &w,
         &[
@@ -157,7 +157,7 @@ fn without_local_dir_the_review_reads_the_repositorys_copy_and_a_tag_is_fetched_
 /// reached, the review uses the last copy fetched and says so; a ref never fetched fails clearly.
 #[test]
 fn a_branch_refreshes_each_review_and_an_unreachable_repository_falls_back_to_the_last_copy() {
-    let w = Whooper::new();
+    let w = Wooper::new();
     let url = skills_repo(
         &w,
         &[
@@ -210,10 +210,10 @@ fn a_branch_refreshes_each_review_and_an_unreachable_repository_falls_back_to_th
 }
 
 /// A review whose skill neither source has fails before the agent starts, naming the skill and where
-/// Whooper looked.
+/// Wooper looked.
 #[test]
 fn a_skill_no_source_has_fails_the_review_and_names_it() {
-    let w = Whooper::new();
+    let w = Wooper::new();
     w.set_config(
         "skills = [\"review-skill\", \"language-skill\"]",
         "skills = [\"review-skill\", \"missing-skill\"]",
@@ -234,7 +234,7 @@ fn a_skill_no_source_has_fails_the_review_and_names_it() {
 /// [skills] repo = "" with no local_dir leaves no skills to load, which the config check refuses.
 #[test]
 fn turning_the_repository_off_needs_a_local_dir() {
-    let w = Whooper::new();
+    let w = Wooper::new();
     use_skills(&w, "repo = \"\"");
     let out = w.run(&["status"]);
     assert!(!out.status.success());

@@ -240,7 +240,7 @@ export function CaptureView(props: { store: PageStore; captures: readonly Captur
                     </span>
                   </div>
                   <Show when={f().problem} fallback={<div class="capture-side" data-side={side()}>{sideView(f(), side())}</div>}>
-                    {(problem) => <p class="capture-missing">Whooper can't show this frame: {problem()}</p>}
+                    {(problem) => <p class="capture-missing">Wooper can't show this frame: {problem()}</p>}
                   </Show>
                   <div class="capture-about">
                     <h4>{f().title}</h4>

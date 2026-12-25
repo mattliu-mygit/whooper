@@ -1,5 +1,5 @@
 //! Black-box tests of re-reviews: when the author pushes commits that change a PR's code after a review
-//! the user has not posted or removed, of a PR they did not park, whooper sync puts a review of the
+//! the user has not posted or removed, of a PR they did not park, wooper sync puts a review of the
 //! new head on the recheck list, once per head. The PRs live in a local origin (rebases::Rebases),
 //! and the helpers come from follow_ups.rs, whose follow-ups cover the reviews the user posted as a
 //! comment. A re-review reviews what changed since the earlier review, unless it can't build on it.
@@ -82,7 +82,7 @@ fn a_sync_queues_one_re_review_for_each_new_head_that_changes_the_code_of_an_unp
 }
 
 #[test]
-fn a_review_whooper_request_queued_gets_a_re_review_only_when_queued_with_rereview() {
+fn a_review_wooper_request_queued_gets_a_re_review_only_when_queued_with_rereview() {
     let (r, run, _first, second) = changed_pr();
     let mut ran = read_json(&run.join("run.json"));
     ran["source"] = json!("request");
@@ -108,7 +108,7 @@ fn a_review_whooper_request_queued_gets_a_re_review_only_when_queued_with_rerevi
 #[test]
 fn a_review_requested_before_requests_could_run_once_keeps_its_re_reviews() {
     let (r, run, _first, second) = changed_pr();
-    // Whooper's page queued it before whooper request wrote rereview, when every request re-reviewed.
+    // Wooper's page queued it before wooper request wrote rereview, when every request re-reviewed.
     let mut ran = read_json(&run.join("run.json"));
     ran["source"] = json!("request");
     ran.as_object_mut().unwrap().remove("rereview");
@@ -175,7 +175,7 @@ fn no_re_review_for_a_rebase_a_posted_or_removed_review_a_parked_or_merged_pr_or
     assert_eq!(listed(&r).unwrap()["kind"], "follow_up");
 }
 
-/// Runs whooper-review on item with a fake agent, and gh answering the conversation read; its run.
+/// Runs wooper-review on item with a fake agent, and gh answering the conversation read; its run.
 fn rereview(r: &Rebases, item: &Value) -> PathBuf {
     r.w.fake_claude("");
     r.w.fake(
@@ -218,10 +218,7 @@ fn a_re_review_reviews_only_what_changed_since_the_earlier_review() {
     let prompt = fs::read_to_string(run.join("prompt.md")).unwrap();
     for line in [
         "## What this review reads".to_string(),
-        format!(
-            "Whooper reviewed this PR before, at head `{}`",
-            &first[..12]
-        ),
+        format!("Wooper reviewed this PR before, at head `{}`", &first[..12]),
         format!("holds `git diff {} {}`", &first[..12], &second[..12]),
         format!(
             "Your task is the change in `{}`",
@@ -425,8 +422,8 @@ fn a_re_review_of_a_stacked_pr_restacked_on_its_amended_parent_reads_only_the_ch
     assert!(!patch.contains("line 5"), "{patch}");
 }
 
-/// Puts PR 12's review at head on the recheck list with its record retry, as whooper request --queue
-/// and whooper rerun leave a review the user asked for; full as Review anyway asks for one.
+/// Puts PR 12's review at head on the recheck list with its record retry, as wooper request --queue
+/// and wooper rerun leave a review the user asked for; full as Review anyway asks for one.
 fn asked(r: &Rebases, head: &str, full: bool) -> Value {
     let mut item = r.item(12, head, "main");
     item["source"] = json!("request");
@@ -461,7 +458,7 @@ fn a_re_review_the_user_asked_for_of_a_head_that_only_rebased_runs_no_agent_and_
     // Select keeps the review, as for a head nobody asked for, so no review starts.
     assert!(
         text.contains(&format!(
-            "whooper-select: dropped {REPO}#12 first_review: rebased with no change to the PR's own lines; review {RUN_ID} still applies"
+            "wooper-select: dropped {REPO}#12 first_review: rebased with no change to the PR's own lines; review {RUN_ID} still applies"
         )),
         "{text}"
     );
@@ -493,7 +490,7 @@ fn a_review_that_starts_at_a_head_that_only_rebased_keeps_the_review_without_its
     let item = asked(&r, &head, false);
     let item_path = r.w.root().join("asked.json");
     fs::write(&item_path, item.to_string()).unwrap();
-    // A review that reaches whooper-review without select's check makes the same one as it starts.
+    // A review that reaches wooper-review without select's check makes the same one as it starts.
     let out = r.w.run(&["review", item_path.to_str().unwrap()]);
     assert!(
         out.status.success(),

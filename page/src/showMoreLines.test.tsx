@@ -5,7 +5,7 @@ import { HUNKS_PATCH, NAME_RUN } from "./fixtures";
 import { fireEvent, openReview, SLOW, walkthrough } from "./test/review";
 
 // Show more lines: bars above, between, and below the code that show 20 more lines of the head file,
-// or every hidden one, read with whooper show --file.
+// or every hidden one, read with wooper show --file.
 
 const RUN = "20310727T010246Z-101";
 const PATH = "internal/cacheconfig/config_test.go";
@@ -67,7 +67,7 @@ describe("Show more lines", () => {
   }, 30_000);
 
   it("says why it can't load more lines of a review whose commit the local clone no longer has, and keeps the code as it was", async () => {
-    const refusal = "whooper-show: can't load more lines: commit 4012ccf3a9d1 is not in the local copy of example-org/widgets";
+    const refusal = "wooper-show: can't load more lines: commit 4012ccf3a9d1 is not in the local copy of example-org/widgets";
     openReview(RUN, { diff: HUNKS_PATCH }, { refuse: (action, args) => (action === "show-review" && args.includes("--file") ? refusal : null) });
     await waitFor(() => expect(drawnText()).toContain("want string"), SLOW);
     const all = button("Show 20 hidden lines");

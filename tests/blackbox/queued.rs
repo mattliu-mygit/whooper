@@ -1,4 +1,4 @@
-//! Black-box tests of the reviews that start soon, which whooper status and whooper reviews list in
+//! Black-box tests of the reviews that start soon, which wooper status and wooper reviews list in
 //! queued: those the running round's queue holds, in its order, each with how many wait ahead of it,
 //! then the recheck list's items a later round reviews, with the next round's time, also for a PR whose
 //! newest review the user removed; a row's next_review says the same.
@@ -50,7 +50,7 @@ fn entry(
 
 #[test]
 fn the_reviews_a_running_round_has_yet_to_start_are_listed_in_its_order_with_how_many_wait_ahead() {
-    let w = Whooper::new();
+    let w = Wooper::new();
     let agents = w.root().join("agents");
     // One review at a time, each 5 seconds, of PRs 12 to 15, which GitHub requests in that order.
     fake_prs(&w, &[12, 13, 14, 15], 1, &counted(&agents, 5.0));
@@ -101,14 +101,14 @@ fn the_reviews_a_running_round_has_yet_to_start_are_listed_in_its_order_with_how
         "https://github.com/sample-org/plain-repo/pull/13"
     );
     assert_eq!(first["run_id"], Value::Null);
-    // whooper reviews, which the page's lists read, gives the same.
+    // wooper reviews, which the page's lists read, gives the same.
     let listed: Value = serde_json::from_str(&w.ok(&["reviews"])).unwrap();
     assert_eq!(listed["queued"], status["queued"]);
 }
 
 #[test]
 fn a_queued_re_review_is_listed_with_the_next_rounds_time_and_its_row_says_the_same() {
-    let w = Whooper::new();
+    let w = Wooper::new();
     let (id, head) = queued_rereview(&w);
     let (_run, _log) = waiting_run(&w);
     let status = w.status();
@@ -162,7 +162,7 @@ fn a_queued_re_review_is_listed_with_the_next_rounds_time_and_its_row_says_the_s
             "re-review",
             "paused",
             0,
-            "re-review · Whooper is paused",
+            "re-review · Wooper is paused",
             true
         )]
     );
@@ -170,7 +170,7 @@ fn a_queued_re_review_is_listed_with_the_next_rounds_time_and_its_row_says_the_s
 
 #[test]
 fn a_follow_up_of_a_posted_review_the_user_removed_is_listed() {
-    let w = Whooper::new();
+    let w = Wooper::new();
     let (id, head) = queued_rereview(&w);
     // The user posted the earlier review as a comment, then removed it, so it is in Past reviews and
     // has no row; the author's new commits queued a follow-up.

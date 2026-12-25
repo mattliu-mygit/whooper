@@ -1,24 +1,24 @@
-//! A review on a provider: where eevee's config names a provider for `[whooper] review`, the review's
+//! A review on a provider: where eevee's config names a provider for `[wooper] review`, the review's
 //! agent steps run in that provider's environments, made from the repo's environment file
 //! (src/environment_file.rs), while the rest of the review (the fetch, the checkouts, GitHub's reads,
 //! and posting) stays on this Mac.
 //!
 //! The environments themselves are eevee-env's Runner's (its runner module): the setup environment
 //! from its create to its delete, the sandbox's create, checkout, held start command, and teardown,
-//! the puts in parts, the retries, and the secrets' check. Whooper gives it what to put and run, and
+//! the puts in parts, the retries, and the secrets' check. Wooper gives it what to put and run, and
 //! hears from it through Records, its Hooks: run.json's records, the labels, the stop, room among
 //! its snapshots for a quota, the times in `seconds`, and the log's lines, which Place words for the
 //! review (Place::exit).
 //!
-//! Once a review (prepare), Whooper makes a setup environment from the file's image, with /workspace as
+//! Once a review (prepare), Wooper makes a setup environment from the file's image, with /workspace as
 //! its folder; puts in a shallow git repository holding the head and merge-base commits (a git bundle
-//! can't hold commits without their history, which Whooper's blob-less clone lacks), as a tar in parts
+//! can't hold commits without their history, which Wooper's blob-less clone lacks), as a tar in parts
 //! of at most 64 MiB, one put's most, which the checkouts join and unpack; checks them out
 //! as /workspace/head and /workspace/base; runs the file's setup in /workspace (setup_script: a
 //! command as it is, or eevee-env's script of its steps, which install the projects the PR changes),
 //! with the file's provider setup_secrets (given to that environment only when a setup runs there)
 //! and setup_network with its dead proxy, through eevee-env's prepare::SETUP_RUN, which gets the
-//! secrets Whooper made on this Mac just before it (mint, eevee-env's Minter) and the setup itself on
+//! secrets Wooper made on this Mac just before it (mint, eevee-env's Minter) and the setup itself on
 //! its input, never in an argument; checks that no secret's value is left under /workspace
 //! (prepare::SECRETS_LEFT); snapshots /workspace; runs the file's teardown command; and deletes the
 //! environment. The setup's output stays in a file there until SETUP_RUN replaced each secret's value
@@ -35,14 +35,14 @@
 //! provider run from that snapshot, in the sandbox (eevee's ProviderPlacement::environment) or, when
 //! it didn't open, in an environment of the run's own, holding only the agent's login secret, at the
 //! review_level its CLI's table says (check_level refuses what eevee can't run
-//! there): it starts in /workspace/head and may write there and in /whooper/run, where it writes its
-//! findings. Its inputs, a copy of the run directory with the skills the review loads, Whooper's
-//! schemas, and the agent's gh and ask-read, go in at /whooper (stage); the prompt names
-//! /workspace/head, /workspace/base, and /whooper/run (shown). Before an agent in an environment of
+//! there): it starts in /workspace/head and may write there and in /wooper/run, where it writes its
+//! findings. Its inputs, a copy of the run directory with the skills the review loads, Wooper's
+//! schemas, and the agent's gh and ask-read, go in at /wooper (stage); the prompt names
+//! /workspace/head, /workspace/base, and /wooper/run (shown). Before an agent in an environment of
 //! its own, the repo's start command runs in /workspace, as an eevee service, so what it leaves
 //! running, such as a database its tests need, keeps running while the agent does. The agent's gh and ask-read reach the
-//! review's broker on this Mac through an eevee socket bridge at /whooper/github.sock, which takes what
-//! comes through it as untrusted (src/agent/broker.rs). What the agent writes in /whooper/run (OUTPUTS)
+//! review's broker on this Mac through an eevee socket bridge at /wooper/github.sock, which takes what
+//! comes through it as untrusted (src/agent/broker.rs). What the agent writes in /wooper/run (OUTPUTS)
 //! comes back into the run directory once it ends. The steps that run the PR's code (test-gaps,
 //! mutation, examples), and the connections step, whose gopls and TypeScript load it, run in the
 //! sandbox, each in copies of the checkouts of its own (src/review/env_step.rs). A sandbox the
@@ -51,20 +51,20 @@
 //! so is one stopped as it opened, which a command run there first finds before any step or the
 //! agent uses it (Place::sandbox).
 //!
-//! Every environment carries the labels owner (a hash of Whooper's state folder), product=whooper,
+//! Every environment carries the labels owner (a hash of Wooper's state folder), product=wooper,
 //! run, phase (setup, sandbox, review, or the step's name), and job=review. run.json's place records the
 //! provider, the environments that may still live and the snapshot until their deletes succeed, so
-//! whooper clean finds what a killed review left, and what ran where (ran). A stop or the review's time
+//! wooper clean finds what a killed review left, and what ran where (ran). A stop or the review's time
 //! limit ends the setup's command and deletes the environment at once; a step's is eevee's to delete,
 //! and the review's end (end) deletes any environment of the run's a provider still lists, and the
 //! review's own snapshot, unless an ask or a swarm agent uses it then, whose last deletes it as it
 //! ends (swarm_place::end_review). An ask or a swarm agent about the review later sets up again,
 //! and its snapshot stays, with the image's PATH, when it was made, and its size (keep_snapshot),
-//! for the run's later asks (src/ask_place.rs, src/swarm_place.rs), until Remove, whooper clean
+//! for the run's later asks (src/ask_place.rs, src/swarm_place.rs), until Remove, wooper clean
 //! (src/clean.rs), or eevee's [stores] budget_gb's eviction (src/stores.rs) deletes it. A snapshot the
-//! provider has no room for (`quota`) has Whooper delete its least recently used snapshots that
+//! provider has no room for (`quota`) has Wooper delete its least recently used snapshots that
 //! nothing uses and try once more (stores::make_room). A stop gives the review 4 seconds before a SIGKILL ends it with its provider, so the stop
-//! also starts whooper clean --run <id> in a session of its own, which outlives the review and deletes
+//! also starts wooper clean --run <id> in a session of its own, which outlives the review and deletes
 //! the run's environments and snapshot within 30 seconds (spawn_reaper).
 //!
 //! A review that a dependency store fits (src/stores.rs) makes no setup environment and no snapshot:
@@ -73,8 +73,8 @@
 //! they hold that the store's commit lacks: an agent step's goes in at STORE_PACK_AT with its other
 //! mounts and is checked out by its first before command, a PR-code step's goes in parts at
 //! STORE_PARTS_AT (src/review/env_step.rs). run.json's place records the store as `store`, never as
-//! `snapshot`, so Remove and whooper clean never delete it. eevee builds the stores (eevee-env's
-//! shared module); a store it built has its archives and settings file given Whooper's names before
+//! `snapshot`, so Remove and wooper clean never delete it. eevee builds the stores (eevee-env's
+//! shared module); a store it built has its archives and settings file given Wooper's names before
 //! the checkout (adopt_store).
 //!
 //! The setup, from its create to its snapshot, has a budget of its own within the review's time limit
@@ -115,13 +115,13 @@ use crate::proc;
 /// Where the head's and the merge base's checkouts are in an environment.
 pub const HEAD_AT: &str = "/workspace/head";
 pub const BASE_AT: &str = "/workspace/base";
-/// Where Whooper's inputs go in a step's environment, and the run directory among them.
-const MOUNT_AT: &str = "/whooper";
-pub const RUN_AT: &str = "/whooper/run";
-/// Where Whooper's schemas are in a step's environment.
-pub const SCHEMAS_AT: &str = "/whooper/schemas";
+/// Where Wooper's inputs go in a step's environment, and the run directory among them.
+const MOUNT_AT: &str = "/wooper";
+pub const RUN_AT: &str = "/wooper/run";
+/// Where Wooper's schemas are in a step's environment.
+pub const SCHEMAS_AT: &str = "/wooper/schemas";
 /// The socket the agent's gh and ask-read reach the broker at, beside their folder.
-const SOCKET_AT: &str = "/whooper/github.sock";
+const SOCKET_AT: &str = "/wooper/github.sock";
 /// The files the agent writes in its run directory, which come back once it ends: the examples step
 /// runs the test it writes.
 const OUTPUTS: [&str; 5] = [
@@ -129,15 +129,15 @@ const OUTPUTS: [&str; 5] = [
     "overview.json",
     "log.md",
     "examples.json",
-    "whooper_examples_test.go",
+    "wooper_examples_test.go",
 ];
 /// What a reply check's agent starts its overview.json from, in the copy of the run directory.
 const OVERVIEW_START: &str = ".overview-start.json";
 /// What a swarm's own setup printed, in the run directory, beside the review's setup.log.
 pub const SWARM_SETUP_LOG: &str = "swarm-setup.log";
-/// What whooper clean --run, started by a stop, printed, in the run directory.
+/// What wooper clean --run, started by a stop, printed, in the run directory.
 pub const REAPER_LOG: &str = "provider-cleanup.log";
-/// The files of the run directory a step's copy leaves out: what the agent writes, Whooper's own
+/// The files of the run directory a step's copy leaves out: what the agent writes, Wooper's own
 /// records, what the run's agents and steps write as they go, and the skills, of which only those the
 /// review loads go in.
 const LEFT_OUT: [&str; 13] = [
@@ -169,10 +169,10 @@ pub(crate) const CHECKOUT_LIMIT: Duration = Duration::from_secs(10 * 60);
 /// The slowest setup seen took about 2 minutes (example-org/example-app's); raise it when a repo's setup
 /// needs longer.
 pub const SETUP_LIMIT: Duration = Duration::from_secs(20 * 60);
-/// eevee-env's PUT_PART, or the size WHOOPER_PUT_PART_BYTES gives when smaller: the black-box tests set it, so a
+/// eevee-env's PUT_PART, or the size WOOPER_PUT_PART_BYTES gives when smaller: the black-box tests set it, so a
 /// test of a repository in parts puts megabytes, not 65 MiB.
 pub(crate) fn put_part() -> usize {
-    std::env::var("WHOOPER_PUT_PART_BYTES")
+    std::env::var("WOOPER_PUT_PART_BYTES")
         .ok()
         .and_then(|s| s.parse::<usize>().ok())
         .filter(|&n| n > 0 && n < runner::PUT_PART)
@@ -180,32 +180,31 @@ pub(crate) fn put_part() -> usize {
 }
 /// Where the repository's tar goes, in parts, before the checkouts unpack it: in /workspace, the only
 /// folder every provider's commands and puts agree on, and removed before anything snapshots it.
-pub(crate) const PARTS_AT: &str = "/workspace/.whooper-repo";
+pub(crate) const PARTS_AT: &str = "/workspace/.wooper-repo";
 /// The file a setup's steps write the settings later steps need to (eevee-env's
 /// Context::settings_file), and a setup command may write too: each `NAME=value` line, such as
 /// `GOPROXY=file:///workspace/.cache/go-mod/cache/download`. The review image's go and bun read it
 /// (sandbox/review-work.Dockerfile), and the agent gets the steps' settings as variables.
-pub const SETUP_ENV: &str = "/workspace/.whooper-setup-env";
+pub const SETUP_ENV: &str = "/workspace/.wooper-setup-env";
 
 /// Where a store's archives and checkouts are in /workspace (eevee-env's prepare::Layout): the
-/// archives in .whooper-store, the store's checkout at head, the merge base's worktree at base.
+/// archives in .wooper-store, the store's checkout at head, the merge base's worktree at base.
 pub fn store_layout() -> eevee_env::prepare::Layout {
-    eevee_env::prepare::Layout::new(".whooper-store", "head", "base", "whooper")
-        .expect("plain names")
+    eevee_env::prepare::Layout::new(".wooper-store", "head", "base", "wooper").expect("plain names")
 }
 
 /// Run in /workspace before a checkout over a dependency store: a store eevee built keeps its
 /// archives in .eevee-store and its setup steps' settings in .eevee-setup-env (eevee-env's
 /// stores::ARCHIVES and SETTINGS_FILE, which the index records with it), and this gives them
-/// Whooper's names, .whooper-store and SETUP_ENV (as a link), so one layout serves the stores eevee
-/// builds and those Whooper built before it, and the review image's go and bun read the settings.
-/// It leaves a name already there, as in a store Whooper built.
+/// Wooper's names, .wooper-store and SETUP_ENV (as a link), so one layout serves the stores eevee
+/// builds and those Wooper built before it, and the review image's go and bun read the settings.
+/// It leaves a name already there, as in a store Wooper built.
 fn adopt_store() -> String {
     let archives = eevee_env::stores::ARCHIVES;
     let settings = eevee_env::stores::SETTINGS_FILE.trim_start_matches("/workspace/");
     let ours = SETUP_ENV.trim_start_matches("/workspace/");
     format!(
-        "if [ -d {archives} ] && [ ! -e .whooper-store ]; then mv {archives} .whooper-store || exit 1; fi\n\
+        "if [ -d {archives} ] && [ ! -e .wooper-store ]; then mv {archives} .wooper-store || exit 1; fi\n\
          if [ -e {settings} ] && [ ! -e {ours} ]; then ln -s {settings} {ours} || exit 1; fi\n"
     )
 }
@@ -216,10 +215,10 @@ const PEAK_MEMORY: &str = r#"cat "$1/memory.peak" 2>/dev/null || cat "$1/memory/
 grep -h '^oom_kill ' "$1/memory.events" "$1/memory/memory.oom_control" 2>/dev/null
 exit 0"#;
 
-/// The sandbox's cgroup folder: /sys/fs/cgroup, or WHOOPER_CGROUP's folder, which the black-box
+/// The sandbox's cgroup folder: /sys/fs/cgroup, or WOOPER_CGROUP's folder, which the black-box
 /// tests set, since the fake provider's commands run on this Mac.
 fn cgroup() -> String {
-    std::env::var("WHOOPER_CGROUP").unwrap_or_else(|_| "/sys/fs/cgroup".into())
+    std::env::var("WOOPER_CGROUP").unwrap_or_else(|_| "/sys/fs/cgroup".into())
 }
 
 /// What PEAK_MEMORY printed: the peak in bytes and the out-of-memory kills, each None when unread.
@@ -255,7 +254,7 @@ fn peak_summary(peak: u64, kills: Option<u64>, memory: &str) -> String {
 }
 /// The teardown command's time limit in each environment.
 pub const TEARDOWN_LIMIT: Duration = runner::TEARDOWN_LIMIT;
-/// How long whooper clean --run may take, which a stop starts: the 30 seconds a stopped review's
+/// How long wooper clean --run may take, which a stop starts: the 30 seconds a stopped review's
 /// environments may outlive it.
 pub const REAP_LIMIT: Duration = Duration::from_secs(28);
 
@@ -269,7 +268,7 @@ fn checkouts() -> String {
 }
 
 /// The agent's gh and ask-read in a step's environment: send the arguments, with gh's after
-/// `github`, and the pass in WHOOPER_GITHUB_READER, to the broker through the socket beside their
+/// `github`, and the pass in WOOPER_GITHUB_READER, to the broker through the socket beside their
 /// folder, and print what the read prints, ending as it ends (src/agent/broker.rs's forward). They
 /// use only perl's core modules, as eevee's own relay does, and connect by a path relative to their
 /// folder's parent.
@@ -279,14 +278,14 @@ use IO::Socket::UNIX;
 use Socket qw(SOCK_STREAM);
 my @args = @ARGV;
 unshift @args, 'github' if $0 =~ m{(^|/)gh$};
-my ($pass) = ($ENV{WHOOPER_GITHUB_READER} // '') =~ /^([^@]*)@/;
-my $fail = sub { print STDERR "whooper-ask-read: $_[0]\n"; exit 1 };
-$fail->("Whooper reads GitHub for its agents, and this program gets no such reads") unless defined $pass;
+my ($pass) = ($ENV{WOOPER_GITHUB_READER} // '') =~ /^([^@]*)@/;
+my $fail = sub { print STDERR "wooper-ask-read: $_[0]\n"; exit 1 };
+$fail->("Wooper reads GitHub for its agents, and this program gets no such reads") unless defined $pass;
 (my $dir = $0) =~ s{/[^/]*$}{};
 $dir = '.' if $dir eq $0;
-chdir("$dir/..") or $fail->("can't find Whooper's GitHub reader beside $dir: $!");
+chdir("$dir/..") or $fail->("can't find Wooper's GitHub reader beside $dir: $!");
 my $socket = IO::Socket::UNIX->new(Type => SOCK_STREAM, Peer => 'github.sock')
-  or $fail->("Whooper's GitHub reader for this agent is gone ($!): it runs only while the review's agent step runs");
+  or $fail->("Wooper's GitHub reader for this agent is gone ($!): it runs only while the review's agent step runs");
 my $quote = sub {
   my $s = shift;
   $s =~ s/(["\\])/\\$1/g;
@@ -307,10 +306,10 @@ my $read = sub {
 };
 while (1) {
   my $head = $read->(5);
-  $fail->("Whooper's GitHub reader stopped before the read ended") unless defined $head;
+  $fail->("Wooper's GitHub reader stopped before the read ended") unless defined $head;
   my ($tag, $length) = unpack('a N', $head);
   my $bytes = $length ? $read->($length) : '';
-  $fail->("Whooper's GitHub reader stopped before the read ended") unless defined $bytes;
+  $fail->("Wooper's GitHub reader stopped before the read ended") unless defined $bytes;
   if ($tag eq 'o') { syswrite(STDOUT, $bytes) }
   elsif ($tag eq 'e') { syswrite(STDERR, $bytes) }
   elsif ($tag eq 'x' && $length == 4) { exit(unpack('l>', $bytes) & 255) }
@@ -371,9 +370,9 @@ struct NearStart {
 }
 
 /// Where an agent step's environment gets the store checkout's pack.
-const STORE_PACK_AT: &str = "/whooper-store/checkout.pack";
+const STORE_PACK_AT: &str = "/wooper-store/checkout.pack";
 /// Where a step's environment that runs the PR's code gets it, in parts (src/review/env_step.rs).
-pub const STORE_PARTS_AT: &str = "/workspace/.whooper-store-pack";
+pub const STORE_PARTS_AT: &str = "/workspace/.wooper-store-pack";
 
 /// A review's or a swarm agent's provider, its environment file, and what it made there.
 pub struct Place {
@@ -388,12 +387,12 @@ pub struct Place {
     records: Arc<Records>,
     environment: EnvironmentFile,
     owner: String,
-    /// Whooper's state folder, whose stores and runs' snapshots a quota error makes room among
+    /// Wooper's state folder, whose stores and runs' snapshots a quota error makes room among
     /// (stores::make_room).
     state: PathBuf,
     run_id: String,
     run: PathBuf,
-    /// The folder of what goes in at /whooper, in the review's work folder.
+    /// The folder of what goes in at /wooper, in the review's work folder.
     staging: PathBuf,
     snapshot: Option<SnapshotId>,
     /// The image's PATH, as the setup environment had it, behind the agent's gh and ask-read.
@@ -413,7 +412,7 @@ pub struct Place {
     checkout: Option<StoreCheckout>,
     /// A near miss's start, while prepare_near runs.
     near: Option<NearStart>,
-    /// Whether a stop started whooper clean --run for the run (spawn_reaper).
+    /// Whether a stop started wooper clean --run for the run (spawn_reaper).
     reaped: Arc<AtomicBool>,
     /// The review's sandbox (open_sandbox), once it is asked for, and the agent's login secret,
     /// which the steps' commands there go without.
@@ -464,9 +463,9 @@ enum Opened {
     Not(String),
 }
 
-/// What a place's runner (eevee-env's Runner) tells Whooper, through its Hooks: run.json's
-/// records of the environments, the snapshot, and the times, which whooper clean and the review's
-/// log read; the job's labels; Whooper's stop; room among Whooper's snapshots for a quota; and
+/// What a place's runner (eevee-env's Runner) tells Wooper, through its Hooks: run.json's
+/// records of the environments, the snapshot, and the times, which wooper clean and the review's
+/// log read; the job's labels; Wooper's stop; room among Wooper's snapshots for a quota; and
 /// the log's lines.
 struct Records {
     name: String,
@@ -535,14 +534,14 @@ impl Hooks for Records {
         }
     }
 
-    /// A failed delete stays recorded for whooper clean.
+    /// A failed delete stays recorded for wooper clean.
     fn deleted(&self, id: &EnvironmentId, result: std::result::Result<(), &SandboxError>) {
         match result {
             Ok(()) => {
                 let _ = remove_environment(&self.run, &self.name, &id.0);
             }
             Err(e) => eprintln!(
-                "whooper-review: provider {} couldn't delete environment {}, which run.json keeps for whooper clean: {e}",
+                "wooper-review: provider {} couldn't delete environment {}, which run.json keeps for wooper clean: {e}",
                 self.name, id.0
             ),
         }
@@ -552,20 +551,20 @@ impl Hooks for Records {
         let bytes = made.bytes.filter(|&b| b > 0);
         if let Err(e) = keep_snapshot(&self.run, &self.name, &made.snapshot, &made.path, bytes) {
             eprintln!(
-                "whooper-review: couldn't record snapshot {} in run.json: {}",
+                "wooper-review: couldn't record snapshot {} in run.json: {}",
                 made.snapshot.0, e.message
             );
         }
     }
 
-    /// Whooper's least recently used snapshots that nothing uses go (stores::make_room).
+    /// Wooper's least recently used snapshots that nothing uses go (stores::make_room).
     fn make_room(&self, e: &SandboxError, needed: Option<u64>) {
         eprintln!(
-            "whooper-review: provider {} has no room for the setup's snapshot ({e}), so Whooper deletes its least recently used snapshots that nothing uses and tries once more",
+            "wooper-review: provider {} has no room for the setup's snapshot ({e}), so Wooper deletes its least recently used snapshots that nothing uses and tries once more",
             self.name
         );
         for line in crate::stores::make_room(&self.state, &self.name, needed, &self.run) {
-            eprintln!("whooper-review: {line}");
+            eprintln!("wooper-review: {line}");
         }
     }
 
@@ -573,12 +572,12 @@ impl Hooks for Records {
         match result {
             Ok(0) => self.note_ran("teardown", "provider"),
             Ok(code) => eprintln!(
-                "whooper-review: the repo's teardown command, in {}, exited {code} in environment {}",
+                "wooper-review: the repo's teardown command, in {}, exited {code} in environment {}",
                 self.environment.display(),
                 id.0
             ),
             Err(e) => eprintln!(
-                "whooper-review: the repo's teardown command, in {}, didn't end in environment {}: {e}",
+                "wooper-review: the repo's teardown command, in {}, didn't end in environment {}: {e}",
                 self.environment.display(),
                 id.0,
             ),
@@ -586,7 +585,7 @@ impl Hooks for Records {
     }
 
     fn say(&self, line: &str) {
-        eprintln!("whooper-review: {line}");
+        eprintln!("wooper-review: {line}");
     }
 
     fn began(&self, step: &str) {
@@ -636,16 +635,16 @@ pub fn stopped_during(step: &str) -> String {
     )
 }
 
-/// What whooper-review exits with when its provider had no room for an environment it asked for (a
+/// What wooper-review exits with when its provider had no room for an environment it asked for (a
 /// `quota` error, after eevee's own retries for an agent step's): the review is no failure, and goes
 /// back on the queue for a later round (src/review.rs, src/round.rs). EX_TEMPFAIL, "try again later".
 pub const QUOTA: i32 = 75;
 
-/// A failure of the provider's, naming it and what Whooper asked of it.
+/// A failure of the provider's, naming it and what Wooper asked of it.
 pub fn failed(name: &str, doing: &str, e: impl std::fmt::Display) -> Exit {
     Exit::new(
         1,
-        format!("whooper-review: provider {name} couldn't {doing}: {e}"),
+        format!("wooper-review: provider {name} couldn't {doing}: {e}"),
     )
 }
 
@@ -707,7 +706,7 @@ fn cli_check(agent: &str, image: &str, job: &Job) -> Option<String> {
     ))
 }
 
-/// The owner label of the environments of Whooper's with state as its state folder: a hash of the
+/// The owner label of the environments of Wooper's with state as its state folder: a hash of the
 /// folder's canonical path, so every path to it, such as through a link, gives one owner.
 pub fn owner(state: &Path) -> String {
     use sha2::{Digest, Sha256};
@@ -720,7 +719,7 @@ pub fn owner(state: &Path) -> String {
 pub fn run_labels(owner: &str, run_id: &str) -> BTreeMap<String, String> {
     BTreeMap::from([
         ("owner".to_string(), owner.to_string()),
-        ("product".to_string(), "whooper".to_string()),
+        ("product".to_string(), "wooper".to_string()),
         ("run".to_string(), run_id.to_string()),
     ])
 }
@@ -733,7 +732,7 @@ pub fn phase_labels(owner: &str, run_id: &str, phase: &str) -> BTreeMap<String, 
     labels
 }
 
-/// Starts provider in a session of its own (whooper provider-serve).
+/// Starts provider in a session of its own (wooper provider-serve).
 pub fn spawn(provider: &eevee_sandbox::config::ProviderSpec) -> Result<Provider> {
     let mut command = vec![
         fsx::me()?.display().to_string(),
@@ -745,41 +744,41 @@ pub fn spawn(provider: &eevee_sandbox::config::ProviderSpec) -> Result<Provider>
 }
 
 /// Refuses, before anything is made, a review on provider name by agent at level, or a swarm's agent
-/// with job "swarm", that eevee can't run there as Whooper needs, naming the CLI, the level, and what
+/// with job "swarm", that eevee can't run there as Wooper needs, naming the CLI, the level, and what
 /// to set: level ask, whose approvals nobody in an environment can answer; and Devin below full,
 /// which eevee gives no folder but the one it starts in, the head's checkout, so it couldn't write a
-/// review's findings in /whooper/run, or a swarm agent's answer beside it. At full it warns, once per
+/// review's findings in /wooper/run, or a swarm agent's answer beside it. At full it warns, once per
 /// process and job, that the agent runs every command with its model login in the environment: as the
 /// run starts rather than as the config loads, so the page's frequent status reads print nothing.
 pub fn check_level(agent: &str, level: ReviewLevel, name: &str, job: &str) -> Result<()> {
     let config = crate::config::config_path().display().to_string();
     let (command, jobs, what) = match job {
         "swarm" => (
-            "whooper-swarm",
+            "wooper-swarm",
             "swarms",
             "its answer anywhere but the PR's checkout",
         ),
-        _ => ("whooper-review", "reviews", "its findings in /whooper/run"),
+        _ => ("wooper-review", "reviews", "its findings in /wooper/run"),
     };
     match (agent, level) {
         (_, ReviewLevel::Ask) => crate::fail!(
-            "{command}: {jobs} run on provider {name}, where [agents.{agent}] review_level ask can't run: eevee runs level ask only on this Mac, where you answer the agent's approvals; set [agents.{agent}] review_level to auto (the default) or full in {config}, or run {jobs} locally with [whooper] {job} = \"local\" in eevee's config"
+            "{command}: {jobs} run on provider {name}, where [agents.{agent}] review_level ask can't run: eevee runs level ask only on this Mac, where you answer the agent's approvals; set [agents.{agent}] review_level to auto (the default) or full in {config}, or run {jobs} locally with [wooper] {job} = \"local\" in eevee's config"
         ),
         ("devin", ReviewLevel::Auto) => crate::fail!(
-            "{command}: {jobs} run on provider {name}, where Devin can't run at [agents.devin] review_level auto: at auto Devin writes only in the folder it starts in, the head's checkout under /workspace, and eevee gives Devin no other folder, so it couldn't write {what}; set [agents.devin] review_level = \"full\" in {config} to let Devin run every command in the provider's environment, or run {jobs} locally with [whooper] {job} = \"local\" in eevee's config"
+            "{command}: {jobs} run on provider {name}, where Devin can't run at [agents.devin] review_level auto: at auto Devin writes only in the folder it starts in, the head's checkout under /workspace, and eevee gives Devin no other folder, so it couldn't write {what}; set [agents.devin] review_level = \"full\" in {config} to let Devin run every command in the provider's environment, or run {jobs} locally with [wooper] {job} = \"local\" in eevee's config"
         ),
         (_, ReviewLevel::Full) => {
             static REVIEWS: std::sync::Once = std::sync::Once::new();
             static SWARMS: std::sync::Once = std::sync::Once::new();
             let once = if job == "swarm" { &SWARMS } else { &REVIEWS };
-            once.call_once(|| eprintln!("whooper: warning: {jobs} run on provider {name} at [agents.{agent}] review_level full: the agent runs every command it asks for in the provider's environment, which holds its model login, so a prompt injection in the PR could send that login to any host the repo's environment file's work_network allows, which could receive the model login; set review_level = \"auto\" to keep the agent to its CLI's sandbox there"));
+            once.call_once(|| eprintln!("wooper: warning: {jobs} run on provider {name} at [agents.{agent}] review_level full: the agent runs every command it asks for in the provider's environment, which holds its model login, so a prompt injection in the PR could send that login to any host the repo's environment file's work_network allows, which could receive the model login; set review_level = \"auto\" to keep the agent to its CLI's sandbox there"));
             Ok(())
         }
         _ => Ok(()),
     }
 }
 
-/// Starts whooper clean --run run_id in a session of its own, whose parent is gone once it starts, so
+/// Starts wooper clean --run run_id in a session of its own, whose parent is gone once it starts, so
 /// stop_tree, which finds what to stop through parent process IDs, never reaches it: it deletes the
 /// run's environments and snapshot within REAP_LIMIT, after this review, which pid is, ends; with
 /// ask, only that ask's environments. What it prints goes to run's REAPER_LOG.
@@ -792,18 +791,18 @@ pub fn spawn_reaper(run_id: &str, run: &Path, ask: Option<u64>) {
     spawn_clean(run_id, run, &args);
 }
 
-/// Starts whooper clean --run run_id with args, as spawn_reaper says.
+/// Starts wooper clean --run run_id with args, as spawn_reaper says.
 fn spawn_clean(run_id: &str, run: &Path, args: &[String]) {
     let mut all = vec!["clean".to_string(), "--run".to_string(), run_id.to_string()];
     all.extend_from_slice(args);
     if let Err(e) = proc::spawn_apart(&all, &run.join(REAPER_LOG)) {
         eprintln!(
-            "whooper-review: couldn't start whooper clean --run {run_id} to delete what the review made on its provider: {e}"
+            "wooper-review: couldn't start wooper clean --run {run_id} to delete what the review made on its provider: {e}"
         );
     }
 }
 
-/// Starts whooper clean --run run_id --snapshot, as spawn_reaper starts its clean, when the run
+/// Starts wooper clean --run run_id --snapshot, as spawn_reaper starts its clean, when the run
 /// whose run directory is run keeps a setup snapshot on a provider, as Remove has it do: the snapshot
 /// goes, and a later ask about the review sets up again. An ask that runs there meanwhile keeps its
 /// environment, which it deletes as it ends.
@@ -926,7 +925,7 @@ impl Place {
         Ok(place)
     }
 
-    /// Starts the thread that starts whooper clean --run once a stop comes, until the review's use
+    /// Starts the thread that starts wooper clean --run once a stop comes, until the review's use
     /// of the provider ends.
     fn watch_stop(&self) {
         let (ended, reaped) = (self.ended.clone(), self.reaped.clone());
@@ -1063,7 +1062,7 @@ impl Place {
             Ok(hosts) => hosts,
             Err(e) => {
                 eprintln!(
-                    "whooper-review: no sandbox for the review, so each step makes an environment of its own: {}",
+                    "wooper-review: no sandbox for the review, so each step makes an environment of its own: {}",
                     e.message
                 );
                 return None;
@@ -1206,7 +1205,7 @@ impl Place {
                     Ok(pack) => pack.unwrap_or_default(),
                     Err(e) => {
                         eprintln!(
-                            "whooper-review: the review's sandbox didn't open, so each step makes an environment of its own: couldn't read the store checkout's pack: {e}"
+                            "wooper-review: the review's sandbox didn't open, so each step makes an environment of its own: couldn't read the store checkout's pack: {e}"
                         );
                         return Err(early);
                     }
@@ -1378,7 +1377,7 @@ impl Place {
                                     .ok()
                             });
                         eprintln!(
-                            "whooper-review: the provider's sandbox stopped as it opened; {}: {why}",
+                            "wooper-review: the provider's sandbox stopped as it opened; {}: {why}",
                             match again {
                                 Some(_) => "starting a new one",
                                 None => "each step makes an environment of its own",
@@ -1398,7 +1397,7 @@ impl Place {
                     }
                     Ok(Opened::Not(why)) => {
                         eprintln!(
-                            "whooper-review: the review's sandbox didn't open, so each step makes an environment of its own: {why}"
+                            "wooper-review: the review's sandbox didn't open, so each step makes an environment of its own: {why}"
                         );
                         break None;
                     }
@@ -1438,7 +1437,7 @@ impl Place {
     /// only the difference and migrations apply only new ones; then keeps the archived folders as
     /// archives again (store_layout's rearchive) before the snapshot, which each environment from it unpacks.
     /// The store itself is never written: only this setup environment's copy changes. The setup gets
-    /// the store's commit as WHOOPER_STORE_COMMIT, so it can tell what changed since, such as which
+    /// the store's commit as WOOPER_STORE_COMMIT, so it can tell what changed since, such as which
     /// migrations the store's databases lack. Returns what the setup printed and how long the setup
     /// command took.
     pub fn prepare_near(
@@ -1546,7 +1545,7 @@ impl Place {
         let log = self.run.join(self.setup_log());
         let logged = |text: &str| {
             if let Err(e) = fs::write(&log, text) {
-                eprintln!("whooper-review: couldn't write {}: {e}", log.display());
+                eprintln!("wooper-review: couldn't write {}: {e}", log.display());
             }
         };
         let made = self.runner.prepare(Prepare {
@@ -1591,7 +1590,7 @@ impl Place {
         })
     }
 
-    /// The exit of a failure of the runner's: Whooper's words for it, with QUOTA's exit for a
+    /// The exit of a failure of the runner's: Wooper's words for it, with QUOTA's exit for a
     /// provider with no room.
     pub(crate) fn exit(&self, failure: Failure) -> Exit {
         let path = self.environment.path.display();
@@ -1606,7 +1605,7 @@ impl Place {
             } => Exit::new(
                 1,
                 format!(
-                    "whooper-review: {}",
+                    "wooper-review: {}",
                     cli_missing(&self.agent, &self.environment.file.image, &self.job)
                 ),
             ),
@@ -1618,11 +1617,11 @@ impl Place {
                 1,
                 match self.near {
                     Some(_) => format!(
-                        "whooper-review: the checkouts over the store in the setup environment failed, exiting {code}: {}",
+                        "wooper-review: the checkouts over the store in the setup environment failed, exiting {code}: {}",
                         printed.trim()
                     ),
                     None => format!(
-                        "whooper-review: the checkouts in the setup environment failed, exiting {code}: {}; the image needs git and tar",
+                        "wooper-review: the checkouts in the setup environment failed, exiting {code}: {}; the image needs git and tar",
                         printed.trim()
                     ),
                 },
@@ -1634,7 +1633,7 @@ impl Place {
             } => Exit::new(
                 1,
                 format!(
-                    "whooper-review: the repo's setup command, in {path}, exited {code} in the setup environment"
+                    "wooper-review: the repo's setup command, in {path}, exited {code} in the setup environment"
                 ),
             ),
             Failure::Exited {
@@ -1644,7 +1643,7 @@ impl Place {
             } => Exit::new(
                 1,
                 format!(
-                    "whooper-review: couldn't {doing}, exiting {code}: {}",
+                    "wooper-review: couldn't {doing}, exiting {code}: {}",
                     printed.trim()
                 ),
             ),
@@ -1661,12 +1660,12 @@ impl Place {
                 Exit::new(
                     1,
                     format!(
-                        "whooper-review: the repo's setup command, in {path}, left a setup secret's value in /workspace, which the snapshot would give the review's agent: {}; have the setup keep secrets outside /workspace, such as in a file under /tmp or in its own environment variables",
+                        "wooper-review: the repo's setup command, in {path}, left a setup secret's value in /workspace, which the snapshot would give the review's agent: {}; have the setup keep secrets outside /workspace, such as in a file under /tmp or in its own environment variables",
                         fsx::listed(&found, 5)
                     ),
                 )
             }
-            Failure::Local(why) => Exit::new(1, format!("whooper-review: {why}")),
+            Failure::Local(why) => Exit::new(1, format!("wooper-review: {why}")),
         }
     }
 
@@ -1674,7 +1673,7 @@ impl Place {
     /// steps' script, which installs the projects the PR changes (head against merge_base, from the
     /// clone core), or every project in a store's build, with each install seeing only its own token
     /// and the settings later steps need written to SETUP_ENV. A store's build exports STORE_VARIABLE
-    /// first, and a near miss's top-up WHOOPER_STORE_COMMIT, the store's commit.
+    /// first, and a near miss's top-up WOOPER_STORE_COMMIT, the store's commit.
     fn setup_script(
         &self,
         setup: &eevee_env::Setup,
@@ -1688,7 +1687,7 @@ impl Place {
                 Ok(files) => eevee_env::Changes::Files(files),
                 Err(why) => {
                     eprintln!(
-                        "whooper-review: couldn't list the PR's changed files ({why}), so the setup's steps install every project"
+                        "wooper-review: couldn't list the PR's changed files ({why}), so the setup's steps install every project"
                     );
                     eevee_env::Changes::Everything
                 }
@@ -1696,20 +1695,20 @@ impl Place {
         };
         let context = eevee_env::Context::new("head", eevee::spec::SNAPSHOT_FOLDER)
             .and_then(|c| c.settings_file(SETUP_ENV))
-            .map_err(|e| Exit::new(1, format!("whooper-review: {e}")))?
+            .map_err(|e| Exit::new(1, format!("wooper-review: {e}")))?
             .changes(changes)
             .secrets(self.environment.file.secret_names());
         let script = setup.script(&context);
         Ok(match &self.near {
             Some(near) => format!(
-                "WHOOPER_STORE_COMMIT={}; export WHOOPER_STORE_COMMIT\n{script}",
+                "WOOPER_STORE_COMMIT={}; export WOOPER_STORE_COMMIT\n{script}",
                 near.commit
             ),
             None => script,
         })
     }
 
-    /// The setup secrets Whooper makes on this Mac (eevee-env's Minter): each from its source, a
+    /// The setup secrets Wooper makes on this Mac (eevee-env's Minter): each from its source, a
     /// command, the Keychain, a variable, or a file. One that fails is left out, which the review's
     /// log says, with how to mend it, so the setup runs without it, as it would without a provider's
     /// secret.
@@ -1717,7 +1716,7 @@ impl Place {
         let minting = eevee_env::Minter::default().mint(&self.environment.file.setup_secrets);
         for failure in &minting.failures {
             eprintln!(
-                "whooper-review: couldn't mint setup secret {} from {}: {}, so the setup runs without it; {}",
+                "wooper-review: couldn't mint setup secret {} from {}: {}, so the setup runs without it; {}",
                 failure.name,
                 failure.source,
                 failure.why,
@@ -1738,28 +1737,28 @@ impl Place {
     fn ended_by_time(&self, deadline: Instant, doing: &str) -> Exit {
         let message = if deadline != self.deadline && Some(deadline) == self.setup_deadline {
             format!(
-                "whooper-review: the setup environment on provider {} didn't {doing} within the setup's {}-minute budget, so the review stopped",
+                "wooper-review: the setup environment on provider {} didn't {doing} within the setup's {}-minute budget, so the review stopped",
                 self.name,
                 self.setup_limit().as_secs() / 60
             )
         } else if deadline != self.deadline {
             format!(
-                "whooper-review: the setup environment on provider {} didn't {doing} within that command's time limit",
+                "wooper-review: the setup environment on provider {} didn't {doing} within that command's time limit",
                 self.name
             )
         } else {
             match self.job {
                 Job::Review => format!(
-                    "whooper-review: the setup environment passed the review's {} limit before it could {doing}",
+                    "wooper-review: the setup environment passed the review's {} limit before it could {doing}",
                     fsx::limit_text(self.limit.as_secs_f64())
                 ),
                 // A swarm agent's or an ask's limit runs from its ask's start, which may be well
                 // before this.
                 Job::Swarm { .. } => format!(
-                    "whooper-review: the setup environment passed the swarm agent's time limit before it could {doing}"
+                    "wooper-review: the setup environment passed the swarm agent's time limit before it could {doing}"
                 ),
                 Job::Ask { .. } => format!(
-                    "whooper-review: the setup environment passed the ask's time limit before it could {doing}"
+                    "wooper-review: the setup environment passed the ask's time limit before it could {doing}"
                 ),
             }
         };
@@ -1778,7 +1777,7 @@ impl Place {
         commits.extend(merge_base);
         crate::stores::git(core)
             .shallow(&commits, &self.staging, store_layout().checkout_name())
-            .map_err(|why| Exit::new(1, format!("whooper-review: {why}")))
+            .map_err(|why| Exit::new(1, format!("wooper-review: {why}")))
     }
 
     /// An agent step of the review, whose run directory is run, from the snapshot prepare made, with
@@ -1808,10 +1807,10 @@ impl Place {
 
     fn step_of(&self, kind: StepKind, run: &Path, skills: &[String], phase: &str) -> Step {
         let mut env = BTreeMap::from([
-            ("WHOOPER_RUN_ID".to_string(), self.run_id.clone()),
-            ("WHOOPER_RUN".to_string(), RUN_AT.to_string()),
-            ("WHOOPER_HEAD".to_string(), HEAD_AT.to_string()),
-            ("WHOOPER_BASE".to_string(), BASE_AT.to_string()),
+            ("WOOPER_RUN_ID".to_string(), self.run_id.clone()),
+            ("WOOPER_RUN".to_string(), RUN_AT.to_string()),
+            ("WOOPER_HEAD".to_string(), HEAD_AT.to_string()),
+            ("WOOPER_BASE".to_string(), BASE_AT.to_string()),
             ("GH_PROMPT_DISABLED".to_string(), "1".to_string()),
             ("GIT_TERMINAL_PROMPT".to_string(), "0".to_string()),
         ]);
@@ -1843,7 +1842,7 @@ impl Place {
             resources: self.environment.file.resources.clone(),
             labels: self.labels(phase),
             snapshot: self.snapshot.as_ref().map(|s| s.0.clone()),
-            staging: self.staging.join("whooper"),
+            staging: self.staging.join("wooper"),
             env,
             hosts: self.environment.file.work_hosts.clone(),
             start: self.environment.file.start.clone(),
@@ -1899,8 +1898,8 @@ impl Place {
     /// Ends the review's use of the provider: deletes any environment of the run's the provider still
     /// lists, as one whose delete eevee left going when a stop ended its step, and the review's own
     /// snapshot, unless an ask or a swarm agent uses it now, the last of which then deletes it
-    /// (swarm_place::end_review). run.json keeps each environment a delete failed for, for whooper
-    /// clean. A stop that came before this and found no thread to see it starts whooper clean --run
+    /// (swarm_place::end_review). run.json keeps each environment a delete failed for, for wooper
+    /// clean. A stop that came before this and found no thread to see it starts wooper clean --run
     /// too, which deletes the snapshot as well. Returns the review's sandbox's peak memory as the
     /// teardown's summary (note_peak).
     pub fn end(mut self) -> Option<String> {
@@ -1948,7 +1947,7 @@ impl Place {
             });
         if let Err(e) = swept {
             eprintln!(
-                "whooper-review: provider {} couldn't list the review's environments: {e}",
+                "wooper-review: provider {} couldn't list the review's environments: {e}",
                 self.name
             );
         }
@@ -1967,7 +1966,7 @@ impl Place {
             && !signals::stopping()
             && let Some(line) = crate::swarm_place::end_review(&self.run, &self.provider)
         {
-            eprintln!("whooper-review: {line}");
+            eprintln!("wooper-review: {line}");
         }
         let _ = fs::remove_dir_all(&self.staging);
         peak
@@ -2022,7 +2021,7 @@ impl Place {
         }
         if let Err(e) = crate::kept::keep(&self.state, record) {
             eprintln!(
-                "whooper-review: couldn't keep the review's sandbox for its follow-ups, so it goes: {}",
+                "wooper-review: couldn't keep the review's sandbox for its follow-ups, so it goes: {}",
                 e.message
             );
             self.runner.delete(&EnvironmentId(id.to_string()));
@@ -2030,7 +2029,7 @@ impl Place {
         }
         let _ = remove_environment(&self.run, &self.name, id);
         eprintln!(
-            "whooper-review: the review's sandbox stays for its follow-ups until {} pass without one",
+            "wooper-review: the review's sandbox stays for its follow-ups until {} pass without one",
             crate::kept::span(keep.minutes * 60.0)
         );
     }
@@ -2080,7 +2079,7 @@ impl Place {
         ))
     }
 
-    /// Starts whooper clean --run for the review, once, when a stop came: for a stop the thread that
+    /// Starts wooper clean --run for the review, once, when a stop came: for a stop the thread that
     /// watches for one may not have seen before the review's cleanup cleared it.
     pub fn reap_if_stopping(&self) {
         if signals::stopping() && !self.reaped.swap(true, Ordering::SeqCst) {
@@ -2088,7 +2087,7 @@ impl Place {
         }
     }
 
-    /// Leaves whooper clean --run, which a stop starts, to the end of the place's use
+    /// Leaves wooper clean --run, which a stop starts, to the end of the place's use
     /// (reap_if_stopping) rather than the stop itself: for a conversation's host, whose session saves
     /// in its environment before it deletes it (src/ask_chat.rs), which the clean would cut short.
     pub fn reap_at_end(&self) {
@@ -2125,7 +2124,7 @@ impl Place {
         }
         if let Err(e) = self.runner.sweep(&labels) {
             eprintln!(
-                "whooper-ask: provider {} couldn't list the ask's environments: {e}",
+                "wooper-ask: provider {} couldn't list the ask's environments: {e}",
                 self.name
             );
         }
@@ -2134,7 +2133,7 @@ impl Place {
 }
 
 /// Changes run's run.json place, for provider name, with change, holding a lock on run's folder so
-/// the review, its steps, and whooper clean --run never write it at once.
+/// the review, its steps, and wooper clean --run never write it at once.
 pub fn update_place(run: &Path, name: &str, change: impl FnOnce(&mut Object)) -> Result<()> {
     let folder = fs::File::open(run)?;
     folder.lock()?;
@@ -2202,7 +2201,7 @@ pub fn remove_environment(run: &Path, name: &str, id: &str) -> Result<()> {
 
 /// The keys of run.json's place that say which snapshot the run keeps, the image's PATH its setup
 /// saw, which the environments made from it get, and when it was made, in Unix seconds, from which
-/// whooper clean tells an old one ([ask] provider_snapshot_days).
+/// wooper clean tells an old one ([ask] provider_snapshot_days).
 pub const SNAPSHOT: &str = "snapshot";
 pub const SNAPSHOT_PATH: &str = "snapshot_path";
 pub const SNAPSHOT_AT: &str = "snapshot_at";
@@ -2282,10 +2281,10 @@ pub struct Carry {
 }
 
 /// Where the last save's patches go in.
-const ASK_IN: &str = "/whooper-ask";
+const ASK_IN: &str = "/wooper-ask";
 /// Where AFTER_ASK leaves the patches, beside the trees BEFORE_ASK records: in the snapshot's folder,
 /// which eevee gives the agent's user, as whom AFTER_ASK runs.
-const ASK_OUT: &str = "/workspace/.whooper-ask/out";
+const ASK_OUT: &str = "/workspace/.wooper-ask/out";
 /// The files a save brings back from ASK_OUT: the checkouts' patches, the note that the last
 /// save's patches no longer applied when the environment started, and why the edits can't carry.
 pub const ASK_OUTPUTS: [&str; 4] = ["head.patch", "base.patch", "stale", "lost"];
@@ -2299,13 +2298,13 @@ pub const ASK_OUTPUTS: [&str; 4] = ["head.patch", "base.patch", "stale", "lost"]
 /// Mac.
 const BEFORE_ASK: &str = r#"set -e
 top=$(cd ../.. && pwd); top=${top%/}
-work="$top/workspace/.whooper-ask"; rm -rf "$work"; mkdir -p "$work/out"
+work="$top/workspace/.wooper-ask"; rm -rf "$work"; mkdir -p "$work/out"
 for c in head base; do
   [ -d "../$c" ] || continue
   idx="$work/$c.index"; rm -f "$idx"
   (cd "../$c" && GIT_INDEX_FILE="$idx" git add -A && GIT_INDEX_FILE="$idx" git write-tree) > "$work/$c.tree"
 done
-patches="$top/whooper-ask"
+patches="$top/wooper-ask"
 ok=1
 for c in head base; do
   if [ -s "$patches/$c.patch" ]; then (cd "../$c" && git apply --check --binary "$patches/$c.patch") >/dev/null 2>&1 || ok=0; fi
@@ -2326,7 +2325,7 @@ fi"#;
 /// commit in it, or the patches pass 32 MiB, which leaves the rest of eevee's 64 MiB put for the next
 /// environment's other files, it empties them and says why in `lost`.
 const AFTER_ASK: &str = r#"top=$(cd ../.. && pwd); top=${top%/}
-work="$top/workspace/.whooper-ask"; out="$work/out"; mkdir -p "$out" || exit 0
+work="$top/workspace/.wooper-ask"; out="$work/out"; mkdir -p "$out" || exit 0
 rm -f "$out/stale" "$out/lost"
 if [ -f "$work/stale" ]; then cp "$work/stale" "$out/stale"; fi
 lost=""
@@ -2340,7 +2339,7 @@ for c in head base; do
 done
 size=$(cat "$out/head.patch" "$out/base.patch" | wc -c | tr -d ' ')
 if [ -z "$lost" ] && [ "$size" -gt 33554432 ]; then
-  lost="they came to $size bytes of patches, over the 32 MiB Whooper carries"
+  lost="they came to $size bytes of patches, over the 32 MiB Wooper carries"
 fi
 if [ -n "$lost" ]; then
   : > "$out/head.patch"; : > "$out/base.patch"
@@ -2356,14 +2355,14 @@ exit 0"#;
 /// repository another user owns, run as when the agent ran as root; with any other `$1`, as the
 /// session starts, before its prompt, root takes only the steps' folder, and the agent's user `$3`
 /// (`uid:gid`) gets the run directory `$2`, if any (a review's, RUN_AT, relative to /workspace): it
-/// is in Whooper's mount, which eevee leaves root's, as a mount at a folder root's steps run
+/// is in Wooper's mount, which eevee leaves root's, as a mount at a folder root's steps run
 /// programs from would otherwise become the agent's, so the agent could write none of its files
-/// there (Whooper's own bin and schemas, beside it, stay root's); root notes the time in
+/// there (Wooper's own bin and schemas, beside it, stay root's); root notes the time in
 /// `.put/agent-started` beside it, a folder of root's, for GATHER_FINDINGS. Then, for each pair of a step's
 /// name and its user (`uid:gid`) after `$3` (env_step::step_owners), that step's user gets back its
 /// copies of the checkouts, git's folders of them that STEP_COPY noted in `.admin`, and its scratch
 /// folder, each folder after what is in it, as STEP_COPY gave them, for a step that runs beside the
-/// agent, as the connections and test-gaps steps do. The owners come from Whooper, never from a
+/// agent, as the connections and test-gaps steps do. The owners come from Wooper, never from a
 /// file the agent's user could have written. Never follows a link.
 const GIVE_BACK: &str = r#"if [ "$1" = all ]; then chown -R -h 0:0 . || exit 1; fi
 if [ "$1" != all ] && [ -n "$2" ] && [ -d "$2" ] && [ ! -L "$2" ]; then
@@ -2372,7 +2371,7 @@ if [ "$1" != all ] && [ -n "$2" ] && [ -d "$2" ] && [ ! -L "$2" ]; then
   mkdir -p "$m" && chmod 700 "$m" && : > "$m/agent-started" || exit 1
 fi
 shift 3
-s=.whooper-steps
+s=.wooper-steps
 [ -d "$s" ] || exit 0
 chown -R -h 0:0 "$s" || exit 1
 while [ $# -ge 2 ]; do
@@ -2401,7 +2400,7 @@ pub struct Step {
     pub resources: Resources,
     pub labels: BTreeMap<String, String>,
     pub snapshot: Option<String>,
-    /// The folder that goes in at /whooper.
+    /// The folder that goes in at /wooper.
     pub staging: PathBuf,
     /// The agent's variables, but the broker's.
     pub env: BTreeMap<String, String>,
@@ -2429,12 +2428,12 @@ pub struct Step {
 }
 
 impl Step {
-    /// The command whose messages say what went wrong with the step: whooper-review, or
-    /// whooper-ask for a swarm agent's, which an ask runs.
+    /// The command whose messages say what went wrong with the step: wooper-review, or
+    /// wooper-ask for a swarm agent's, which an ask runs.
     pub fn command(&self) -> &'static str {
         match self.kind {
-            StepKind::Review => "whooper-review",
-            StepKind::Swarm | StepKind::Ask => "whooper-ask",
+            StepKind::Review => "wooper-review",
+            StepKind::Swarm | StepKind::Ask => "wooper-ask",
         }
     }
 
@@ -2447,9 +2446,9 @@ impl Step {
         }
     }
 
-    /// Fills the folder that goes in at /whooper: a copy of the run directory, links followed, but
+    /// Fills the folder that goes in at /wooper: a copy of the run directory, links followed, but
     /// for what the agent writes and the run's own records, with only the skills the review loads;
-    /// Whooper's schemas; and the agent's gh, ask-read, and check-overview. A reply check's overview
+    /// Wooper's schemas; and the agent's gh, ask-read, and check-overview. A reply check's overview
     /// start goes in beside the copy, which a before command makes the agent's overview.json. A swarm
     /// agent's copy holds only the record's files an ask's prompt names (prompt::ask_record_files)
     /// and the answered asks' records.
@@ -2490,9 +2489,9 @@ impl Step {
         let bin = self.staging.join("bin");
         fs::create_dir_all(&bin)?;
         let reader = format!(
-            "#!/usr/bin/env perl\n# Whooper writes this file: the agent's way to read GitHub through Whooper (src/review/env_place.rs).\n{READER}"
+            "#!/usr/bin/env perl\n# Wooper writes this file: the agent's way to read GitHub through Wooper (src/review/env_place.rs).\n{READER}"
         );
-        let check = "#!/bin/sh\necho \"check-overview runs only on Whooper's Mac; Whooper checks overview.json the same way once the review's agent ends.\"\n";
+        let check = "#!/bin/sh\necho \"check-overview runs only on Wooper's Mac; Wooper checks overview.json the same way once the review's agent ends.\"\n";
         for (name, text) in [
             ("gh", reader.as_str()),
             ("ask-read", &reader),
@@ -2518,7 +2517,7 @@ impl Step {
         }
     }
 
-    /// Where /whooper's folder is on this Mac and in the environment, and a conversation's folder
+    /// Where /wooper's folder is on this Mac and in the environment, and a conversation's folder
     /// of the last save's patches, at ASK_IN.
     pub fn mounts(&self) -> Vec<eevee::spec::Mount> {
         let mut mounts = vec![eevee::spec::Mount {
@@ -2729,15 +2728,15 @@ impl Step {
     }
 
     /// Moves a findings.json the agent wrote somewhere else of the review's sandbox, in a folder of
-    /// its run directory or in `.whooper-run` of the head's checkout, into its run directory, where
+    /// its run directory or in `.wooper-run` of the head's checkout, into its run directory, where
     /// it comes back from as the session finishes: where it was, if it found one.
     pub fn gather_findings(&self) -> Option<String> {
         let head = HEAD_AT.trim_start_matches('/');
         let run = RUN_AT.trim_start_matches('/');
         let places = [
             format!("{run}/*/findings.json"),
-            format!("{head}/.whooper-run/findings.json"),
-            format!("{head}/.whooper-run/*/findings.json"),
+            format!("{head}/.wooper-run/findings.json"),
+            format!("{head}/.wooper-run/*/findings.json"),
             format!("{head}/findings.json"),
         ];
         match self.in_sandbox(GATHER_FINDINGS, &places)? {
@@ -2792,20 +2791,20 @@ impl Step {
 /// its bytes on its stdin: it exits 3 while the agent's run directory isn't there, and otherwise
 /// writes the file beside the agent's own, readable by the agent, as one rename, so the agent
 /// never reads half of it. The agent's user owns the run directory during its session
-/// (GIVE_BACK), so the file is written first in a folder of root's beside it, in Whooper's mount,
+/// (GIVE_BACK), so the file is written first in a folder of root's beside it, in Wooper's mount,
 /// where the agent can't put a link for root to write through. Paths go relative to `/`, as the
 /// test provider's `/` is a folder of its own.
-const RUN_PUT: &str = "cd whooper 2>/dev/null && [ -d run ] && [ ! -L run ] || exit 3\numask 022\nmkdir -p .put && chmod 700 .put || exit 1\nt=\".put/$1.$$\"\ncat > \"$t\" && mv -f \"$t\" \"run/$1\"";
+const RUN_PUT: &str = "cd wooper 2>/dev/null && [ -d run ] && [ ! -L run ] || exit 3\numask 022\nmkdir -p .put && chmod 700 .put || exit 1\nt=\".put/$1.$$\"\ncat > \"$t\" && mv -f \"$t\" \"run/$1\"";
 
 /// The command Step::findings_there runs in the review's sandbox as root from `/`: exits 0 when the
 /// agent's run directory holds a findings.json that isn't empty, 1 when it doesn't, and 3 when the
 /// run directory isn't there. Paths go relative to `/`, as RUN_PUT's do.
-const HAS_FINDINGS: &str = "[ -d whooper/run ] || exit 3\n[ -s whooper/run/findings.json ]";
+const HAS_FINDINGS: &str = "[ -d wooper/run ] || exit 3\n[ -s wooper/run/findings.json ]";
 
 /// The command Step::read_findings runs in the review's sandbox as root from `/`: prints the agent's
 /// findings.json in its run directory, at most 4 MB of it, when it is a file and not a link, and
 /// exits 1 when it isn't, and 3 when the run directory isn't there.
-const READ_FINDINGS: &str = "[ -d whooper/run ] && [ ! -L whooper/run ] || exit 3\nf=whooper/run/findings.json\n[ -f \"$f\" ] && [ ! -L \"$f\" ] || exit 1\nhead -c 4000000 \"$f\"";
+const READ_FINDINGS: &str = "[ -d wooper/run ] && [ ! -L wooper/run ] || exit 3\nf=wooper/run/findings.json\n[ -f \"$f\" ] && [ ! -L \"$f\" ] || exit 1\nhead -c 4000000 \"$f\"";
 
 /// The command Step::gather_findings runs in the review's sandbox as root from `/`, with patterns
 /// of the places an agent wrote its findings in instead of its run directory as its arguments,
@@ -2815,13 +2814,13 @@ const READ_FINDINGS: &str = "[ -d whooper/run ] && [ ! -L whooper/run ] || exit 
 /// never one the PR committed, which was checked out before, into the run directory,
 /// through a folder of root's, as RUN_PUT does, and prints where it was; exits 4 when none is
 /// there, and 3 when the run directory isn't.
-const GATHER_FINDINGS: &str = r#"cd whooper 2>/dev/null && [ -d run ] && [ ! -L run ] || exit 3
+const GATHER_FINDINGS: &str = r#"cd wooper 2>/dev/null && [ -d run ] && [ ! -L run ] || exit 3
 [ -f .put/agent-started ] || exit 4
 cd ..
 umask 022
 for p; do for f in $p; do
-  if [ -f "$f" ] && [ ! -L "$f" ] && [ -s "$f" ] && [ ! "$f" -ot whooper/.put/agent-started ]; then
-    mkdir -p whooper/.put && chmod 700 whooper/.put && cp "$f" whooper/.put/findings.json && mv -f whooper/.put/findings.json whooper/run/findings.json || exit 1
+  if [ -f "$f" ] && [ ! -L "$f" ] && [ -s "$f" ] && [ ! "$f" -ot wooper/.put/agent-started ]; then
+    mkdir -p wooper/.put && chmod 700 wooper/.put && cp "$f" wooper/.put/findings.json && mv -f wooper/.put/findings.json wooper/run/findings.json || exit 1
     echo "/$f"
     exit 0
   fi
@@ -2924,14 +2923,14 @@ pub fn store_checkout(pack_at: &str, checkout: &StoreCheckout, sandbox: Option<&
     )
 }
 
-/// Sets need to the KiB the store's archives in .whooper-store take unpacked, as eevee-env's
+/// Sets need to the KiB the store's archives in .wooper-store take unpacked, as eevee-env's
 /// checkout counts them: each group's `<n>.kib`, which eevee writes beside its compressed
 /// `<n>.tar.zst` or `<n>.tar.gz`. The compressed size alone would be a third of the room a checkout
 /// needs. With no archives' folder, need is empty, so the checkout goes on disk.
 const ARCHIVES_KIB: &str = r#"need=
-if [ -d .whooper-store ]; then
+if [ -d .wooper-store ]; then
   need=0
-  for f in .whooper-store/*.path; do
+  for f in .wooper-store/*.path; do
     [ -f "$f" ] || continue
     n=${f%.path}
     if [ -f "$n.kib" ]; then need=$((need + $(cat "$n.kib"))); fi
@@ -2981,7 +2980,7 @@ fn copy_within(from: &Path, to: &Path, above: &mut Vec<PathBuf>) -> Result<()> {
         let real = fs::canonicalize(from)?;
         if above.contains(&real) {
             crate::fail!(
-                "whooper-review: {} leads back to {}, a folder that holds it, so Whooper can't copy it to the provider",
+                "wooper-review: {} leads back to {}, a folder that holds it, so Wooper can't copy it to the provider",
                 from.display(),
                 real.display()
             )
@@ -3007,7 +3006,7 @@ fn copy_within(from: &Path, to: &Path, above: &mut Vec<PathBuf>) -> Result<()> {
     Ok(())
 }
 
-/// The prompt's text with this Mac's paths of the run directory, the worktrees, and Whooper's
+/// The prompt's text with this Mac's paths of the run directory, the worktrees, and Wooper's
 /// schemas and check-overview replaced by the environment's.
 pub fn shown(text: &str, run: &Path, head: &Path, base: &Path) -> String {
     let mut pairs: Vec<(String, String)> = vec![
@@ -3094,7 +3093,7 @@ pub fn ran_where(run: &Path) -> Option<String> {
         }
     };
     Some(format!(
-        "\n## Where this review ran\n\nWhooper wrote this section. On provider {provider}, in environments made from the repo's environment file: {}. On this Mac: {}.{store}\n",
+        "\n## Where this review ran\n\nWooper wrote this section. On provider {provider}, in environments made from the repo's environment file: {}. On this Mac: {}.{store}\n",
         joined(there),
         joined(here)
     ))
@@ -3210,9 +3209,9 @@ mod tests {
         let work = dir.path().join("work");
         let shm = dir.path().join("shm");
         for step in ["connections", "test-gaps"] {
-            let copy = work.join(".whooper-steps").join(step);
+            let copy = work.join(".wooper-steps").join(step);
             fs::create_dir_all(copy.join("head/sub")).unwrap();
-            fs::create_dir_all(work.join(format!(".whooper-steps/{step}.scratch"))).unwrap();
+            fs::create_dir_all(work.join(format!(".wooper-steps/{step}.scratch"))).unwrap();
             let admin = work.join(format!("head/.git/worktrees/{step}"));
             fs::create_dir_all(&admin).unwrap();
             fs::write(copy.join(".admin"), format!("{}\n", admin.display())).unwrap();
@@ -3230,8 +3229,8 @@ mod tests {
         )
         .unwrap();
         fs::set_permissions(bin.join("chown"), fs::Permissions::from_mode(0o755)).unwrap();
-        // The run directory, in Whooper's mount, goes to the agent's user.
-        fs::create_dir_all(dir.path().join("whooper/run")).unwrap();
+        // The run directory, in Wooper's mount, goes to the agent's user.
+        fs::create_dir_all(dir.path().join("wooper/run")).unwrap();
         let mut args = vec![
             "steps".to_string(),
             format!("..{RUN_AT}"),
@@ -3269,8 +3268,8 @@ mod tests {
         assert_eq!(owner("test-gaps.scratch"), ["10003:10003"], "{chowned}");
         assert_eq!(owner("worktrees/test-gaps"), ["10003:10003"], "{chowned}");
         assert_eq!(owner("worktrees/connections"), ["10002:10002"], "{chowned}");
-        assert_eq!(owner("whooper/run"), ["10001:10001"], "{chowned}");
-        assert!(dir.path().join("whooper/.put/agent-started").is_file());
+        assert_eq!(owner("wooper/run"), ["10001:10001"], "{chowned}");
+        assert!(dir.path().join("wooper/.put/agent-started").is_file());
     }
 
     #[test]
@@ -3303,23 +3302,23 @@ mod tests {
             "minimal"
         );
         // Noted with the checkout: the dependency folder, and no change to tracked files.
-        let untracked = fs::read_to_string(work.join(".whooper-steps/untracked-head")).unwrap();
+        let untracked = fs::read_to_string(work.join(".wooper-steps/untracked-head")).unwrap();
         assert_eq!(untracked, "node_modules\n");
-        assert!(work.join(".whooper-steps/untracked-base").is_file());
+        assert!(work.join(".wooper-steps/untracked-base").is_file());
         // A step's copy of the merge base holds its commit.
         run_sh(
             work,
             shm,
             crate::review::env_step::STEP_COPY,
             &[
-                ".whooper-steps/x",
+                ".wooper-steps/x",
                 "10002:10002",
                 "step-home",
-                ".whooper-steps/x.scratch",
+                ".wooper-steps/x.scratch",
             ],
         );
         assert_eq!(
-            fs::read_to_string(work.join(".whooper-steps/x/base/a")).unwrap(),
+            fs::read_to_string(work.join(".wooper-steps/x/base/a")).unwrap(),
             "base\n"
         );
     }
@@ -3349,7 +3348,7 @@ mod tests {
             fs::read_to_string(work.join("head/node_modules/p")).unwrap(),
             "pad\n"
         );
-        assert!(work.join(".whooper-steps/untracked-head").is_file());
+        assert!(work.join(".wooper-steps/untracked-head").is_file());
     }
 
     #[test]
@@ -3375,11 +3374,11 @@ mod tests {
     fn compressed(kib: Option<u64>) -> String {
         let quote = |s: &str| format!("'{}'", s.replace('\'', "'\\''"));
         let mut script = format!(
-            "sh -c {} sh head/node_modules && ls .whooper-store/deps.tar.* >/dev/null",
+            "sh -c {} sh head/node_modules && ls .wooper-store/deps.tar.* >/dev/null",
             quote(&store_layout().archive())
         );
         if let Some(kib) = kib {
-            script.push_str(&format!(" && echo {kib} > .whooper-store/deps.kib"));
+            script.push_str(&format!(" && echo {kib} > .wooper-store/deps.kib"));
         }
         script
     }

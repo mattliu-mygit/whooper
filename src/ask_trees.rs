@@ -1,14 +1,14 @@
 //! The read-only checkouts an ask's agent reads code in with its file tools: every file of a repo at one
 //! commit, at <cache>/ask-trees/<owner>-<repo>/<commit>/, with write permission removed from each file
-//! and folder. whooper ask checks out the review's head and merge base before its agent starts, and
-//! whooper ask-read pr checks out the head of any PR the agent names; the agent reads them with Read,
+//! and folder. wooper ask checks out the review's head and merge base before its agent starts, and
+//! wooper ask-read pr checks out the head of any PR the agent names; the agent reads them with Read,
 //! Grep, and Glob, as Claude's asks and reviews are given the whole ask-trees folder with --add-dir
 //! (src/agent/). A review's agent checks out the other PRs of its stack with ask-read pr too.
-//! A checkout holds files only, no .git: git reads go through whooper ask-read git.
+//! A checkout holds files only, no .git: git reads go through wooper ask-read git.
 //!
 //! An ask reuses a commit's checkout, which sets its folder's modification time, the time it was last
 //! used. After each new checkout, trim deletes the least recently used ones once all of them take more
-//! than CAP, keeping any used in the last IN_USE, which an ask may still read; whooper clean --yes
+//! than CAP, keeping any used in the last IN_USE, which an ask may still read; wooper clean --yes
 //! deletes every one not used in the last IN_USE.
 
 use std::fs;
@@ -21,7 +21,7 @@ use crate::config;
 use crate::fsx::{self, Exit, Result};
 use eevee_os::spawn::Spawn;
 
-/// The folder of every ask checkout, whooper/ask-trees under $XDG_CACHE_HOME (default ~/.cache).
+/// The folder of every ask checkout, wooper/ask-trees under $XDG_CACHE_HOME (default ~/.cache).
 pub fn dir() -> PathBuf {
     config::xdg_dir("XDG_CACHE_HOME", ".cache").join("ask-trees")
 }
@@ -31,13 +31,13 @@ pub fn dir() -> PathBuf {
 /// so big that this holds too few for one ask's head, base, and the stack's PRs.
 pub const CAP: u64 = 5 * 1024 * 1024 * 1024;
 
-/// How recently a checkout was used for trim and whooper clean to keep it, as an ask may still read
+/// How recently a checkout was used for trim and wooper clean to keep it, as an ask may still read
 /// it: an ask stops at [ask] timeout_minutes, 30 by default, so a limit set above an hour needs this
 /// raised.
 const IN_USE: Duration = Duration::from_secs(3600);
 
 fn die(message: impl Into<String>) -> Exit {
-    Exit::new(1, format!("whooper-ask-read: {}", message.into()))
+    Exit::new(1, format!("wooper-ask-read: {}", message.into()))
 }
 
 /// The read-only checkout of commit, which names a commit in clone, the clone of repo: reused when it
@@ -55,7 +55,7 @@ pub fn checkout(repo: &str, clone: &Path, commit: &str) -> Result<(PathBuf, Stri
     let sha = String::from_utf8_lossy(&sha.stdout).trim().to_string();
     if sha.is_empty() {
         return Err(die(format!(
-            "{repo} has no commit {commit} in Whooper's clone"
+            "{repo} has no commit {commit} in Wooper's clone"
         )));
     }
     let parent = dir().join(repo.replace('/', "-"));

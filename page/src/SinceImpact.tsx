@@ -14,7 +14,7 @@ type Count = { kind: SinceTarget["kind"]; before: string; words: string; ids: st
 const JUST_NOW_MS = 60_000;
 
 /** Whether the commits since the review change the lines of part `id`, a place, a layer, or a draft
- * comment, by whooper show's since_impact. */
+ * comment, by wooper show's since_impact. */
 export function changedSince(review: Pick<Review, "since_impact"> | null, kind: "places" | "layers" | "drafts", id: string): boolean {
   return review?.since_impact?.[kind].changed.includes(id) ?? false;
 }

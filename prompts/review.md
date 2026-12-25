@@ -9,21 +9,21 @@ for this run, including the commits and paths, are at the end of this prompt.
 - Never post, comment, reply, react, approve, request changes, resolve a thread, push, or edit
   anything on GitHub, Slack, or any other service. This is a dry run: add no :eyes: or other
   reaction. A script decides later what, if anything, is posted.
-- Never try to get a GitHub login. This run holds none: Whooper reads GitHub for it, read-only. Do
+- Never try to get a GitHub login. This run holds none: Wooper reads GitHub for it, read-only. Do
   not read the keychain, `~/.config/gh`, or `~/.ssh`, and do not use another login.
 - Write files only in the run directory, which holds the log, and in the head and merge-base
   worktrees, whose paths the facts give. Do not touch other checkouts, databases, or containers. Put
   scratch files, probe clones, and tool caches (such as Terraform's `TF_PLUGIN_CACHE_DIR` and
-  `TF_DATA_DIR`) under `$TMPDIR`, the run directory's `tmp/`. Whooper deletes `tmp/` and any other
+  `TF_DATA_DIR`) under `$TMPDIR`, the run directory's `tmp/`. Wooper deletes `tmp/` and any other
   folder you make in the run directory when the run ends.
 - Do not commit, rebase, or check out another commit in the worktrees. You may edit files in them
-  for a probe, and the log says what you changed. Whooper puts both worktrees back as committed when
+  for a probe, and the log says what you changed. Wooper puts both worktrees back as committed when
   the review ends, for the next review to reuse.
 
 ## How to review
 
 1. Run `git remote -v; gh api user` once in the head worktree, as a record that this run holds no
-   GitHub login: the remote is HTTPS, and Whooper, which answers this run's `gh`, refuses the read.
+   GitHub login: the remote is HTTPS, and Wooper, which answers this run's `gh`, refuses the read.
    Note the result in the log.
 2. {{load_skills}}
    - Nothing is posted and nobody answers in chat. Skip the skills' steps about presenting in chat,
@@ -98,7 +98,7 @@ For each candidate in `dropped`:
 - `reason`: why you left it out, in plain words {{user_name}} can check, such as "the test at line 40
   already covers this" or "`user` can't be null here: `load` returns an error first".
 
-Whooper skips a candidate that does not fit the schema, and the run still counts.
+Wooper skips a candidate that does not fit the schema, and the run still counts.
 
 ## Approval
 
@@ -121,7 +121,7 @@ main thing you could not check. The full lists go in the overview's `checked` an
 Before you return, also write `overview.json` in the run directory: the overview of the PR that
 {{user_name}} reads before the diff to understand it and to know where to look. Write it after your
 probes, so it can cite them, as JSON that fits the JSON Schema in `{{overview_schema}}`. It is a file
-of its own, not part of your findings. Whooper checks it against the diff when you return: it leaves
+of its own, not part of your findings. Wooper checks it against the diff when you return: it leaves
 out each place, layer range, or other part that breaks a rule here, trims lines that reach past
 their hunk, and drops the whole overview when it is not JSON or its top level does not fit the
 schema. Before you return, run `{{check_overview}} <run directory>`, which runs the same check and
@@ -136,7 +136,7 @@ prints each problem it finds; fix each in `overview.json` and run it again until
 {{explainer_rules}}
 
   Write no top-level `summary`, `before`, or `now`: the explainer holds what the PR does, and
-  Whooper drops an overview with a top-level field it doesn't know.
+  Wooper drops an overview with a top-level field it doesn't know.
 - `undo`: how hard the PR is to undo once merged. `level` is `easy` when a revert brings the old
   behavior back and leaves nothing behind, `moderate` when a revert needs another step, such as
   changing a config or redeploying a caller, and `hard` when the PR writes data, a database schema, a
@@ -192,16 +192,16 @@ base, as its `-start,count` does.
 
 When the PR changes Go functions whose results a caller sees, {{user_name}} reads a table of example
 inputs with what each function returns at the merge base and at the head. You choose the inputs, and
-Whooper runs them after you return: once at the head and twice at the merge base. Skip this when the
+Wooper runs them after you return: once at the head and twice at the merge base. Skip this when the
 PR changes no such function.
 
 - Pick at most 3 changed functions, all in one package, that do not write to databases, files, or the
   network, and do not read the clock or random numbers unless the test sets them. Pick at most 12
   inputs in all: the cases the PR's body names, values at and next to each changed comparison (99,
   100, and 101 for `n > 100`), and empty or zero values.
-- Write `whooper_examples_test.go` in the run directory: a test file for that package, with its own
+- Write `wooper_examples_test.go` in the run directory: a test file for that package, with its own
   package clause, such as `package prices`, so it can call unexported functions, and one test,
-  `TestWhooperExamples`, that calls each function with each input and prints one line per input to
+  `TestWooperExamples`, that calls each function with each input and prints one line per input to
   standard output: a JSON object with `function` and `input`, as `examples.json` names them, and
   `result`, what the function returns, encoded with `encoding/json`, or `error` instead, the text of
   the error it returns or of a panic. Recover from each panic so that every input runs, and print
@@ -211,7 +211,7 @@ PR changes no such function.
   each input.
 - The test must compile at the head. It need not compile at the merge base, as when it calls a
   function the PR adds. To try it, copy it into the package in the head worktree, run it, and delete
-  the copy. Write no expected results anywhere: Whooper shows only what the test prints.
+  the copy. Write no expected results anywhere: Wooper shows only what the test prints.
 
 ## The log
 

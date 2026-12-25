@@ -1,4 +1,4 @@
-//! Black-box tests of whooper review-local-work: a review of work in the user's checkout of
+//! Black-box tests of wooper review-local-work: a review of work in the user's checkout of
 //! sample-org/plain-repo, a branch with a commit and uncommitted changes, with a fake claude.
 
 use std::fs;
@@ -12,7 +12,7 @@ use serde_json::{Value, json};
 /// The user's checkout of sample-org/plain-repo on branch feature: a commit that changes a.txt, then
 /// an uncommitted change to b.txt and an untracked c.txt. Its origin names the repo on GitHub, as a
 /// real clone's does.
-fn checkout(w: &Whooper) -> PathBuf {
+fn checkout(w: &Wooper) -> PathBuf {
     w.pull_request(
         &[("a.txt", "one\n"), ("b.txt", "bee\n")],
         &[("pr.txt", "the PR\n")],
@@ -45,7 +45,7 @@ fn checkout(w: &Whooper) -> PathBuf {
     top
 }
 
-fn state_of(w: &Whooper, top: &std::path::Path) -> (String, String, String) {
+fn state_of(w: &Wooper, top: &std::path::Path) -> (String, String, String) {
     (
         w.git(top, &["rev-parse", "HEAD"]),
         w.git(top, &["status", "--porcelain"]),
@@ -54,8 +54,8 @@ fn state_of(w: &Whooper, top: &std::path::Path) -> (String, String, String) {
 }
 
 /// A claude whose review records its arguments and prompt, then finds one thing.
-fn reviewing_claude(w: &Whooper) {
-    w.fake_claude(r#"printf '%s\n' "$@" > "${0%/*}/args"; cp "$WHOOPER_RUN/prompt.md" "${0%/*}/prompt.md" 2>/dev/null;"#);
+fn reviewing_claude(w: &Wooper) {
+    w.fake_claude(r#"printf '%s\n' "$@" > "${0%/*}/args"; cp "$WOOPER_RUN/prompt.md" "${0%/*}/prompt.md" 2>/dev/null;"#);
     let result = json!({"type": "result", "subtype": "success", "total_cost_usd": 0, "duration_ms": 0,
         "num_turns": 1, "structured_output": {"status": "reviewed", "skip_reason": "",
         "findings": [{"id": "1", "path": "b.txt", "line": 2, "side": "RIGHT", "kind": "caller_visible_bug",
@@ -67,7 +67,7 @@ fn reviewing_claude(w: &Whooper) {
 
 /// reviewing_claude, whose chats, the swarm's agents and a capture's, run on eevee's stand-in for
 /// Claude's session, after prelude, shell lines that run in the chat's working folder.
-fn reviewing_and_chatting_claude(w: &Whooper, prelude: &str) {
+fn reviewing_and_chatting_claude(w: &Wooper, prelude: &str) {
     reviewing_claude(w);
     w.session_stand_in(
         "claude",
@@ -79,7 +79,7 @@ fn reviewing_and_chatting_claude(w: &Whooper, prelude: &str) {
 
 #[test]
 fn a_local_review_reviews_the_branch_and_uncommitted_work_without_changing_the_checkout() {
-    let w = Whooper::new();
+    let w = Wooper::new();
     let top = checkout(&w);
     reviewing_claude(&w);
     // A node_modules linked to another checkout's, as a worktree's often is, stays out of the review;
@@ -154,10 +154,10 @@ fn a_local_review_reviews_the_branch_and_uncommitted_work_without_changing_the_c
         !w.state.join("prs").exists()
             || fs::read_dir(w.state.join("prs")).unwrap().next().is_none()
     );
-    let clone = w.root().join("cache/whooper/repos/sample-org-plain-repo");
+    let clone = w.root().join("cache/wooper/repos/sample-org-plain-repo");
     let kept = w.git(
         &clone,
-        &["rev-parse", &format!("refs/whooper-local/{run_id}/head")],
+        &["rev-parse", &format!("refs/wooper-local/{run_id}/head")],
     );
     assert_eq!(kept, result["head_sha"].as_str().unwrap());
     assert_ne!(kept, before.0, "the head is the snapshot, not HEAD");
@@ -204,7 +204,7 @@ fn a_local_review_reviews_the_branch_and_uncommitted_work_without_changing_the_c
 
 #[test]
 fn options_leave_out_uncommitted_work_and_set_the_reviews_model_and_skills() {
-    let w = Whooper::new();
+    let w = Wooper::new();
     let top = checkout(&w);
     reviewing_claude(&w);
     let out = w.run(&[
@@ -243,7 +243,7 @@ fn options_leave_out_uncommitted_work_and_set_the_reviews_model_and_skills() {
 
 #[test]
 fn a_checkout_whose_only_change_is_a_linked_node_modules_reviews_its_head() {
-    let w = Whooper::new();
+    let w = Wooper::new();
     let top = checkout(&w);
     reviewing_claude(&w);
     w.git(&top, &["checkout", "--quiet", "--", "."]);
@@ -269,7 +269,7 @@ fn a_checkout_whose_only_change_is_a_linked_node_modules_reviews_its_head() {
 
 #[test]
 fn base_takes_any_revision_such_as_the_commit_before_the_last() {
-    let w = Whooper::new();
+    let w = Wooper::new();
     let top = checkout(&w);
     fs::write(top.join("b.txt"), "bee\nsting\n").unwrap();
     w.git(&top, &["commit", "--quiet", "-am", "Add sting"]);
@@ -303,7 +303,7 @@ fn base_takes_any_revision_such_as_the_commit_before_the_last() {
 
 #[test]
 fn review_local_refuses_what_it_cannot_review() {
-    let w = Whooper::new();
+    let w = Wooper::new();
     let top = checkout(&w);
     reviewing_claude(&w);
     let refused = |args: &[&str], says: &str| {
@@ -362,7 +362,7 @@ fn review_local_refuses_what_it_cannot_review() {
     );
     refused(
         &["review-local-work", path],
-        "names a repo in Whooper's config",
+        "names a repo in Wooper's config",
     );
     assert!(
         !w.state.join("runs").exists()
@@ -372,14 +372,14 @@ fn review_local_refuses_what_it_cannot_review() {
 
 #[test]
 fn an_ask_about_a_running_local_review_finds_its_lock_and_waits() {
-    let w = Whooper::new();
+    let w = Wooper::new();
     let top = checkout(&w);
     reviewing_claude(&w);
     // While the review runs, its agent asks about it, as the page's Ask would.
     let fake = fs::read_to_string(w.fakes.join("claude")).unwrap();
     let asking = format!(
-        "run=\"$WHOOPER_RUN\"; [ -n \"$run\" ] && env -u WHOOPER_RUN {} ask \"${{run##*/}}\" 'Q' 2> \"${{0%/*}}/ask-err\";",
-        env!("CARGO_BIN_EXE_whooper")
+        "run=\"$WOOPER_RUN\"; [ -n \"$run\" ] && env -u WOOPER_RUN {} ask \"${{run##*/}}\" 'Q' 2> \"${{0%/*}}/ask-err\";",
+        env!("CARGO_BIN_EXE_wooper")
     );
     let fake = fake.replacen(
         "printf '%s\\n' \"$@\" > \"${0%/*}/args\";",
@@ -405,14 +405,14 @@ fn an_ask_about_a_running_local_review_finds_its_lock_and_waits() {
 
 #[test]
 fn a_swarm_or_capture_that_cannot_start_still_prints_the_finished_review() {
-    let w = Whooper::new();
+    let w = Wooper::new();
     let top = checkout(&w);
     reviewing_claude(&w);
     // The review's agent leaves a file where the run's asks go, so no ask can start once it ends.
     let fake = fs::read_to_string(w.fakes.join("claude")).unwrap();
     let fake = fake.replacen(
         "printf '%s\\n' \"$@\" > \"${0%/*}/args\";",
-        "printf '%s\\n' \"$@\" > \"${0%/*}/args\"; [ -n \"$WHOOPER_RUN\" ] && touch \"$WHOOPER_RUN/asks\";",
+        "printf '%s\\n' \"$@\" > \"${0%/*}/args\"; [ -n \"$WOOPER_RUN\" ] && touch \"$WOOPER_RUN/asks\";",
         1,
     );
     assert!(fake.contains("/asks"), "{fake}");
@@ -451,7 +451,7 @@ fn a_swarm_or_capture_that_cannot_start_still_prints_the_finished_review() {
 
 #[test]
 fn swarm_starts_the_swarm_on_the_finished_review_and_wait_waits_for_its_answers() {
-    let w = Whooper::new();
+    let w = Wooper::new();
     let top = checkout(&w);
     reviewing_and_chatting_claude(&w, "");
     let out = w.run(&[
@@ -492,7 +492,7 @@ fn swarm_starts_the_swarm_on_the_finished_review_and_wait_waits_for_its_answers(
     assert_eq!(first["model"], "swarm-model");
     let folder = w
         .root()
-        .join("cache/whooper/checkouts/sample-org-plain-repo/swarm-0");
+        .join("cache/wooper/checkouts/sample-org-plain-repo/swarm-0");
     assert_eq!(
         w.git(&folder.join("head"), &["rev-parse", "HEAD"]),
         result["head_sha"].as_str().unwrap()
@@ -501,13 +501,13 @@ fn swarm_starts_the_swarm_on_the_finished_review_and_wait_waits_for_its_answers(
 
 #[test]
 fn a_failed_teardown_is_listed_and_cleanup_runs_it_again() {
-    let w = Whooper::new();
+    let w = Wooper::new();
     let top = checkout(&w);
     reviewing_claude(&w);
     let fixed = w.root().join("fixed");
     script(
         &w.root().join("config/setup.sh"),
-        "echo DB_PASSWORD=secret-pw > \"$WHOOPER_SETUP_ENV\"",
+        "echo DB_PASSWORD=secret-pw > \"$WOOPER_SETUP_ENV\"",
     );
     script(
         &w.root().join("config/teardown.sh"),
@@ -564,7 +564,7 @@ fn a_failed_teardown_is_listed_and_cleanup_runs_it_again() {
 
 #[test]
 fn stop_ends_a_local_reviews_teardown_that_hangs() {
-    let w = Whooper::new();
+    let w = Wooper::new();
     let top = checkout(&w);
     reviewing_claude(&w);
     let tearing = w.root().join("tearing");
@@ -597,7 +597,7 @@ fn stop_ends_a_local_reviews_teardown_that_hangs() {
 
 #[test]
 fn skipping_setup_runs_neither_the_setup_nor_the_teardown_script() {
-    let w = Whooper::new();
+    let w = Wooper::new();
     let top = checkout(&w);
     reviewing_claude(&w);
     for name in ["setup", "teardown"] {
@@ -639,16 +639,16 @@ fn skipping_setup_runs_neither_the_setup_nor_the_teardown_script() {
 
 #[test]
 fn capture_runs_a_capture_agent_once_the_review_ends_and_lists_its_frames() {
-    let w = Whooper::new();
+    let w = Wooper::new();
     let top = checkout(&w);
-    // The capture's agent saves a text frame in .whooper-capture in its working directory, as its
+    // The capture's agent saves a text frame in .wooper-capture in its working directory, as its
     // brief asks.
     let capture = json!({"status": "captured", "summary": "The count goes up.", "frames": [
         {"title": "Count", "kind": "text", "base": "base/1.txt", "head": "head/1.txt", "how": "widgets count"}]});
     fs::write(w.fakes.join("capture.json"), capture.to_string()).unwrap();
     reviewing_and_chatting_claude(
         &w,
-        r#"dir="$PWD/.whooper-capture"
+        r#"dir="$PWD/.wooper-capture"
 mkdir -p "$dir/base" "$dir/head"
 printf 'count: 3\n' > "$dir/base/1.txt"
 printf 'count: 4\n' > "$dir/head/1.txt"
@@ -691,7 +691,7 @@ cp "${0%/*}/capture.json" "$dir/capture.json""#,
 
 #[test]
 fn a_failed_local_review_leaves_status_and_the_lists_readable_and_is_never_retried() {
-    let w = Whooper::new();
+    let w = Wooper::new();
     let top = checkout(&w);
     reviewing_claude(&w);
     w.fake_claude("echo 'the agent crashed' >&2; exit 1;");
@@ -727,7 +727,7 @@ fn a_failed_local_review_leaves_status_and_the_lists_readable_and_is_never_retri
 
 #[test]
 fn a_local_review_whose_agent_leaves_no_findings_fails_with_why_and_does_not_crash() {
-    let w = Whooper::new();
+    let w = Wooper::new();
     let top = checkout(&w);
     reviewing_claude(&w);
     // The review's agent exits 0 but prints no result, so it leaves no findings.
@@ -749,7 +749,7 @@ fn a_local_review_whose_agent_leaves_no_findings_fails_with_why_and_does_not_cra
     let run = w.state.join("runs").join(&run_id);
     let failure = fs::read_to_string(run.join("failure.txt")).unwrap();
     assert!(failure.contains("without findings"), "{failure}");
-    let log = fs::read_to_string(run.join("whooper-review.log")).unwrap();
+    let log = fs::read_to_string(run.join("wooper-review.log")).unwrap();
     assert!(!log.contains("panicked"), "{log}");
     let reviews: Value = serde_json::from_str(&w.ok(&["reviews"])).unwrap();
     let listed = reviews["reviews"]
@@ -763,7 +763,7 @@ fn a_local_review_whose_agent_leaves_no_findings_fails_with_why_and_does_not_cra
 
 #[test]
 fn two_local_reviews_started_at_once_each_get_a_run_of_their_own() {
-    let w = Whooper::new();
+    let w = Wooper::new();
     let top = checkout(&w);
     reviewing_claude(&w);
     // A second checkout of the repo, on a branch of its own, so the two reviews hold separate locks.
@@ -808,7 +808,7 @@ fn two_local_reviews_started_at_once_each_get_a_run_of_their_own() {
                 "--wait",
                 "--json",
             ])
-            .env("WHOOPER_RUN_CLOCK", "2031-07-27T01:02:46.123Z")
+            .env("WOOPER_RUN_CLOCK", "2031-07-27T01:02:46.123Z")
             .stdout(std::process::Stdio::piped())
             .stderr(std::process::Stdio::piped())
             .spawn_locked()
@@ -860,7 +860,7 @@ fn two_local_reviews_started_at_once_each_get_a_run_of_their_own() {
 fn a_local_review_starts_no_fix_agent_with_fixes_auto_on() {
     // The fix agent would edit the review's checkout of the work under review, which the agent that
     // ran review-local-work is still changing, so a local review never starts one on its own.
-    let w = Whooper::new();
+    let w = Wooper::new();
     w.set_config("[fixes]\nauto = false\n", "[fixes]\nauto = true\n");
     let top = checkout(&w);
     reviewing_claude(&w);
@@ -898,7 +898,7 @@ fn a_local_review_starts_no_fix_agent_with_fixes_auto_on() {
 
 #[test]
 fn a_running_local_review_lists_under_processes_and_counts_as_stuck_once_it_stalls() {
-    let w = Whooper::new();
+    let w = Wooper::new();
     let top = checkout(&w);
     reviewing_claude(&w);
     let out = w.run(&[
@@ -914,11 +914,11 @@ fn a_running_local_review_lists_under_processes_and_counts_as_stuck_once_it_stal
     );
     let result: Value = serde_json::from_slice(&out.stdout).unwrap();
     let run_id = result["run_id"].as_str().unwrap().to_string();
-    // The review runs again, as a lock a live whooper review holds says, and stalled; its run.json
+    // The review runs again, as a lock a live wooper review holds says, and stalled; its run.json
     // names no PR.
     let reviewer = Started::spawn(
         std::process::Command::new("sleep")
-            .arg0("/x/bin/whooper review local")
+            .arg0("/x/bin/wooper review local")
             .arg("60"),
     );
     let lock = w.state.join("locks/local-plain-repo");
@@ -952,9 +952,9 @@ fn a_running_local_review_lists_under_processes_and_counts_as_stuck_once_it_stal
 
 /// A claude whose review records its prompt, writes the overview in fakes' overview.json, if any, to
 /// the run, and finds the findings in findings, each (id, path, line, title).
-fn following_claude(w: &Whooper, findings: &[(&str, &str, i64, &str)], overview: Option<Value>) {
+fn following_claude(w: &Wooper, findings: &[(&str, &str, i64, &str)], overview: Option<Value>) {
     w.fake_claude(
-        r#"cp "$WHOOPER_RUN/prompt.md" "${0%/*}/prompt.md" 2>/dev/null; cp "${0%/*}/overview.json" "$WHOOPER_RUN/overview.json" 2>/dev/null;"#,
+        r#"cp "$WOOPER_RUN/prompt.md" "${0%/*}/prompt.md" 2>/dev/null; cp "${0%/*}/overview.json" "$WOOPER_RUN/overview.json" 2>/dev/null;"#,
     );
     let listed: Vec<Value> = findings
         .iter()
@@ -984,7 +984,7 @@ fn follow_up_overview(summary: &str, entries: Value) -> Value {
 }
 
 /// review-local-work with args, waiting, as JSON, failing the test unless it succeeds.
-fn reviewed(w: &Whooper, args: &[&str]) -> Value {
+fn reviewed(w: &Wooper, args: &[&str]) -> Value {
     let mut all = vec!["review-local-work"];
     all.extend(args);
     all.extend(["--wait", "--json"]);
@@ -993,7 +993,7 @@ fn reviewed(w: &Whooper, args: &[&str]) -> Value {
 
 #[test]
 fn a_follow_up_checks_the_earlier_findings_and_reviews_only_what_changed_since() {
-    let w = Whooper::new();
+    let w = Wooper::new();
     let top = checkout(&w);
     following_claude(
         &w,
@@ -1140,7 +1140,7 @@ fn a_follow_up_checks_the_earlier_findings_and_reviews_only_what_changed_since()
 #[test]
 fn a_chain_of_follow_ups_carries_every_rounds_findings_and_keeps_a_fixed_one_settled_while_its_file_stays()
  {
-    let w = Whooper::new();
+    let w = Wooper::new();
     let top = checkout(&w);
     fs::write(top.join("d.txt"), "dee\n").unwrap();
     following_claude(
@@ -1261,7 +1261,7 @@ fn a_chain_of_follow_ups_carries_every_rounds_findings_and_keeps_a_fixed_one_set
 
 #[test]
 fn a_follow_up_of_a_review_that_named_its_repo_reviews_that_repo_without_repo_again() {
-    let w = Whooper::new();
+    let w = Wooper::new();
     let top = checkout(&w);
     // No remote of the checkout names a configured repo, so the first review needed --repo.
     w.git(
@@ -1297,14 +1297,14 @@ fn a_follow_up_of_a_review_that_named_its_repo_reviews_that_repo_without_repo_ag
     let stderr = String::from_utf8_lossy(&out.stderr);
     assert_eq!(out.status.code(), Some(1), "{stderr}");
     assert!(
-        stderr.contains("names a repo in Whooper's config"),
+        stderr.contains("names a repo in Wooper's config"),
         "{stderr}"
     );
 }
 
 #[test]
 fn a_follow_up_is_refused_unless_it_names_a_finished_local_review_of_work_it_builds_on() {
-    let w = Whooper::new();
+    let w = Wooper::new();
     let top = checkout(&w);
     following_claude(&w, &[("1", "b.txt", 2, "sting is unhandled")], None);
     let path = top.to_str().unwrap();
@@ -1325,8 +1325,8 @@ fn a_follow_up_is_refused_unless_it_names_a_finished_local_review_of_work_it_bui
         &format!("nothing changed since {first_id}"),
     );
     // No such run, and no folder outside the runs folder.
-    refused(&["--follow-up", "nope"], "Whooper has no run nope");
-    refused(&["--follow-up", "../runs"], "Whooper has no run ../runs");
+    refused(&["--follow-up", "nope"], "Wooper has no run nope");
+    refused(&["--follow-up", "../runs"], "Wooper has no run ../runs");
     // A PR's review, an unfinished local review, a failed one, and one of another repo.
     let fake_run = |id: &str, ran: Value, failed: bool| {
         let run = runs.join(id);

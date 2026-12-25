@@ -38,7 +38,7 @@ export function ViewHead(props: { id: FullViewId; detail?: string; steps: string
   );
 }
 
-/** What a view's data may miss, in Whooper's words. */
+/** What a view's data may miss, in Wooper's words. */
 export function ViewLimits(props: { id: FullViewId; heading: string; limits: readonly string[] }) {
   return (
     <section class="view-limits" aria-labelledby={`${props.id}-limits`}>

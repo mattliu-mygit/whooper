@@ -29,7 +29,7 @@ function progress(fields: Partial<Progress> = {}): Progress {
   };
 }
 
-/** The fixtures' status with NAME_RUN's review running with this progress, as whooper-status lists
+/** The fixtures' status with NAME_RUN's review running with this progress, as wooper-status lists
  * it: Reviewing, with the progress's words in its detail, and Stop and Rerun once it stalled. */
 function runningStatus(p: Progress, words: string): Partial<StatusWithReviews> {
   const base = fixtureStatus();

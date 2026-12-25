@@ -1,4 +1,4 @@
-# The image Whooper's reviews of example-org/example-monorepo and example-org/example-app run in on an execution provider: the
+# The image Wooper's reviews of example-org/example-monorepo and example-org/example-app run in on an execution provider: the
 # environment files' `image` (README.md, "Reviews on a provider"). It holds public tools only, at
 # the versions those repos pin, and none of their code or settings; each repo's environment file
 # fetches its dependencies, and starts and fills its databases.
@@ -11,17 +11,17 @@
 #   the one its commits from May to October 2026 pin, and example-org/example-app's. `go`, `gofmt`,
 #   `golangci-lint`, `bun`, and `bunx` are one wrapper that runs the version the nearest
 #   `.go-version` or `.bun-version` above the current folder names, else the newest here, so a repo
-#   that bumps its pin needs a new build to match it exactly: Whooper's test-gaps step measures
+#   that bumps its pin needs a new build to match it exactly: Wooper's test-gaps step measures
 #   nothing with a Go other than the pinned one. A Go tool given GOROOT, as a `go` gives the tools
 #   and commands it starts, such as `go test -cover`'s `go tool covdata` in a build folder, runs that
 #   Go's, and one run in a folder of a Go here runs that Go's: a `go` of one Go with another's
 #   GOROOT compiles nothing ("compile: version ... does not match go tool version ..."). It also defaults Go's and Bun's caches to
 #   /workspace, which a review's snapshot keeps alone, and Go to the toolchain here
 #   (GOTOOLCHAIN=local), since a review's environment reaches no download host. Each line
-#   `NAME=value` of /workspace/.whooper-setup-env, which an environment file's setup may write, is
+#   `NAME=value` of /workspace/.wooper-setup-env, which an environment file's setup may write, is
 #   set for a Go or Bun command that doesn't already have NAME, so a setup can hand later steps the
 #   variables their tests read, such as where their databases listen.
-# - gopls and gremlins, for Whooper's connections and mutation steps, and golangci-lint 2.12.2, the
+# - gopls and gremlins, for Wooper's connections and mutation steps, and golangci-lint 2.12.2, the
 #   version example-org/example-monorepo's CI pins, built from source by each Go here: golangci-lint crashes on code
 #   for a Go newer than the one that built it, as its release (built by Go 1.26.2) does on Go 1.27.
 # - uv, with Python 3.11.11 as python3; uv fetches other Pythons a project pins into /workspace.
@@ -40,7 +40,7 @@
 # Build and push it for the provider's architecture, with a new tag for each build:
 #
 #   docker buildx build --platform linux/amd64 -f sandbox/review-work.Dockerfile \
-#     -t ghcr.io/mattliu-mygit/whooper-review-work:<tag> --push sandbox
+#     -t ghcr.io/mattliu-mygit/wooper-review-work:<tag> --push sandbox
 #
 # Behind a proxy that inspects TLS, add `--secret id=extra_ca,src=<its CA certificates, PEM>`: the
 # build's downloads trust them too, and the image doesn't keep them.
@@ -48,7 +48,7 @@ FROM clickhouse/clickhouse-server:26.4@sha256:c7796a1335d14385c052f10061cf719f4a
 
 FROM node:24.22.1-bookworm
 
-# The npm package carries Devin's Linux binaries; it is the version Whooper's other images pin.
+# The npm package carries Devin's Linux binaries; it is the version Wooper's other images pin.
 ARG DEVIN_VERSION=3000.11.234
 # Claude Code's, Codex's, and gh's versions are the ones Prompting Time's cloud image pins
 # (deploy/Dockerfile), so a task there and a review here run the same CLIs.
@@ -99,7 +99,7 @@ COPY <<'SH' /usr/local/libexec/versioned-tool
 #!/bin/sh
 # go, gofmt, golangci-lint, bun, and bunx: runs the version the nearest .go-version or .bun-version
 # above the current folder names, else /usr/local/<go|bun>-default, with the caches under /workspace
-# and the variables of /workspace/.whooper-setup-env a command doesn't already have. A Go tool given
+# and the variables of /workspace/.wooper-setup-env a command doesn't already have. A Go tool given
 # a GOROOT that has it, as a go gives what it starts, runs that GOROOT's, and a tool run inside
 # /usr/local/<go|bun>-<version> runs that version's.
 : "${HOME:=/root}"
@@ -110,14 +110,14 @@ COPY <<'SH' /usr/local/libexec/versioned-tool
 : "${GOTOOLCHAIN:=local}"
 : "${BUN_INSTALL_CACHE_DIR:=/workspace/.bun/install/cache}"
 export HOME PATH GOPATH GOMODCACHE GOCACHE GOTOOLCHAIN BUN_INSTALL_CACHE_DIR
-if [ -r /workspace/.whooper-setup-env ]; then
+if [ -r /workspace/.wooper-setup-env ]; then
   while IFS= read -r line || [ -n "$line" ]; do
     case "$line" in [A-Za-z_]*=*) ;; *) continue ;; esac
     name=${line%%=*}
     case "$name" in *[!A-Za-z0-9_]*) continue ;; esac
     eval "given=\${$name+x}"
     [ -n "$given" ] || export "$line"
-  done < /workspace/.whooper-setup-env
+  done < /workspace/.wooper-setup-env
 fi
 tool=${0##*/}
 case "$tool" in
@@ -259,7 +259,7 @@ RUN --mount=type=secret,id=extra_ca --mount=type=tmpfs,target=/run/build-ca . /u
  && env -i /bin/sh -c 'cd /tmp/pick/a/b && golangci-lint version | grep -q "built with go1.26.10 "' \
  && env -i /bin/sh -c 'cd / && go version | grep -q "go1.27.0 " && bun --version | grep -qx 1.4.4 && [ "$(go env GOMODCACHE)" = /workspace/.go/mod ]' \
  && env -i /bin/sh -c 'cd / && golangci-lint version | grep -q "built with go1.27.0 "' \
- && printf 'PICK_CHECK=from-file\n' > /workspace/.whooper-setup-env \
+ && printf 'PICK_CHECK=from-file\n' > /workspace/.wooper-setup-env \
  && printf 'package main\n\nimport (\n\t"fmt"\n\t"os"\n)\n\nfunc main() { fmt.Print(os.Getenv("PICK_CHECK")) }\n' > /tmp/pick/main.go \
  && printf 'module pick\n\ngo 1.26.10\n' > /tmp/pick/go.mod \
  && [ "$(env -i /bin/sh -c 'cd /tmp/pick && go run .')" = from-file ] \
@@ -268,7 +268,7 @@ RUN --mount=type=secret,id=extra_ca --mount=type=tmpfs,target=/run/build-ca . /u
  && env -i /bin/sh -c 'cd /usr/local/go-1.26.2/src && go version | grep -q "go1.26.2 "' \
  && mkdir /tmp/pick/untested && printf 'package untested\n\nfunc One() int { return 1 }\n' > /tmp/pick/untested/untested.go \
  && env -i /bin/sh -c 'cd /tmp/pick && go test -cover -coverpkg=./... ./...' \
- && rm -rf /tmp/pick /workspace/.whooper-setup-env /workspace/.go /workspace/.cache \
+ && rm -rf /tmp/pick /workspace/.wooper-setup-env /workspace/.go /workspace/.cache \
  && env -i /bin/sh -c 'gopls version && gremlins --version && golangci-lint --version && uv --version' \
  && env -i /bin/sh -c 'export PATH; python3 --version | grep -qx "Python 3.11.11" && uv python find --no-python-downloads 3.11.11' \
  && env -i /bin/sh -c 'mysqld --version && mysql --version && clickhouse --version && zstd --version' \

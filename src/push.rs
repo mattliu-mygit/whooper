@@ -1,4 +1,4 @@
-//! whooper submit --with-fixes: replays the fixes the user included (src/fixes.rs) onto the PR's head
+//! wooper submit --with-fixes: replays the fixes the user included (src/fixes.rs) onto the PR's head
 //! as git am would, one commit per fix with the user's git identity as author, and pushes them to the
 //! PR's branch without force, so a push the author made meanwhile makes it fail rather than lose their
 //! commits. It builds each commit in an index of its own, never a checkout, so the clone's own branches
@@ -31,8 +31,8 @@ pub enum Pushed {
     Refused(String),
 }
 
-/// The URL whooper submit pushes to: the repository on GitHub that holds the PR's branch, over HTTPS,
-/// as Whooper's clones fetch, with the user's git credentials.
+/// The URL wooper submit pushes to: the repository on GitHub that holds the PR's branch, over HTTPS,
+/// as Wooper's clones fetch, with the user's git credentials.
 fn url(repo: &str) -> String {
     format!("https://github.com/{repo}.git")
 }
@@ -109,7 +109,7 @@ pub fn push(
     let die = |what: &str, why: String| {
         Exit::new(
             1,
-            format!("whooper-submit: nothing pushed or posted: {what}:\n{why}"),
+            format!("wooper-submit: nothing pushed or posted: {what}:\n{why}"),
         )
     };
     if !clone.join(".git").is_dir() {
@@ -279,7 +279,7 @@ pub fn revert(
         .map(|(sha, subject)| format!("- {sha} {subject}\n"))
         .collect();
     let message = format!(
-        "Revert the fixes Whooper pushed\n\nGitHub refused the review they came with, so this reverts:\n{listed}"
+        "Revert the fixes Wooper pushed\n\nGitHub refused the review they came with, so this reverts:\n{listed}"
     );
     let sign =
         git(clone, &["config", "--type=bool", "commit.gpgSign"]).is_ok_and(|v| v.trim() == "true");
@@ -471,7 +471,7 @@ pub fn fallback(
     let diff = diff_of(patch);
     let fence = fence(diff);
     json!({"path": placed["path"], "line": placed["line"], "side": placed["side"],
-        "body": format!("{body}\n\nThe fix, which Whooper couldn't push:\n\n{fence}diff\n{diff}\n{fence}")})
+        "body": format!("{body}\n\nThe fix, which Wooper couldn't push:\n\n{fence}diff\n{diff}\n{fence}")})
 }
 
 #[cfg(test)]
@@ -520,7 +520,7 @@ mod tests {
         let body = comment["body"].as_str().unwrap();
         assert!(
             body.starts_with(
-                "Shout.\n\nThe fix, which Whooper couldn't push:\n\n```diff\ndiff --git a/a.txt"
+                "Shout.\n\nThe fix, which Wooper couldn't push:\n\n```diff\ndiff --git a/a.txt"
             ),
             "{body}"
         );

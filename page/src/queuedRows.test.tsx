@@ -5,7 +5,7 @@ import * as fixtures from "./fixtures";
 import type { QueuedReview, StatusItem, StatusReview, StatusWithReviews } from "./protocol";
 import { renderWithFakeHost } from "./test/connect";
 
-// The reviews that start soon (whooper status's queued) show in Reviewing under the reviews that run,
+// The reviews that start soon (wooper status's queued) show in Reviewing under the reviews that run,
 // in the order they start, also for a PR whose newest review the user removed, and its header counts
 // them apart; Start now starts one, and one that starts becomes the review's running row.
 
@@ -19,7 +19,7 @@ const LOOK = "20310727T011502Z-107";
 const REMOVED = "20310726T100000Z-150";
 const FOLLOW_UP = "feat(evals): register the studio in the shell header";
 
-/** PR 150's posted and removed review, as whooper-status lists it: no item, so in Past reviews. */
+/** PR 150's posted and removed review, as wooper-status lists it: no item, so in Past reviews. */
 function removedReview(fields: Partial<StatusReview> = {}): StatusReview {
   const running = fixtures.status().reviews.find((review) => review.run_id === RUNNING)!;
   return {
@@ -92,7 +92,7 @@ describe("queued reviews in Reviewing", () => {
       "widgets#107 · @jordan · re-review · starts at 10:00",
     ]);
     expect(within(reviewing).getByText(FOLLOW_UP)).toBeInTheDocument();
-    // A PR Whooper never reviewed is named by its PR.
+    // A PR Wooper never reviewed is named by its PR.
     expect(within(reviewing).getByText("example-org/widgets#151")).toBeInTheDocument();
     expect(headings()).toContain("Reviewing · 1 · 3 queued");
     // PR 107's review stays in Needs a look, beside its queued re-review.

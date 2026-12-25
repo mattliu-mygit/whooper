@@ -26,13 +26,13 @@ const NARROW_APP_REM = 48;
 
 /**
  * The route Prompting Time opened, and nothing until it opens one, beside the page's own sidebar of
- * tabs: the Reviews tab at /, which Prompting Time opens from Whooper's name, Past reviews at /past,
+ * tabs: the Reviews tab at /, which Prompting Time opens from Wooper's name, Past reviews at /past,
  * Causes at /causes and at a cause's route, and Settings at /settings. A review shows Back to the list, its header, then its
  * diff when it finished with findings, or the screen for a review that runs, waits, or failed, with the
  * tab whose list holds it marked. The lists keep their search and folded sections while a review shows. Each review stays
  * mounted while its run stays the same, so a new read of the same run updates it in place. A finished
  * review that wrote an overview opens on its walkthrough, and the header switches it to its diff.
- * While a review shows, the tabs fold to a rail, an arrow and "Whooper · 2 waiting on you" turned
+ * While a review shows, the tabs fold to a rail, an arrow and "Wooper · 2 waiting on you" turned
  * 90 degrees as Prompting Time's All work rail, so only the walkthrough's own navigator stays beside
  * the review. A click on the rail unfolds them with the review still open, and « at their top folds
  * them again; each review opens folded, and a list's route, as Back to the list opens, shows the tabs,
@@ -120,7 +120,7 @@ export function App(props: { store: PageStore }) {
             <Match when={review()} keyed>
               {(runId: string) => {
                 const [mode, setMode] = createSignal<ReviewMode>("walkthrough");
-                // What the user opened of this pull request before, remembered once whooper-status lists the run.
+                // What the user opened of this pull request before, remembered once wooper-status lists the run.
                 const [look, setLook] = createSignal<LastLook | null | undefined>(undefined);
                 createEffect(
                   () => {

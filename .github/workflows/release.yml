@@ -1,4 +1,4 @@
-# When a version tag such as v0.1.0 is pushed, builds Whooper's release archives, the repo plus the
+# When a version tag such as v0.1.0 is pushed, builds Wooper's release archives, the repo plus the
 # built page, for a Mac and for Linux, with scripts/build-release, and attaches them and their
 # SHA-256s to the tag's GitHub release, which Prompting Time installs from. The repo tracks no build
 # output. The Linux build runs in Docker, which GitHub's macOS runners lack, so this workflow needs
@@ -49,7 +49,7 @@ jobs:
       - name: Install the page's packages
         run: cd page && npm ci --no-audit --no-fund
 
-      - name: Check and test bin/whooper
+      - name: Check and test bin/wooper
         run: |
           cargo fmt --check
           cargo clippy --locked --all-targets -- -D warnings
@@ -77,6 +77,6 @@ jobs:
           GH_TOKEN: ${{ github.token }}
         run: |
           version="${GITHUB_REF_NAME#v}"
-          gh release create "$GITHUB_REF_NAME" --verify-tag --title "Whooper $version" --generate-notes \
-            "release/whooper-$version.tar.gz" "release/whooper-$version.tar.gz.sha256" \
-            "release/whooper-$version-linux-x86_64.tar.gz" "release/whooper-$version-linux-x86_64.tar.gz.sha256"
+          gh release create "$GITHUB_REF_NAME" --verify-tag --title "Wooper $version" --generate-notes \
+            "release/wooper-$version.tar.gz" "release/wooper-$version.tar.gz.sha256" \
+            "release/wooper-$version-linux-x86_64.tar.gz" "release/wooper-$version-linux-x86_64.tar.gz.sha256"

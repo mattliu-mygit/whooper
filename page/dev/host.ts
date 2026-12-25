@@ -1,4 +1,4 @@
-import { createFakeWhooper } from "../src/fakeHost";
+import { createFakeWooper } from "../src/fakeHost";
 import { approvalReviews, localReviews, HUNKS_PATCH, longFlow, manyReviews, MEDIA_DESCRIPTION, MEDIA_DESCRIPTION_HTML, mediaDescriptionImages, ownStack, queuedReviews, REGIONS_PATCH, RETRY_RUN, retryExplainer, retryLeftOut, retryOverview, retryOverviewWithExtras, stackedReviews, widgetsStack, wrapFlow } from "../src/fixtures";
 
 // Shows the page as Prompting Time will: in an iframe sandboxed to scripts only, so the page has an
@@ -24,7 +24,7 @@ import { approvalReviews, localReviews, HUNKS_PATCH, longFlow, manyReviews, MEDI
 // ?explainer=on gives the retry review an About this PR as reviews write it today, with three terms,
 // which the rest of its walkthrough marks; without it, the section shows the review's older summary.
 // ?drafts=left-out gives the retry review a draft comment of each kind: included, left out by the
-// user, and left out by Whooper.
+// user, and left out by Wooper.
 // ?reviews=approval runs the names review (NAME_RUN) with its agent waiting on a call Devin's smart
 // mode asks about, a long command with Devin's options, to see Approve, Reject, and Guide wrap.
 // ?reviews=local lists the names review (NAME_RUN) as a review of local work, in Your local work.
@@ -36,7 +36,7 @@ import { approvalReviews, localReviews, HUNKS_PATCH, longFlow, manyReviews, MEDI
 // ?theme=dark or ?theme=light sets the theme, as Prompting Time's would. Explain this code answers
 // with PARSE_LIMIT_EXPLANATION for parseLimit; add ?slow=explain-code to see it explaining.
 // What Explain this code says of a function: of parseLimit in ?patch=regions's handler.go, an
-// explanation as whooper explain-code writes one, with a caller the diff shows and one it doesn't.
+// explanation as wooper explain-code writes one, with a caller the diff shows and one it doesn't.
 const PARSE_LIMIT_EXPLANATION = {
   does: "Reads `?limit=` from a list request and returns how many evaluations one page shows. With no `?limit=` it returns `defaultLimit`, 50.",
   changed: "Refuses a limit under 1 or over 200, `maxLimit`, with an error the caller sends back as 400, where it passed any number on. The PR says a client asking for 10,000 rows timed out the database.",
@@ -48,7 +48,7 @@ const PARSE_LIMIT_EXPLANATION = {
 };
 const query = new URLSearchParams(location.search);
 const frame = document.createElement("iframe");
-frame.title = "Whooper";
+frame.title = "Wooper";
 frame.sandbox.add("allow-scripts");
 frame.src = "/index.html";
 document.body.append(frame);
@@ -64,7 +64,7 @@ const TABLE_ANSWER = [
   "",
   "Nothing else reads `slugify` after this PR.",
 ].join("\n");
-const host = createFakeWhooper({
+const host = createFakeWooper({
   confirmSubmit: (text) => window.confirm(text),
   confirmEdit: (text) => window.confirm(text),
   confirmComment: (text) => window.confirm(text),
@@ -103,11 +103,11 @@ const host = createFakeWhooper({
   status: ({ many: manyReviews, stacks: stackedReviews, stack: ownStack, queue: queuedReviews, approval: () => approvalReviews(), local: localReviews } as Record<string, (() => ReturnType<typeof manyReviews>) | undefined>)[query.get("reviews") ?? ""]?.(),
   refuse: (action, args) =>
     query.get("lines") === "gone" && action === "show-review" && args.includes("--file")
-      ? `whooper-show: can't load more lines: commit ${args[0] === "20310727T010246Z-101" ? "4012ccf3a9d1" : "5e8f1a2b3c4d"} is not in the local copy of example-org/widgets`
+      ? `wooper-show: can't load more lines: commit ${args[0] === "20310727T010246Z-101" ? "4012ccf3a9d1" : "5e8f1a2b3c4d"} is not in the local copy of example-org/widgets`
       : null,
   answer: () => (query.get("answer") === "table" ? TABLE_ANSWER : undefined) as string,
   codeExplanation: (path, name) => (name === "parseLimit" ? PARSE_LIMIT_EXPLANATION : { ...PARSE_LIMIT_EXPLANATION, does: `Runs \`${name}\` in \`${path.split("/").at(-1)}\` for its caller.`, callers: [] }),
-  // ?slow=post holds whooper-submit's post for a minute once the user confirmed, to see the list's
+  // ?slow=post holds wooper-submit's post for a minute once the user confirmed, to see the list's
   // "Sending…" row while it posts.
   post: () => ((query.get("slow") ?? "").split(",").includes("post") ? new Promise((resolve) => setTimeout(resolve, 60_000)) : undefined),
   wait: (action) => {
@@ -120,4 +120,4 @@ window.addEventListener("message", (event) => {
   if (event.source === frame.contentWindow) host.link.post(event.data);
 });
 // For check:webkit, which changes a review's drafts as a terminal would while the user types.
-Object.assign(window, { whooperHost: host });
+Object.assign(window, { wooperHost: host });

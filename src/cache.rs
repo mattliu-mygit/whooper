@@ -1,20 +1,20 @@
-//! Whooper's caches: values that take long to work out again from files, kept in
-//! $XDG_CACHE_HOME/whooper/derived (default ~/.cache/whooper/derived), outside the state folder, so
+//! Wooper's caches: values that take long to work out again from files, kept in
+//! $XDG_CACHE_HOME/wooper/derived (default ~/.cache/wooper/derived), outside the state folder, so
 //! writing them changes no file the page watches. A command uses a cached value only while what it
-//! was worked out from is unchanged, so deleting the folder, as whooper cache clear does, loses
+//! was worked out from is unchanged, so deleting the folder, as wooper cache clear does, loses
 //! nothing but time.
 //!
-//! - Each review run's summary, which whooper status and whooper reviews read (status::summarize):
+//! - Each review run's summary, which wooper status and wooper reviews read (status::summarize):
 //!   saved in one index file a state folder, each with the stamps of the run files it came from, and
 //!   used only while those files, and which of them exist, are unchanged.
-//! - The files that changed together with a review's files, which whooper show reads from 90 days
+//! - The files that changed together with a review's files, which wooper show reads from 90 days
 //!   of the repo's history (diff::co_change): keyed by the commit the history starts from, the
 //!   start time, and the files, which no later fetch can change.
 //!
 //! An index file (Index) names the version of what its values hold, such as status's
 //! SUMMARY_VERSION, so a new build keeps it, and a change to how a value is worked out bumps that
 //! version: reading every run again after each update took 11 s for 2,000 runs. Every other key
-//! holds the stamp of the running bin/whooper, so a new build never uses such a value an older one
+//! holds the stamp of the running bin/wooper, so a new build never uses such a value an older one
 //! worked out; the first command of a new build deletes them, the index files apart.
 
 use std::fs;
@@ -37,7 +37,7 @@ pub fn folder() -> PathBuf {
     crate::config::xdg_dir("XDG_CACHE_HOME", ".cache").join("derived")
 }
 
-/// whooper cache clear: deletes the cache folder and says so.
+/// wooper cache clear: deletes the cache folder and says so.
 pub fn clear() -> fsx::Result<()> {
     let folder = folder();
     match fs::remove_dir_all(&folder) {
@@ -45,7 +45,7 @@ pub fn clear() -> fsx::Result<()> {
         Err(e) if e.kind() == std::io::ErrorKind::NotFound => {
             println!("No cache at {}", folder.display())
         }
-        Err(e) => crate::fail!("whooper cache clear: {}: {e}", folder.display()),
+        Err(e) => crate::fail!("wooper cache clear: {}: {e}", folder.display()),
     }
     Ok(())
 }
@@ -65,7 +65,7 @@ pub fn stamp(meta: &fs::Metadata) -> Value {
     ])
 }
 
-/// The build every key names: VERSION and the stamp of the running bin/whooper, or None when it
+/// The build every key names: VERSION and the stamp of the running bin/wooper, or None when it
 /// cannot be read, and then nothing is cached.
 fn build() -> Option<String> {
     let me = fs::metadata(fsx::me().ok()?).ok()?;

@@ -1,5 +1,5 @@
-//! Black-box tests of how Whooper's commands stop: an interrupted review, a setup or teardown script
-//! that ignores TERM, what a stopped review leaves behind, a stop of whooper run before Prompting
+//! Black-box tests of how Wooper's commands stop: an interrupted review, a setup or teardown script
+//! that ignores TERM, what a stopped review leaves behind, a stop of wooper run before Prompting
 //! Time's SIGKILL, a second signal, a round stopped during a review, a park while a round runs the
 //! review, a failed command's fixed reason, and what a stopped poll leaves behind.
 
@@ -24,7 +24,7 @@ fn kill_groups(pids: &[i32]) {
     }
 }
 
-fn set_script(w: &Whooper, name: &str, body: &str) {
+fn set_script(w: &Wooper, name: &str, body: &str) {
     let table = "[repos.\"sample-org/plain-repo\"]\n";
     let line = format!("{name} = \"{name}.sh\"\n");
     let text = fs::read_to_string(&w.config).unwrap();
@@ -37,7 +37,7 @@ fn set_script(w: &Whooper, name: &str, body: &str) {
 /// Has gh report a review request for PR 12 of sample-org/plain-repo at head, slackdump an ask
 /// channel with no posts, and claude run review, lines of sh, in a review run, which starts in the
 /// head's worktree, and find no asks in a poll run.
-fn fake_round(w: &Whooper, head: &str, review: &str) {
+fn fake_round(w: &Wooper, head: &str, review: &str) {
     let mut p = pr(12, &[LOGIN], vec![]);
     p["url"] = json!("https://github.com/sample-org/plain-repo/pull/12");
     p["repository"]["nameWithOwner"] = json!("sample-org/plain-repo");
@@ -67,7 +67,7 @@ fn head_of(item: &Path) -> String {
     read_json(item)["head_sha"].as_str().unwrap().to_string()
 }
 
-fn only_run(w: &Whooper) -> PathBuf {
+fn only_run(w: &Wooper) -> PathBuf {
     let runs: Vec<PathBuf> = fs::read_dir(w.state.join("runs"))
         .unwrap()
         .map(|e| e.unwrap().path())
@@ -78,7 +78,7 @@ fn only_run(w: &Whooper) -> PathBuf {
 
 #[test]
 fn an_interrupted_review_saves_that_it_was_interrupted() {
-    let w = Whooper::new();
+    let w = Wooper::new();
     let (item, _) = w.pull_request(&[("a.txt", "1\n")], &[("a.txt", "2\n")]);
     let agent = w.root().join("agent.pid");
     w.fake_claude(&format!("echo $$ > '{}'; exec sleep 30;", agent.display()));
@@ -95,7 +95,7 @@ fn an_interrupted_review_saves_that_it_was_interrupted() {
     );
     let mut review = w.start(&["review", item.to_str().unwrap()], &w.root().join("log"));
     wait_for("the review run to start", || agent.exists());
-    // README.md stops a review with a TERM to whooper review alone.
+    // README.md stops a review with a TERM to wooper review alone.
     unsafe { libc::kill(review.id() as i32, libc::SIGTERM) };
     assert_eq!(ends(&mut review, 30), Some(130));
     let run = only_run(&w);
@@ -116,12 +116,12 @@ fn an_interrupted_review_saves_that_it_was_interrupted() {
 
 #[test]
 fn a_stop_reaches_the_setup_or_teardown_script_and_kills_it_4_seconds_later_if_it_ignores_term() {
-    // Here the script ignores TERM and waits 10 minutes. whooper review stops it, with a SIGKILL once
+    // Here the script ignores TERM and waits 10 minutes. wooper review stops it, with a SIGKILL once
     // it ignores the TERM for 4 seconds, and exits within 8 seconds: 130 when the stop came during the
     // setup script, whose review it interrupted, and 1 when it came during the teardown script of a
     // review that had already failed, which then removes its worktrees and lock as usual.
     for (hung, code) in [("setup", 130), ("teardown", 1)] {
-        let w = Whooper::new();
+        let w = Wooper::new();
         let (item, _) = w.pull_request(&[("a.txt", "1\n")], &[("a.txt", "2\n")]);
         w.fake_claude("exit 1;");
         let pid = w.root().join("hung.pid");
@@ -167,7 +167,7 @@ fn a_stop_reaches_the_setup_or_teardown_script_and_kills_it_4_seconds_later_if_i
 
 /// A review stopped while a program it started waited, as stop_review leaves it.
 struct StoppedReview {
-    w: Whooper,
+    w: Wooper,
     item: PathBuf,
     exited: Option<i32>,
     /// What is left in the TMPDIR of the commands.
@@ -179,14 +179,14 @@ struct StoppedReview {
 }
 
 /// Starts a review of PR 12 and stops it once the program waits names waits. For "setup script",
-/// "review run", or "teardown script", a TERM goes to whooper review, as README.md stops a review,
+/// "review run", or "teardown script", a TERM goes to wooper review, as README.md stops a review,
 /// and the setup script ignores it until the review kills the script 4 seconds later. For "round" or
 /// "run", a TERM goes to the group of that command, which runs the review, while the review's run
 /// waits. The run and the teardown script then ignore TERM, so the command kills the review 4 seconds
 /// later, before the review gets past its teardown script. The teardown script first notes whether it
 /// found the files the review made for it.
 fn stop_review(waits: &str) -> StoppedReview {
-    let w = Whooper::new();
+    let w = Wooper::new();
     let (item, _) = w.pull_request(&[("a.txt", "1\n")], &[("a.txt", "2\n")]);
     let tmp = w.root().join("tmp");
     fs::create_dir_all(&tmp).unwrap();
@@ -206,7 +206,7 @@ fn stop_review(waits: &str) -> StoppedReview {
     };
     set_script(&w, "setup", &setup);
     let saw = w.root().join("saw");
-    // Killed, the review leaves its teardown script to whooper cleanup --pending, which runs it once
+    // Killed, the review leaves its teardown script to wooper cleanup --pending, which runs it once
     // the review is gone (src/cleanups.rs): the script then notes that and ends.
     let teardown = match waits {
         "teardown script" => wait("teardown", false),
@@ -222,7 +222,7 @@ fn stop_review(waits: &str) -> StoppedReview {
         &w,
         "teardown",
         &format!(
-            "[ -f \"$WHOOPER_CHANGED\" ] && [ -f \"$WHOOPER_SETUP_ENV\" ] && touch '{}'\n{teardown}",
+            "[ -f \"$WOOPER_CHANGED\" ] && [ -f \"$WOOPER_SETUP_ENV\" ] && touch '{}'\n{teardown}",
             saw.display()
         ),
     );
@@ -273,7 +273,7 @@ fn stop_review(waits: &str) -> StoppedReview {
     let left = names(&tmp)
         .into_iter()
         .flat_map(|name| match name.as_str() {
-            "whooper-readers" => names(&tmp.join(&name))
+            "wooper-readers" => names(&tmp.join(&name))
                 .into_iter()
                 .map(|socket| format!("{name}/{socket}"))
                 .collect(),
@@ -344,7 +344,7 @@ exec sleep 600"#;
 
 #[test]
 fn a_stopped_poll_leaves_nothing_in_tmpdir_where_slackdump_keeps_its_database() {
-    let w = Whooper::new();
+    let w = Wooper::new();
     w.fake("slackdump", SLACKDUMP_WAITS);
     let mut poll = w.start(&["poll"], &w.root().join("log"));
     let folder = w.fakes.join("slackdump-folder");
@@ -370,7 +370,7 @@ fn a_stopped_poll_leaves_nothing_in_tmpdir_where_slackdump_keeps_its_database() 
 
 #[test]
 fn a_review_its_round_kills_still_runs_its_teardown_script_which_stops_what_its_setup_started() {
-    let w = Whooper::new();
+    let w = Wooper::new();
     let (item, _) = w.pull_request(&[("a.txt", "1\n")], &[("a.txt", "2\n")]);
     // The setup script starts a server in a session of its own, as a database's start does, which no
     // stop of the review reaches.
@@ -433,12 +433,12 @@ while [ ! -s '{}' ]; do /bin/sleep 0.05; done"#,
 
 #[test]
 fn a_review_runs_the_teardown_script_an_earlier_review_left_pending_before_its_own_setup() {
-    let w = Whooper::new();
+    let w = Wooper::new();
     let (item, _) = w.pull_request(&[("a.txt", "1\n")], &[("a.txt", "2\n")]);
     // An earlier review of the folder was killed, and so was what waited to run its teardown script.
     let folder = w
         .root()
-        .join("cache/whooper/checkouts/sample-org-plain-repo/0");
+        .join("cache/wooper/checkouts/sample-org-plain-repo/0");
     fs::create_dir_all(&folder).unwrap();
     let order = w.root().join("order");
     let earlier = w.root().join("earlier-teardown.sh");
@@ -480,15 +480,15 @@ fn a_review_runs_the_teardown_script_an_earlier_review_left_pending_before_its_o
 }
 
 #[test]
-fn a_stop_of_whooper_run_ends_its_round_review_and_run_before_prompting_times_sigkill() {
-    // Prompting Time stops whooper run with a TERM to its process group and, 5 seconds later, a SIGKILL.
+fn a_stop_of_wooper_run_ends_its_round_review_and_run_before_prompting_times_sigkill() {
+    // Prompting Time stops wooper run with a TERM to its process group and, 5 seconds later, a SIGKILL.
     // The round and the review run in process groups of their own, which neither signal reaches. Here
     // either the review run ignores TERM, or the teardown script does and waits 10 minutes.
     for (what, run_ignores, teardown_hangs) in [
         ("the run ignores TERM", true, false),
         ("the teardown hangs", false, true),
     ] {
-        let w = Whooper::new();
+        let w = Wooper::new();
         let (item, _) = w.pull_request(&[("a.txt", "1\n")], &[("a.txt", "2\n")]);
         let pids = w.root().join("pids");
         fs::create_dir_all(&pids).unwrap();
@@ -527,9 +527,9 @@ fn a_stop_of_whooper_run_ends_its_round_review_and_run_before_prompting_times_si
             ),
             ("the run", pid_in(&pids.join("run"))),
         ];
-        // whooper run waits up to proc::TERM_GRACE, 4 s, before its SIGKILLs, which a const assert
+        // wooper run waits up to proc::TERM_GRACE, 4 s, before its SIGKILLs, which a const assert
         // keeps under the 5 s; a loaded Mac can stretch the whole stop past 5 s, so the test checks
-        // that nothing whooper run started outlives it, and that the stop took less than the 8 s of
+        // that nothing wooper run started outlives it, and that the stop took less than the 8 s of
         // two graces one after another.
         let stopped = Instant::now();
         unsafe { libc::killpg(run.id() as i32, libc::SIGTERM) };
@@ -565,11 +565,11 @@ fn a_stop_of_whooper_run_ends_its_round_review_and_run_before_prompting_times_si
 }
 
 #[test]
-fn a_second_signal_while_whooper_run_or_a_round_stops_its_child_leaves_no_lock_behind() {
+fn a_second_signal_while_wooper_run_or_a_round_stops_its_child_leaves_no_lock_behind() {
     // The review run ignores TERM, so each stop of the command's child takes 4 seconds, and the test
     // sends a second TERM to the command's group meanwhile.
     for (command, lock) in [("run", "run.lock"), ("round", "round.lock")] {
-        let w = Whooper::new();
+        let w = Wooper::new();
         let (item, _) = w.pull_request(&[("a.txt", "1\n")], &[("a.txt", "2\n")]);
         let agent = w.root().join("agent.pid");
         fake_round(
@@ -609,7 +609,7 @@ fn a_second_signal_while_whooper_run_or_a_round_stops_its_child_leaves_no_lock_b
 
 #[test]
 fn a_round_stopped_during_a_review_reports_that_review_as_interrupted() {
-    let w = Whooper::new();
+    let w = Wooper::new();
     let (item, _) = w.pull_request(&[("a.txt", "1\n")], &[("a.txt", "2\n")]);
     let agent = w.root().join("agent.pid");
     fake_round(
@@ -659,7 +659,7 @@ fn a_round_stopped_during_a_review_reports_that_review_as_interrupted() {
 
 #[test]
 fn parking_a_review_a_round_runs_stops_it_quietly_and_holds_back_its_pr_until_unparked() {
-    let w = Whooper::new();
+    let w = Wooper::new();
     let (item, _) = w.pull_request(&[("a.txt", "1\n")], &[("a.txt", "2\n")]);
     let agent = w.root().join("agent.pid");
     fake_round(
@@ -719,7 +719,7 @@ fn parking_a_review_a_round_runs_stops_it_quietly_and_holds_back_its_pr_until_un
 
 #[test]
 fn a_fetch_of_a_base_branch_github_deleted_names_the_branch_and_keeps_what_git_printed() {
-    let w = Whooper::new();
+    let w = Wooper::new();
     let (item, _) = w.pull_request(&[("a.txt", "1\n")], &[("a.txt", "2\n")]);
     // origin has no such branch, as after the parent PR merged and GitHub deleted its branch, so the
     // fetch fails once the run directory exists. The fake gh fails, so the review can't tell whether
@@ -749,14 +749,14 @@ fn a_fetch_of_a_base_branch_github_deleted_names_the_branch_and_keeps_what_git_p
         json!({"id": "base_branch_gone", "summary": "The PR's base branch is gone from GitHub",
                "scope": "pr", "log": "fetch.log", "detail": "fatal: couldn't find remote ref no-such-branch"})
     );
-    // whooper show gives the page the log's path, which the failed review's screen shows.
+    // wooper show gives the page the log's path, which the failed review's screen shows.
     let shown: Value =
         serde_json::from_str(&w.ok(&["show", run.file_name().unwrap().to_str().unwrap()])).unwrap();
     assert_eq!(shown["failure_log"], json!(log.display().to_string()));
 }
 
 /// Writes the result a fake claude's review run prints, with findings that fit.
-fn review_result(w: &Whooper) -> String {
+fn review_result(w: &Wooper) -> String {
     let result = json!({"type": "result", "subtype": "success", "total_cost_usd": 0, "duration_ms": 0,
         "num_turns": 1, "structured_output": {"status": "reviewed", "skip_reason": "", "findings": [],
         "approval": {"verdict": "approve_once_ci_passes", "reason": "Read the diff."}}});
@@ -765,8 +765,8 @@ fn review_result(w: &Whooper) -> String {
 }
 
 #[test]
-fn whooper_restart_restarts_run_in_place_and_the_new_run_waits_for_the_round_and_its_review() {
-    let w = Whooper::new();
+fn wooper_restart_restarts_run_in_place_and_the_new_run_waits_for_the_round_and_its_review() {
+    let w = Wooper::new();
     let (item, _) = w.pull_request(&[("a.txt", "1\n")], &[("a.txt", "2\n")]);
     let (agent, go) = (w.root().join("agent.pid"), w.root().join("go"));
     // The review run waits until the test lets it end, then answers with findings.
@@ -783,7 +783,7 @@ fn whooper_restart_restarts_run_in_place_and_the_new_run_waits_for_the_round_and
     let refused = w.run(&["restart"]);
     assert_eq!(refused.status.code(), Some(1));
     assert!(
-        String::from_utf8_lossy(&refused.stderr).contains("whooper run is not running"),
+        String::from_utf8_lossy(&refused.stderr).contains("wooper run is not running"),
         "{refused:?}"
     );
     let log = w.root().join("log");
@@ -796,7 +796,7 @@ fn whooper_restart_restarts_run_in_place_and_the_new_run_waits_for_the_round_and
     w.ok(&["pause"]);
     let said = w.ok(&["restart"]);
     assert!(
-        said.contains(&format!("whooper run, process {}, restarted", run.id())),
+        said.contains(&format!("wooper run, process {}, restarted", run.id())),
         "{said}"
     );
     let waiting = format!("waiting for the round in process {round}");
@@ -837,25 +837,25 @@ fn whooper_restart_restarts_run_in_place_and_the_new_run_waits_for_the_round_and
 }
 
 #[test]
-fn whooper_restart_calls_a_run_too_old_only_when_run_lock_does_not_say_it_takes_restarts() {
-    let w = Whooper::new();
+fn wooper_restart_calls_a_run_too_old_only_when_run_lock_does_not_say_it_takes_restarts() {
+    let w = Wooper::new();
     let run_lock = w.state.join("run.lock");
-    let old = w.holder("whooper-run");
+    let old = w.holder("wooper-run");
     w.hold(&run_lock, old.id());
-    // A stand-in for a whooper run from before whooper restart: it never takes the request.
+    // A stand-in for a wooper run from before wooper restart: it never takes the request.
     let out = w.run(&["restart"]);
     let err = String::from_utf8_lossy(&out.stderr);
     assert_eq!(out.status.code(), Some(1), "{err}");
-    assert!(err.contains("from before whooper restart existed"), "{err}");
+    assert!(err.contains("from before wooper restart existed"), "{err}");
     assert!(!w.state.join("restart").exists());
-    // A whooper run that says it takes restart requests is busy, not old.
+    // A wooper run that says it takes restart requests is busy, not old.
     fs::write(run_lock.join("takes-restart"), "").unwrap();
     let out = w.run(&["restart"]);
     let err = String::from_utf8_lossy(&out.stderr);
     assert_eq!(out.status.code(), Some(1), "{err}");
     assert!(
         err.contains(&format!(
-            "whooper run, process {}, did not take the request within 5 seconds",
+            "wooper run, process {}, did not take the request within 5 seconds",
             old.id()
         )) && !err.contains("from before"),
         "{err}"
@@ -863,11 +863,11 @@ fn whooper_restart_calls_a_run_too_old_only_when_run_lock_does_not_say_it_takes_
 }
 
 #[test]
-fn whooper_restart_waits_for_the_sync_of_a_run_that_takes_the_request_only_once_its_sync_ends() {
-    let w = Whooper::new();
-    let old = w.holder("whooper-run");
+fn wooper_restart_waits_for_the_sync_of_a_run_that_takes_the_request_only_once_its_sync_ends() {
+    let w = Wooper::new();
+    let old = w.holder("wooper-run");
     w.hold(&w.state.join("run.lock"), old.id());
-    // The test holds the sync lock as a whooper run from before takes it while it syncs.
+    // The test holds the sync lock as a wooper run from before takes it while it syncs.
     let folder = w.state.join("sync");
     fs::create_dir_all(&folder).unwrap();
     let sync = fs::File::open(&folder).unwrap();
@@ -885,7 +885,7 @@ fn whooper_restart_waits_for_the_sync_of_a_run_that_takes_the_request_only_once_
     wait_for("restart to say it waits for the sync", || {
         fs::read_to_string(&err)
             .unwrap()
-            .contains("a sync runs, and whooper run")
+            .contains("a sync runs, and wooper run")
     });
     std::thread::sleep(Duration::from_secs(2));
     assert!(restart.try_wait().unwrap().is_none());
@@ -896,7 +896,7 @@ fn whooper_restart_waits_for_the_sync_of_a_run_that_takes_the_request_only_once_
     assert!(
         out.status.success()
             && String::from_utf8_lossy(&out.stdout)
-                .contains(&format!("whooper run, process {}, restarted", old.id())),
+                .contains(&format!("wooper run, process {}, restarted", old.id())),
         "{out:?}: {}",
         fs::read_to_string(&err).unwrap()
     );
@@ -904,7 +904,7 @@ fn whooper_restart_waits_for_the_sync_of_a_run_that_takes_the_request_only_once_
 
 #[test]
 fn a_stop_after_a_restart_in_place_still_stops_the_round_and_its_review_before_the_sigkill() {
-    let w = Whooper::new();
+    let w = Wooper::new();
     let (item, _) = w.pull_request(&[("a.txt", "1\n")], &[("a.txt", "2\n")]);
     let agent = w.root().join("agent.pid");
     fake_round(
@@ -927,7 +927,7 @@ fn a_stop_after_a_restart_in_place_still_stops_the_round_and_its_review_before_t
     wait_for("the new run to wait for the round", || {
         fs::read_to_string(&log).unwrap().contains(&waiting)
     });
-    // Prompting Time's Stop: a TERM to whooper run's group, and a SIGKILL 5 seconds later.
+    // Prompting Time's Stop: a TERM to wooper run's group, and a SIGKILL 5 seconds later.
     let stopped = Instant::now();
     unsafe { libc::killpg(run.id() as i32, libc::SIGTERM) };
     let exited = ends(&mut run, 30);
@@ -970,7 +970,7 @@ const GO_HEAD: &[(&str, &str)] = &[
 
 /// A fake gopls that notes its start in events and its process ID in gopls.pid, and answers nothing,
 /// so the connections step falls back to name search once it exits: when the file release exists.
-fn fake_gopls(w: &Whooper, events: &Path, release: &Path) {
+fn fake_gopls(w: &Wooper, events: &Path, release: &Path) {
     w.fake(
         "gopls",
         &format!(
@@ -984,7 +984,7 @@ fn fake_gopls(w: &Whooper, events: &Path, release: &Path) {
 
 #[test]
 fn the_connections_step_runs_beside_the_agent_and_the_review_waits_for_it_before_teardown() {
-    let w = Whooper::new();
+    let w = Wooper::new();
     let (item, _) = w.pull_request(GO_BASE, GO_HEAD);
     let (events, done) = (w.root().join("events"), w.root().join("agent-done"));
     fake_gopls(&w, &events, &done);
@@ -1026,7 +1026,7 @@ fn the_connections_step_runs_beside_the_agent_and_the_review_waits_for_it_before
 
 #[test]
 fn a_review_stopped_while_its_connections_step_runs_stops_the_step() {
-    let w = Whooper::new();
+    let w = Wooper::new();
     let (item, _) = w.pull_request(GO_BASE, GO_HEAD);
     let events = w.root().join("events");
     // gopls waits for a file that never comes; the agent waits too.
@@ -1053,7 +1053,7 @@ fn a_review_stopped_while_its_connections_step_runs_stops_the_step() {
 
 #[test]
 fn a_command_a_reviews_agent_detached_ends_with_the_run() {
-    let w = Whooper::new();
+    let w = Wooper::new();
     let (item, _) = w.pull_request(&[("a.txt", "1\n")], &[("a.txt", "2\n")]);
     // The agent starts a sleeper in a session of its own, as a detached dev server runs, from a
     // process that stays in the agent's process group, as a tool's shell does, then answers.

@@ -133,9 +133,9 @@ describe("the Ask panel's PR tab", () => {
     expect(within(checks).getAllByRole("listitem")[4].querySelector("a")).toBeNull();
   });
 
-  it("Refresh reads the PR again with whooper details and shows what it read, and says why when it fails", async () => {
+  it("Refresh reads the PR again with wooper details and shows what it read, and says why when it fails", async () => {
     let refuse = false;
-    const host = await openPrTab(RETRY_RUN, { refuse: (action: string) => (refuse && action === "details" ? "whooper-details: couldn't read example-org/widgets#131: HTTP 502" : null) });
+    const host = await openPrTab(RETRY_RUN, { refuse: (action: string) => (refuse && action === "details" ? "wooper-details: couldn't read example-org/widgets#131: HTTP 502" : null) });
     fireEvent.click(within(prPanel()).getByRole("button", { name: "Refresh" }));
     expect(within(prPanel()).getByRole("button", { name: "Refreshing…" })).toBeDisabled();
     expect(await within(prPanel()).findByText("Read the PR from GitHub.")).toBeInTheDocument();
@@ -145,15 +145,15 @@ describe("the Ask panel's PR tab", () => {
 
     refuse = true;
     fireEvent.click(within(prPanel()).getByRole("button", { name: "Refresh" }));
-    expect(await within(prPanel()).findByRole("alert")).toHaveTextContent("Failed: whooper-details: couldn't read example-org/widgets#131: HTTP 502");
+    expect(await within(prPanel()).findByRole("alert")).toHaveTextContent("Failed: wooper-details: couldn't read example-org/widgets#131: HTTP 502");
     // What it read before stays.
     expect(within(prPanel()).getByRole("region", { name: "Checks" })).toHaveTextContent("1 failed · 3 passed · 1 skipped");
   });
 
-  it("for a review Whooper read no details for, shows the description and says Refresh reads the rest", async () => {
+  it("for a review Wooper read no details for, shows the description and says Refresh reads the rest", async () => {
     await openPrTab(NAME_RUN);
     const panel = prPanel();
-    expect(panel).toHaveTextContent("Whooper hasn't read this PR's labels, reviewers, or checks yet.");
+    expect(panel).toHaveTextContent("Wooper hasn't read this PR's labels, reviewers, or checks yet.");
     expect(within(panel).queryByRole("region", { name: "Checks" })).toBeNull();
     expect(within(panel).getByRole("region", { name: "Description" })).toHaveTextContent("Projects check their names before they get a bucket.");
 
@@ -164,7 +164,7 @@ describe("the Ask panel's PR tab", () => {
     expect(prPanel()).toHaveTextContent("ReviewersNone yet");
   });
 
-  it("reads the PR's details once on its own when Whooper never read them, saying Loading images… meanwhile", async () => {
+  it("reads the PR's details once on its own when Wooper never read them, saying Loading images… meanwhile", async () => {
     let release: () => void = () => {};
     const held = new Promise<void>((go) => (release = go));
     const description = "Projects check their names.\n\n![The new error](https://github.com/user-attachments/assets/1)";

@@ -1542,31 +1542,6 @@ dependencies = [
 ]
 
 [[package]]
-name = "whooper"
-version = "0.4.1"
-dependencies = [
- "assert_cmd",
- "clap",
- "eevee",
- "eevee-chat",
- "eevee-env",
- "eevee-os",
- "eevee-sandbox",
- "flate2",
- "jiff",
- "jsonschema 0.63.2",
- "libc",
- "png",
- "prompting-time-plugin",
- "regex",
- "serde_json",
- "sha2",
- "tar",
- "tempfile",
- "toml_edit",
-]
-
-[[package]]
 name = "winapi-util"
 version = "0.1.11"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -1604,6 +1579,31 @@ name = "wit-bindgen"
 version = "0.57.1"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "1ebf944e87a7c253233ad6766e082e3cd714b5d03812acc24c318f549614536e"
+
+[[package]]
+name = "wooper"
+version = "0.4.1"
+dependencies = [
+ "assert_cmd",
+ "clap",
+ "eevee",
+ "eevee-chat",
+ "eevee-env",
+ "eevee-os",
+ "eevee-sandbox",
+ "flate2",
+ "jiff",
+ "jsonschema 0.63.2",
+ "libc",
+ "png",
+ "prompting-time-plugin",
+ "regex",
+ "serde_json",
+ "sha2",
+ "tar",
+ "tempfile",
+ "toml_edit",
+]
 
 [[package]]
 name = "zerocopy"

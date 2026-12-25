@@ -1,4 +1,4 @@
-//! Black-box tests of whooper sync and of the syncs whooper round and whooper run start. gh is a fake
+//! Black-box tests of wooper sync and of the syncs wooper round and wooper run start. gh is a fake
 //! that saves each GraphQL query as calls/<n>.graphql beside it and answers with replies/<n>.json,
 //! replies/<n>.err on its error output, and the exit code in replies/<n>.code, after sleeping the
 //! seconds in sleep, and for call n those in sleep-<n>, or by the function a test gives it.
@@ -22,13 +22,13 @@ fn run_id(pr: i64) -> String {
 }
 
 struct Sync {
-    w: Whooper,
+    w: Wooper,
 }
 
 impl Sync {
-    /// A Whooper with a finished review that waits on the user for each PR in prs.
+    /// A Wooper with a finished review that waits on the user for each PR in prs.
     fn new(prs: impl IntoIterator<Item = i64>) -> Sync {
-        let w = Whooper::new();
+        let w = Wooper::new();
         for pr in prs {
             w.finished_run(&run_id(pr), REPO, pr, findings(vec![], "look_first"));
         }
@@ -349,8 +349,8 @@ fn a_read_github_times_out_on_is_read_again_in_halves_down_to_one_pr_and_logs_on
             .filter(|line| !line.contains("a stack for the page"))
             .collect::<Vec<_>>(),
         [
-            "whooper-sync: couldn't read 25 PRs, example-org/example-repo#1 to #25: gh: HTTP 504; reading them again as 13 and 12",
-            "whooper-sync: couldn't read 13 PRs, example-org/example-repo#1 to #13: gh: HTTP 504; reading them again as 7 and 6",
+            "wooper-sync: couldn't read 25 PRs, example-org/example-repo#1 to #25: gh: HTTP 504; reading them again as 13 and 12",
+            "wooper-sync: couldn't read 13 PRs, example-org/example-repo#1 to #13: gh: HTTP 504; reading them again as 7 and 6",
         ],
         "{err}"
     );
@@ -368,7 +368,7 @@ fn a_read_github_times_out_on_is_read_again_in_halves_down_to_one_pr_and_logs_on
     assert_eq!(saved["errors"], json!(["gh: HTTP 504"]));
     assert!(
         String::from_utf8_lossy(&out.stderr)
-            .contains("whooper-sync: couldn't read example-org/example-repo#1: gh: HTTP 504\n")
+            .contains("wooper-sync: couldn't read example-org/example-repo#1: gh: HTTP 504\n")
     );
 
     // A read that fails for another reason is not read again.
@@ -392,7 +392,7 @@ fn a_used_up_rate_limit_stops_the_sync_saves_why_and_fails() {
     assert_eq!(out.status.code(), Some(1));
     let err = String::from_utf8_lossy(&out.stderr);
     assert!(
-        err.contains("whooper-sync: gh: API rate limit exceeded"),
+        err.contains("wooper-sync: gh: API rate limit exceeded"),
         "{err}"
     );
     // The second read is not tried.
@@ -470,7 +470,7 @@ fn a_round_starts_with_a_sync_and_goes_on_when_it_fails() {
     assert_eq!(s.calls().len(), 1);
 }
 
-/// A [schedule] whose only day is three days from today, so whooper run starts no round meanwhile.
+/// A [schedule] whose only day is three days from today, so wooper run starts no round meanwhile.
 fn not_today(s: &Sync) {
     let day = jiff::Zoned::now()
         .date()
@@ -494,7 +494,7 @@ fn age_last_sync(s: &Sync, seconds: i64) {
 }
 
 #[test]
-fn whooper_run_syncs_every_interval_outside_the_schedule_hours_and_not_at_0() {
+fn wooper_run_syncs_every_interval_outside_the_schedule_hours_and_not_at_0() {
     let s = Sync::new([12]);
     not_today(&s);
     s.w.set_config("[repos.", "[sync]\ninterval_minutes = 1\n\n[repos.");
@@ -538,8 +538,7 @@ fn whooper_run_syncs_every_interval_outside_the_schedule_hours_and_not_at_0() {
 }
 
 #[test]
-fn whooper_restart_during_a_slow_sync_stops_the_sync_restarts_at_once_and_the_new_run_syncs_again()
-{
+fn wooper_restart_during_a_slow_sync_stops_the_sync_restarts_at_once_and_the_new_run_syncs_again() {
     let s = Sync::new([12]);
     not_today(&s);
     s.w.set_config("[repos.", "[sync]\ninterval_minutes = 1\n\n[repos.");
@@ -561,10 +560,10 @@ fn whooper_restart_during_a_slow_sync_stops_the_sync_restarts_at_once_and_the_ne
     let said = String::from_utf8_lossy(&restart.stdout);
     let printed = fs::read_to_string(&log).unwrap();
     assert!(
-        said.contains(&format!("whooper run, process {}, restarted", run.id())),
+        said.contains(&format!("wooper run, process {}, restarted", run.id())),
         "{restart:?}\n{printed}"
     );
-    // A whooper run that waited for its sync would take the request only once GitHub answered.
+    // A wooper run that waited for its sync would take the request only once GitHub answered.
     assert!(took < Duration::from_secs(10), "{took:?}");
     // The new run syncs again, since the stopped sync saved nothing, and the stopped read never ended.
     wait_for("the sync after the restart", || {
@@ -586,7 +585,7 @@ fn whooper_restart_during_a_slow_sync_stops_the_sync_restarts_at_once_and_the_ne
 }
 
 #[test]
-fn whooper_run_logs_why_its_sync_failed_once() {
+fn wooper_run_logs_why_its_sync_failed_once() {
     let s = Sync::new([12]);
     not_today(&s);
     s.w.set_config("[repos.", "[sync]\ninterval_minutes = 1\n\n[repos.");
@@ -607,18 +606,18 @@ fn whooper_run_logs_why_its_sync_failed_once() {
         printed.contains("sync failed: gh: Bad credentials (HTTP 401)\n"),
         "{printed}"
     );
-    // The sync's warnings go to whooper run's error output, but not the line that says why it failed.
+    // The sync's warnings go to wooper run's error output, but not the line that says why it failed.
     let err = fs::read_to_string(s.w.root().join("err")).unwrap();
     assert!(
-        err.contains("whooper-sync: couldn't read example-org/example-repo#12")
-            && !err.contains("whooper-sync: gh: Bad credentials"),
+        err.contains("wooper-sync: couldn't read example-org/example-repo#12")
+            && !err.contains("wooper-sync: gh: Bad credentials"),
         "{err}"
     );
 }
 
 #[test]
 fn the_sync_settings_have_defaults_and_refuse_a_negative_interval() {
-    let w = Whooper::new();
+    let w = Wooper::new();
     let got: Value = serde_json::from_str(&w.ok(&["settings", "get"])).unwrap();
     assert_eq!(
         got["sync"],
@@ -655,8 +654,8 @@ unsafe extern "C" {
 /// A review's place in its stack: position, size, parent, and children.
 type Place = (i64, i64, Value, Value);
 
-/// Each review's stack in whooper reviews and a page of --past, by PR, or None.
-fn stacks(w: &Whooper) -> Vec<(i64, Option<Place>)> {
+/// Each review's stack in wooper reviews and a page of --past, by PR, or None.
+fn stacks(w: &Wooper) -> Vec<(i64, Option<Place>)> {
     let listed: Value = serde_json::from_str(&w.ok(&["reviews"])).unwrap();
     let past: Value = serde_json::from_str(&w.ok(&["reviews", "--past"])).unwrap();
     let mut out: Vec<_> = listed["reviews"]
@@ -727,7 +726,7 @@ fn a_sync_reads_each_prs_branches_and_the_lists_give_the_stacks_among_their_prs(
         .unwrap();
     assert_eq!(thirteen["stack"]["id"], name(11));
     assert_eq!(thirteen["stack"]["bottom_base_ref"], "main");
-    // whooper status gives each PR's newest review the same place.
+    // wooper status gives each PR's newest review the same place.
     assert_eq!(s.review(12)["stack"]["position"], 2);
     assert!(s.w.status()["sync"]["last"].get("branches").is_none());
 
@@ -928,7 +927,7 @@ fn a_prs_checks_that_cannot_be_read_leave_its_details_as_they_were_but_its_descr
         "About docs."
     );
     assert!(String::from_utf8_lossy(&out.stderr).contains(
-        "whooper-sync: couldn't read the checks of example-org/example-repo#12: gh: HTTP 504\n"
+        "wooper-sync: couldn't read the checks of example-org/example-repo#12: gh: HTTP 504\n"
     ));
 }
 

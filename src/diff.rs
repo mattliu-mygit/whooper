@@ -1,4 +1,4 @@
-//! A review's diff.patch as Whooper's page reads it, the overview a review run writes about it, and
+//! A review's diff.patch as Wooper's page reads it, the overview a review run writes about it, and
 //! the commit history in the repo's clone.
 
 use std::collections::{BTreeSet, HashMap, HashSet};
@@ -105,7 +105,7 @@ pub fn files_named(patch: &str, paths: &HashSet<String>) -> String {
         .collect()
 }
 
-/// The files patch changes, as Whooper's page reads them. A file whose diff shows no lines, such as
+/// The files patch changes, as Wooper's page reads them. A file whose diff shows no lines, such as
 /// a binary file, a pure rename, or a mode change, has none. The ---, +++, rename, and copy lines name
 /// a file's paths; the first line names them only for a file without those, since a path with a space
 /// and " b/" in it reads two ways there. Only a newline ends a line.
@@ -316,21 +316,21 @@ pub fn remap_line(
 pub enum Overview {
     /// The run wrote none.
     Missing,
-    /// Whooper keeps it: the overview without the parts check_overview left out and with the lines it
+    /// Wooper keeps it: the overview without the parts check_overview left out and with the lines it
     /// trimmed, and each change it made (problem), in the order it found them.
     Kept {
         overview: Value,
         problems: Vec<Value>,
     },
-    /// Whooper drops all of it: why, and what the run wrote: its JSON, its text when it is not JSON, or
+    /// Wooper drops all of it: why, and what the run wrote: its JSON, its text when it is not JSON, or
     /// null when it cannot be read.
     Dropped { reason: String, written: Value },
 }
 
-/// One change check_overview made to an overview, for whooper show, the page, and whooper
+/// One change check_overview made to an overview, for wooper show, the page, and wooper
 /// check-overview: what it did ("left out", "trimmed", "split", or "found no layer for"), to which
 /// kind of part, where the run wrote it, as places[3], the part's title, its layer's for a layer
-/// range, or a file's path, and why, in words that follow "Whooper <action> 1 <item>: ".
+/// range, or a file's path, and why, in words that follow "Wooper <action> 1 <item>: ".
 fn problem(action: &str, item: &str, at: &str, title: Option<&str>, reason: String) -> Value {
     json!({"action": action, "item": item, "at": at, "title": title, "reason": reason})
 }
@@ -431,7 +431,7 @@ fn span_of(part: &Value) -> (i64, i64) {
     )
 }
 
-/// Checks one place against its schema and the diff: Err with why Whooper leaves it out, or Ok with
+/// Checks one place against its schema and the diff: Err with why Wooper leaves it out, or Ok with
 /// why it trimmed the place's lines to the first change they reach, when it did. A place shows one
 /// run of lines, so lines that span two changes keep those of the first.
 fn check_place(
@@ -464,7 +464,7 @@ fn check_place(
 }
 
 /// Checks a place's suggested comment against its schema and the place's lines, start to end, as
-/// Whooper keeps them: Err with why Whooper leaves the suggestion out, which keeps the place.
+/// Wooper keeps them: Err with why Wooper leaves the suggestion out, which keeps the place.
 fn check_suggestion(
     suggestion: &Value,
     schema: &Value,
@@ -491,7 +491,7 @@ fn check_suggestion(
     Ok(())
 }
 
-/// The places of an overview Whooper keeps, at most `most` of them, each trimmed to the first change
+/// The places of an overview Wooper keeps, at most `most` of them, each trimmed to the first change
 /// its lines reach (check_place), with each it left out or trimmed added to problems. A kept place's
 /// suggested comment is checked after the trim, against the lines it keeps (check_suggestion), so a
 /// bad one costs only itself.
@@ -545,7 +545,7 @@ fn check_places(
     kept
 }
 
-/// The layers of an overview Whooper keeps, with each it left out, each range it left out, trimmed,
+/// The layers of an overview Wooper keeps, with each it left out, each range it left out, trimmed,
 /// or split into one range per change, and each file of files that no kept layer holds added to
 /// problems. A layer is checked without its ranges first, so a bad range leaves out only itself, and a
 /// layer left with no range goes too. A file may be in several layers, as when one step of the change
@@ -706,7 +706,7 @@ fn check_extras(overview: &mut Value, schema: &Value, problems: &mut Vec<Value>)
 }
 
 /// Checks the overview's explainer, the walkthrough's About this PR, as check_extras does its parts:
-/// Whooper leaves out each part that breaks a rule, with a problem, and keeps the rest
+/// Wooper leaves out each part that breaks a rule, with a problem, and keeps the rest
 /// (checked_explainer).
 fn check_explainer(overview: &mut Value, schema: &Value, problems: &mut Vec<Value>) {
     let Some(fields) = overview.as_object_mut() else {
@@ -922,7 +922,7 @@ fn check_follow_up(
 }
 
 /// Checks the overview a review run wrote against patch, part by part, as prompts/review.md's overview
-/// section and schemas/overview.json set its rules. Whooper leaves out a part that breaks a rule and
+/// section and schemas/overview.json set its rules. Wooper leaves out a part that breaks a rule and
 /// keeps the rest, so one bad place costs only that place: a before-and-after row, checked or
 /// not-checked line, or flow that does not fit its schema; a place that does not, that lacks does,
 /// risk, and check or an older run's reason, that comes after the fifth, or whose lines are outside
@@ -1018,7 +1018,7 @@ fn overview_schema() -> Result<Value, String> {
         .ok_or_else(|| "schemas/overview.json cannot be read".to_string())
 }
 
-/// The JSON in the file at path: None without the file, else Err with why Whooper cannot use it and
+/// The JSON in the file at path: None without the file, else Err with why Wooper cannot use it and
 /// what it held: its text when it is not JSON, or null when it cannot be read.
 fn read_written(path: &Path) -> Option<Result<Value, (String, Value)>> {
     let name = path
@@ -1039,9 +1039,9 @@ fn read_written(path: &Path) -> Option<Result<Value, (String, Value)>> {
     Some(serde_json::from_str(&text).map_err(|e| (format!("{name} is not JSON: {e}"), json!(text))))
 }
 
-/// The overview the review run in run wrote in overview.json, as Whooper shows it (check_overview).
-/// Without that file, the overview whooper-review moved aside to overview.invalid.json, as it did with
-/// a whole overview for one bad part before Whooper kept the rest, checked again by today's rules.
+/// The overview the review run in run wrote in overview.json, as Wooper shows it (check_overview).
+/// Without that file, the overview wooper-review moved aside to overview.invalid.json, as it did with
+/// a whole overview for one bad part before Wooper kept the rest, checked again by today's rules.
 pub fn read_overview(run: &Path, patch: &str) -> Overview {
     let written = match read_written(&run.join("overview.json")) {
         Some(Ok(written)) => written,
@@ -1063,27 +1063,27 @@ pub fn read_overview(run: &Path, patch: &str) -> Overview {
     }
 }
 
-/// One change check_overview made, as whooper check-overview prints it.
+/// One change check_overview made, as wooper check-overview prints it.
 fn problem_words(problem: &Value) -> String {
     let text = |key: &str| problem[key].as_str().unwrap_or_default();
     let named = match problem["title"].as_str() {
         Some(title) => format!("{} “{title}”", text("item")),
         None => text("item").to_string(),
     };
-    // "left out" puts its "it" before the "out": "Whooper left it out."
+    // "left out" puts its "it" before the "out": "Wooper left it out."
     let did = match text("action") {
         "left out" => "left it out".to_string(),
         action => format!("{action} it"),
     };
     format!(
-        "{} ({named}): {}. Whooper {did}.",
+        "{} ({named}): {}. Wooper {did}.",
         text("at"),
         text("reason")
     )
 }
 
-/// whooper check-overview <path>: checks the overview.json at path, or in the run directory path
-/// names, against the diff.patch beside it, as Whooper does once the review ends, and prints each
+/// wooper check-overview <path>: checks the overview.json at path, or in the run directory path
+/// names, against the diff.patch beside it, as Wooper does once the review ends, and prints each
 /// part it would leave out or change, in words; fails when it finds any. Reads only.
 pub fn check_command(path: &Path) -> crate::fsx::Result<()> {
     let file = if path.is_dir() {
@@ -1092,12 +1092,12 @@ pub fn check_command(path: &Path) -> crate::fsx::Result<()> {
         path.to_path_buf()
     };
     let Some(written) = read_written(&file) else {
-        crate::fail!("whooper-check-overview: no {}", file.display())
+        crate::fail!("wooper-check-overview: no {}", file.display())
     };
     let folder = file.parent().unwrap_or(Path::new("."));
     let Some(patch) = crate::fsx::read_text(&folder.join("diff.patch")) else {
         crate::fail!(
-            "whooper-check-overview: no diff.patch in {}, which the overview is checked against",
+            "wooper-check-overview: no diff.patch in {}, which the overview is checked against",
             folder.display()
         )
     };
@@ -1111,7 +1111,7 @@ pub fn check_command(path: &Path) -> crate::fsx::Result<()> {
         }
         Ok((_, problems)) => {
             println!(
-                "Whooper would change {} of the overview. Fix each in the file, then run this again:",
+                "Wooper would change {} of the overview. Fix each in the file, then run this again:",
                 crate::fsx::plural(problems.len(), "part", "parts")
             );
             for p in &problems {
@@ -1121,7 +1121,7 @@ pub fn check_command(path: &Path) -> crate::fsx::Result<()> {
         }
         Err(reason) => {
             println!(
-                "Whooper would drop the whole overview: {reason}. Fix it, then run this again."
+                "Wooper would drop the whole overview: {reason}. Fix it, then run this again."
             );
             Err(crate::fsx::Exit::new(1, ""))
         }
@@ -1388,7 +1388,7 @@ mod tests {
                 format!("{path} is in no layer, so only the Diff shows it"),
             )
         };
-        // Each case: what the run wrote differently, what Whooper keeps of overview() instead, and why.
+        // Each case: what the run wrote differently, what Wooper keeps of overview() instead, and why.
         let cases: Vec<(Change, Change, Vec<Value>)> = vec![
             (
                 |o| o["layers"][0]["ranges"][1] = range("api/runs.go", 20, 22),
@@ -1627,7 +1627,7 @@ mod tests {
             Ok((with_extras(), vec![]))
         );
         type Change = fn(&mut Value);
-        // Each case: what the run wrote differently from with_extras(), what Whooper keeps instead, and why.
+        // Each case: what the run wrote differently from with_extras(), what Wooper keeps instead, and why.
         let cases: Vec<(Change, Change, Vec<Value>)> = vec![
             (
                 |o| o["undo"]["level"] = json!("trivial"),
@@ -1984,7 +1984,7 @@ mod tests {
         );
         let (kept, _) = check_overview(written, PATCH, Some(&ids)).unwrap();
         assert_eq!(kept["follow_up"]["comments"], json!([]));
-        // A comment may be wrong itself (doesnt_hold), and Whooper retracts it; a message may not.
+        // A comment may be wrong itself (doesnt_hold), and Wooper retracts it; a message may not.
         let written = with(
             json!({"summary": "s", "comments": [entry("m", "doesnt_hold"), entry("c1", "doesnt_hold")]}),
         );
@@ -2315,7 +2315,7 @@ mod tests {
     }
 
     #[test]
-    fn a_problem_says_what_whooper_did_to_it_in_plain_english() {
+    fn a_problem_says_what_wooper_did_to_it_in_plain_english() {
         let problem = |action: &str| {
             json!({"action": action, "item": "layer range", "at": "layers[1].ranges[0]", "title": "Client",
                    "reason": "it names src/other.rs, which the diff does not change"})
@@ -2323,11 +2323,11 @@ mod tests {
         let words = "layers[1].ranges[0] (layer range “Client”): it names src/other.rs, which the diff does not change.";
         assert_eq!(
             problem_words(&problem("left out")),
-            format!("{words} Whooper left it out.")
+            format!("{words} Wooper left it out.")
         );
         assert_eq!(
             problem_words(&problem("trimmed")),
-            format!("{words} Whooper trimmed it.")
+            format!("{words} Wooper trimmed it.")
         );
     }
 }

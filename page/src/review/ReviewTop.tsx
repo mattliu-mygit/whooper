@@ -13,7 +13,7 @@ const capital = (text: string) => text.charAt(0).toUpperCase() + text.slice(1);
 
 /**
  * The verdict banner's color, the page's one color mapping: red for a review that failed or waits on
- * a cause, green for one Whooper judges safe to approve, orange for the rest, which need a look first.
+ * a cause, green for one Wooper judges safe to approve, orange for the rest, which need a look first.
  */
 export function verdictTone(shown: Pick<Shown, "outcome" | "safe_to_approve">): Status {
   if (shown.outcome === "failed" || shown.outcome === "waiting") return "error";
@@ -22,7 +22,7 @@ export function verdictTone(shown: Pick<Shown, "outcome" | "safe_to_approve">): 
 
 /**
  * The verdict first in the review, as a banner tinted with its color: the verdict in words, such as
- * "Approve once CI passes" or, for one Whooper judges not safe to approve, why ("· has a question"),
+ * "Approve once CI passes" or, for one Wooper judges not safe to approve, why ("· has a question"),
  * then the reason, then the version, its commit, and its draft comments.
  */
 export function VerdictBanner(props: { review: Review; shown: Shown; entry: StatusReview | null; number: number }) {
@@ -83,7 +83,7 @@ type NoticeProps = {
  * "Changes since you last looked" as one line under the verdict: how many commits the pull request
  * got after the reviewed one (and how many of them since you last opened it), and ×, which hides the
  * line for this version of the pull request. It starts folded; the line opens what you last read and
- * the commits. Under it, once Whooper worked out what those commits change of the review, a line says
+ * the commits. Under it, once Wooper worked out what those commits change of the review, a line says
  * so (SinceImpactLine), with Rerun review, as the header's, which turns primary when the pull request
  * moved, and a line under it that says what the rerun did.
  */
@@ -167,7 +167,7 @@ function SinceNotice(props: NoticeProps) {
 /**
  * The top of a review with an overview, above the walkthrough and the diff alike: the verdict banner,
  * for a review with several sessions the session switch, then the since notice, which × folds to "Hidden until the pull request gets new commits" with Undo.
- * The notice needs the review as whooper-status lists it, for the pull request's head.
+ * The notice needs the review as wooper-status lists it, for the pull request's head.
  */
 export function ReviewTop(props: { store: PageStore; memory: ReviewMemory; views: ReviewViews; look: LastLook | null; onJump?: (target: SinceTarget) => void }) {
   const store = props.store;

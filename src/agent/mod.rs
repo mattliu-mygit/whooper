@@ -1,4 +1,4 @@
-//! The AI CLIs Whooper's jobs run on, Claude Code, Devin, and Codex CLI, with one adapter file each
+//! The AI CLIs Wooper's jobs run on, Claude Code, Devin, and Codex CLI, with one adapter file each
 //! (claude.rs, devin.rs, codex.rs) that holds everything that differs between them: the CLI's
 //! arguments for each job and what the job may do, how the answer and transcript are kept, what the
 //! transcript says the run does as it goes, its sessions, and how the prompts name its tools. A new CLI
@@ -8,7 +8,7 @@
 //!
 //! - Every job's programs get no GitHub login, never the user's own gh login, git credentials, or SSH
 //!   agent (github::seal). Every job but a poll reads GitHub through a broker of its own, which
-//!   Whooper's process answers with the user's login for an allowlist of reads (broker.rs). That is
+//!   Wooper's process answers with the user's login for an allowlist of reads (broker.rs). That is
 //!   no OS sandbox: a program that means to can still read the user's login from the keychain or
 //!   ~/.ssh.
 //! - Every job's agent runs with eevee_os::agent::AGENT_VAR naming its job (marker), on this Mac and on a
@@ -16,7 +16,7 @@
 //!   Time refuse a run it starts.
 //! - A review starts in the PR's head worktree and loads what a normal session there loads, with every
 //!   Slack write denied. It reads the other PRs
-//!   of its stack as an ask does, with whooper ask-read and its read-only checkouts. Claude returns
+//!   of its stack as an ask does, with wooper ask-read and its read-only checkouts. Claude returns
 //!   the findings as its structured output, checked against schemas/findings.json; Devin and Codex
 //!   write findings.json themselves.
 //! - A poll's prompt holds the ask channel's posts, so the run gets no tools, or none that can change
@@ -27,16 +27,16 @@
 //!   call runs only when the mode judges it safe or the sandbox allows it. Its prompt tells it not to
 //!   write to Slack unless the user asks in the conversation. It reads GitHub through its
 //!   broker only, so it can't post to GitHub or push. It reads any PR's head from read-only checkouts
-//!   with whooper ask-read
+//!   with wooper ask-read
 //!   (src/ask_trees.rs). A conversation is a chat (src/ask_chat.rs, chat.rs), one eevee session that
 //!   eevee-chat's host keeps between messages. The fix agent's chat (src/fixes.rs) runs at
 //!   [agents.<agent>] fixes_level instead: by default at full on Devin and Claude Code, denied what
 //!   deny.rs lists, since their auto modes refuse or ask about the installs, tests, and commits its
 //!   fixes need, and at auto on Codex, whose sandbox runs those; at ask its approvals wait in the
 //!   chat for the user's confirmed answer.
-//! - A run that only reads a review's record, as whooper explain-code's, may
+//! - A run that only reads a review's record, as wooper explain-code's, may
 //!   read the record, read-only checkouts of any PR's head, any PR with gh's PR read commands and
-//!   whooper ask-read, and the web, and writes nothing but its answer.
+//!   wooper ask-read, and the web, and writes nothing but its answer.
 //! - A request's resolution may only run gh pr list, gh pr view, and gh search prs, which read GitHub
 //!   through its broker, and writes nothing but its answer.
 //!
@@ -70,7 +70,7 @@ use std::time::{Duration, Instant};
 
 use serde_json::Value;
 
-use crate::config::{self, Whooper};
+use crate::config::{self, Wooper};
 use crate::fsx::{self, Result};
 use crate::proc::{self, Ended};
 
@@ -81,14 +81,14 @@ pub const DROPPED: i32 = 75;
 
 /// The gh commands a request's resolution may run, each of which only reads.
 const GH_READS: [&str; 3] = ["gh pr list", "gh pr view", "gh search prs"];
-/// The commands an ask's agent runs by their short names (tools_path): whooper ask-read and whooper
+/// The commands an ask's agent runs by their short names (tools_path): wooper ask-read and wooper
 /// ask-setup.
 const ASK_TOOLS: [&str; 2] = ["ask-read", "ask-setup"];
-/// The gh commands a Read run may run, each of which only reads a PR; whooper ask-read makes its other
+/// The gh commands a Read run may run, each of which only reads a PR; wooper ask-read makes its other
 /// reads (src/ask_read.rs).
 const GH_ASK_READS: [&str; 4] = ["gh pr view", "gh pr diff", "gh pr list", "gh pr checks"];
 
-/// An AI CLI Whooper runs jobs on. The config and the records name each by `name`, and the settings
+/// An AI CLI Wooper runs jobs on. The config and the records name each by `name`, and the settings
 /// form by `label`.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Agent {
@@ -182,7 +182,7 @@ pub enum Job<'a> {
         fix: bool,
         place: Option<&'a crate::review::env_place::Step>,
     },
-    /// A run that only reads a review's record, as whooper explain-code's: the prompt file, the answer
+    /// A run that only reads a review's record, as wooper explain-code's: the prompt file, the answer
     /// file, the prefix of its record files, and the review's run directory. It may read what an ask
     /// read before asks got a workspace, and writes nothing but its answer. It runs on the agent's ask
     /// model, as a question the user waits on does.
@@ -199,7 +199,7 @@ pub enum Job<'a> {
 /// a chat's (Job::Ask, every Ask conversation and job chat) gets its chat's id instead. The
 /// actions the user confirms in Prompting Time refuse a run that has it (src/main.rs
 /// confirmed_action), as they refuse an Ask conversation's agent, whose chat's id eevee-chat sets
-/// there instead (src/ask_chat.rs), so no agent Whooper starts can confirm them itself.
+/// there instead (src/ask_chat.rs), so no agent Wooper starts can confirm them itself.
 fn marker(job: &Job) -> String {
     let name = |path: &Path| {
         path.file_name()
@@ -251,12 +251,12 @@ fn answered(status: i32, ok: bool) -> Ended {
 
 /// What an adapter gets to start a job, and what it leaves for run and its finish.
 struct Start<'a> {
-    whooper: &'a Whooper,
+    wooper: &'a Wooper,
     /// What the caller adds to the run's environment.
     env: &'a [(String, String)],
     /// The job's value of eevee_os::agent::AGENT_VAR in the agent's environment (marker).
     marker: String,
-    /// Whooper's schemas/ folder.
+    /// Wooper's schemas/ folder.
     schemas: PathBuf,
     /// The empty folder of a run that starts in one (empty_folder), deleted once run returns.
     work: Option<tempfile::TempDir>,
@@ -276,7 +276,7 @@ impl Start<'_> {
 }
 
 /// What a line of a run's transcript says the run did, for the steps and the answer so far that
-/// whooper ask and whooper explain-code show as the run goes (src/ask.rs).
+/// wooper ask and wooper explain-code show as the run goes (src/ask.rs).
 #[derive(Debug, PartialEq)]
 pub enum Event {
     /// A new message of the run's own starts, whose text replaces the last one's.
@@ -292,11 +292,11 @@ pub enum Event {
     Retry,
 }
 
-/// The agent name names, or a failure for one Whooper cannot run, which the config's check rules out.
+/// The agent name names, or a failure for one Wooper cannot run, which the config's check rules out.
 fn agent(name: &str) -> Result<Agent> {
     match Agent::from_name(name) {
         Some(agent) => Ok(agent),
-        None => crate::fail!("whooper: no agent {name}"),
+        None => crate::fail!("wooper: no agent {name}"),
     }
 }
 
@@ -304,20 +304,20 @@ fn agent(name: &str) -> Result<Agent> {
 /// run ended: its exit code, which fails when the run left no answer, or that it passed its limit or a
 /// signal stopped this command, which leave the run's files as they are.
 pub fn run(
-    whooper: &Whooper,
+    wooper: &Wooper,
     agent_name: &str,
     job: &Job,
     limit: Duration,
     folder: Option<&Path>,
     env: &[(String, String)],
 ) -> Result<Ended> {
-    run_watched(whooper, agent_name, job, limit, folder, env, None)
+    run_watched(wooper, agent_name, job, limit, folder, env, None)
 }
 
 /// run, telling watch the agent's process ID as it starts, so the watchdog can find the command it
 /// waits on and stop it to start it again (src/watch.rs).
 pub fn run_watched(
-    whooper: &Whooper,
+    wooper: &Wooper,
     agent_name: &str,
     job: &Job,
     limit: Duration,
@@ -332,7 +332,7 @@ pub fn run_watched(
         }
     };
     let mut s = Start {
-        whooper,
+        wooper,
         env,
         marker: marker(job),
         schemas: config::root().join("schemas"),
@@ -352,7 +352,7 @@ pub fn run_watched(
         if let Some(path) = &s.path {
             command.env("PATH", path);
         }
-        github::seal(command, whooper, broker.as_ref());
+        github::seal(command, wooper, broker.as_ref());
         command.stdin(Stdio::null());
     };
     let spawn_and_wait =
@@ -362,7 +362,7 @@ pub fn run_watched(
                 proc::wait(&mut child, Some(limit))
             }
             Err(e) => {
-                eprintln!("whooper: could not start {agent_name}: {e}");
+                eprintln!("wooper: could not start {agent_name}: {e}");
                 Ended::Exited(127)
             }
         };
@@ -498,7 +498,7 @@ fn finish(s: &Start, agent: Agent, job: &Job, status: i32, answer: &str) -> Resu
 /// The ask job, an Ask with a place, as it runs on its provider: its run as eevee takes it
 /// (once::on_provider), with the step's staging filled, and the empty folder it starts in.
 fn provider_once(
-    whooper: &Whooper,
+    wooper: &Wooper,
     agent_name: &str,
     job: &Job,
 ) -> Result<(once::Once, Option<tempfile::TempDir>)> {
@@ -509,7 +509,7 @@ fn provider_once(
         unreachable!("only an ask with a place runs as a provider session")
     };
     let mut s = Start {
-        whooper,
+        wooper,
         env: &[],
         marker: marker(job),
         schemas: config::root().join("schemas"),
@@ -544,7 +544,7 @@ fn reader(job: &Job) -> Option<broker::Broker> {
                 Ok(broker) => Some(broker),
                 Err(e) => {
                     eprintln!(
-                        "whooper: could not start the agent's GitHub reader, so it reads no GitHub: {e}"
+                        "wooper: could not start the agent's GitHub reader, so it reads no GitHub: {e}"
                     );
                     None
                 }
@@ -559,7 +559,7 @@ fn reader(job: &Job) -> Option<broker::Broker> {
         Ok(broker) => Some(broker),
         Err(e) => {
             eprintln!(
-                "whooper: could not start the agent's GitHub reader, so it reads no GitHub: {e}"
+                "wooper: could not start the agent's GitHub reader, so it reads no GitHub: {e}"
             );
             None
         }
@@ -568,17 +568,17 @@ fn reader(job: &Job) -> Option<broker::Broker> {
 
 /// Deletes an agent's session no ask resumes any more, so runs don't fill the CLI's session list,
 /// where the CLI can delete one.
-pub fn forget_session(whooper: &Whooper, agent: &str, id: &str) {
+pub fn forget_session(wooper: &Wooper, agent: &str, id: &str) {
     match Agent::from_name(agent) {
         Some(Agent::Claude) => claude::forget(id),
-        Some(Agent::Devin) => devin::forget(whooper, id),
-        Some(Agent::Codex) => codex::forget(whooper, id),
+        Some(Agent::Devin) => devin::forget(wooper, id),
+        Some(Agent::Codex) => codex::forget(wooper, id),
         None => {}
     }
 }
 
 /// Whether the agent's transcript, <prefix>.transcript.jsonl, says what the run does as it goes, which
-/// whooper ask and whooper explain-code then show (events): Devin's only for an ask, the one job it
+/// wooper ask and wooper explain-code then show (events): Devin's only for an ask, the one job it
 /// runs on its ACP server (devin::converse), and not when the server does not start and the ask falls
 /// back to `devin -p`, whose transcript is exported once the run ends.
 pub fn streams(agent: &str, ask: bool) -> bool {
@@ -632,7 +632,7 @@ fn findings_file(findings: &Path) -> String {
     )
 }
 
-/// Writes a script in folder/bin for each of tools, such as ask-read, that runs whooper <tool>, and
+/// Writes a script in folder/bin for each of tools, such as ask-read, that runs wooper <tool>, and
 /// returns a PATH with that bin first and then env's PATH, or this process's when env sets none, so an
 /// agent's command is the short `ask-read ...` its allow rule matches: an ask's agent that wrote
 /// `W=<path>; $W ask-read ...` instead was denied, since a rule matches the command's text, not what a

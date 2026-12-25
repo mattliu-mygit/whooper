@@ -15,7 +15,7 @@ const place = (number = 1) => {
 };
 /** Opens place `number` in the code below from the walkthrough's navigator, with its reason under its lines. */
 const openInCode = (number: number) => fireEvent.click(document.querySelectorAll(".walk-nav-places button")[number - 1]);
-/** test_gaps as Whooper printed it before it changed lines on purpose: only the lines no test ran, and no counts of changes. */
+/** test_gaps as Wooper printed it before it changed lines on purpose: only the lines no test ran, and no counts of changes. */
 const notRunOnly = (): TestGaps => ({
   ...nameTestGaps(),
   lines: [
@@ -56,7 +56,7 @@ describe("changes no test would catch", () => {
 
     const found = block()!;
     expect(follows(place(), found)).toBe(true);
-    expect(follows(found, screen.getByRole("heading", { name: /^What Whooper checked and didn't/ }))).toBe(true);
+    expect(follows(found, screen.getByRole("heading", { name: /^What Wooper checked and didn't/ }))).toBe(true);
     expect(found).toHaveTextContent("Tests ran 2 of 15 changed lines, and no test ran 4. The run counted the other 9 as neither, such as comments.");
     expect(found).toHaveTextContent("Outside the places to look, no test ran 2 changed lines:");
     expect(within(found).getAllByRole("listitem").map((item) => item.textContent)).toEqual(["internal/projects/create.go 14", "internal/projects/name.go 10"]);
@@ -98,19 +98,19 @@ describe("changes no test would catch", () => {
     await renderReview({ ...nameTestGaps(), lines, summary: { changed_lines: 15, run: 3, not_run: 2, survived: 2, caught: 0 } });
     const [notRun, unnoticed] = [...place().querySelectorAll(".place-gaps > div")];
     expect(notRun).toHaveTextContent("No test ran 1 changed line here: 12Measured: no test ran this line · go test -coverprofile");
-    expect(unnoticed).toHaveTextContent("Tests ran line 11 but none noticed when Whooper changed err != nil to err == nilMeasured: no test noticed this change");
-    // The change keeps Whooper's code in code type.
+    expect(unnoticed).toHaveTextContent("Tests ran line 11 but none noticed when Wooper changed err != nil to err == nilMeasured: no test noticed this change");
+    // The change keeps Wooper's code in code type.
     expect(codeIn(unnoticed)).toEqual(["err != nil", "err == nil"]);
-    expect(place(2)).toHaveTextContent("Tests ran line 6 but none noticed when Whooper changed {1,61} to {1,62}Measured: no test noticed this change");
+    expect(place(2)).toHaveTextContent("Tests ran line 6 but none noticed when Wooper changed {1,61} to {1,62}Measured: no test noticed this change");
     expect(place(2)).not.toHaveTextContent("No test ran");
-    expect(block()).toHaveTextContent("Tests caught 0 of 2 changes Whooper made on purpose.");
+    expect(block()).toHaveTextContent("Tests caught 0 of 2 changes Wooper made on purpose.");
     expect(within(block()!).getAllByRole("listitem").map((item) => item.textContent)).toEqual(["internal/projects/create.go 14"]);
 
     openInCode(1);
-    await waitFor(() => expect(document.querySelector(".place-card")).toHaveTextContent("Tests ran line 11 but none noticed when Whooper changed err != nil to err == nil"), SLOW);
+    await waitFor(() => expect(document.querySelector(".place-card")).toHaveTextContent("Tests ran line 11 but none noticed when Wooper changed err != nil to err == nil"), SLOW);
     expect(document.querySelector(".place-card")).toHaveTextContent("No test ran 1 changed line here: 12");
     openInCode(2);
-    await waitFor(() => expect(document.querySelector(".place-card")).toHaveTextContent("Tests ran line 6 but none noticed when Whooper changed {1,61} to {1,62}"), SLOW);
+    await waitFor(() => expect(document.querySelector(".place-card")).toHaveTextContent("Tests ran line 6 but none noticed when Wooper changed {1,61} to {1,62}"), SLOW);
   }, 30_000);
 
   it("counts the changes tests caught after the places, without listing any of them", async () => {
@@ -121,7 +121,7 @@ describe("changes no test would catch", () => {
     ];
     await renderReview({ ...nameTestGaps(), lines, summary: { changed_lines: 15, run: 2, not_run: 3, survived: 0, caught: 2 } });
     expect(block()).toHaveTextContent(
-      "Tests ran 2 of 15 changed lines, and no test ran 3. The run counted the other 10 as neither, such as comments. Tests caught 2 of 2 changes Whooper made on purpose.",
+      "Tests ran 2 of 15 changed lines, and no test ran 3. The run counted the other 10 as neither, such as comments. Tests caught 2 of 2 changes Wooper made on purpose.",
     );
     expect(place(2).querySelector(".place-gaps")).toBeNull();
     const said = [...document.querySelectorAll(".place-gaps"), block()!].map((element) => element.textContent).join(" ");
@@ -129,7 +129,7 @@ describe("changes no test would catch", () => {
     expect(within(block()!).getAllByRole("listitem").map((item) => item.textContent)).toEqual(["internal/projects/create.go 14"]);
   }, 30_000);
 
-  it("names each run of the tests in code type when Whooper measured with several", async () => {
+  it("names each run of the tests in code type when Wooper measured with several", async () => {
     const tool = "go test -coverprofile ./internal/projects/...; npx vitest run --coverage src/projects";
     const runs = ["go test -coverprofile ./internal/projects/...", "npx vitest run --coverage src/projects"];
     const view = await openAllLines({ ...nameTestGaps(), tool });
@@ -180,14 +180,14 @@ describe("changes no test would catch", () => {
     ];
     const view = await openAllLines({ ...nameTestGaps(), lines, summary: { changed_lines: 15, run: 4, not_run: 1, survived: 2, caught: 1 } });
     expect(view.querySelector(".gaps-counts")).toHaveTextContent(
-      "Measured with go test -coverprofile. Tests ran 4 of 15 changed lines, and no test ran 1. The run counted the other 10 as neither, such as comments. Tests caught 1 of 3 changes Whooper made on purpose.",
+      "Measured with go test -coverprofile. Tests ran 4 of 15 changed lines, and no test ran 1. The run counted the other 10 as neither, such as comments. Tests caught 1 of 3 changes Wooper made on purpose.",
     );
     const create = within(view).getByRole("region", { name: "internal/projects/create.go" });
     const groups = [...create.querySelectorAll(".gaps-group")];
     expect(groups.map((group) => group.textContent)).toEqual([
       "No test ran 1 changed line: 12Measured: no test ran this line · go test -coverprofile",
-      "Tests ran line 11 but none noticed when Whooper changed err != nil to err == nilMeasured: no test noticed this change",
-      "Tests caught this change Whooper made on purpose:Line 14: newProject(name, name) to nil, nil",
+      "Tests ran line 11 but none noticed when Wooper changed err != nil to err == nilMeasured: no test noticed this change",
+      "Tests caught this change Wooper made on purpose:Line 14: newProject(name, name) to nil, nil",
     ]);
     // The diff comes after the words that name its lines.
     expect(follows(groups[2], create.querySelector(".pt-diff")!)).toBe(true);
@@ -240,7 +240,7 @@ describe("changes no test would catch", () => {
     expect(lineList([50, 39, 40, 41, 42])).toBe("39–42, 50");
     expect(lineList([40, 39])).toBe("39, 40");
     expect(countsText({ changed_lines: 21, run: 3, not_run: 4, survived: 2, caught: 5 })).toBe(
-      "Tests ran 3 of 21 changed lines, and no test ran 4. The run counted the other 14 as neither, such as comments. Tests caught 5 of 7 changes Whooper made on purpose.",
+      "Tests ran 3 of 21 changed lines, and no test ran 4. The run counted the other 14 as neither, such as comments. Tests caught 5 of 7 changes Wooper made on purpose.",
     );
   });
 });

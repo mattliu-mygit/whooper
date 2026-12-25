@@ -1,4 +1,4 @@
-//! Black-box tests of whooper rerun and remove, and of select after them, on review runs of
+//! Black-box tests of wooper rerun and remove, and of select after them, on review runs of
 //! example-org/example-repo#12 and #13. gh is a fake that reports PR 12's head from the file head.
 
 use std::fs;
@@ -12,7 +12,7 @@ use serde_json::{Value, json};
 const RUN_ID: &str = "20310727T010246Z-12";
 
 struct Rerun {
-    w: Whooper,
+    w: Wooper,
     run: PathBuf,
     work: Value,
     ask: Value,
@@ -25,7 +25,7 @@ fn failed() -> Value {
 
 impl Rerun {
     fn new() -> Rerun {
-        let w = Whooper::new();
+        let w = Wooper::new();
         w.fake(
             "gh",
             r#"case "$*" in
@@ -151,8 +151,8 @@ fn text(o: &Output) -> (Option<i32>, String, String) {
     )
 }
 
-// No whooper run runs in these tests, so the rerun waits for one.
-const QUEUED: &str = "queued another review of example-org/example-repo#12 at h1; whooper run is not running, and starts it once it runs\n";
+// No wooper run runs in these tests, so the rerun waits for one.
+const QUEUED: &str = "queued another review of example-org/example-repo#12 at h1; wooper run is not running, and starts it once it runs\n";
 
 #[test]
 fn a_review_that_failed_three_times_is_reviewed_again_in_the_next_round() {
@@ -197,7 +197,7 @@ fn a_review_that_left_its_record_running_is_reviewed_again_once_no_live_review_h
     running["failures"] = json!(1);
     r.write_record("h1", &running);
     let lock = r.w.state.join("locks/example-org-example-repo-12");
-    let mut holder = r.w.holder("whooper-review");
+    let mut holder = r.w.holder("wooper-review");
     r.w.hold(&lock, holder.id());
     assert_eq!(r.select(), Vec::<Value>::new());
     assert_eq!(read_json(&r.record("h1")), running);
@@ -271,7 +271,7 @@ fn rerun_refuses_an_unknown_run_a_review_still_running_and_a_run_without_run_jso
     let runs = r.w.state.join("runs");
     for bad in [
         "20310101T000000Z-1".to_string(),
-        "../whooper".into(),
+        "../wooper".into(),
         format!("../runs/{RUN_ID}"),
     ] {
         assert_eq!(
@@ -279,12 +279,12 @@ fn rerun_refuses_an_unknown_run_a_review_still_running_and_a_run_without_run_jso
             (
                 Some(1),
                 String::new(),
-                format!("whooper-rerun: no run {bad} in {}\n", runs.display())
+                format!("wooper-rerun: no run {bad} in {}\n", runs.display())
             )
         );
     }
     let lock = r.w.state.join("locks/example-org-example-repo-12");
-    let mut holder = r.w.holder("whooper-review");
+    let mut holder = r.w.holder("wooper-review");
     r.w.hold(&lock, holder.id());
     fs::write(lock.join("run_id"), format!("{RUN_ID}\n")).unwrap();
     assert_eq!(
@@ -292,7 +292,7 @@ fn rerun_refuses_an_unknown_run_a_review_still_running_and_a_run_without_run_jso
         (
             Some(1),
             String::new(),
-            "whooper-rerun: the review is still running; rerun it once it ends\n".into()
+            "wooper-rerun: the review is still running; rerun it once it ends\n".into()
         )
     );
     holder.kill().unwrap();
@@ -310,7 +310,7 @@ fn rerun_refuses_an_unknown_run_a_review_still_running_and_a_run_without_run_jso
             Some(1),
             String::new(),
             format!(
-                "whooper-rerun: {} has no run.json, which names the PR, and no other run of PR 13 has one\n",
+                "wooper-rerun: {} has no run.json, which names the PR, and no other run of PR 13 has one\n",
                 stopped.display()
             )
         )
@@ -328,7 +328,7 @@ fn rerun_refuses_an_unknown_run_a_review_still_running_and_a_run_without_run_jso
             (
                 Some(1),
                 String::new(),
-                "usage: whooper rerun (<ref> | --item <ref>...) [--full], a ref being a run ID or owner/repo#123\n".into()
+                "usage: wooper rerun (<ref> | --item <ref>...) [--full], a ref being a run ID or owner/repo#123\n".into()
             ),
             "{args:?}"
         );
@@ -349,8 +349,8 @@ fn a_removed_review_that_failed_or_waits_is_not_reviewed_again_at_its_head() {
         assert_eq!(r.remove(&[id]).status.code(), Some(0));
     }
     assert_eq!(text(&r.w.run(&["select"])), (Some(0), String::new(),
-        "whooper-select: dropped example-org/example-repo#12 first_review: taken off the list by you at this head\n\
-         whooper-select: dropped example-org/example-repo#13 first_review: taken off the list by you at this head\n".into()));
+        "wooper-select: dropped example-org/example-repo#12 first_review: taken off the list by you at this head\n\
+         wooper-select: dropped example-org/example-repo#13 first_review: taken off the list by you at this head\n".into()));
     assert!(
         !r.w.state
             .join("rechecks/example-org-example-repo-13.json")
@@ -444,8 +444,8 @@ fn rerun_queues_each_item_given_and_reports_what_gh_said_for_one_it_could_not_re
     );
 }
 
-/// What whooper reviews lists: PR 12's newest run, with its item.
-fn listed(w: &Whooper) -> Vec<Value> {
+/// What wooper reviews lists: PR 12's newest run, with its item.
+fn listed(w: &Wooper) -> Vec<Value> {
     let printed: Value = serde_json::from_str(&w.ok(&["reviews"])).unwrap();
     printed["reviews"].as_array().unwrap().clone()
 }
@@ -471,7 +471,7 @@ fn reviews_and_status_show_a_queued_rerun_until_its_review_starts() {
     .unwrap();
     let list = r.w.state.join("rechecks");
     fs::create_dir_all(&list).unwrap();
-    // The recheck list holds PR 12 without a rerun, as after whooper-submit found new commits: no
+    // The recheck list holds PR 12 without a rerun, as after wooper-submit found new commits: no
     // record at the listed head says retry, so nothing shows a rerun.
     fs::write(
         list.join("example-org-example-repo-12.json"),
@@ -517,10 +517,10 @@ fn reviews_and_status_show_a_queued_rerun_until_its_review_starts() {
             &json!("setup_failed"),
             &json!("reviewing"),
             &json!("idle"),
-            &json!("example-repo#12 · Rerun queued · Whooper isn't running"),
+            &json!("example-repo#12 · Rerun queued · Wooper isn't running"),
         )
     );
-    // whooper status gives the review and its item the same way.
+    // wooper status gives the review and its item the same way.
     let status: Value = serde_json::from_str(&r.w.ok(&["status", "--reviews"])).unwrap();
     assert_eq!(
         status["reviews"][0]["rerun_queued_at"],
@@ -531,7 +531,7 @@ fn reviews_and_status_show_a_queued_rerun_until_its_review_starts() {
     // A round runs and PR 12 waits in its queue for a free slot, behind the PRs before it; once it is
     // not in the round's queue, a pause holds it back.
     let round = r.w.state.join("round.lock");
-    let holder = r.w.holder("whooper-round");
+    let holder = r.w.holder("wooper-round");
     r.w.hold(&round, holder.id());
     for (queued, paused, words) in [
         (vec!["example-org/example-repo#12"], false, "starts next"),
@@ -540,7 +540,7 @@ fn reviews_and_status_show_a_queued_rerun_until_its_review_starts() {
             false,
             "1 ahead",
         ),
-        (vec![], true, "Whooper is paused"),
+        (vec![], true, "Wooper is paused"),
     ] {
         fs::write(
             round.join("round.json"),
@@ -573,10 +573,10 @@ fn reviews_and_status_show_a_queued_rerun_until_its_review_starts() {
     ran["run_id"] = json!(new_id);
     fs::write(new_run.join("run.json"), ran.to_string()).unwrap();
     let lock = r.w.state.join("locks/example-org-example-repo-12");
-    let reviewer = r.w.holder("whooper-review");
+    let reviewer = r.w.holder("wooper-review");
     r.w.hold(&lock, reviewer.id());
     fs::write(lock.join("run_id"), format!("{new_id}\n")).unwrap();
-    // whooper reviews lists the PR's newest run alone; whooper status still lists the one it reruns.
+    // wooper reviews lists the PR's newest run alone; wooper status still lists the one it reruns.
     let started = listed(&r.w);
     assert_eq!(started.len(), 1);
     let new = &started[0];
@@ -617,7 +617,7 @@ fn a_rerun_of_a_review_that_waits_shows_until_a_round_leaves_it_waiting_again() 
     let ago = jiff::Timestamp::now() - jiff::SignedDuration::from_hours(1);
     let id = format!("{}-12", ago.strftime("%Y%m%dT%H%M%SZ"));
     let run = r.wait(&r.work, &id);
-    let detail = |w: &Whooper| listed(w)[0]["item"]["detail"].clone();
+    let detail = |w: &Wooper| listed(w)[0]["item"]["detail"].clone();
     assert_eq!(
         detail(&r.w),
         json!("example-repo#12 · waiting · Docker isn't running")
@@ -625,7 +625,7 @@ fn a_rerun_of_a_review_that_waits_shows_until_a_round_leaves_it_waiting_again() 
     assert_eq!(r.rerun(&[&id]).status.code(), Some(0));
     assert_eq!(
         detail(&r.w),
-        json!("example-repo#12 · Rerun queued · Whooper isn't running")
+        json!("example-repo#12 · Rerun queued · Wooper isn't running")
     );
     // The next round stops at the same cause before it starts the review, and leaves the run waiting.
     std::thread::sleep(std::time::Duration::from_millis(20));
@@ -642,11 +642,11 @@ fn a_rerun_of_a_review_that_waits_shows_until_a_round_leaves_it_waiting_again() 
 
 #[test]
 fn a_review_that_stops_before_it_prepares_still_names_its_pr_and_offers_rerun() {
-    let w = Whooper::new();
+    let w = Wooper::new();
     let (item, _) = w.pull_request(&[("a.txt", "1\n")], &[("a.txt", "2\n")]);
     let work = read_json(&item);
     // Without its clone the review stops at its first step, before it prepares anything.
-    fs::remove_dir_all(w.root().join("cache/whooper/repos/sample-org-plain-repo")).unwrap();
+    fs::remove_dir_all(w.root().join("cache/wooper/repos/sample-org-plain-repo")).unwrap();
     let out = w.run(&["review", item.to_str().unwrap()]);
     assert_ne!(out.status.code(), Some(0));
     let run = fs::read_dir(w.state.join("runs"))

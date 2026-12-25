@@ -1,4 +1,4 @@
-//! Black-box tests of whooper backfill (src/backfill.rs): it fetches the file contents of the default
+//! Black-box tests of wooper backfill (src/backfill.rs): it fetches the file contents of the default
 //! branch's recent history into a blob-less clone of a local origin, and not older ones; it drops what a
 //! clone over its cap fetched, keeping what was made locally; and it holds no lock reviews and asks wait
 //! for.
@@ -29,7 +29,7 @@ struct History {
 }
 
 /// git in folder with the tests' environment.
-fn git_in(w: &Whooper, folder: &Path) -> Command {
+fn git_in(w: &Wooper, folder: &Path) -> Command {
     let mut command = Command::new("git");
     command.current_dir(folder);
     for (k, v) in w.command(&[]).get_envs() {
@@ -42,7 +42,7 @@ fn git_in(w: &Whooper, folder: &Path) -> Command {
 }
 
 /// Commits files in folder as of days ago, deleting those whose bytes are None, and returns the commit.
-fn commit_at(w: &Whooper, folder: &Path, days: i64, files: &[(&str, Option<&[u8]>)]) -> String {
+fn commit_at(w: &Wooper, folder: &Path, days: i64, files: &[(&str, Option<&[u8]>)]) -> String {
     for (name, bytes) in files {
         match bytes {
             Some(bytes) => fs::write(folder.join(name), bytes).unwrap(),
@@ -83,7 +83,7 @@ fn incompressible() -> Vec<u8> {
 
 /// A local origin of sample-org/plain-repo with 400 days of history, and the cache's blob-less clone
 /// of it, which fetches each file content it lacks from the origin.
-fn history(w: &Whooper) -> History {
+fn history(w: &Wooper) -> History {
     let origin = w.root().join("origin");
     fs::create_dir_all(&origin).unwrap();
     w.git(&origin, &["init", "--quiet", "--initial-branch=main"]);
@@ -112,7 +112,7 @@ fn history(w: &Whooper) -> History {
         1,
         &[("a.txt", Some(b"new a\n")), ("b.txt", Some(b"new b\n"))],
     );
-    let clone = w.root().join("cache/whooper/repos/sample-org-plain-repo");
+    let clone = w.root().join("cache/wooper/repos/sample-org-plain-repo");
     fs::create_dir_all(clone.parent().unwrap()).unwrap();
     w.git(
         &w.root(),
@@ -139,7 +139,7 @@ fn history(w: &Whooper) -> History {
 }
 
 /// Whether the clone holds object, without fetching it.
-fn has(w: &Whooper, clone: &Path, object: &str) -> bool {
+fn has(w: &Wooper, clone: &Path, object: &str) -> bool {
     git_in(w, clone)
         .env("GIT_NO_LAZY_FETCH", "1")
         .args(["cat-file", "-e", object])
@@ -148,7 +148,7 @@ fn has(w: &Whooper, clone: &Path, object: &str) -> bool {
         .success()
 }
 
-fn add_cache(w: &Whooper, settings: &str) {
+fn add_cache(w: &Wooper, settings: &str) {
     let mut text = fs::read_to_string(&w.config).unwrap();
     text.push_str(&format!("\n[cache]\n{settings}\n"));
     fs::write(&w.config, text).unwrap();
@@ -156,7 +156,7 @@ fn add_cache(w: &Whooper, settings: &str) {
 
 #[test]
 fn a_backfill_fetches_the_file_versions_of_the_default_branchs_recent_days_and_not_older_ones() {
-    let w = Whooper::new();
+    let w = Wooper::new();
     let h = history(&w);
     add_cache(&w, "history_days = 100");
     assert!(!has(&w, &h.clone, &h.new_a));
@@ -209,7 +209,7 @@ fn a_backfill_fetches_the_file_versions_of_the_default_branchs_recent_days_and_n
 
 #[test]
 fn a_clone_over_its_cap_drops_the_file_contents_it_fetched_and_keeps_what_was_made_locally() {
-    let w = Whooper::new();
+    let w = Wooper::new();
     let h = history(&w);
     add_cache(&w, "history_days = 100\nclone_gb = 0.001");
     // A worktree at the first commit, with a commit and a staged file of its own, as an agent makes.
@@ -239,7 +239,7 @@ fn a_clone_over_its_cap_drops_the_file_contents_it_fetched_and_keeps_what_was_ma
 
     let listed = w.ok(&["clean"]);
     assert!(
-        listed.contains("sample-org-plain-repo, the repo's clone, whose file contents whooper run fills in for the last [cache] history_days = 100 days of its default branch, and drops once it takes more than [cache] clone_gb = 0.001; whooper clean --yes drops the file contents it fetched"),
+        listed.contains("sample-org-plain-repo, the repo's clone, whose file contents wooper run fills in for the last [cache] history_days = 100 days of its default branch, and drops once it takes more than [cache] clone_gb = 0.001; wooper clean --yes drops the file contents it fetched"),
         "{listed}"
     );
     assert!(has(&w, &h.clone, &h.big));
@@ -273,7 +273,7 @@ fn a_clone_over_its_cap_drops_the_file_contents_it_fetched_and_keeps_what_was_ma
     assert!(has(&w, &h.clone, &h.new_a), "{out}");
     assert_eq!(w.git(&h.clone, &["cat-file", "-p", &h.old_a]), "old a");
 
-    // whooper clean --yes drops too.
+    // wooper clean --yes drops too.
     w.git(&h.clone, &["cat-file", "-s", &h.big]);
     let cleaned = w.ok(&["clean", "--yes"]);
     assert!(
@@ -285,7 +285,7 @@ fn a_clone_over_its_cap_drops_the_file_contents_it_fetched_and_keeps_what_was_ma
 
 #[test]
 fn a_clone_its_own_backfill_took_over_the_cap_is_not_dropped_and_fetched_again() {
-    let w = Whooper::new();
+    let w = Wooper::new();
     let h = history(&w);
     // The commits and trees fit under 3/4 of the cap, and the window's 2 MB file takes it over.
     add_cache(&w, "history_days = 300\nclone_gb = 0.0015");
@@ -308,7 +308,7 @@ fn a_clone_its_own_backfill_took_over_the_cap_is_not_dropped_and_fetched_again()
         "{listed}"
     );
 
-    // whooper clean --yes drops it still, and the next backfill fetches the window again.
+    // wooper clean --yes drops it still, and the next backfill fetches the window again.
     let cleaned = w.ok(&["clean", "--yes"]);
     assert!(
         cleaned.contains("; dropped the file contents it fetched, down to"),
@@ -350,7 +350,7 @@ fn a_clone_its_own_backfill_took_over_the_cap_is_not_dropped_and_fetched_again()
 
 #[test]
 fn a_cap_below_the_commits_and_trees_alone_says_to_raise_it_at_every_backfill() {
-    let w = Whooper::new();
+    let w = Wooper::new();
     history(&w);
     add_cache(&w, "history_days = 300\nclone_gb = 0.000001");
     for _ in 0..2 {
@@ -366,7 +366,7 @@ fn a_cap_below_the_commits_and_trees_alone_says_to_raise_it_at_every_backfill() 
 
 #[test]
 fn a_backfill_holds_no_lock_reviews_and_asks_wait_for_and_says_when_origin_fails() {
-    let w = Whooper::new();
+    let w = Wooper::new();
     let h = history(&w);
     add_cache(&w, "history_days = 100");
     // An origin that holds each backfill request until the file ORIGIN_SLOW names exists, saying so
@@ -437,9 +437,9 @@ fn a_backfill_holds_no_lock_reviews_and_asks_wait_for_and_says_when_origin_fails
 }
 
 #[test]
-fn whooper_run_backfills_beside_its_rounds_logs_what_it_fetched_and_stops_the_backfill_when_it_stops()
+fn wooper_run_backfills_beside_its_rounds_logs_what_it_fetched_and_stops_the_backfill_when_it_stops()
  {
-    let w = Whooper::new();
+    let w = Wooper::new();
     let h = history(&w);
     add_cache(&w, "history_days = 100");
     // An origin that answers a backfill's first request only after 60 seconds while ORIGIN_SLOW is set.
@@ -460,7 +460,7 @@ fn whooper_run_backfills_beside_its_rounds_logs_what_it_fetched_and_stops_the_ba
     let log = w.root().join("run.log");
     let mut run = w.start(&["run"], &log);
     let deadline = Instant::now() + Duration::from_secs(30);
-    // Without ORIGIN_SLOW, whooper run's backfill fetches at once.
+    // Without ORIGIN_SLOW, wooper run's backfill fetches at once.
     while !fs::read_to_string(&log).unwrap_or_default().contains(
         " backfill sample-org-plain-repo: fetched the 3 file versions the last 100 days of the default branch hold that it lacked",
     ) {
@@ -470,7 +470,7 @@ fn whooper_run_backfills_beside_its_rounds_logs_what_it_fetched_and_stops_the_ba
     unsafe { libc::kill(run.id() as i32, libc::SIGTERM) };
     assert_eq!(ends(&mut run, 20), Some(130));
 
-    // A stop while the backfill waits for the origin stops the backfill too; Whooper's drop fails the
+    // A stop while the backfill waits for the origin stops the backfill too; Wooper's drop fails the
     // test on any process left running.
     commit_at(&w, &h.origin, 0, &[("b.txt", Some(b"newer b\n"))]);
     let mut run = Started::spawn(
@@ -492,7 +492,7 @@ fn whooper_run_backfills_beside_its_rounds_logs_what_it_fetched_and_stops_the_ba
 
 #[test]
 fn a_backfill_first_packs_the_one_file_packs_gits_own_fetches_leave_as_gc_would() {
-    let w = Whooper::new();
+    let w = Wooper::new();
     let h = history(&w);
     add_cache(&w, "history_days = 100");
     w.git(&h.clone, &["config", "gc.autoPackLimit", "3"]);

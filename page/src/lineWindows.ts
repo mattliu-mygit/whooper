@@ -1,7 +1,7 @@
 import { parsePatchFiles, type FileDiffMetadata, type LineRange } from "solid-ditto";
 
 // Show more lines around a change, as GitHub does: the code the page shows, a patch's hunks or line
-// excerpts of them, widens a window at a time with lines of the head file that `whooper show --file`
+// excerpts of them, widens a window at a time with lines of the head file that `wooper show --file`
 // reads from the git objects of the repo's clone. The page keeps which lines of the head file show,
 // windows of new-file line numbers, and draws them as a patch of its own: the patch's lines inside the
 // windows, and the head file's lines between its hunks as unchanged lines.

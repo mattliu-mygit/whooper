@@ -1,5 +1,5 @@
 //! Black-box tests of follow-ups for new replies: when someone other than the user, and no bot, replies
-//! in a thread of the user's posted comment since the PR's newest review, whooper sync puts a follow-up
+//! in a thread of the user's posted comment since the PR's newest review, wooper sync puts a follow-up
 //! on the recheck list with no code change; the follow-up's prompt asks whether each fix and answer
 //! holds; and the replies it drafts in the user's threads post as replies there. The PRs live in
 //! rebases::Rebases's local origin; gh is its fake, which answers a read of review threads with
@@ -325,7 +325,7 @@ esac"#,
 }
 
 /// A follow-up of the posted review at head, the run FOLLOW_UP_ID, checking comment c1 (GitHub ID 70)
-/// and c2, which Whooper couldn't find on GitHub; its findings.json drafts replies in the threads of
+/// and c2, which Wooper couldn't find on GitHub; its findings.json drafts replies in the threads of
 /// c1, of c2, and of c9, which the follow-up has no comment of.
 fn follow_up_with_replies(r: &Rebases, head: &str) -> PathBuf {
     let mut item = r.item(12, head, "main");
@@ -361,7 +361,7 @@ fn a_follow_ups_thread_replies_are_drafts_that_post_as_replies_in_their_threads(
     let run = follow_up_with_replies(&r, &head);
     let id = FOLLOW_UP_ID;
 
-    // Whooper keeps the reply to c1, as a draft that starts included, and says why it skipped the rest.
+    // Wooper keeps the reply to c1, as a draft that starts included, and says why it skipped the rest.
     let shown: Value = serde_json::from_str(&r.w.ok(&["show", id])).unwrap();
     let kept = &shown["findings"]["thread_replies"];
     assert_eq!(kept.as_array().unwrap().len(), 1, "{kept}");
@@ -384,7 +384,7 @@ fn a_follow_ups_thread_replies_are_drafts_that_post_as_replies_in_their_threads(
     assert_eq!(
         reasons,
         [
-            "Whooper couldn't find c2 on GitHub to reply to",
+            "Wooper couldn't find c2 on GitHub to reply to",
             "the follow-up has no comment c9",
             "an earlier reply answers c1 too"
         ]
@@ -733,7 +733,7 @@ fn a_comment_the_follow_up_finds_wrong_gets_a_retraction_that_posts_and_resolves
     let run = follow_up_with_retraction(&r, &head);
     let id = FOLLOW_UP_ID;
 
-    // Whooper drafts the retraction itself, included, and it argues for nothing against approving.
+    // Wooper drafts the retraction itself, included, and it argues for nothing against approving.
     let shown: Value = serde_json::from_str(&r.w.ok(&["show", id])).unwrap();
     let kept = &shown["findings"]["thread_replies"];
     assert_eq!(

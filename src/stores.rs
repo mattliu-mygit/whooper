@@ -4,17 +4,17 @@
 //! own snapshot. eevee owns them for every product on this Mac (eevee-env's shared module, eevee's
 //! README "Stores on a machine"): the index (<eevee state>/stores/index.json), the environment files
 //! (environments/<owner>/<name>.json beside eevee's config), the builds, which only `eevee-env store
-//! sync` starts, and eviction. Whooper is one of its products: it finds the store a review starts
+//! sync` starts, and eviction. Wooper is one of its products: it finds the store a review starts
 //! from (lookup), checks the head and the merge base out over it (src/review/env_place.rs), says
 //! what reviews did with stores, and reports what its runs use and the setup snapshots they keep
 //! for their asks (report), which count against eevee's [stores] budget_gb.
 //!
-//! `whooper store sync`, which whooper run starts every 15 minutes (src/round.rs), reports, runs
-//! eevee's sync in this process (`whooper eevee-env store sync`, eevee-env's cli), which starts each
-//! build due as `whooper eevee-env store build <repo>` in a session of its own and evicts, then
-//! deletes the setup snapshots eviction asked Whooper to (requests), unless an ask or a swarm agent
+//! `wooper store sync`, which wooper run starts every 15 minutes (src/round.rs), reports, runs
+//! eevee's sync in this process (`wooper eevee-env store sync`, eevee-env's cli), which starts each
+//! build due as `wooper eevee-env store build <repo>` in a session of its own and evicts, then
+//! deletes the setup snapshots eviction asked Wooper to (requests), unless an ask or a swarm agent
 //! took one up meanwhile. A snapshot the provider has no room for has eevee delete old stores and
-//! Whooper its least recently used setup snapshots that nothing uses (make_room).
+//! Wooper its least recently used setup snapshots that nothing uses (make_room).
 //!
 //! A review (lookup) starts from a store that fits its head and merge base: a HIT, whose
 //! environments start from the store and check the head and the merge base out over it from a pack
@@ -37,19 +37,19 @@ use eevee_env::stores::{Git, Kept, Target};
 pub use eevee_env::stores::{Lookup, Store};
 use serde_json::{Value, json};
 
-use crate::config::Whooper;
+use crate::config::Wooper;
 use crate::environment_file::EnvironmentFile;
 use crate::fsx::{self, Result};
 
-/// Whooper's name among eevee's products, in its usage and requests files.
-pub const PRODUCT: &str = "whooper";
+/// Wooper's name among eevee's products, in its usage and requests files.
+pub const PRODUCT: &str = "wooper";
 
-/// The stores on this Mac, eevee's: with WHOOPER_STORE_RECENT_SECONDS, which the black-box tests
+/// The stores on this Mac, eevee's: with WOOPER_STORE_RECENT_SECONDS, which the black-box tests
 /// set, sparing a store from eviction for fewer seconds after its use than eevee's 10 minutes.
 pub fn shared() -> Result<Stores> {
-    let stores = Stores::open().map_err(|e| fsx::Exit::new(1, format!("whooper: {e}")))?;
+    let stores = Stores::open().map_err(|e| fsx::Exit::new(1, format!("wooper: {e}")))?;
     Ok(
-        match std::env::var("WHOOPER_STORE_RECENT_SECONDS")
+        match std::env::var("WOOPER_STORE_RECENT_SECONDS")
             .ok()
             .and_then(|s| s.parse::<i64>().ok())
         {
@@ -59,7 +59,7 @@ pub fn shared() -> Result<Stores> {
     )
 }
 
-/// git on clone, Whooper's clone of a repo, ending a command at a stop.
+/// git on clone, Wooper's clone of a repo, ending a command at a stop.
 pub fn git(clone: &Path) -> Git {
     Git::new(clone).stop_when(signals::stopping)
 }
@@ -80,7 +80,7 @@ pub fn newest(provider: &str, repo: &str, env: &EnvironmentFile) -> Option<Store
 }
 
 /// Where a review of repo on provider, whose environment file is env, of head with merge base base,
-/// from clone, starts (eevee-env's Stores::find, which records the store as used by Whooper): None
+/// from clone, starts (eevee-env's Stores::find, which records the store as used by Wooper): None
 /// when env names no store, else a store, with a hit's checkout pack small enough to go in with the
 /// agent step's other files, in one put of at most 64 MiB, or why none.
 pub fn lookup(
@@ -140,7 +140,7 @@ fn used_now(state: &Path) -> BTreeSet<String> {
 }
 
 /// A setup snapshot a run keeps on a provider for its asks: one an ask or a swarm agent made, or a
-/// review's that an ask still used when it ended, or one an older Whooper kept.
+/// review's that an ask still used when it ended, or one an older Wooper kept.
 pub struct RunSnapshot {
     pub run: PathBuf,
     pub provider: String,
@@ -203,7 +203,7 @@ fn kept(runs: &[RunSnapshot]) -> Vec<Kept> {
 /// Makes room for a snapshot of about needed bytes on provider, which answered that it has no room
 /// for one (a `quota` error), for the run whose run directory is run (eevee-env's
 /// Stores::make_room): eevee deletes stores there past their repo's newest that nothing uses, then
-/// Whooper the setup snapshots runs keep there that nothing uses (but run's own), least recently
+/// Wooper the setup snapshots runs keep there that nothing uses (but run's own), least recently
 /// used first, until they free needed bytes. Returns a line for each it deleted or couldn't, which
 /// the caller's log keeps.
 pub fn make_room(state: &Path, provider: &str, needed: Option<u64>, run: &Path) -> Vec<String> {
@@ -250,24 +250,24 @@ fn delete_run_snapshot(r: &RunSnapshot) -> Option<String> {
     })
 }
 
-/// whooper store sync [--quiet]: unless stores haven't moved to eevee yet, reports what Whooper's
+/// wooper store sync [--quiet]: unless stores haven't moved to eevee yet, reports what Wooper's
 /// runs use and keep, runs eevee's sync, which starts the builds due and evicts, and deletes the
-/// setup snapshots eviction asked Whooper to. Prints a line per repo, with quiet only for one where
+/// setup snapshots eviction asked Wooper to. Prints a line per repo, with quiet only for one where
 /// a build started or something failed.
 pub fn sync(quiet: bool) -> Result<()> {
     // eevee's sync stops at a signal by its own flag, as its git and builds read it.
     eevee_os::signals::catch();
-    let whooper = Whooper::load()?;
-    let state = &whooper.state;
+    let wooper = Wooper::load()?;
+    let state = &wooper.state;
     let stores = shared()?;
     let runs = run_snapshots(state);
     if let Err(why) = stores.report(PRODUCT, &report(state, &runs)) {
-        eprintln!("whooper-store: {why}");
+        eprintln!("wooper-store: {why}");
     }
     let me = vec![fsx::me()?.display().to_string(), "eevee-env".to_string()];
     match stores.sync(&me, quiet) {
         Ok(lines) => lines.iter().for_each(|l| println!("{l}")),
-        Err(why) => eprintln!("whooper-store: {why}"),
+        Err(why) => eprintln!("wooper-store: {why}"),
     }
     for asked in stores.requests(PRODUCT) {
         let found = runs
@@ -280,7 +280,7 @@ pub fn sync(quiet: bool) -> Result<()> {
     Ok(())
 }
 
-/// What Whooper reports to eevee: the stores its runs use now, and the setup snapshots runs keep.
+/// What Wooper reports to eevee: the stores its runs use now, and the setup snapshots runs keep.
 fn report(state: &Path, runs: &[RunSnapshot]) -> Report {
     Report {
         in_use: used_now(state).into_iter().collect(),
@@ -315,9 +315,9 @@ fn hits(state: &Path, days: i64) -> BTreeMap<String, (usize, usize, usize)> {
     counts
 }
 
-/// The lines whooper store status prints: eevee's status, then how reviews used each repo's stores.
-fn status_lines(whooper: &Whooper) -> Result<Vec<String>> {
-    let state = &whooper.state;
+/// The lines wooper store status prints: eevee's status, then how reviews used each repo's stores.
+fn status_lines(wooper: &Wooper) -> Result<Vec<String>> {
+    let state = &wooper.state;
     let stores = shared()?;
     let mut lines = stores.status();
     let hits = hits(state, 7);
@@ -332,14 +332,14 @@ fn status_lines(whooper: &Whooper) -> Result<Vec<String>> {
     Ok(lines)
 }
 
-/// whooper store <action> [repo]: status, sync, and rebuild <repo>, which starts eevee's build in a
+/// wooper store <action> [repo]: status, sync, and rebuild <repo>, which starts eevee's build in a
 /// process of its own.
 pub fn command(args: &[String]) -> Result<()> {
     let args: Vec<&str> = args.iter().map(String::as_str).collect();
     match args.as_slice() {
         [] | ["status"] | ["list"] => {
-            let whooper = Whooper::load()?;
-            for line in status_lines(&whooper)? {
+            let wooper = Wooper::load()?;
+            for line in status_lines(&wooper)? {
                 println!("{line}");
             }
             Ok(())
@@ -355,19 +355,19 @@ pub fn command(args: &[String]) -> Result<()> {
             let me = vec![fsx::me()?.display().to_string(), "eevee-env".to_string()];
             stores
                 .spawn_build(&me, repo)
-                .map_err(|e| fsx::Exit::new(1, format!("whooper-store: {e}")))?;
+                .map_err(|e| fsx::Exit::new(1, format!("wooper-store: {e}")))?;
             println!(
-                "{repo}: started a build of its store from the default branch; whooper store status shows it, and {} its output",
+                "{repo}: started a build of its store from the default branch; wooper store status shows it, and {} its output",
                 stores.folder().join("repos").display()
             );
             Ok(())
         }
-        _ => crate::fail!("usage: whooper store [status | sync [--quiet] | rebuild <owner/name>]"),
+        _ => crate::fail!("usage: wooper store [status | sync [--quiet] | rebuild <owner/name>]"),
     }
 }
 
-/// whooper eevee-env <args>: eevee-env's command (`eevee-env store ...`), which a sync's builds run
-/// as, so a build runs the eevee-env Whooper ships.
+/// wooper eevee-env <args>: eevee-env's command (`eevee-env store ...`), which a sync's builds run
+/// as, so a build runs the eevee-env Wooper ships.
 pub fn eevee_env(args: &[String]) -> Result<()> {
     let stores = shared()?;
     let me = vec![fsx::me()?.display().to_string(), "eevee-env".to_string()];

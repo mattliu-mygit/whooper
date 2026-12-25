@@ -40,7 +40,7 @@ pub const NODE_MODULES: &str = "node_modules";
 /// which orders clean::trim_node_modules.
 pub const LAST_USED: &str = "last-used";
 
-/// The folder of every repo's checkout folders, whooper/checkouts under $XDG_CACHE_HOME (default
+/// The folder of every repo's checkout folders, wooper/checkouts under $XDG_CACHE_HOME (default
 /// ~/.cache).
 pub fn checkouts_dir() -> PathBuf {
     config::xdg_dir("XDG_CACHE_HOME", ".cache").join("checkouts")
@@ -257,7 +257,7 @@ pub fn move_tree(clone: &Path, tree: &Path, to: &Path) -> Result<()> {
         return Err(Exit::new(
             1,
             format!(
-                "whooper: {} is no worktree of {}",
+                "wooper: {} is no worktree of {}",
                 tree.display(),
                 clone.display()
             ),
@@ -274,7 +274,7 @@ pub fn move_tree(clone: &Path, tree: &Path, to: &Path) -> Result<()> {
             return Err(Exit::new(
                 1,
                 format!(
-                    "whooper: {} is a worktree of {}",
+                    "wooper: {} is a worktree of {}",
                     to.display(),
                     other.display()
                 ),

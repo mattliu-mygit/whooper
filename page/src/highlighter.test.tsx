@@ -5,7 +5,7 @@ import { renderWithFakeHost } from "./test/connect";
 
 // Each case has a file of its own: the page checks its preloaded highlighter chunks once, the first
 // time it draws a diff, and a problem it finds lasts as long as the page.
-const STALE = "Couldn't show the diff: Whooper's page changed on disk since it opened, so the diff's highlighter couldn't load.";
+const STALE = "Couldn't show the diff: Wooper's page changed on disk since it opened, so the diff's highlighter couldn't load.";
 // A review without an overview, which opens on its Diff.
 const RECORD = reviewRecords().find((r) => r.run_id === "20310727T010246Z-101")!;
 

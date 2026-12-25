@@ -1,6 +1,6 @@
 //! Black-box tests of a fix agent's permission level, `[agents.<cli>] fixes_level`, in its chat
 //! (src/ask_chat.rs): on Claude and Devin full by default, Claude's bypassPermissions mode or Devin's
-//! bypass mode with Whooper's deny list, which eevee runs on this Mac only because Whooper's setting or
+//! bypass mode with Wooper's deny list, which eevee runs on this Mac only because Wooper's setting or
 //! its default says so; ask, where what the agent asks waits in the chat for the user's confirmed
 //! answer; or auto, the mode every other ask runs in. The fix agent is eevee's stand-in for the CLI's
 //! session.
@@ -12,13 +12,13 @@ use serde_json::Value;
 use crate::common::*;
 use crate::fixes::{RUN_ID, fixed, fixer, review};
 
-/// What whooper show says of the run's fixes.
-fn fixes(w: &Whooper) -> Value {
+/// What wooper show says of the run's fixes.
+fn fixes(w: &Wooper) -> Value {
     serde_json::from_str::<Value>(&w.ok(&["show", RUN_ID])).unwrap()["fixes"].clone()
 }
 
 /// Starts the fix agent and returns its chat's id.
-fn start(w: &Whooper) -> String {
+fn start(w: &Wooper) -> String {
     let out = w.run(&["fixes", RUN_ID, "--json"]);
     assert!(
         out.status.success(),
@@ -33,7 +33,7 @@ fn start(w: &Whooper) -> String {
 }
 
 /// The arguments the stand-in recorded in fakes/args, one start a line of NUL-free words.
-fn claude_args(w: &Whooper) -> Vec<String> {
+fn claude_args(w: &Wooper) -> Vec<String> {
     fs::read_to_string(w.fakes.join("args"))
         .unwrap_or_default()
         .lines()
@@ -77,7 +77,7 @@ fn a_claude_fix_agent_defaults_to_bypass_permissions_with_the_deny_list() {
 }
 
 #[test]
-fn fixes_deny_replace_drops_whoopers_rules() {
+fn fixes_deny_replace_drops_woopers_rules() {
     let (w, _) = review();
     w.set_config(
         "fixes_level = \"auto\"\n",
@@ -201,7 +201,7 @@ fn a_fix_agent_stopped_with_a_confirmation_open_denies_it_and_leaves_none_saved(
     wait_for("the fix agent to wait on you", || {
         fixes(&w)["jobs"][0]["needs_you"] == true
     });
-    let approval = |w: &Whooper| {
+    let approval = |w: &Wooper| {
         fixer(w)["chat"]["items"]
             .as_array()
             .unwrap()

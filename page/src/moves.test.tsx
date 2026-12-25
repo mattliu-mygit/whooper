@@ -17,7 +17,7 @@ const DONE = "20310727T005510Z-109";
 const RUNNING = "20310727T014000Z-120";
 const PR = (pr: number) => `example-org/widgets#${pr}`;
 
-/** The fixture's reviews and queue as whooper status gives them: Mark done on each that ends and waits
+/** The fixture's reviews and queue as wooper status gives them: Mark done on each that ends and waits
  * on the user, PR 101 parked, PR 109 marked done, and PR 107's re-review queued behind PRs 150-152. */
 function moving(): Partial<StatusWithReviews> {
   const base = fixtures.queuedReviews();

@@ -1,7 +1,7 @@
 {
   "$schema": "https://json-schema.org/draft/2020-12/schema",
   "title": "A review's fixes",
-  "description": "What a fix agent (whooper fixes) writes as .whooper-fixes/fixes.json in its working directory: one entry per comment it was asked about. Whooper saves each fixed entry's commit as a patch under its comment and drops an entry that does not fit.",
+  "description": "What a fix agent (wooper fixes) writes as .wooper-fixes/fixes.json in its working directory: one entry per comment it was asked about. Wooper saves each fixed entry's commit as a patch under its comment and drops an entry that does not fit.",
   "type": "array",
   "items": {
     "type": "object",

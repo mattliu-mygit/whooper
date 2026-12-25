@@ -1,9 +1,9 @@
-//! Black-box tests of whooper processes (src/processes.rs), which the page's Processes tab reads: a
+//! Black-box tests of wooper processes (src/processes.rs), which the page's Processes tab reads: a
 //! running review and the chats' host list under running, joined to their lock and pid file; a failed
-//! teardown and a submit that pushed its fixes but didn't post list under stuck, which whooper
+//! teardown and a submit that pushed its fixes but didn't post list under stuck, which wooper
 //! status counts; and a dead review's PR lock lists under left_behind. Then the tab's buttons:
-//! --stop ends a review, a sync, and a whooper sandbox run, and deletes a keeper's sandbox
-//! once no process uses it, and refuses whooper run, its round, and the helpers that end on their
+//! --stop ends a review, a sync, and a wooper sandbox run, and deletes a keeper's sandbox
+//! once no process uses it, and refuses wooper run, its round, and the helpers that end on their
 //! own; --clear removes a dead lock and leaves a live one.
 
 use std::fs;
@@ -16,7 +16,7 @@ use serde_json::{Value, json};
 
 const ASKED_RUN: &str = "20310727T010246Z-12";
 
-fn processes(w: &Whooper) -> Value {
+fn processes(w: &Wooper) -> Value {
     serde_json::from_str(&w.ok(&["processes", "--json"])).unwrap()
 }
 
@@ -40,7 +40,7 @@ fn item<'a>(listed: &'a Value, part: &str, id: &str) -> &'a Value {
 }
 
 /// A finished review of example-org/example-repo#12 an ask can ask about.
-fn asked_run(w: &Whooper) -> PathBuf {
+fn asked_run(w: &Wooper) -> PathBuf {
     w.finished_run(
         ASKED_RUN,
         "example-org/example-repo",
@@ -50,9 +50,9 @@ fn asked_run(w: &Whooper) -> PathBuf {
 }
 
 /// Starts a review that waits in its setup script and stands in for a command's host of the chats,
-/// which this state's chat-hosts folder names, and gives them with what whooper processes lists once
+/// which this state's chat-hosts folder names, and gives them with what wooper processes lists once
 /// both run.
-fn review_and_host(w: &Whooper) -> (Started, Started, Value) {
+fn review_and_host(w: &Wooper) -> (Started, Started, Value) {
     let (work, _) = w.pull_request(&[("a.txt", "1\n")], &[("a.txt", "2\n")]);
     w.set_config(
         "[repos.\"sample-org/plain-repo\"]\n",
@@ -66,7 +66,7 @@ fn review_and_host(w: &Whooper) -> (Started, Started, Value) {
         &["review", work.to_str().unwrap()],
         &root.join("review.log"),
     );
-    let host = posing_as("whooper chat-host");
+    let host = posing_as("wooper chat-host");
     fs::create_dir_all(w.state.join("chat-hosts")).unwrap();
     fs::write(w.state.join("chat-hosts").join(host.id().to_string()), "").unwrap();
     let host_id = format!("chat-host:{}", host.id());
@@ -81,7 +81,7 @@ fn review_and_host(w: &Whooper) -> (Started, Started, Value) {
 
 #[test]
 fn a_running_review_and_the_chats_host_list_under_running() {
-    let w = Whooper::new();
+    let w = Wooper::new();
     let (_review, host, listed) = review_and_host(&w);
     let review = listed["running"]
         .as_array()
@@ -105,7 +105,7 @@ fn a_running_review_and_the_chats_host_list_under_running() {
 
 #[test]
 fn a_failed_teardown_and_an_unposted_review_are_stuck_and_a_dead_lock_left_behind() {
-    let w = Whooper::new();
+    let w = Wooper::new();
     let run = asked_run(&w);
     fs::write(
         run.join("submit.json"),
@@ -176,15 +176,15 @@ fn a_failed_teardown_and_an_unposted_review_are_stuck_and_a_dead_lock_left_behin
     assert_eq!(ids(&processes(&w), "stuck"), ["cleanup:c1"]);
 }
 
-/// whooper processes with args, which the page runs as the processes-act action.
-fn act(w: &Whooper, args: &[&str]) -> Output {
+/// wooper processes with args, which the page runs as the processes-act action.
+fn act(w: &Wooper, args: &[&str]) -> Output {
     let mut all = vec!["processes"];
     all.extend(args);
     w.run(&all)
 }
 
 /// What act printed on its error output, failing unless it refused with exit 1.
-fn refused(w: &Whooper, args: &[&str]) -> String {
+fn refused(w: &Wooper, args: &[&str]) -> String {
     let out = act(w, args);
     let err = String::from_utf8_lossy(&out.stderr).into_owned();
     assert_eq!(out.status.code(), Some(1), "{args:?}: {err}");
@@ -192,7 +192,7 @@ fn refused(w: &Whooper, args: &[&str]) -> String {
 }
 
 /// What act printed, failing unless it succeeded.
-fn acted(w: &Whooper, args: &[&str]) -> String {
+fn acted(w: &Wooper, args: &[&str]) -> String {
     let out = act(w, args);
     assert!(
         out.status.success(),
@@ -202,7 +202,7 @@ fn acted(w: &Whooper, args: &[&str]) -> String {
     String::from_utf8_lossy(&out.stdout).into_owned()
 }
 
-/// A process whose command line is line and a number, as ps lists a Whooper command, standing in for
+/// A process whose command line is line and a number, as ps lists a Wooper command, standing in for
 /// it: sleep itself under that name, so a stop ends it as it would the command.
 fn posing_as(line: &str) -> Started {
     Started::spawn(Command::new("sleep").arg0(line).arg("60"))
@@ -213,8 +213,8 @@ fn alive(pid: u32) -> bool {
 }
 
 #[test]
-fn stop_ends_a_review_as_whooper_stop_does_and_clear_keeps_the_live_reviews_lock() {
-    let w = Whooper::new();
+fn stop_ends_a_review_as_wooper_stop_does_and_clear_keeps_the_live_reviews_lock() {
+    let w = Wooper::new();
     // A lock a killed review left.
     let dead = w.state.join("locks/example-org-example-repo-99");
     fs::create_dir_all(dead.join("work")).unwrap();
@@ -259,15 +259,15 @@ fn stop_ends_a_review_as_whooper_stop_does_and_clear_keeps_the_live_reviews_lock
 }
 
 #[test]
-fn stop_refuses_whooper_run_its_round_the_helpers_and_a_process_it_does_not_list() {
-    let w = Whooper::new();
+fn stop_refuses_wooper_run_its_round_the_helpers_and_a_process_it_does_not_list() {
+    let w = Wooper::new();
     asked_run(&w);
-    let run = posing_as("whooper run");
+    let run = posing_as("wooper run");
     w.hold(&w.state.join("run.lock"), run.id());
-    let round = posing_as("whooper round");
+    let round = posing_as("wooper round");
     w.hold(&w.state.join("round.lock"), round.id());
-    let reaper = posing_as(&format!("whooper clean --run {ASKED_RUN}"));
-    let host = posing_as("whooper chat-host");
+    let reaper = posing_as(&format!("wooper clean --run {ASKED_RUN}"));
+    let host = posing_as("wooper chat-host");
     fs::create_dir_all(w.state.join("chat-hosts")).unwrap();
     fs::write(w.state.join("chat-hosts").join(host.id().to_string()), "").unwrap();
     let bystander = posing_as("sleep");
@@ -294,7 +294,7 @@ fn stop_refuses_whooper_run_its_round_the_helpers_and_a_process_it_does_not_list
         why.contains("Chat host ends on its own, once no chat has a turn to run"),
         "{why}"
     );
-    // A process Whooper doesn't list, and whooper run's by its process ID, are no sync.
+    // A process Wooper doesn't list, and wooper run's by its process ID, are no sync.
     for id in [
         format!("pid:{}", bystander.id()),
         format!("pid:{}", run.id()),
@@ -310,7 +310,7 @@ fn stop_refuses_whooper_run_its_round_the_helpers_and_a_process_it_does_not_list
 
 #[test]
 fn stop_ends_a_sync_by_its_process_tree() {
-    let w = Whooper::new();
+    let w = Wooper::new();
     w.finished_run(
         ASKED_RUN,
         "example-org/example-repo",
@@ -333,8 +333,8 @@ fn stop_ends_a_sync_by_its_process_tree() {
 
 #[test]
 fn delete_sandbox_refuses_while_a_sandbox_run_uses_it_and_the_runs_stop_ends_it() {
-    let w = Whooper::new();
-    let mut user = posing_as("whooper sandbox run -- make test");
+    let w = Wooper::new();
+    let mut user = posing_as("wooper sandbox run -- make test");
     let now = std::time::SystemTime::now()
         .duration_since(std::time::UNIX_EPOCH)
         .unwrap()
@@ -346,7 +346,7 @@ fn delete_sandbox_refuses_while_a_sandbox_run_uses_it_and_the_runs_stop_ends_it(
         sandboxes.join("processes-box.json"),
         json!({"id": "processes-box", "kind": "check", "provider": "nowhere", "repo": "example-org/example-repo",
                "active_at": now, "keep_ms": 3_600_000, "expires_at": now + 3 * 3_600_000,
-               "users": [{"pid": user.id(), "what": "whooper sandbox run", "follow_up": "check"}]})
+               "users": [{"pid": user.id(), "what": "wooper sandbox run", "follow_up": "check"}]})
         .to_string(),
     )
     .unwrap();
@@ -362,7 +362,7 @@ fn delete_sandbox_refuses_while_a_sandbox_run_uses_it_and_the_runs_stop_ends_it(
 
     let why = refused(&w, &["--stop", "keeper:processes-box"]);
     assert!(
-        why.contains("the check sandbox processes-box is in use by whooper sandbox run"),
+        why.contains("the check sandbox processes-box is in use by wooper sandbox run"),
         "{why}"
     );
     assert!(sandboxes.join("processes-box.json").is_file());
@@ -371,7 +371,7 @@ fn delete_sandbox_refuses_while_a_sandbox_run_uses_it_and_the_runs_stop_ends_it(
     assert_eq!(
         out,
         format!(
-            "stopped whooper sandbox run make test 60, process {}\n",
+            "stopped wooper sandbox run make test 60, process {}\n",
             user.id()
         )
     );
@@ -385,14 +385,14 @@ fn delete_sandbox_refuses_while_a_sandbox_run_uses_it_and_the_runs_stop_ends_it(
     assert!(ends(&mut keeper, 15).is_some());
     let log = fs::read_to_string(sandboxes.join("keeper.log")).unwrap();
     assert!(
-        log.contains("whooper processes: deleted the check sandbox processes-box on nowhere"),
+        log.contains("wooper processes: deleted the check sandbox processes-box on nowhere"),
         "{log}"
     );
 }
 
 #[test]
 fn clear_starts_a_keeper_for_a_sandbox_record_that_has_none() {
-    let w = Whooper::new();
+    let w = Wooper::new();
     let sandboxes = w.state.join("sandboxes");
     fs::create_dir_all(&sandboxes).unwrap();
     // Past its lifetime, so its keeper forgets it at once: eevee's config names no such provider.

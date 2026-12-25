@@ -1,8 +1,8 @@
 
 ## Findings and drafts from the previous review
 
-Whooper reviewed this PR before, at head `{{old_head}}`, and {{user_name}} did not post that review.
-Whooper carries its {{count}} into this review: each finding it drafted, and each comment
+Wooper reviewed this PR before, at head `{{old_head}}`, and {{user_name}} did not post that review.
+Wooper carries its {{count}} into this review: each finding it drafted, and each comment
 {{user_name}} wrote, edited, or chose there, with the exact text and {{user_name}}'s choice to include
 it or leave it out.
 You judge each one again at the head and decide where it goes now; you can't change its text. The
@@ -43,9 +43,9 @@ since it was written.
 2. Do not report a finding or a candidate in `dropped` that makes a point a draft above already makes,
    whether {{user_name}} included it or left it out. When one of yours turns out to say the same, put
    it in `dropped` with the reason "the user already says this".
-3. Say what you think of a draft in the log, not in its text, which Whooper copies itself.
+3. Say what you think of a draft in the log, not in its text, which Wooper copies itself.
 
-Whooper drops an entry that does not fit the schema, names no draft above, names one a second time,
+Wooper drops an entry that does not fit the schema, names no draft above, names one a second time,
 says `fixed` or `doesnt_hold` without a reason, or puts a draft that still applies on a line outside
 the diff's hunks. A draft without an entry it keeps moves by line: when git says its line did not
 change since `{{old_head}}`, the draft goes on that line, marked as not checked by this review;

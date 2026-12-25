@@ -1,6 +1,6 @@
 //! A queued review's base, refreshed from GitHub just before the review fetches it.
 //!
-//! A work item keeps the base branch (base_ref) it was queued with, and a PR in a stack that whooper
+//! A work item keeps the base branch (base_ref) it was queued with, and a PR in a stack that wooper
 //! request queued also keeps its parent PR's head (base_sha), which the review fetches as its base so
 //! the diff holds only the PR's own changes. When the parent merges and GitHub deletes its branch,
 //! GitHub moves the child PR onto the branch the parent merged into, usually the trunk, and a fetch of
@@ -173,18 +173,18 @@ pub fn prompt_line(item: &Object) -> Option<String> {
         // restacked on the parent's amended head yet.
         if change.get("kept_pin") == Some(&json!(true)) {
             return Some(format!(
-                "\n- Its parent {parent} was amended or rebased after Whooper queued it, and this PR isn't restacked on it yet. The merge base above is taken from {parent}'s head when queued, {sha}: the diff holds only this PR's own changes. Review those; {parent}'s changes are its own review's."
+                "\n- Its parent {parent} was amended or rebased after Wooper queued it, and this PR isn't restacked on it yet. The merge base above is taken from {parent}'s head when queued, {sha}: the diff holds only this PR's own changes. Review those; {parent}'s changes are its own review's."
             ));
         }
         return Some(format!(
-            "\n- Its parent {parent} got new commits after Whooper queued it. The merge base above is taken from {parent}'s head now, {sha}: the diff holds only this PR's own changes. Review those; {parent}'s changes are its own review's."
+            "\n- Its parent {parent} got new commits after Wooper queued it. The merge base above is taken from {parent}'s head now, {sha}: the diff holds only this PR's own changes. Review those; {parent}'s changes are its own review's."
         ));
     }
     let mut text = match merged {
         Some(m) => format!(
-            "\n- Its base changed after Whooper queued it: its parent {m} merged into {to}, and GitHub now bases this PR on {to}."
+            "\n- Its base changed after Wooper queued it: its parent {m} merged into {to}, and GitHub now bases this PR on {to}."
         ),
-        None => format!("\n- Its base changed after Whooper queued it: from {from} to {to}."),
+        None => format!("\n- Its base changed after Wooper queued it: from {from} to {to}."),
     };
     if let Some(parent) = str_of(change, "parent") {
         text.push_str(&format!(

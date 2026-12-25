@@ -73,7 +73,7 @@ describe("a review with several sessions", () => {
     renderReview();
     await walkthrough();
     const both = await card("retry.rs:7");
-    expect(both.querySelector(".w-thread-meta")).toHaveTextContent("Whooper's draft comment · issue · found by both · retry.rs:7 · included");
+    expect(both.querySelector(".w-thread-meta")).toHaveTextContent("Wooper's draft comment · issue · found by both · retry.rs:7 · included");
     expect(both.querySelector(".w-thread-meta")).toHaveTextContent("found by both");
     expect(both.querySelector(".w-thread-meta")).not.toHaveTextContent("disputed");
     const disputed = await card("retry.rs:3");
@@ -81,8 +81,8 @@ describe("a review with several sessions", () => {
     expect(disputed).toHaveTextContent("Disputed: Session 2 left it out: the loop runs once first. The check found it holds: Ran send with attempts 0 at head: no request.");
     // The one the check found doesn't hold starts left out, saying why.
     const invalid = await card("client.rs:2");
-    expect(invalid.querySelector(".w-thread-meta")).toHaveTextContent("Whooper's draft comment · issue · found by 1 of 2 · disputed · client.rs:2 · left out by Whooper");
-    expect(invalid).toHaveTextContent("Left out by Whooper: Disputed: session 1 left it out (send stops on a 400)");
+    expect(invalid.querySelector(".w-thread-meta")).toHaveTextContent("Wooper's draft comment · issue · found by 1 of 2 · disputed · client.rs:2 · left out by Wooper");
+    expect(invalid).toHaveTextContent("Left out by Wooper: Disputed: session 1 left it out (send stops on a 400)");
     expect(invalid.querySelector(".w-thread-dispute")).toBeNull();
   }, 30_000);
 
@@ -98,7 +98,7 @@ describe("a review with several sessions", () => {
     fireEvent.click(two);
     await waitFor(() => expect(document.querySelector(".walk-about-point")).toHaveTextContent("Session 2's own point: retries survive a two-second outage."), SLOW);
     expect(within(screen.getByRole("region", { name: "Sessions" })).getByRole("button", { name: "Session 2" })).toHaveAttribute("aria-pressed", "true");
-    expect(screen.getByRole("region", { name: "Sessions" })).toHaveTextContent("Whooper picked session 1.");
+    expect(screen.getByRole("region", { name: "Sessions" })).toHaveTextContent("Wooper picked session 1.");
     // The comments stay the merged ones.
     expect((await card("retry.rs:7")).querySelector(".w-thread-meta")).toHaveTextContent("found by both");
     fireEvent.click(within(screen.getByRole("region", { name: "Sessions" })).getByRole("button", { name: "Session 1" }));

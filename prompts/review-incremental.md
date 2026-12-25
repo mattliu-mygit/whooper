@@ -1,7 +1,7 @@
 
 ## What this review reads
 
-Whooper reviewed this PR before, at head `{{since_head}}`, and the author has pushed commits since.
+Wooper reviewed this PR before, at head `{{since_head}}`, and the author has pushed commits since.
 This run reviews what changed since `{{since_head}}`, not the whole PR again. {{since}}
 
 - Your task is the change in `{{patch}}`. The whole PR is in the worktrees as context: read

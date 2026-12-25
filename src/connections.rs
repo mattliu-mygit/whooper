@@ -451,7 +451,7 @@ pub fn find_go_tool(name: &str) -> (Option<PathBuf>, Option<String>) {
     (
         None,
         Some(format!(
-            "Whooper found no {name} on PATH or where go install puts it, go env GOBIN or GOPATH/bin"
+            "Wooper found no {name} on PATH or where go install puts it, go env GOBIN or GOPATH/bin"
         )),
     )
 }
@@ -721,7 +721,7 @@ impl Gopls {
                 Ok(Err(e)) if e != "gone" => return Err(Stop::Gone(e)),
                 Err(RecvTimeoutError::Timeout) if left.is_zero() => return Err(Stop::TimeLimit),
                 Err(RecvTimeoutError::Timeout) if signals::stopping() => {
-                    return Err(Stop::Gone("Whooper stopped the step".into()));
+                    return Err(Stop::Gone("Wooper stopped the step".into()));
                 }
                 Err(RecvTimeoutError::Timeout) => continue,
                 _ => return Err(self.gone()),
@@ -984,7 +984,7 @@ impl TypeScript<'_> {
                 above = here.parent().map(Path::to_path_buf);
             }
         }
-        Err("Whooper found no node_modules/typescript in {their} package or a folder above it, which the repo's setup script would install".into())
+        Err("Wooper found no node_modules/typescript in {their} package or a folder above it, which the repo's setup script would install".into())
     }
 
     fn config(&self, side: &str, path: &str) -> Option<String> {
@@ -1029,7 +1029,7 @@ impl TypeScript<'_> {
             return (vec![], Some(self.out_of_time()));
         }
         if !self.installed(module.join("lib/typescript.js")) {
-            let why = "{their} TypeScript has no lib/typescript.js, the JavaScript API Whooper asks, as TypeScript 7 does not".to_string();
+            let why = "{their} TypeScript has no lib/typescript.js, the JavaScript API Wooper asks, as TypeScript 7 does not".to_string();
             self.broken.insert(module.to_path_buf(), why.clone());
             return (vec![], Some(why));
         }
@@ -1048,7 +1048,7 @@ impl TypeScript<'_> {
         let Ok(scratch) = tempfile::tempdir() else {
             return (
                 vec![],
-                Some("Whooper could not make a temporary folder".into()),
+                Some("Wooper could not make a temporary folder".into()),
             );
         };
         let request = scratch.path().join("request.json");
@@ -1057,7 +1057,7 @@ impl TypeScript<'_> {
         if fs::write(&request, body.to_string()).is_err() {
             return (
                 vec![],
-                Some("Whooper could not write its request to TypeScript".into()),
+                Some("Wooper could not write its request to TypeScript".into()),
             );
         }
         let script = config::root().join("lib/ts-callers.mjs");
@@ -1069,7 +1069,7 @@ impl TypeScript<'_> {
                 if fs::copy(&script, &there).is_err() {
                     return (
                         vec![],
-                        Some("Whooper could not copy lib/ts-callers.mjs".into()),
+                        Some("Wooper could not copy lib/ts-callers.mjs".into()),
                     );
                 }
                 let args = [there.display().to_string(), request.display().to_string()];
@@ -1172,7 +1172,7 @@ impl TypeScript<'_> {
         for node in nodes {
             let Some(config) = self.config(side, &node.path) else {
                 self.fall_back(
-                    "Whooper found no tsconfig.json or jsconfig.json above {them}",
+                    "Wooper found no tsconfig.json or jsconfig.json above {them}",
                     std::slice::from_ref(&node.path),
                 );
                 continue;
@@ -1407,7 +1407,7 @@ fn innermost(symbols: &[Symbol], line: i64) -> Option<&Symbol> {
         .find(|s| s.start <= line && line <= s.end)
 }
 
-/// whooper step connections: writes connections.json in run, while its worktrees exist, within
+/// wooper step connections: writes connections.json in run, while its worktrees exist, within
 /// seconds.
 pub fn connections_within(run: &Path, seconds: f64) -> Result<()> {
     let item = read_object(&run.join("run.json")).unwrap_or_default();
@@ -1672,10 +1672,10 @@ pub fn connections_within(run: &Path, seconds: f64) -> Result<()> {
     let stopped = match outcome {
         Ok(()) => None,
         Err(Stop::TimeLimit) => Some(format!(
-            "Whooper stopped looking at its {}-second limit, so changed code and callers may be missing.",
+            "Wooper stopped looking at its {}-second limit, so changed code and callers may be missing.",
             fsx::number(seconds)
         )),
-        Err(Stop::Answer(e)) | Err(Stop::Gone(e)) => crate::fail!("whooper: {e}"),
+        Err(Stop::Answer(e)) | Err(Stop::Gone(e)) => crate::fail!("wooper: {e}"),
     };
     let mut shown: Vec<(String, Value)> = vec![];
     let add = |shown: &mut Vec<(String, Value)>, id: &str, node: Value| {
@@ -1740,7 +1740,7 @@ pub fn connections_within(run: &Path, seconds: f64) -> Result<()> {
         limits.push("Name search links every whole-word match of a name, so a link can join code that only shares the name, and it misses calls that do not spell the name out.".into());
     }
     if used.contains("patterns") {
-        limits.push("Where neither gopls nor TypeScript read a file, Whooper finds its definitions by a pattern per language and counts each changed line toward the nearest definition above it, so a change between two definitions can count toward the wrong one.".into());
+        limits.push("Where neither gopls nor TypeScript read a file, Wooper finds its definitions by a pattern per language and counts each changed line toward the nearest definition above it, so a change between two definitions can count toward the wrong one.".into());
     }
     if used.contains("javascript") {
         limits.push("In the JavaScript and TypeScript files TypeScript did not read, a change to a method of a class counts toward the class.".into());
@@ -1755,7 +1755,7 @@ pub fn connections_within(run: &Path, seconds: f64) -> Result<()> {
             String::new()
         };
         limits.push(format!(
-            "Whooper finds no definitions in files of other languages, so it leaves out {} changed {}: {}{more}.",
+            "Wooper finds no definitions in files of other languages, so it leaves out {} changed {}: {}{more}.",
             skipped.len(),
             if skipped.len() == 1 { "file" } else { "files" },
             skipped.iter().take(5).cloned().collect::<Vec<_>>().join(", ")
@@ -1763,7 +1763,7 @@ pub fn connections_within(run: &Path, seconds: f64) -> Result<()> {
     }
     if found > shown.len() {
         limits.push(format!(
-            "Whooper shows {} of the {found}{} declarations it found, the changed code first, and leaves out the rest and their links.",
+            "Wooper shows {} of the {found}{} declarations it found, the changed code first, and leaves out the rest and their links.",
             shown.len(),
             if used.contains("more") { " or more" } else { "" }
         ));

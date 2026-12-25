@@ -1,7 +1,7 @@
-//! Black-box tests of whooper step test-gaps and whooper step mutation on a throwaway origin's PR: Go
+//! Black-box tests of wooper step test-gaps and wooper step mutation on a throwaway origin's PR: Go
 //! coverage with a failing, crashing, or unbuildable test, without go, at the time limit, and with the Go
 //! a module names, found or missing, through a fake go; Vitest with the Vitest page/ installs, Jest as a
-//! fake, and packages Whooper cannot measure; and gremlins as a fake.
+//! fake, and packages Wooper cannot measure; and gremlins as a fake.
 
 use std::fs;
 use std::os::unix::fs::symlink;
@@ -18,8 +18,8 @@ const CHECKED: &str =
 const OWN_TESTS: &str = "Only the tests of the changed packages ran, so a test in another package that runs these lines does not count.";
 const RELATED_TESTS: &str = "Only the tests that import the changed files, directly or through other files, ran, so a test that runs these lines without importing them does not count.";
 const IMPORTING_TESTS: &str = "Only the tests that import the changed files, directly or through other files, ran, as their import lines and the package's tsconfig.json or jsconfig.json paths say, so a test that runs these lines without importing them, or imports them through a bundler's alias alone, does not count.";
-const LEFT_OUT: &str = "The build on this Mac leaves out 2 changed Go files, so Whooper did not measure them: calc/calc_windows.go, win/win_windows.go.";
-const OTHER_LANGUAGE: &str = "Whooper measures only Go, JavaScript, and TypeScript code so far, so it left out 1 changed file in another language: tools/report.py.";
+const LEFT_OUT: &str = "The build on this Mac leaves out 2 changed Go files, so Wooper did not measure them: calc/calc_windows.go, win/win_windows.go.";
+const OTHER_LANGUAGE: &str = "Wooper measures only Go, JavaScript, and TypeScript code so far, so it left out 1 changed file in another language: tools/report.py.";
 const GO_TOOL: &str =
     "GOPROXY=off GOTOOLCHAIN=local go test -count=1 -p 2 -coverpkg=./app,./calc ./app ./calc";
 
@@ -109,7 +109,7 @@ fn gaps_tests(allowed: &str) -> String {
     )
 }
 
-fn gaps(w: &Whooper, run: &Path, seconds: Option<f64>, env: &[(&str, &str)]) -> Option<Value> {
+fn gaps(w: &Wooper, run: &Path, seconds: Option<f64>, env: &[(&str, &str)]) -> Option<Value> {
     warm_go();
     w.step_file("test-gaps", run, "test_gaps.json", seconds, env)
 }
@@ -198,7 +198,7 @@ fn at_a_limit_the_test_reached(
 
 #[test]
 fn lists_the_changed_go_lines_no_test_ran_and_counts_those_a_test_ran() {
-    let w = Whooper::new();
+    let w = Wooper::new();
     let run = w.run_dir(GAPS, &gaps_pr());
     assert_eq!(
         gaps(&w, &run, None, &[]).unwrap(),
@@ -215,7 +215,7 @@ fn lists_the_changed_go_lines_no_test_ran_and_counts_those_a_test_ran() {
 
 #[test]
 fn a_failing_test_still_measures_and_says_so() {
-    let w = Whooper::new();
+    let w = Wooper::new();
     let tests = gaps_tests("\tt.Error(\"fails on purpose\")");
     let run = w.run_dir(GAPS, &over(&gaps_pr(), &[("calc/calc_test.go", &tests)]));
     let gaps = gaps(&w, &run, None, &[]).unwrap();
@@ -240,7 +240,7 @@ fn a_failing_test_still_measures_and_says_so() {
 
 #[test]
 fn a_package_whose_test_binary_crashes_is_left_out_and_the_others_are_measured() {
-    let w = Whooper::new();
+    let w = Wooper::new();
     let tests = gaps_tests("\tpanic(\"fails on purpose\")");
     let run = w.run_dir(GAPS, &over(&gaps_pr(), &[("calc/calc_test.go", &tests)]));
     let gaps = gaps(&w, &run, None, &[]).unwrap();
@@ -250,14 +250,14 @@ fn a_package_whose_test_binary_crashes_is_left_out_and_the_others_are_measured()
         json!({"measured": true, "reason": null, "lines": [],
                "summary": {"changed_lines": 1, "run": 1, "not_run": 0},
                "limits": [AND_LINES, CHECKED, OWN_TESTS,
-                   "Whooper measured the tests of 1 of 2 packages: the tests of example.com/gaps/calc stopped before Go recorded what they ran, as when a test panics: panic: fails on purpose [recovered, repanicked]. So it did not measure 1 changed Go file (calc/calc.go), and the other changed lines count only the tests that ran.",
+                   "Wooper measured the tests of 1 of 2 packages: the tests of example.com/gaps/calc stopped before Go recorded what they ran, as when a test panics: panic: fails on purpose [recovered, repanicked]. So it did not measure 1 changed Go file (calc/calc.go), and the other changed lines count only the tests that ran.",
                    LEFT_OUT, OTHER_LANGUAGE]})
     );
 }
 
 #[test]
 fn nothing_is_measured_when_every_test_binary_crashes_without_recording_what_it_ran() {
-    let w = Whooper::new();
+    let w = Wooper::new();
     let tests = gaps_tests("\tpanic(\"fails on purpose\")");
     let app_tests = "package app\n\nimport \"testing\"\n\nfunc TestShout(t *testing.T) {\n\tpanic(\"app too\")\n}\n";
     let run = w.run_dir(
@@ -288,7 +288,7 @@ fn nothing_is_measured_when_every_test_binary_crashes_without_recording_what_it_
 
 #[test]
 fn nothing_is_measured_when_the_head_does_not_build() {
-    let w = Whooper::new();
+    let w = Wooper::new();
     let broken = CALC_PR.replace("parts[0] + parts[1]", "parts[0] + 1");
     let run = w.run_dir(GAPS, &over(&gaps_pr(), &[("calc/calc.go", &broken)]));
     let gaps = gaps(&w, &run, None, &[]).unwrap();
@@ -306,7 +306,7 @@ fn nothing_is_measured_when_the_head_does_not_build() {
 
 #[test]
 fn nothing_is_measured_without_the_go_command() {
-    let w = Whooper::new();
+    let w = Wooper::new();
     let run = w.run_dir(GAPS, &gaps_pr());
     let path = path_without(&["go"]);
     assert_eq!(
@@ -318,7 +318,7 @@ fn nothing_is_measured_without_the_go_command() {
 
 #[test]
 fn the_go_tests_stop_at_the_steps_time_limit_and_leave_no_test_running() {
-    let w = Whooper::new();
+    let w = Wooper::new();
     let pid = w.root().join("test.pid");
     let tests = gaps_tests(&go_waits(&pid))
         .replace("\t\"testing\"", "\t\"os\"\n\t\"strconv\"\n\t\"testing\"");
@@ -334,7 +334,7 @@ fn the_go_tests_stop_at_the_steps_time_limit_and_leave_no_test_running() {
     });
     assert_eq!(
         pick(&gaps, &["measured", "reason", "lines"]),
-        json!({"measured": false, "reason": format!("The tests ran past Whooper's {limit}-second limit."), "lines": []})
+        json!({"measured": false, "reason": format!("The tests ran past Wooper's {limit}-second limit."), "lines": []})
     );
     assert_stopped(&pid);
 }
@@ -347,11 +347,11 @@ fn big_go(n: u32) -> String {
     )
 }
 
-const BIG: &str = "Whooper did not measure big: it has 4.5 MB of Go source, and compiling that much with coverage can take about 20 GB of memory.";
+const BIG: &str = "Wooper did not measure big: it has 4.5 MB of Go source, and compiling that much with coverage can take about 20 GB of memory.";
 
 #[test]
 fn a_changed_package_with_over_4_mb_of_go_source_is_left_out_and_the_others_still_measure() {
-    let w = Whooper::new();
+    let w = Wooper::new();
     let (base_big, head_big) = (big_go(1), big_go(2));
     let mut base = GAPS.to_vec();
     base.push(("big/big.go", &base_big));
@@ -373,7 +373,7 @@ fn a_changed_package_with_over_4_mb_of_go_source_is_left_out_and_the_others_stil
 
 #[test]
 fn nothing_is_measured_and_no_test_runs_when_every_changed_package_is_over_4_mb() {
-    let w = Whooper::new();
+    let w = Wooper::new();
     let calls = w.fake_go("1.99.1", &[]);
     let (base_big, head_big) = (big_go(1), big_go(2));
     let mut base = GAPS.to_vec();
@@ -396,7 +396,7 @@ const GO_MOD_1_21_5: &str = "module example.com/gaps\n\ngo 1.21\n\ntoolchain go1
 
 #[test]
 fn the_go_tests_run_with_the_go_the_module_names_when_go_has_it_without_a_download() {
-    let w = Whooper::new();
+    let w = Wooper::new();
     let calls = w.fake_go("1.99.1", &["go1.21.5"]);
     let run = w.run_dir(
         &over(GAPS, &[("go.mod", GO_MOD_1_21_5)]),
@@ -427,7 +427,7 @@ fn the_go_tests_run_with_the_go_the_module_names_when_go_has_it_without_a_downlo
 #[test]
 fn nothing_is_measured_when_go_lacks_the_go_the_repository_names_and_the_reason_says_how_to_get_it()
 {
-    let w = Whooper::new();
+    let w = Wooper::new();
     let calls = w.fake_go("1.99.1", &[]);
     let mut base = GAPS.to_vec();
     base.push((".go-version", "1.21.5\n"));
@@ -437,7 +437,7 @@ fn nothing_is_measured_when_go_lacks_the_go_the_repository_names_and_the_reason_
     assert_eq!(
         gaps(&w, &run, None, &[]).unwrap(),
         json!({"measured": false,
-               "reason": "The Go code at the repository's root needs Go 1.21.5, as the repository's .go-version says, and this Mac has Go 1.99.1 but not Go 1.21.5, which Whooper does not download; `GOTOOLCHAIN=go1.21.5 go version` downloads it once.",
+               "reason": "The Go code at the repository's root needs Go 1.21.5, as the repository's .go-version says, and this Mac has Go 1.99.1 but not Go 1.21.5, which Wooper does not download; `GOTOOLCHAIN=go1.21.5 go version` downloads it once.",
                "tool": "go test", "lines": [],
                "summary": {"changed_lines": 0, "run": 0, "not_run": 0}, "limits": [OTHER_LANGUAGE]})
     );
@@ -447,7 +447,7 @@ fn nothing_is_measured_when_go_lacks_the_go_the_repository_names_and_the_reason_
 
 #[test]
 fn a_toolchain_line_that_names_the_local_go_runs_it_without_asking_go_for_another() {
-    let w = Whooper::new();
+    let w = Wooper::new();
     let calls = w.fake_go("1.21.5", &[]);
     let run = w.run_dir(
         &over(GAPS, &[("go.mod", GO_MOD_1_21_5)]),
@@ -460,7 +460,7 @@ fn a_toolchain_line_that_names_the_local_go_runs_it_without_asking_go_for_anothe
 
 #[test]
 fn a_pr_that_changes_no_go_code_has_no_test_gaps() {
-    let w = Whooper::new();
+    let w = Wooper::new();
     let pr = gaps_pr();
     let calc = get(GAPS, "calc/calc.go").replace("// Clamp keeps", "// Clamp still keeps");
     let head = over(
@@ -477,7 +477,7 @@ fn a_pr_that_changes_no_go_code_has_no_test_gaps() {
 }
 
 const NODE_LINES: &str = "Vitest and Jest count a line as run when a statement that starts on it ran: in `a && b`, the line counts as run even when b never ran, and the other lines of a statement that spans several lines do not count.";
-const NO_RUNNER: &str = "Whooper did not measure 1 changed file in other, since its package.json names neither Vitest nor Jest: other/index.js.";
+const NO_RUNNER: &str = "Wooper did not measure 1 changed file in other, since its package.json names neither Vitest nor Jest: other/index.js.";
 const WEB_TOOL: &str = "(cd web && CI=true npm_config_offline=true node_modules/.bin/vitest run src/calc.test.ts --passWithNoTests --coverage --coverage.reporter=lcov --coverage.include=src/calc.ts '--coverage.include=src/routes/\\[id\\]/page.ts' --coverage.include=src/untested.ts)";
 
 // PR 7 of a repository with two Node packages: web's tests run with Vitest, whose test calls clamp
@@ -575,7 +575,7 @@ fn install_vitest(package: &Path, modules: &Path) {
 #[test]
 fn lists_the_changed_lines_no_vitest_test_ran_in_each_package_whose_tests_run_with_it() {
     let modules = page_vitest();
-    let w = Whooper::new();
+    let w = Wooper::new();
     let run = w.run_dir(WEB, &web_pr());
     install_vitest(&run.join("head/web"), &modules);
     let lines: Vec<Value> = [
@@ -617,7 +617,7 @@ fn lists_the_changed_lines_no_vitest_test_ran_in_each_package_whose_tests_run_wi
 
 #[test]
 fn a_jest_package_and_go_merge_into_one_file_with_each_runs_command() {
-    let w = Whooper::new();
+    let w = Wooper::new();
     // A Go module at the root and a Node package, app, whose tests run with Jest. The fake jest saves
     // its arguments and environment and writes an LCov report that names calc.js by its absolute path,
     // in two records, and exits 1, as Jest does when a test fails. A fake node stands for the one
@@ -712,26 +712,26 @@ fn nothing_is_measured_without_a_runner_installed_or_a_package() {
         (
             "no package.json",
             None,
-            "Whooper did not measure 1 changed file, since no package.json is above it: web/src/a.ts.",
+            "Wooper did not measure 1 changed file, since no package.json is above it: web/src/a.ts.",
         ),
         (
             "no runner",
             Some("{\"scripts\": {\"test\": \"node test.js\"}}"),
-            "Whooper did not measure 1 changed file in web, since its package.json names neither Vitest nor Jest: web/src/a.ts.",
+            "Wooper did not measure 1 changed file in web, since its package.json names neither Vitest nor Jest: web/src/a.ts.",
         ),
         (
             "not installed",
             Some("{\"devDependencies\": {\"jest\": \"30.0.0\"}}"),
-            "Whooper did not measure 1 changed file in web, since its dependencies are not installed: Whooper found no node_modules/.bin/jest there or in a folder above it, which the repo's setup script would install: web/src/a.ts.",
+            "Wooper did not measure 1 changed file in web, since its dependencies are not installed: Wooper found no node_modules/.bin/jest there or in a folder above it, which the repo's setup script would install: web/src/a.ts.",
         ),
         (
             "unreadable",
             Some("{"),
-            "Whooper did not measure 1 changed file in web, since its package.json cannot be read: ",
+            "Wooper did not measure 1 changed file in web, since its package.json cannot be read: ",
         ),
     ];
     for (name, package, why) in cases {
-        let w = Whooper::new();
+        let w = Wooper::new();
         let mut base = vec![("web/src/a.ts", "export const a = 0;\n")];
         if let Some(p) = package {
             base.push(("web/package.json", p));
@@ -753,7 +753,7 @@ fn nothing_is_measured_without_a_runner_installed_or_a_package() {
 #[test]
 fn the_tests_of_a_package_stop_at_the_steps_time_limit_and_the_go_lines_stay_measured() {
     let modules = page_vitest();
-    let w = Whooper::new();
+    let w = Wooper::new();
     let pid = w.root().join("test.pid");
     let waits = format!(
         "import {{ writeFileSync }} from \"node:fs\";\nimport {{ test }} from \"vitest\";\nimport {{ clamp }} from \"./calc\";\n\ntest(\"waits\", async () => {{\n  clamp(1);\n  writeFileSync({}, String(process.pid));\n  await new Promise((resolve) => setTimeout(resolve, 600000));\n}}, 1200000);\n",
@@ -790,7 +790,7 @@ fn the_tests_of_a_package_stop_at_the_steps_time_limit_and_the_go_lines_stay_mea
     assert_eq!(
         gaps["limits"].as_array().unwrap().last().unwrap(),
         &format!(
-            "Whooper did not measure 1 changed file in web, since its tests ran past Whooper's {limit}-second limit: web/src/calc.ts."
+            "Wooper did not measure 1 changed file in web, since its tests ran past Wooper's {limit}-second limit: web/src/calc.ts."
         )
     );
     assert_stopped(&pid);
@@ -828,7 +828,7 @@ fn nested_pr() -> Vec<(&'static str, &'static str)> {
 
 #[test]
 fn a_module_the_root_go_work_leaves_out_runs_from_its_own_folder_with_gowork_off() {
-    let w = Whooper::new();
+    let w = Wooper::new();
     let run = w.run_dir(NESTED, &nested_pr());
     assert_eq!(
         gaps(&w, &run, None, &[]).unwrap(),
@@ -846,7 +846,7 @@ fn a_module_the_root_go_work_leaves_out_runs_from_its_own_folder_with_gowork_off
 
 #[test]
 fn a_module_whose_tests_do_not_build_leaves_the_other_modules_measured() {
-    let w = Whooper::new();
+    let w = Wooper::new();
     let broken =
         "package p\n\nimport \"testing\"\n\nfunc TestClamp(t *testing.T) {\n\tClamp(\"x\")\n}\n";
     let run = w.run_dir(
@@ -863,13 +863,13 @@ fn a_module_whose_tests_do_not_build_leaves_the_other_modules_measured() {
     let limits = gaps["limits"].as_array().unwrap();
     let lost = limits[3].as_str().unwrap();
     assert!(
-        lost.starts_with("Whooper measured the tests of 1 of 2 packages: example.com/svc/evals/calc did not build: ")
+        lost.starts_with("Wooper measured the tests of 1 of 2 packages: example.com/svc/evals/calc did not build: ")
             && lost.ends_with(". So it did not measure 1 changed Go file (svc/evals/calc/calc.go), and the other changed lines count only the tests that ran."),
         "{lost}"
     );
 }
 
-const NO_GREMLINS: &str = "Whooper found no gremlins on PATH or where go install puts it, go env GOBIN or GOPATH/bin, so Whooper did not change the changed Go lines on purpose to see whether a test catches the change (mutation testing).";
+const NO_GREMLINS: &str = "Wooper found no gremlins on PATH or where go install puts it, go env GOBIN or GOPATH/bin, so Wooper did not change the changed Go lines on purpose to see whether a test catches the change (mutation testing).";
 
 // PR 5 of a Go module: Clamp gains a cap, and F subtracts where it added and adds 2.
 const MUT: &[(&str, &str)] = &[
@@ -895,7 +895,7 @@ fn mut_pr() -> Vec<(&'static str, &'static str)> {
 }
 
 /// The environment of a step that finds the fakes' gremlins, or none when gremlins is None.
-fn gremlins_env(w: &Whooper, gremlins: Option<&str>) -> Vec<(&'static str, String)> {
+fn gremlins_env(w: &Wooper, gremlins: Option<&str>) -> Vec<(&'static str, String)> {
     let gobin = w.root().join("gobin");
     fs::create_dir_all(&gobin).unwrap();
     let path = match gremlins {
@@ -908,7 +908,7 @@ fn gremlins_env(w: &Whooper, gremlins: Option<&str>) -> Vec<(&'static str, Strin
     vec![("PATH", path), ("GOBIN", gobin.display().to_string())]
 }
 
-fn mutation(w: &Whooper, run: &Path, seconds: Option<f64>, env: &[(&str, String)]) -> Value {
+fn mutation(w: &Wooper, run: &Path, seconds: Option<f64>, env: &[(&str, String)]) -> Value {
     let env: Vec<(&str, &str)> = env.iter().map(|(k, v)| (*k, v.as_str())).collect();
     w.step_file("mutation", run, "test_gaps.json", seconds, &env)
         .unwrap()
@@ -916,7 +916,7 @@ fn mutation(w: &Whooper, run: &Path, seconds: Option<f64>, env: &[(&str, String)
 
 #[test]
 fn mutation_keeps_lines_the_diff_adds_one_change_a_line_and_7_lines_a_file_survived_first() {
-    let w = Whooper::new();
+    let w = Wooper::new();
     // A fake gremlins reports a caught change on each of 9 changed lines, a surviving one on a tenth,
     // one on a line the PR leaves alone, one that ran out of time, and one that did not compile.
     let base = [
@@ -978,7 +978,7 @@ fn mutation_keeps_lines_the_diff_adds_one_change_a_line_and_7_lines_a_file_survi
     );
     assert_eq!(
         gaps["limits"].as_array().unwrap().last().unwrap(),
-        "Whooper shows at most 7 survived or caught lines a file, survived first, so it left out 3 lines of calc/sum.go."
+        "Wooper shows at most 7 survived or caught lines a file, survived first, so it left out 3 lines of calc/sum.go."
     );
     let recorded = fs::read_to_string(&args).unwrap();
     let lines: Vec<&str> = recorded.lines().collect();
@@ -1002,7 +1002,7 @@ fn mutation_keeps_lines_the_diff_adds_one_change_a_line_and_7_lines_a_file_survi
 fn gremlins_runs_with_the_go_the_module_names_or_says_why_it_did_not_run() {
     let mod_file = "module example.com/mut\n\ngo 1.21\n\ntoolchain go1.21.5\n";
     for cached in [&["go1.21.5"][..], &[]] {
-        let w = Whooper::new();
+        let w = Wooper::new();
         w.fake_go("1.99.1", cached);
         let run = w.run_dir(
             &over(MUT, &[("go.mod", mod_file)]),
@@ -1026,7 +1026,7 @@ fn gremlins_runs_with_the_go_the_module_names_or_says_why_it_did_not_run() {
             assert!(!seen.exists());
             assert_eq!(
                 gaps["limits"].as_array().unwrap().last().unwrap(),
-                "Whooper did not run gremlins in calc. Its Go code needs Go 1.21.5, as its go.mod's toolchain line says, and this Mac has Go 1.99.1 but not Go 1.21.5, which Whooper does not download; `GOTOOLCHAIN=go1.21.5 go version` downloads it once."
+                "Wooper did not run gremlins in calc. Its Go code needs Go 1.21.5, as its go.mod's toolchain line says, and this Mac has Go 1.99.1 but not Go 1.21.5, which Wooper does not download; `GOTOOLCHAIN=go1.21.5 go version` downloads it once."
             );
         } else {
             assert_eq!(fs::read_to_string(&seen).unwrap(), "go1.21.5\n");
@@ -1046,7 +1046,7 @@ fn gremlins_runs_with_the_go_the_module_names_or_says_why_it_did_not_run() {
 /// the nearest .go-version above the folder names, Go 1.21.5 in GOROOT <root>/pinned, or else its
 /// default Go, Go 1.99.1 in GOROOT <root>/default. Each Go answers which it is and its GOROOT, and runs
 /// everything else with the real go and GOTOOLCHAIN=local.
-fn fake_go_shim(w: &Whooper) {
+fn fake_go_shim(w: &Wooper) {
     let real = std::env::var("PATH")
         .unwrap()
         .split(':')
@@ -1076,7 +1076,7 @@ fn fake_go_shim(w: &Whooper) {
 
 #[test]
 fn gremlins_copies_of_the_module_run_the_go_a_version_managers_go_picks_in_its_folder() {
-    let w = Whooper::new();
+    let w = Wooper::new();
     fake_go_shim(&w);
     let pin = (".go-version", "1.21.5\n");
     let run = w.run_dir(&over(MUT, &[pin]), &over(&mut_pr(), &[pin]));
@@ -1104,7 +1104,7 @@ fn gremlins_copies_of_the_module_run_the_go_a_version_managers_go_picks_in_its_f
 
 #[test]
 fn without_gremlins_the_limits_say_so_and_nothing_else_changes() {
-    let w = Whooper::new();
+    let w = Wooper::new();
     let run = w.run_dir(MUT, &mut_pr());
     let before = gaps(&w, &run, None, &[]).unwrap();
     let gaps = mutation(&w, &run, None, &gremlins_env(&w, None));
@@ -1133,7 +1133,7 @@ fn a_coverage_run_that_fails_names_the_failing_test_or_else_the_failing_package(
             "FAIL example.com/mut/calc 0.2s",
         ),
     ] {
-        let w = Whooper::new();
+        let w = Wooper::new();
         let run = w.run_dir(MUT, &mut_pr());
         fs::write(
             run.join("test_gaps.json"),
@@ -1160,7 +1160,7 @@ fn a_coverage_run_that_fails_names_the_failing_test_or_else_the_failing_package(
 
 #[test]
 fn gremlins_stops_at_the_steps_time_limit_and_leaves_nothing_running() {
-    let w = Whooper::new();
+    let w = Wooper::new();
     let run = w.run_dir(MUT, &mut_pr());
     let pid = w.root().join("gremlins.pid");
     let env = gremlins_env(
@@ -1185,7 +1185,7 @@ fn gremlins_stops_at_the_steps_time_limit_and_leaves_nothing_running() {
     assert_eq!(
         gaps["limits"],
         json!([format!(
-            "gremlins ran past Whooper's {limit}-second limit, so Whooper has no survived or caught lines in calc."
+            "gremlins ran past Wooper's {limit}-second limit, so Wooper has no survived or caught lines in calc."
         )])
     );
     assert_stopped(&pid);
@@ -1193,7 +1193,7 @@ fn gremlins_stops_at_the_steps_time_limit_and_leaves_nothing_running() {
 
 #[test]
 fn gremlins_reads_the_lines_the_diff_adds_whatever_the_git_config_says() {
-    let w = Whooper::new();
+    let w = Wooper::new();
     let run = w.run_dir(MUT, &mut_pr());
     gaps(&w, &run, None, &[]).unwrap();
     // The user's git config changes what git diff prints. gremlins finds the changed lines with git
@@ -1236,7 +1236,7 @@ fn gremlins_reads_the_lines_the_diff_adds_whatever_the_git_config_says() {
 
 #[test]
 fn gremlins_runs_once_a_module_and_with_gowork_off_in_a_module_the_root_go_work_leaves_out() {
-    let w = Whooper::new();
+    let w = Wooper::new();
     // The PR also changes svc's own folder: gremlins there changes svc/a's lines too, but it runs only
     // svc's tests, so svc/evals/calc, in another module, still needs a run of its own.
     let svc = (
@@ -1293,7 +1293,7 @@ fn gremlins_runs_once_a_module_and_with_gowork_off_in_a_module_the_root_go_work_
 
 #[test]
 fn vitest_runs_only_the_tests_that_import_the_changed_files_and_a_slow_run_is_not_measured() {
-    let w = Whooper::new();
+    let w = Wooper::new();
     // A Vitest package, web, whose fake vitest saves its arguments and writes an LCov report in which
     // calc.ts's cap (line 3) did not run. calc.test.ts imports calc.ts, alias.test.ts imports the page
     // through tsconfig.json's paths, sum.test.ts imports calc.ts through sum.ts, and other.test.ts
@@ -1396,13 +1396,13 @@ fn vitest_runs_only_the_tests_that_import_the_changed_files_and_a_slow_run_is_no
     assert_eq!(
         pick(&slow, &["measured", "reason"]),
         json!({"measured": false,
-               "reason": "Whooper did not measure 2 changed files in web, since its tests ran past Whooper's 2-second limit: web/src/calc.ts, web/src/routes/[id]/page.ts."})
+               "reason": "Wooper did not measure 2 changed files in web, since its tests ran past Wooper's 2-second limit: web/src/calc.ts, web/src/routes/[id]/page.ts."})
     );
 }
 
 #[test]
 fn vitest_runs_at_most_60_tests_a_package_and_says_how_many_import_the_changed_files() {
-    let w = Whooper::new();
+    let w = Wooper::new();
     // 61 tests import calc.ts directly, and one through sum.ts.
     let mut owned: Vec<(String, String)> = vec![
         (
@@ -1458,14 +1458,14 @@ fn vitest_runs_at_most_60_tests_a_package_and_says_how_many_import_the_changed_f
             NODE_LINES,
             CHECKED,
             IMPORTING_TESTS,
-            "Whooper ran 60 of the 62 test files in web that import the changed files, directly or through other files, the nearest first, as it runs at most 60 a package so one change's tests fit the step's time limit."
+            "Wooper ran 60 of the 62 test files in web that import the changed files, directly or through other files, the nearest first, as it runs at most 60 a package so one change's tests fit the step's time limit."
         ])
     );
 }
 
 #[test]
 fn vitest_runs_at_most_120_tests_across_a_prs_packages_the_nearest_first_in_turns() {
-    let w = Whooper::new();
+    let w = Wooper::new();
     // web1 and web2 each have 60 tests that import calc.ts directly; web3 has 5, and 15 more that
     // import it through sum.ts. That's 140, past the 120 a PR's packages run in all.
     let mut owned: Vec<(String, String)> = vec![];
@@ -1541,19 +1541,19 @@ fn vitest_runs_at_most_120_tests_across_a_prs_packages_the_nearest_first_in_turn
         .unwrap()
         .iter()
         .filter_map(Value::as_str)
-        .filter(|l| l.starts_with("Whooper ran "))
+        .filter(|l| l.starts_with("Wooper ran "))
         .collect();
     assert_eq!(
         limits,
         [
             format!(
-                "Whooper ran 58 of the 60 test files in web1 that import the changed files, directly or through other files, the nearest first, {most}"
+                "Wooper ran 58 of the 60 test files in web1 that import the changed files, directly or through other files, the nearest first, {most}"
             ),
             format!(
-                "Whooper ran 57 of the 60 test files in web2 that import the changed files, directly or through other files, the nearest first, {most}"
+                "Wooper ran 57 of the 60 test files in web2 that import the changed files, directly or through other files, the nearest first, {most}"
             ),
             format!(
-                "Whooper ran 5 of the 20 test files in web3 that import the changed files, directly or through other files, the nearest first, {most}"
+                "Wooper ran 5 of the 20 test files in web3 that import the changed files, directly or through other files, the nearest first, {most}"
             ),
         ]
     );
@@ -1561,7 +1561,7 @@ fn vitest_runs_at_most_120_tests_across_a_prs_packages_the_nearest_first_in_turn
 
 #[test]
 fn vitest_runs_no_test_when_none_imports_the_changed_files_and_still_reports_their_lines() {
-    let w = Whooper::new();
+    let w = Wooper::new();
     // No test imports calc.ts, so Vitest gets calc.ts itself as its filter, which names no test file,
     // and --passWithNoTests, so it runs nothing and reports calc.ts's lines as not run.
     let base = [
@@ -1598,10 +1598,10 @@ fn vitest_runs_no_test_when_none_imports_the_changed_files_and_still_reports_the
 fn gremlins_leaves_out_a_folder_with_over_4_mb_of_go_source_and_still_runs_in_the_others() {
     // gremlins builds every package in its folder and below with coverage, as the test-gaps step's go
     // test does, so a package past 4 MB could run the machine out of memory there too.
-    let big_text = "Whooper did not run gremlins in big: it has 4.5 MB of Go source, and building that much with coverage can take about 20 GB of memory.";
+    let big_text = "Wooper did not run gremlins in big: it has 4.5 MB of Go source, and building that much with coverage can take about 20 GB of memory.";
     let (base_big, head_big) = (big_go(1), big_go(2));
     for with_calc in [true, false] {
-        let w = Whooper::new();
+        let w = Wooper::new();
         let mut base = MUT.to_vec();
         base.push(("big/big.go", &base_big));
         let mut head = if with_calc { mut_pr() } else { MUT.to_vec() };

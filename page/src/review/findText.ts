@@ -65,7 +65,7 @@ export function suggestionTexts(review: Review, place: Overview["places"][number
   return drafted ? [] : [plain(suggestion.body)];
 }
 
-/** A draft comment's words as its card shows them: what the user chose to send, or what Whooper wrote,
+/** A draft comment's words as its card shows them: what the user chose to send, or what Wooper wrote,
  * and for a candidate the review left out, its line on why. */
 export function draftText(review: Review, finding: Finding): string {
   const text = plain(review.drafts.findings[finding.id]?.text ?? finding.draft);
@@ -83,7 +83,7 @@ export function diffTexts(review: Review): string[] {
 }
 
 /** What the walkthrough draws: what the PR does, every place to look with its code, the draft
- * comments, what Whooper checked, and every layer with its code, folded or not. */
+ * comments, what Wooper checked, and every layer with its code, folded or not. */
 export function walkthroughTexts(review: Review): string[] {
   const overview = review.overview;
   if (!overview) return [];

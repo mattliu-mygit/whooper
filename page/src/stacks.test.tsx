@@ -296,7 +296,7 @@ describe("stacks in the lists", () => {
   });
 });
 
-describe("stacks Whooper saved whole", () => {
+describe("stacks Wooper saved whole", () => {
   beforeEach(() => vi.useFakeTimers({ toFake: ["Date"], now: NOW }));
   afterEach(() => vi.useRealTimers());
 
@@ -379,9 +379,9 @@ describe("stacks Whooper saved whole", () => {
   });
 
   it("opens a PR's newest review before the span, and says the user's own review on GitHub, offering Request review only where nobody reviewed", async () => {
-    // Yesterday Whooper reviewed 14, the user approved it, and removed the review, so today's span
+    // Yesterday Wooper reviewed 14, the user approved it, and removed the review, so today's span
     // leaves it out; 14's head moved by 2 commits since. The user approved 15 on GitHub without
-    // Whooper, commented on 17, asked for changes on 12, which Whooper's review in the list still
+    // Wooper, commented on 17, asked for changes on 12, which Wooper's review in the list still
     // shows as needing a look, and never reviewed 19.
     const yesterday = new Date(2031, 6, 26, 9, 0).toISOString();
     const reviewed: Record<number, GithubReview> = {
@@ -406,7 +406,7 @@ describe("stacks Whooper saved whole", () => {
       ),
     });
     await opened();
-    // Only 19 is not reviewed now: 14 has Whooper's review, 15 and 17 the user's.
+    // Only 19 is not reviewed now: 14 has Wooper's review, 15 and 17 the user's.
     expect(elsewhere("look")).toHaveTextContent(/^1 more in Ready to approve, 1 in Past reviews, 1 not reviewed$/);
     expect(gaps("look")).toEqual([]);
     click(within(elsewhere("look")).getByRole("button", { name: "1 not reviewed" }));
@@ -420,7 +420,7 @@ describe("stacks Whooper saved whole", () => {
     expect(meta(8)).toHaveTextContent(/^Not reviewed · widgets#19$/);
     const asks = () => members().filter((m) => within(m).queryByRole("button", { name: "Request review" }));
     expect(asks().map((m) => m.dataset.member)).toEqual([`pr:${REPO}#19`]);
-    // 14's title opens its review, not the PR on GitHub as for a PR Whooper never reviewed.
+    // 14's title opens its review, not the PR on GitHub as for a PR Wooper never reviewed.
     click(within(members()[3]).getByRole("button", { name: "Change number 14" }));
     await waitFor(() => expect(members()[3]).toHaveAttribute("aria-current", "true"));
     expect(host.opened).toEqual([]);

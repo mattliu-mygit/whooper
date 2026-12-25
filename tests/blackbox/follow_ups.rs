@@ -1,5 +1,5 @@
 //! Black-box tests of follow-up reviews: after the user posts a review with comments and the author
-//! pushes commits that change the PR's code, whooper sync puts a follow-up on the recheck list, and the
+//! pushes commits that change the PR's code, wooper sync puts a follow-up on the recheck list, and the
 //! follow-up's review shows the agent the posted comments, their threads' replies, and what changed
 //! since. The PRs live in a local origin (rebases::Rebases); gh is a fake that answers a sync's read with
 //! graphql.json and a review's conversation read with conversation.json.
@@ -14,7 +14,7 @@ use serde_json::{Value, json};
 
 pub(crate) const LIST: &str = "rechecks/sample-org-plain-repo-12.json";
 
-/// Marks run's review as one the user posted on head, as whooper submit leaves it: as a comment, or
+/// Marks run's review as one the user posted on head, as wooper submit leaves it: as a comment, or
 /// with event APPROVE an approval. GitHub gave the review ID 7.
 pub(crate) fn posted(run: &Path, head: &str, event: &str) {
     let submit = json!({"status": "posted", "request": {"commit_id": head, "event": event, "body": "",
@@ -206,7 +206,7 @@ fn no_follow_up_for_a_rebase_an_approval_a_parked_pr_or_a_merged_pr() {
 
 #[test]
 fn a_review_posted_after_pushing_fixes_follows_up_from_the_pushed_head() {
-    // whooper submit --with-fixes pushed the second head and posted the review there.
+    // wooper submit --with-fixes pushed the second head and posted the review there.
     let (r, run, first, second) = changed_pr();
     posted(&run, &first, "COMMENT");
     let mut submit = read_json(&run.join("submit.json"));
@@ -371,10 +371,7 @@ esac"#,
         ),
         "Add `follow_up` to `overview.json`".into(),
         // It reviews what the author changed since, not the whole PR again.
-        format!(
-            "Whooper reviewed this PR before, at head `{}`",
-            &first[..12]
-        ),
+        format!("Wooper reviewed this PR before, at head `{}`", &first[..12]),
         format!(
             "Your task is the change in `{}`",
             follow.join("follow-up.patch").display()
@@ -386,10 +383,10 @@ esac"#,
     assert!(!prompt.contains("Review the PR again"), "{prompt}");
     assert!(!prompt.contains("Looks fine."), "{prompt}");
     // The fetch of the posted head left no ref in the clone.
-    let clone = r.w.root().join("cache/whooper/repos/sample-org-plain-repo");
-    assert_eq!(r.w.git(&clone, &["for-each-ref", "refs/whooper"]), "");
+    let clone = r.w.root().join("cache/wooper/repos/sample-org-plain-repo");
+    assert_eq!(r.w.git(&clone, &["for-each-ref", "refs/wooper"]), "");
 
-    // The overview's follow_up: an entry for c1, and one naming no comment, which Whooper leaves out.
+    // The overview's follow_up: an entry for c1, and one naming no comment, which Wooper leaves out.
     let run_id = follow.file_name().unwrap().to_str().unwrap().to_string();
     let overview = json!({"verdict_reason": "r", "places": [], "layers": [],
         "flow": null, "checked": [], "not_checked": [],
@@ -566,7 +563,7 @@ esac"#,
             &first[..12]
         ),
         format!(
-            "Whooper reviewed the PR again at `{0}`, and Sam did not post that review, so what changed since `{0}` is what is new",
+            "Wooper reviewed the PR again at `{0}`, and Sam did not post that review, so what changed since `{0}` is what is new",
             &second[..12]
         ),
         format!("holds `git diff {} {}`", &second[..12], &third[..12]),
@@ -614,7 +611,7 @@ fn no_chained_follow_up_after_a_later_approval_or_a_park() {
     assert_eq!(work, vec![listed(&r).unwrap()], "{said}");
 }
 
-/// Adds change to the decision_changes of run's submit.json, as whooper review-decision records it.
+/// Adds change to the decision_changes of run's submit.json, as wooper review-decision records it.
 fn decided(run: &Path, change: Value) {
     let path = run.join("submit.json");
     let mut submit = read_json(&path);

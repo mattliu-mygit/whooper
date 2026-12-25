@@ -17,9 +17,9 @@ use serde_json::{Value, json};
 /// with look.json when a test writes one, answer a sync's read with graphql.json once a test
 /// writes it, slackdump an ask channel with no posts, and claude
 /// run review, lines of sh, in each review run, which starts in its head worktree and has
-/// WHOOPER_RUN_ID, then answer with findings; a poll run finds no asks. Returns the head. The round
+/// WOOPER_RUN_ID, then answer with findings; a poll run finds no asks. Returns the head. The round
 /// runs parallel reviews at once, whatever the Mac's load.
-pub(crate) fn fake_prs(w: &Whooper, prs: &[i64], parallel: usize, review: &str) -> String {
+pub(crate) fn fake_prs(w: &Wooper, prs: &[i64], parallel: usize, review: &str) -> String {
     let (item, _) = w.pull_request(&[("a.txt", "1\n")], &[("a.txt", "2\n")]);
     let head = read_json(&item)["head_sha"].as_str().unwrap().to_string();
     w.set_config(
@@ -62,7 +62,7 @@ pub(crate) fn fake_prs(w: &Whooper, prs: &[i64], parallel: usize, review: &str) 
 }
 
 /// Has fake_prs's agent run review, lines of sh, in each review run, as counted's or gated's.
-pub(crate) fn fake_review_agent(w: &Whooper, review: &str) {
+pub(crate) fn fake_review_agent(w: &Wooper, review: &str) {
     w.fake(
         "claude",
         &format!(
@@ -76,7 +76,7 @@ pub(crate) fn fake_review_agent(w: &Whooper, review: &str) {
 pub(crate) fn counted(folder: &Path, seconds: f64) -> String {
     let d = folder.display();
     format!(
-        "mkdir -p '{d}/running'\ntouch \"{d}/running/$WHOOPER_RUN_ID\"\nls '{d}/running' | wc -l | tr -d ' ' >> '{d}/counts'\necho \"$WHOOPER_RUN_ID\" >> '{d}/order'\nsleep {seconds}\nrm \"{d}/running/$WHOOPER_RUN_ID\""
+        "mkdir -p '{d}/running'\ntouch \"{d}/running/$WOOPER_RUN_ID\"\nls '{d}/running' | wc -l | tr -d ' ' >> '{d}/counts'\necho \"$WOOPER_RUN_ID\" >> '{d}/order'\nsleep {seconds}\nrm \"{d}/running/$WOOPER_RUN_ID\""
     )
 }
 
@@ -85,7 +85,7 @@ pub(crate) fn counted(folder: &Path, seconds: f64) -> String {
 pub(crate) fn gated(folder: &Path, gate: &Path) -> String {
     let (d, g) = (folder.display(), gate.display());
     format!(
-        "mkdir -p '{d}/running'\ntouch \"{d}/running/$WHOOPER_RUN_ID\"\nls '{d}/running' | wc -l | tr -d ' ' >> '{d}/counts'\necho \"$WHOOPER_RUN_ID\" >> '{d}/order'\nn=0; while [ ! -e '{g}' ] && [ $n -lt 6000 ]; do sleep 0.1; n=$((n+1)); done\nrm \"{d}/running/$WHOOPER_RUN_ID\""
+        "mkdir -p '{d}/running'\ntouch \"{d}/running/$WOOPER_RUN_ID\"\nls '{d}/running' | wc -l | tr -d ' ' >> '{d}/counts'\necho \"$WOOPER_RUN_ID\" >> '{d}/order'\nn=0; while [ ! -e '{g}' ] && [ $n -lt 6000 ]; do sleep 0.1; n=$((n+1)); done\nrm \"{d}/running/$WOOPER_RUN_ID\""
     )
 }
 
@@ -106,7 +106,7 @@ pub(crate) fn started_reviews(log: &str) -> Vec<String> {
 }
 
 /// The PRs of items/selected.jsonl, in the order select chose them.
-fn selected(w: &Whooper) -> Vec<String> {
+fn selected(w: &Wooper) -> Vec<String> {
     lines(&w.state.join("items/selected.jsonl"))
         .iter()
         .map(|l| {
@@ -117,7 +117,7 @@ fn selected(w: &Whooper) -> Vec<String> {
 }
 
 /// Each review in last-round.json as (PR, outcome), sorted, since reviews run at once end in any order.
-fn outcomes(w: &Whooper) -> Vec<(String, String)> {
+fn outcomes(w: &Wooper) -> Vec<(String, String)> {
     let last = read_json(&w.state.join("last-round.json"));
     let mut all: Vec<(String, String)> = last["reviews"]
         .as_array()
@@ -136,7 +136,7 @@ fn outcomes(w: &Whooper) -> Vec<(String, String)> {
 
 #[test]
 fn a_round_starts_the_next_review_once_a_review_wrote_its_findings_while_its_cleanup_runs() {
-    let w = Whooper::new();
+    let w = Wooper::new();
     let agents = w.root().join("agents");
     let d = agents.display();
     // One review at a time; the first review's teardown waits up to 20 s for the second's agent.
@@ -144,7 +144,7 @@ fn a_round_starts_the_next_review_once_a_review_wrote_its_findings_while_its_cle
         &w,
         &[12, 13],
         1,
-        &format!("mkdir -p '{d}/started'; touch \"{d}/started/$WHOOPER_RUN_ID\""),
+        &format!("mkdir -p '{d}/started'; touch \"{d}/started/$WOOPER_RUN_ID\""),
     );
     w.set_config(
         "[repos.\"sample-org/plain-repo\"]\n",
@@ -180,7 +180,7 @@ fn a_round_starts_the_next_review_once_a_review_wrote_its_findings_while_its_cle
 
 #[test]
 fn a_round_runs_parallel_reviews_at_once_in_the_order_it_chose_them_and_no_more() {
-    let w = Whooper::new();
+    let w = Wooper::new();
     let agents = w.root().join("agents");
     let gate = w.root().join("gate");
     let prs = [12, 13, 14, 15];
@@ -250,7 +250,7 @@ fn a_round_runs_parallel_reviews_at_once_in_the_order_it_chose_them_and_no_more(
     let notices = fs::read_to_string(w.root().join("notifications.log")).unwrap();
     assert_eq!(
         notices
-            .matches("Whooper reviewed sample-org/plain-repo#")
+            .matches("Wooper reviewed sample-org/plain-repo#")
             .count(),
         4
     );
@@ -260,10 +260,10 @@ fn a_round_runs_parallel_reviews_at_once_in_the_order_it_chose_them_and_no_more(
 }
 
 #[test]
-fn a_stop_of_whooper_run_ends_every_review_its_round_runs_before_prompting_times_sigkill() {
+fn a_stop_of_wooper_run_ends_every_review_its_round_runs_before_prompting_times_sigkill() {
     // Each review run ignores TERM, so each review's stop takes the 4 seconds of a SIGKILL; the stops run
     // side by side, so the run still ends within Prompting Time's 5 seconds on a Mac that isn't loaded.
-    let w = Whooper::new();
+    let w = Wooper::new();
     let pids = w.root().join("pids");
     fs::create_dir_all(&pids).unwrap();
     let prs = [12, 13, 14];
@@ -272,7 +272,7 @@ fn a_stop_of_whooper_run_ends_every_review_its_round_runs_before_prompting_times
         &prs,
         3,
         &format!(
-            "echo $$ > '{}/'\"$WHOOPER_RUN_ID\"\ntrap '' TERM\nexec sleep 600",
+            "echo $$ > '{}/'\"$WOOPER_RUN_ID\"\ntrap '' TERM\nexec sleep 600",
             pids.display()
         ),
     );
@@ -299,7 +299,7 @@ fn a_stop_of_whooper_run_ends_every_review_its_round_runs_before_prompting_times
             .map(Vec::len),
         Some(3)
     );
-    // Nothing whooper run started may outlive it, and the review runs' stops run side by side: each
+    // Nothing wooper run started may outlive it, and the review runs' stops run side by side: each
     // waits out proc::TERM_GRACE (4 s) before its SIGKILL, so stops one after another would end the
     // runs at least 4 s apart, and the three at least 8 s apart. How long the whole stop takes is
     // bounded generously, since a loaded Mac stretches it past Prompting Time's 5 seconds.
@@ -355,7 +355,7 @@ fn a_stop_of_whooper_run_ends_every_review_its_round_runs_before_prompting_times
 
 #[test]
 fn a_stopped_round_reports_every_review_it_ran_as_interrupted() {
-    let w = Whooper::new();
+    let w = Wooper::new();
     let pids = w.root().join("pids");
     fs::create_dir_all(&pids).unwrap();
     let prs = [12, 13, 14];
@@ -364,7 +364,7 @@ fn a_stopped_round_reports_every_review_it_ran_as_interrupted() {
         &prs,
         3,
         &format!(
-            "echo $$ > '{}/'\"$WHOOPER_RUN_ID\"\nexec sleep 600",
+            "echo $$ > '{}/'\"$WOOPER_RUN_ID\"\nexec sleep 600",
             pids.display()
         ),
     );
@@ -402,7 +402,7 @@ fn a_stopped_round_reports_every_review_it_ran_as_interrupted() {
 
 #[test]
 fn a_setup_script_that_fails_for_every_review_starts_no_more_reviews_and_lets_running_ones_end() {
-    let w = Whooper::new();
+    let w = Wooper::new();
     let agents = w.root().join("agents");
     let prs = [12, 13, 14];
     fake_prs(&w, &prs, 2, &counted(&agents, 3.0));
@@ -412,7 +412,7 @@ fn a_setup_script_that_fails_for_every_review_starts_no_more_reviews_and_lets_ru
     );
     script(
         &w.config.parent().unwrap().join("setup.sh"),
-        "case \"$WHOOPER_RUN_ID\" in\n  *-12) echo 'Cannot connect to the Docker daemon' >&2; exit 1 ;;\nesac\necho 'Nothing to set up.'",
+        "case \"$WOOPER_RUN_ID\" in\n  *-12) echo 'Cannot connect to the Docker daemon' >&2; exit 1 ;;\nesac\necho 'Nothing to set up.'",
     );
     let out = w.run(&["round"]);
     let text =
@@ -453,7 +453,7 @@ fn a_setup_script_that_fails_for_every_review_starts_no_more_reviews_and_lets_ru
 fn reviews_running_at_once_take_turns_at_the_clones_fetches_and_checkouts() {
     // A git on PATH before the real one runs each fetch, worktree add, worktree remove, and checkout
     // for 0.3 seconds inside a folder only one may hold, and notes any that finds it held.
-    let w = Whooper::new();
+    let w = Wooper::new();
     let agents = w.root().join("agents");
     let prs = [12, 13, 14];
     fake_prs(&w, &prs, 3, &counted(&agents, 0.5));
@@ -500,7 +500,7 @@ fn counts(folder: &Path) -> Vec<usize> {
 
 #[test]
 fn a_round_runs_parallel_reviews_at_once_when_each_is_one_you_asked_for() {
-    let w = Whooper::new();
+    let w = Wooper::new();
     let agents = w.root().join("agents");
     let gate = w.root().join("gate");
     let prs = [12, 13, 14, 15, 16];
@@ -549,7 +549,7 @@ fn a_round_runs_parallel_reviews_at_once_when_each_is_one_you_asked_for() {
 
 #[test]
 fn a_round_runs_at_most_2_reviews_at_once_while_the_load_average_is_above_busy_load_per_cpu() {
-    let w = Whooper::new();
+    let w = Wooper::new();
     let agents = w.root().join("agents");
     let gate = w.root().join("gate");
     fake_prs(&w, &[12, 13, 14], 3, &gated(&agents, &gate));
@@ -608,7 +608,7 @@ fn a_round_runs_at_most_2_reviews_at_once_while_the_load_average_is_above_busy_l
 
 #[test]
 fn an_automatic_fixer_holds_a_review_slot() {
-    let w = Whooper::new();
+    let w = Wooper::new();
     let agents = w.root().join("agents");
     let gate = w.root().join("gate");
     fake_prs(&w, &[12, 13], 1, "");
@@ -636,7 +636,7 @@ case "$PWD" in
     echo fixer >> '{d}/fixers'
     n=0; while [ ! -e '{g}' ] && [ $n -lt 6000 ]; do sleep 0.1; n=$((n+1)); done
     echo '{{"type": "result", "subtype": "success", "result": "Fixed none."}}'; exit 0 ;;
-  */head) echo "$WHOOPER_RUN_ID" >> '{d}/order'; cat "$fakes/result.json" ;;
+  */head) echo "$WOOPER_RUN_ID" >> '{d}/order'; cat "$fakes/result.json" ;;
   *) cat "$fakes/answer.json" ;;
 esac"#
         ),
@@ -684,7 +684,7 @@ esac"#
 
 #[test]
 fn without_a_review_model_a_round_polls_but_starts_no_review_until_settings_set_one() {
-    let w = Whooper::new();
+    let w = Wooper::new();
     let agents = w.root().join("agents");
     fake_prs(&w, &[12], 1, &counted(&agents, 0.0));
     w.set_config("review_model = \"review-model\"\n", "");

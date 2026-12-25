@@ -1,7 +1,7 @@
-//! whooper review: reviews one work item with a run of the agent the config's [jobs] review names, and
+//! wooper review: reviews one work item with a run of the agent the config's [jobs] review names, and
 //! prints the run's directory, <state>/runs/<run-id>/, as soon as it makes it:
 //!
-//!   whooper review <work-item.json> [--as-of <ISO 8601 time with a zone>]
+//!   wooper review <work-item.json> [--as-of <ISO 8601 time with a zone>]
 //!
 //! The PR's repo must have a table in the config. Before the run starts, the review fetches with the
 //! user's login everything the run reads: the head and merge-base commits, checked out as the worktrees
@@ -19,7 +19,7 @@
 //! findings.json must fit schemas/findings.json, but for its dropped list, whose candidates that don't
 //! fit are skipped one by one (submit::dropped_comments), and a run that passes [review] timeout_minutes is
 //! stopped. Once the run ends: its overview is checked (overview.json, or overview.invalid.json with
-//! why when Whooper drops all of it), the review waits for the connections step, and the examples and mutation steps run. Whatever
+//! why when Wooper drops all of it), the review waits for the connections step, and the examples and mutation steps run. Whatever
 //! each step finds, and even if it fails, the review goes on as it would without its file.
 //! When an earlier review of the PR holds drafts the user changed and did not submit, the review
 //! carries them in: the prompt lists them, and once the run ends their text, placed where the agent's
@@ -41,13 +41,13 @@
 //! lock, with work/, goes away. A review killed before then, as when its round stops and the review has
 //! not ended 4 seconds later, leaves its lock, which the next review of the PR takes over and deletes;
 //! its checkout folder, which the next review to take it cleans; and its tmp/ and other scratch folders
-//! and refs, which the next round, or whooper run as it starts, removes (src/clean.rs).
+//! and refs, which the next round, or wooper run as it starts, removes (src/clean.rs).
 //!
 //! While it runs, a watchdog (src/watch.rs) keeps progress.json in the run directory: the step the
 //! review is at, the command that step waits on, and its last activity. A step with no activity for
 //! [review] stall_minutes is marked stalled, with one notification; an agent that stalled waiting on
 //! the model, or whose CLI gave up on the connection, starts again from its prompt once the Mac is
-//! online, at most twice, within the review's time limit. whooper stop stops a review, which then
+//! online, at most twice, within the review's time limit. wooper stop stops a review, which then
 //! fails as stopped by the user and is not retried on its own.
 //!
 //! With [review] sessions above 1, the agent runs that many sessions at once, each in its own folder of
@@ -55,7 +55,7 @@
 //! merge in code, a check session settling each disputed one (src/sessions.rs); the review is still one
 //! of the reviews a round runs at once.
 //!
-//! Reviews of different PRs run side by side, as whooper round runs up to [review] local_parallel at
+//! Reviews of different PRs run side by side, as wooper round runs up to [review] local_parallel at
 //! once, or provider_parallel on a provider: each has its own run directory, checkout folder, lock,
 //! and environment for its setup script. They take turns at the repo's clone for the fetch and
 //! checkouts and for cleaning them, and at most LANGUAGE_SERVERS run the connections step at a time.
@@ -70,7 +70,7 @@ use std::time::Duration;
 use serde_json::{Value, json};
 
 use crate::activity::{Activity, Follow};
-use crate::config::{self, Whooper};
+use crate::config::{self, Wooper};
 use crate::fsx::{self, Exit, Object, Result, read_object, str_of};
 use crate::proc::{self, Ended};
 use crate::status::{NOT_REVIEWED, PROGRESS, STOPPED_BY_USER, failure_cause};
@@ -122,9 +122,9 @@ fn tail(text: &str, n: usize) -> String {
     lines[lines.len().saturating_sub(n)..].join("\n")
 }
 
-/// The file in a failed review's run directory that keeps everything whooper-review printed on its
-/// error output, which whooper-round saves once the review ended (keep_error_output).
-pub const ERROR_LOG: &str = "whooper-review.log";
+/// The file in a failed review's run directory that keeps everything wooper-review printed on its
+/// error output, which wooper-round saves once the review ended (keep_error_output).
+pub const ERROR_LOG: &str = "wooper-review.log";
 
 /// Saves err, all a failed review printed on its error output, as ERROR_LOG in run, and when the
 /// review's failure.json names no log of its own, as for a command that failed without a reason of
@@ -163,7 +163,7 @@ pub fn keep_error_output(run: &Path, err: &str) {
 
 /// What failure.txt says when the review stops at a command that failed, without its own reason.
 const UNEXPECTED: &str =
-    "the review stopped at an unexpected error; see whooper-review's error output";
+    "the review stopped at an unexpected error; see wooper-review's error output";
 
 /// Why the fetch of the PR's commits failed, from what git printed, for failure.txt: base, the branch
 /// or commit the review diffs against, is gone from GitHub, as after its PR merged and GitHub deleted
@@ -249,7 +249,7 @@ fn checked(command: &mut Command) -> Result<String> {
 }
 
 /// The files the PR changes, one path a line, as the setup and teardown scripts get them in
-/// WHOOPER_CHANGED: git diff --name-only between merge_base and head in core, the repo's clone, with
+/// WOOPER_CHANGED: git diff --name-only between merge_base and head in core, the repo's clone, with
 /// those of diff.patch's settings that change which files git lists.
 pub fn changed_files(core: &Path, merge_base: &str, head: &str) -> Result<String> {
     checked(
@@ -403,7 +403,7 @@ pub fn conversation(pr: &Value, as_of: Option<&str>) -> std::result::Result<Valu
     }
     // Whether each review thread is resolved on GitHub, and outdated, by its first comment's ID: today's
     // state even in a replay, since GitHub keeps no history of it. A follow-up shows it with each of
-    // the user's comments, and its node ID, which whooper submit resolves a retracted comment's thread
+    // the user's comments, and its node ID, which wooper submit resolves a retracted comment's thread
     // by. The first 100 threads; one past them reads as unknown.
     let threads: Vec<Value> = pr["reviewThreads"]["nodes"]
         .as_array()
@@ -437,16 +437,16 @@ fn python_iso(text: &str, _: jiff::Timestamp) -> String {
 }
 
 /// Moves an overview the run wrote inside findings.json, which the schema has no room for, to
-/// overview.json, unless the run wrote that file too, and then moves an overview.json that Whooper
+/// overview.json, unless the run wrote that file too, and then moves an overview.json that Wooper
 /// drops whole, as one that cannot be read, is not JSON, or lacks a top-level field, aside to
 /// overview.invalid.json, with why there and on the error output (diff::check_overview). An overview
-/// Whooper keeps stays as the run wrote it; each read leaves out or trims its bad parts again.
+/// Wooper keeps stays as the run wrote it; each read leaves out or trims its bad parts again.
 fn check_overview(run: &Path) -> Result<()> {
     let path = run.join("findings.json");
     if let Some(mut findings) = read_object(&path)
         && let Some(stray) = findings.remove("overview")
     {
-        // findings.json keeps the time the run wrote it, which whooper status gives as the review's end.
+        // findings.json keeps the time the run wrote it, which wooper status gives as the review's end.
         let written = fs::metadata(&path)?.modified()?;
         eevee_os::fs::write_atomic(
             &path,
@@ -463,11 +463,11 @@ fn check_overview(run: &Path) -> Result<()> {
             0o600,
         ) {
             Err(e) if e.kind() == std::io::ErrorKind::AlreadyExists => eprintln!(
-                "whooper-review: discarded the overview in the run's findings.json, since the run also wrote overview.json"
+                "wooper-review: discarded the overview in the run's findings.json, since the run also wrote overview.json"
             ),
             Err(e) => return Err(e.into()),
             Ok(()) => eprintln!(
-                "whooper-review: moved the overview in the run's findings.json to overview.json"
+                "wooper-review: moved the overview in the run's findings.json to overview.json"
             ),
         }
     }
@@ -483,10 +483,10 @@ fn check_overview(run: &Path) -> Result<()> {
                 0o600,
             )?;
             fs::remove_file(run.join("overview.json"))?;
-            eprintln!("whooper-review: dropped the run's overview: {reason}");
+            eprintln!("wooper-review: dropped the run's overview: {reason}");
         }
         crate::diff::Overview::Kept { problems, .. } if !problems.is_empty() => eprintln!(
-            "whooper-review: kept the run's overview but left out or trimmed {}, which whooper show lists as overview_problems",
+            "wooper-review: kept the run's overview but left out or trimmed {}, which wooper show lists as overview_problems",
             fsx::plural(problems.len(), "part", "parts")
         ),
         _ => {}
@@ -526,7 +526,7 @@ fn save_places_patch(run: &Path, head: &Path, merge_base: &str, head_sha: &str) 
     Ok(())
 }
 
-/// Reads KEY=value lines a setup script appended to WHOOPER_SETUP_ENV, as a shell's source would set
+/// Reads KEY=value lines a setup script appended to WOOPER_SETUP_ENV, as a shell's source would set
 /// them: a value in single or double quotes loses its quotes.
 fn setup_env(text: &str) -> Vec<(String, String)> {
     let mut vars = vec![];
@@ -555,7 +555,7 @@ fn setup_env(text: &str) -> Vec<(String, String)> {
 
 /// The review's progress, which its cleanup reads.
 struct Review {
-    whooper: Whooper,
+    wooper: Wooper,
     item: Object,
     item_path: PathBuf,
     repo: config::Repo,
@@ -596,14 +596,14 @@ struct Review {
     looked: Option<Option<String>>,
     /// The checkout folders of the review's sessions beyond the first (src/sessions.rs).
     extras: Vec<Extra>,
-    /// For a review of local work (whooper review-local-work), what stands in for the PR.
+    /// For a review of local work (wooper review-local-work), what stands in for the PR.
     local: Option<Local>,
     /// For a reply check, the earlier run whose review of this same head stands (reply_check_of).
     reply_check: Option<ReplyCheck>,
     /// The provider the review's agent steps run on, when eevee's config names one
     /// (src/review/env_place.rs).
     place: Option<env_place::Place>,
-    /// The environment file the review on a provider set up by while it still says Whooper wrote it
+    /// The environment file the review on a provider set up by while it still says Wooper wrote it
     /// (src/environment_file.rs), which a failed setup names.
     generated_file: Option<PathBuf>,
     /// Whether the repo's setup script ran for the first session, on this Mac.
@@ -716,7 +716,7 @@ fn local_lock(path: &Path, branch: &str) -> String {
 
 /// The ref namespace that keeps a local review's commits in the clone after the review, since only
 /// the user's checkout has them and the asks about the review check them out.
-pub const LOCAL_REFS: &str = "refs/whooper-local";
+pub const LOCAL_REFS: &str = "refs/wooper-local";
 
 /// A session of the review agent beyond the first: its number, its checkout folder, the environment
 /// its setup script got, which its teardown script gets too, and its own work folder.
@@ -755,12 +755,12 @@ fn script_env(
     fs::write(work.join("setup.env"), "")?;
     let shown = |p: &Path| p.display().to_string();
     Ok(vec![
-        ("WHOOPER_RUN_ID".into(), run_id.into()),
-        ("WHOOPER_RUN".into(), shown(folder)),
-        ("WHOOPER_HEAD".into(), shown(head)),
-        ("WHOOPER_BASE".into(), shown(base)),
-        ("WHOOPER_CHANGED".into(), shown(changed)),
-        ("WHOOPER_SETUP_ENV".into(), shown(&work.join("setup.env"))),
+        ("WOOPER_RUN_ID".into(), run_id.into()),
+        ("WOOPER_RUN".into(), shown(folder)),
+        ("WOOPER_HEAD".into(), shown(head)),
+        ("WOOPER_BASE".into(), shown(base)),
+        ("WOOPER_CHANGED".into(), shown(changed)),
+        ("WOOPER_SETUP_ENV".into(), shown(&work.join("setup.env"))),
         ("GOCACHE".into(), shown(go_cache)),
     ])
 }
@@ -773,7 +773,7 @@ fn script_env(
 /// place is the environment each run of the agent gets (src/review/env_place.rs).
 #[allow(clippy::too_many_arguments)]
 fn run_agent(
-    whooper: &Whooper,
+    wooper: &Wooper,
     agent_name: &str,
     seat: &Seat,
     watch: Option<&crate::watch::Watch>,
@@ -814,7 +814,7 @@ fn run_agent(
             return Ok(Ended::TimedOut);
         }
         let ended = agent::run_watched(
-            whooper,
+            wooper,
             agent_name,
             &agent::Job::Review {
                 prompt: &folder.join("prompt.md"),
@@ -839,7 +839,7 @@ fn run_agent(
         match restart {
             Some(why) if ended != Ended::Stopped => {
                 let again = format!("started the review agent again: {}", why.to_lowercase());
-                eprintln!("whooper-review: {again}");
+                eprintln!("wooper-review: {again}");
                 if let Some((activity, prefix)) = activity {
                     activity.line("agent", &format!("{prefix}{again}"));
                 }
@@ -890,10 +890,10 @@ struct CheckFacts {
 
 /// A die: the reason the review stopped, which failure.txt keeps once the run directory exists.
 fn die(message: impl Into<String>) -> Exit {
-    Exit::new(1, format!("whooper-review: {}", message.into()))
+    Exit::new(1, format!("wooper-review: {}", message.into()))
 }
 
-/// whooper review.
+/// wooper review.
 pub fn review(item_path: &Path, as_of: Option<&str>) -> Result<()> {
     // git takes an external diff tool from GIT_EXTERNAL_DIFF and the context lines from GIT_DIFF_OPTS,
     // whatever its config says, so the review and everything it starts go without them.
@@ -901,8 +901,8 @@ pub fn review(item_path: &Path, as_of: Option<&str>) -> Result<()> {
         std::env::remove_var("GIT_EXTERNAL_DIFF");
         std::env::remove_var("GIT_DIFF_OPTS");
     }
-    let whooper = Whooper::load()?;
-    let usage = || die("usage: whooper review <work-item.json> [--as-of <time>]");
+    let wooper = Wooper::load()?;
+    let usage = || die("usage: wooper review <work-item.json> [--as-of <time>]");
     if !item_path.is_file() {
         return Err(usage());
     }
@@ -919,8 +919,8 @@ pub fn review(item_path: &Path, as_of: Option<&str>) -> Result<()> {
     let repo_name = str_of(&item, "repo").unwrap_or("").to_string();
     // A repo without a table, which reviews on a provider take while [review] default_image names an
     // image, gets its table as the review starts on the provider (src/env_init.rs).
-    let repo = match whooper.repo(&repo_name) {
-        Err(_) if config::generates_environments(&whooper.values) => config::Repo {
+    let repo = match wooper.repo(&repo_name) {
+        Err(_) if config::generates_environments(&wooper.values) => config::Repo {
             clone: config::repo_clone(&repo_name),
             setup: None,
             teardown: None,
@@ -969,7 +969,7 @@ pub fn review(item_path: &Path, as_of: Option<&str>) -> Result<()> {
         "{}{suffix}",
         crate::status::run_clock().strftime("%Y%m%dT%H%M%SZ")
     );
-    let state = whooper.state.clone();
+    let state = wooper.state.clone();
     let run = state.join("runs").join(&run_id);
     let lock_dir = state
         .join("locks")
@@ -983,7 +983,7 @@ pub fn review(item_path: &Path, as_of: Option<&str>) -> Result<()> {
     let held = match eevee_os::run_lock::take(
         &state,
         &name.to_string_lossy(),
-        &lock::program("whooper-review"),
+        &lock::program("wooper-review"),
         |_| fs::create_dir(&work),
     ) {
         Ok(held) => held,
@@ -1001,7 +1001,7 @@ pub fn review(item_path: &Path, as_of: Option<&str>) -> Result<()> {
         match crate::rebase::carry_asked(&state, &item) {
             Ok(Some(run)) => {
                 eprintln!(
-                    "whooper-review: {named} {}",
+                    "wooper-review: {named} {}",
                     crate::rebase::still_applies(&run)
                 );
                 println!("{}", run.display());
@@ -1011,13 +1011,13 @@ pub fn review(item_path: &Path, as_of: Option<&str>) -> Result<()> {
             Ok(None) => {}
             // A check that fails reviews the head, as before the check.
             Err(e) => eprintln!(
-                "whooper-review: couldn't tell whether {named} only rebased, so it reviews it: {}",
+                "wooper-review: couldn't tell whether {named} only rebased, so it reviews it: {}",
                 e.message
             ),
         }
     }
     let mut review = Review {
-        whooper,
+        wooper,
         item,
         item_path: item_path.to_path_buf(),
         repo,
@@ -1055,13 +1055,13 @@ pub fn review(item_path: &Path, as_of: Option<&str>) -> Result<()> {
 }
 
 impl Review {
-    /// For a review whose setup on a provider failed with an environment file Whooper wrote, what
+    /// For a review whose setup on a provider failed with an environment file Wooper wrote, what
     /// its failure says of the file.
     fn generated_note(&self) -> Option<String> {
         let path = self.generated_file.as_ref()?;
         matches!(self.step.as_str(), "provider" | "setup").then(|| {
             format!(
-                "Whooper generated the environment file it set up by, {}, from the repo's lockfiles: check its image, setup, and hosts, then delete its \"generated\" key",
+                "Wooper generated the environment file it set up by, {}, from the repo's lockfiles: check its image, setup, and hosts, then delete its \"generated\" key",
                 path.display()
             )
         })
@@ -1095,8 +1095,8 @@ impl Review {
 
     /// What a watchdog of the review is set up with: its progress file, and whether it notifies of a
     /// stall, as the review's own does and a session's does not.
-    /// Where the approvals of the review's agent wait (src/answer.rs), in Whooper's state, and the
-    /// review as their confirmation names it: "Whooper review: owner/repo#12", or owner/repo and the
+    /// Where the approvals of the review's agent wait (src/answer.rs), in Wooper's state, and the
+    /// review as their confirmation names it: "Wooper review: owner/repo#12", or owner/repo and the
     /// branch of local work.
     fn approvals(&self) -> crate::answer::Place {
         let repo = str_of(&self.item, "repo").unwrap_or_default();
@@ -1105,10 +1105,10 @@ impl Review {
             None => format!("{repo}#{}", self.item["pr"]),
         };
         crate::answer::Place::new(
-            &self.whooper.state,
+            &self.wooper.state,
             &self.run_id,
-            format!("Whooper review: {review}"),
-            "whooper-review",
+            format!("Wooper review: {review}"),
+            "wooper-review",
         )
     }
 
@@ -1116,10 +1116,10 @@ impl Review {
         crate::watch::Setup {
             file,
             settings: crate::watch::Settings {
-                stall: Duration::from_secs_f64(self.whooper.limits.review_stall * 60.0),
+                stall: Duration::from_secs_f64(self.wooper.limits.review_stall * 60.0),
             },
             notice: crate::watch::Notice {
-                title: "Whooper: review stalled".into(),
+                title: "Wooper: review stalled".into(),
                 name: match &self.local {
                     Some(local) => format!(
                         "{} {}",
@@ -1137,10 +1137,10 @@ impl Review {
                     ),
                 },
             },
-            notify: if notify { self.whooper.notify() } else { None },
+            notify: if notify { self.wooper.notify() } else { None },
             hosts: vec![
                 "api.github.com".into(),
-                agent::host(&self.whooper.agent("review")).into(),
+                agent::host(&self.wooper.agent("review")).into(),
             ],
         }
     }
@@ -1169,7 +1169,7 @@ impl Review {
         self.act(|a| a.start("setup"));
         self.step_log = Some(folder.join("setup.log"));
         if let Some(checkout) = checkout {
-            if crate::cleanups::run_pending(&self.whooper, checkout) {
+            if crate::cleanups::run_pending(&self.wooper, checkout) {
                 self.note(
                     "setup",
                     "ran the teardown script an earlier review of this checkout folder left pending",
@@ -1299,7 +1299,7 @@ impl Review {
         }
         match &self.local {
             Some(local) => local.skips(step),
-            None => self.whooper.limits.review_skip.iter().any(|s| s == step),
+            None => self.wooper.limits.review_skip.iter().any(|s| s == step),
         }
     }
 
@@ -1338,9 +1338,9 @@ impl Review {
         }
     }
 
-    /// Prints text as whooper-review's, and adds it to step's lines.
+    /// Prints text as wooper-review's, and adds it to step's lines.
     fn note(&self, step: &str, text: &str) {
-        eprintln!("whooper-review: {text}");
+        eprintln!("wooper-review: {text}");
         self.act(|a| a.line(step, text));
     }
 
@@ -1380,7 +1380,7 @@ impl Review {
         }
     }
 
-    /// whooper step <name> on folder, the run directory or a session's folder, which saves one file
+    /// wooper step <name> on folder, the run directory or a session's folder, which saves one file
     /// for the review screen and stops at a time limit of its own, the test-gaps step's [review]
     /// test_gaps_minutes, with the run's environment, since a step may run the PR's tests.
     fn step_command(&self, name: &str, folder: &Path) -> Result<Command> {
@@ -1391,10 +1391,7 @@ impl Review {
             .envs([scratch(folder)])
             .stdout(to_stderr());
         if name == "test-gaps" {
-            command.arg(format!(
-                "--seconds={}",
-                self.whooper.limits.test_gaps * 60.0
-            ));
+            command.arg(format!("--seconds={}", self.wooper.limits.test_gaps * 60.0));
         }
         Ok(command)
     }
@@ -1447,7 +1444,7 @@ impl Review {
     /// sandbox_stopped, its line starting with label (run_step_in).
     fn sandbox_stopped_as(&self, step: &str, probe: bool, label: &str) -> Option<(bool, String)> {
         let place = self.place.as_ref()?;
-        let (opened, during) = place.recover(&self.whooper.agent("review"), probe)?;
+        let (opened, during) = place.recover(&self.wooper.agent("review"), probe)?;
         let during = during.unwrap_or_else(|| step.to_string());
         self.note(
             step,
@@ -1492,7 +1489,7 @@ impl Review {
     /// provider, where the step makes its environment with eevee's CoreWeave provider and runs the
     /// PR's code there rather than here.
     fn seal_step(&self, command: &mut Command) {
-        agent::github::seal(command, &self.whooper, None);
+        agent::github::seal(command, &self.wooper, None);
         if self.place.is_some()
             && let Some(key) = std::env::var_os(agent::github::FORGE_KEY)
         {
@@ -1515,7 +1512,7 @@ impl Review {
             .envs(self.step_place("connections", &self.run)?)
             .stdin(Stdio::null());
         self.seal_step(&mut command);
-        let state = self.whooper.state.clone();
+        let state = self.wooper.state.clone();
         let cancel = std::sync::Arc::new(std::sync::atomic::AtomicBool::new(false));
         let stop = cancel.clone();
         let exclude = self.watch.as_ref().map(|w| w.excluder());
@@ -1525,7 +1522,7 @@ impl Review {
         let thread = std::thread::spawn(move || {
             // A step stopped before it ended fails with the review, which says so (fail_open).
             let failed = |why: &str| {
-                eprintln!("whooper-review: {why}");
+                eprintln!("wooper-review: {why}");
                 if let Some(a) = &activity {
                     a.line("connections", why);
                     a.fail("connections", Some("no connections.json".into()));
@@ -1623,7 +1620,7 @@ impl Review {
             use std::sync::atomic::Ordering::SeqCst;
             let stopped = || stop.load(SeqCst) || signals::stopping();
             let failed = |why: &str| {
-                eprintln!("whooper-review: {why}");
+                eprintln!("wooper-review: {why}");
                 if let Some(a) = &activity {
                     a.line(name, why);
                     a.fail(name, Some("no test_gaps.json".into()));
@@ -1672,7 +1669,7 @@ impl Review {
                         Some(_) => "the test-gaps step failed, so the review has no test_gaps.json",
                     };
                     failed(why);
-                    let instead = json!({"measured": false, "reason": format!("Whooper measured nothing: {why}."),
+                    let instead = json!({"measured": false, "reason": format!("Wooper measured nothing: {why}."),
                         "tool": "", "lines": [], "summary": {"changed_lines": 0, "run": 0, "not_run": 0}, "limits": []});
                     (fsx::pretty(&instead), vec![])
                 }
@@ -1683,7 +1680,7 @@ impl Review {
             for at in keep {
                 if let Err(e) = eevee_os::fs::write_atomic(&at, text.as_bytes(), 0o600) {
                     eprintln!(
-                        "whooper-review: couldn't copy test_gaps.json to {}: {e}",
+                        "wooper-review: couldn't copy test_gaps.json to {}: {e}",
                         at.display()
                     );
                 }
@@ -1695,13 +1692,13 @@ impl Review {
                 match put.put("test_gaps.json", text.as_bytes()) {
                     Ok(true) => {
                         eprintln!(
-                            "whooper-review: test_gaps.json is in the agent's run directory on the provider"
+                            "wooper-review: test_gaps.json is in the agent's run directory on the provider"
                         );
                         return;
                     }
                     Ok(false) => std::thread::sleep(Duration::from_secs(2)),
                     Err(e) => {
-                        eprintln!("whooper-review: {e}, so the agent goes on without it");
+                        eprintln!("wooper-review: {e}, so the agent goes on without it");
                         return;
                     }
                 }
@@ -1736,7 +1733,7 @@ impl Review {
     fn go(&mut self, as_of: Option<&str>) -> Result<()> {
         // Two reviews a round starts at once, of PRs with one number in two repos, would take the same run
         // ID; the second takes the next free second's.
-        let runs = self.whooper.state.join("runs");
+        let runs = self.wooper.state.join("runs");
         fs::create_dir_all(&runs)?;
         let mut at = crate::status::run_clock();
         while let Err(e) = fs::create_dir(&self.run) {
@@ -1765,7 +1762,7 @@ impl Review {
         // which Rerun review, Skip, and select read; the full run.json replaces it once prepared.
         let mut ran = self.item.clone();
         ran.insert("run_id".into(), json!(self.run_id));
-        ran.insert("agent".into(), json!(self.whooper.agent("review")));
+        ran.insert("agent".into(), json!(self.wooper.agent("review")));
         fs::write(
             run.join("run.json"),
             fsx::pretty(&Value::Object(ran)) + "\n",
@@ -1773,14 +1770,14 @@ impl Review {
         fs::write(self.lock.join("run_id"), format!("{}\n", self.run_id))?;
         fs::create_dir_all(run.join("tmp"))?;
         self.has_run = true;
-        // whooper round reads why a review that fails stopped from its run directory.
+        // wooper round reads why a review that fails stopped from its run directory.
         println!("{}", run.display());
         let watch = crate::watch::Watch::start(self.watch_setup(run.join(PROGRESS), true));
         // What the review and its agent write in the run directory, such as setup.log and log.md.
         watch.watch_files(vec![run.clone(), run.join("tmp")]);
         self.watch = Some(watch);
         self.activity = Some(std::sync::Arc::new(Activity::new(&run)));
-        let state = self.whooper.state.clone();
+        let state = self.wooper.state.clone();
         // Local work has no PR record: no round selects it, retries it, or reviews it again.
         if self.local.is_none() {
             write_record(&state, &self.item, "running")?;
@@ -1794,12 +1791,12 @@ impl Review {
         let repo_name = str_of(&self.item, "repo").unwrap_or("").to_string();
         // A repo whose table names no environment file gets one now, and its table if it has none,
         // which the review's log, run.json, and the review's page say.
-        let generates = config::generates_environments(&self.whooper.values);
-        let generated = crate::env_init::ensure(&self.whooper, &repo_name)
-            .map_err(|e| die(e.message.trim_start_matches("whooper: ")))?;
+        let generates = config::generates_environments(&self.wooper.values);
+        let generated = crate::env_init::ensure(&self.wooper, &repo_name)
+            .map_err(|e| die(e.message.trim_start_matches("wooper: ")))?;
         if let Some(generated) = &generated {
             let note = generated.note();
-            eprintln!("whooper-review: {note}");
+            eprintln!("wooper-review: {note}");
             let mut ran = read_object(&run.join("run.json")).unwrap_or_default();
             ran.insert(
                 GENERATED.into(),
@@ -1813,26 +1810,26 @@ impl Review {
         // The config names the file now, whether this review or another review of the repo, which
         // held the lock first, wrote it.
         if generates && self.repo.environment.is_none() {
-            self.whooper = Whooper::load()?;
-            self.repo = self.whooper.repo(&repo_name)?;
+            self.wooper = Wooper::load()?;
+            self.repo = self.wooper.repo(&repo_name)?;
         }
         if let Some(chosen) = self
-            .whooper
+            .wooper
             .review_place(&repo_name, &self.repo)
-            .map_err(|e| die(e.message.trim_start_matches("whooper: ")))?
+            .map_err(|e| die(e.message.trim_start_matches("wooper: ")))?
         {
             self.generated_file = chosen
                 .environment
                 .generated
                 .then(|| chosen.environment.path.clone());
-            let agent = self.whooper.agent("review");
+            let agent = self.wooper.agent("review");
             env_place::check_level(
                 &agent,
-                self.whooper.review_level(&agent),
+                self.wooper.review_level(&agent),
                 &chosen.provider.name,
                 "review",
             )?;
-            let limit = Duration::from_secs_f64(self.whooper.limits.review * 60.0);
+            let limit = Duration::from_secs_f64(self.wooper.limits.review * 60.0);
             if let (Some(watch), Some(program)) = (&self.watch, chosen.provider.command.first()) {
                 watch.on_provider(&chosen.provider.name, program);
             }
@@ -1846,12 +1843,10 @@ impl Review {
                 &work,
                 limit,
             )?;
-            place.set_test_gaps(Duration::from_secs_f64(
-                self.whooper.limits.test_gaps * 60.0,
-            ));
+            place.set_test_gaps(Duration::from_secs_f64(self.wooper.limits.test_gaps * 60.0));
             // Its sandbox stays for its follow-ups once it ends (src/kept.rs).
             place.set_keep(env_place::Keep {
-                minutes: self.whooper.limits.sandbox_keep,
+                minutes: self.wooper.limits.sandbox_keep,
                 repo: repo_name.clone(),
                 pr: self
                     .item
@@ -1917,8 +1912,8 @@ impl Review {
                 None => fetch.args(["fetch", "--quiet", "--no-write-fetch-head", "origin"]),
             };
             let fetched = fetch
-                .arg(format!("{head_sha}:refs/whooper/{}/head", self.run_id))
-                .arg(format!("{base_source}:refs/whooper/{}/base", self.run_id))
+                .arg(format!("{head_sha}:refs/wooper/{}/head", self.run_id))
+                .arg(format!("{base_source}:refs/wooper/{}/base", self.run_id))
                 .stdin(Stdio::null())
                 .stderr(fs::File::create(&log)?)
                 .status_locked()?;
@@ -1937,7 +1932,7 @@ impl Review {
             self.failure_detail = Some(("fetch.log".into(), tail(&printed, TAIL_LINES)));
             return Err(Exit::new(
                 proc::code(fetched),
-                format!("whooper-review: {}", fetch_failure(&printed, &base_source)),
+                format!("wooper-review: {}", fetch_failure(&printed, &base_source)),
             ));
         };
         if printed.trim().is_empty() {
@@ -1952,8 +1947,8 @@ impl Review {
         self.keep_pin_when_parent_was_rewritten(&core)?;
         let merge_base = checked(git(&core).args([
             "merge-base",
-            &format!("refs/whooper/{}/head", self.run_id),
-            &format!("refs/whooper/{}/base", self.run_id),
+            &format!("refs/wooper/{}/head", self.run_id),
+            &format!("refs/wooper/{}/base", self.run_id),
         ]))?
         .trim()
         .to_string();
@@ -1980,7 +1975,7 @@ impl Review {
         // A reply check judges replies in one session.
         // A review on a provider runs one session, in an environment of its own.
         let sessions = match (&self.reply_check, &self.place) {
-            (None, None) => self.whooper.limits.sessions,
+            (None, None) => self.wooper.limits.sessions,
             _ => 1,
         };
         for n in 2..=sessions {
@@ -2000,7 +1995,7 @@ impl Review {
         let earlier = crate::rereview::earlier_review(&state, &self.item, &self.run_id);
         let reviewed_base = earlier.as_ref().and_then(|e| e.merge_base.as_deref());
         // A follow-up's change since the PR's newest review, while the clone is this review's.
-        let base_at = format!("refs/whooper/{}/base", self.run_id);
+        let base_at = format!("refs/wooper/{}/base", self.run_id);
         let follow_up = self
             .item
             .get("follow_up")
@@ -2086,8 +2081,8 @@ impl Review {
         fs::write(run.join("diff.patch"), patch)?;
         let changed = changed_files(&core, &merge_base, &head_sha)?;
         let skills =
-            crate::skills::select(&self.whooper.values, &changed.lines().collect::<Vec<_>>());
-        let agent_name = self.whooper.agent("review");
+            crate::skills::select(&self.wooper.values, &changed.lines().collect::<Vec<_>>());
+        let agent_name = self.wooper.agent("review");
         let mut ran = self.item.clone();
         ran.insert("run_id".into(), json!(self.run_id));
         ran.insert("merge_base".into(), json!(merge_base));
@@ -2102,7 +2097,7 @@ impl Review {
         }
         // Every skill the review can load, linked into the run, with a content hash and the source
         // (local or the repository's commit) of each, so a finding traces to the skill text behind it.
-        let sources = crate::skill_source::prepare(&self.whooper.values, &run, &skills.all())?;
+        let sources = crate::skill_source::prepare(&self.wooper.values, &run, &skills.all())?;
         ran.insert(
             "skills".into(),
             Value::Object(skill_hashes(&run.join(crate::skill_source::FOLDER))?),
@@ -2110,7 +2105,7 @@ impl Review {
         ran.insert(crate::skill_source::RECORD.into(), Value::Object(sources));
         // The skills this review loads, which the asks about it load too.
         ran.insert(crate::skills::RECORD.into(), json!(skills.all()));
-        // What a review on a provider recorded of its place so far, for whooper clean, and of the
+        // What a review on a provider recorded of its place so far, for wooper clean, and of the
         // environment file it wrote.
         let before = read_object(&run.join("run.json")).unwrap_or_default();
         for key in ["place", GENERATED] {
@@ -2161,7 +2156,7 @@ impl Review {
                     match conversation(&result["data"]["repository"]["pullRequest"], as_of) {
                         Ok(c) => Some(c),
                         Err(e) => {
-                            eprintln!("whooper: {e}");
+                            eprintln!("wooper: {e}");
                             None
                         }
                     }
@@ -2177,7 +2172,7 @@ impl Review {
                 }
                 None => {
                     eprintln!(
-                        "whooper-review: the GitHub fetch failed, so the run has no github.json"
+                        "wooper-review: the GitHub fetch failed, so the run has no github.json"
                     );
                     false
                 }
@@ -2188,7 +2183,7 @@ impl Review {
                     crate::details::save(&run, &mut details, crate::description::Images::Download)?
                 }
                 Err(why) => eprintln!(
-                    "whooper-review: couldn't read the PR's details for the page, so the run has no {}: {why}",
+                    "wooper-review: couldn't read the PR's details for the page, so the run has no {}: {why}",
                     crate::details::FILE
                 ),
             }
@@ -2200,7 +2195,7 @@ impl Review {
             };
             for why in crate::stack::save_all(&[target], 1)? {
                 eprintln!(
-                    "whooper-review: couldn't read the PR's stack for the page, so the run has no {}: {why}",
+                    "wooper-review: couldn't read the PR's stack for the page, so the run has no {}: {why}",
                     crate::stack::FILE
                 );
             }
@@ -2209,8 +2204,8 @@ impl Review {
         };
         // The comments and review messages a follow-up checks, every round's, with their threads'
         // replies from github.json, and which an earlier follow-up settled.
-        let bots = crate::config::review_bots(&self.whooper.values);
-        let login = self.whooper.login.as_str();
+        let bots = crate::config::review_bots(&self.wooper.values);
+        let login = self.wooper.login.as_str();
         let follow_up_saved = match follow_up {
             Some((since, changed))
                 if crate::follow_up::save(
@@ -2221,13 +2216,13 @@ impl Review {
             }
             Some(_) if self.local.is_some() => {
                 eprintln!(
-                    "whooper-review: couldn't read the findings.json of the local review this follows up on, so the prompt shows no earlier findings"
+                    "wooper-review: couldn't read the findings.json of the local review this follows up on, so the prompt shows no earlier findings"
                 );
                 false
             }
             Some(_) => {
                 eprintln!(
-                    "whooper-review: couldn't read the submit.json of the review this follows up on, so the prompt shows no posted comments"
+                    "wooper-review: couldn't read the submit.json of the review this follows up on, so the prompt shows no posted comments"
                 );
                 false
             }
@@ -2235,7 +2230,7 @@ impl Review {
         };
         let carried = match &self.carry {
             Some(carry) => prompt::review_carried(
-                &self.whooper,
+                &self.wooper,
                 carry,
                 &merge_base,
                 self.place
@@ -2246,9 +2241,9 @@ impl Review {
         };
 
         // The setup script gets the run's paths and changed files, may append KEY=value lines for the
-        // run's environment to WHOOPER_SETUP_ENV, and prints what the run can use for the prompt.
+        // run's environment to WOOPER_SETUP_ENV, and prints what the run can use for the prompt.
         fs::write(work.join("changed.txt"), changed)?;
-        let go_cache = self.whooper.go_cache();
+        let go_cache = self.wooper.go_cache();
         fs::create_dir_all(&go_cache)?;
         let changed = work.join("changed.txt");
         self.env = script_env(&self.run_id, &run, &head, &base, &work, &changed, &go_cache)?;
@@ -2325,7 +2320,7 @@ impl Review {
                         // why; one that ran out of that time ends the review as a setup would.
                         Err(e) if !signals::stopping() && place.setup_time_left() => {
                             let reason =
-                                e.message.trim_start_matches("whooper-review: ").to_string();
+                                e.message.trim_start_matches("wooper-review: ").to_string();
                             self.note(
                                 "setup",
                                 &format!(
@@ -2487,7 +2482,7 @@ impl Review {
             for seat in &mut seats {
                 // The agent of each session writes in its own folder.
                 seat.env
-                    .push(("WHOOPER_RUN".into(), seat.folder.display().to_string()));
+                    .push(("WOOPER_RUN".into(), seat.folder.display().to_string()));
             }
         }
 
@@ -2498,7 +2493,7 @@ impl Review {
             ""
         };
         let review_prompt = prompt::review(
-            &self.whooper,
+            &self.wooper,
             &repo,
             &agent_name,
             &skills,
@@ -2526,18 +2521,18 @@ impl Review {
             let gaps = if gaps_beside {
                 prompt::review_gaps_beside(
                     &folder.join("test_gaps.json"),
-                    self.whooper.limits.test_gaps * 60.0,
+                    self.wooper.limits.test_gaps * 60.0,
                     self.place.is_none() && seat.head == head,
                 )
             } else if gaps_saved {
                 format!(
-                    "\n- test_gaps.json: {}, the changed Go, JavaScript, and TypeScript lines no test ran, which Whooper measured before this run started",
+                    "\n- test_gaps.json: {}, the changed Go, JavaScript, and TypeScript lines no test ran, which Wooper measured before this run started",
                     folder.join("test_gaps.json").display()
                 )
             } else {
                 String::new()
             };
-            // The stack Whooper saved above, when the PR is in one, for the overview's stack_labels.
+            // The stack Wooper saved above, when the PR is in one, for the overview's stack_labels.
             let stack_map = match crate::stack::size(folder) {
                 n if n > 1 => format!(
                     "\n- {}: {}, the {n} pull requests of this PR's stack, bottom first, as the walkthrough's stack map shows them",
@@ -2567,7 +2562,7 @@ impl Review {
                     .as_ref()
                     .map(|c| (c.earlier.as_path(), c.posted));
                 prompt::review_follow_up(
-                    &self.whooper,
+                    &self.wooper,
                     folder,
                     reply_check,
                     !incremental.is_empty(),
@@ -2579,14 +2574,14 @@ impl Review {
                 Some(_) => what.clone(),
                 None => format!(
                     "- Pull request: https://github.com/{repo}/pull/{pr}, base {base_ref}. Why it is {}'s work: {}{forced}",
-                    self.whooper.login,
+                    self.wooper.login,
                     str_of(&self.item, "reason").unwrap_or(""),
                 ),
             };
             let stack = match &self.local {
                 Some(_) => String::new(),
                 None => prompt::review_stack(
-                    &self.whooper,
+                    &self.wooper,
                     &agent_name,
                     folder,
                     &repo,
@@ -2620,7 +2615,7 @@ impl Review {
                 .collect();
             self.start_test_gaps(sessions, put.flatten(), opening)?;
         }
-        let minutes = self.whooper.limits.review;
+        let minutes = self.wooper.limits.review;
         // On a provider the setup and the agent share the review's time limit.
         let deadline = match &self.place {
             Some(place) => place.deadline(),
@@ -2653,7 +2648,7 @@ impl Review {
             }
             let seat = &seats[0];
             vec![run_agent(
-                &self.whooper,
+                &self.wooper,
                 &agent_name,
                 seat,
                 self.watch.as_ref(),
@@ -2676,7 +2671,7 @@ impl Review {
                 );
                 watch.watch_files(files);
             }
-            let (whooper, agent_name, approvals) = (&self.whooper, agent_name.as_str(), &approvals);
+            let (wooper, agent_name, approvals) = (&self.wooper, agent_name.as_str(), &approvals);
             let watches: Vec<crate::watch::Setup> = seats
                 .iter()
                 .map(|s| self.watch_setup(s.folder.join(PROGRESS), false))
@@ -2692,7 +2687,7 @@ impl Review {
                             watch.phase("agent", true);
                             let prefix = format!("Session {}: ", seat.n);
                             let ended = run_agent(
-                                whooper,
+                                wooper,
                                 agent_name,
                                 seat,
                                 Some(&watch),
@@ -2704,7 +2699,7 @@ impl Review {
                             );
                             if let Ok(e) = &ended {
                                 eprintln!(
-                                    "whooper-review: session {} of the review ended: {e:?}",
+                                    "wooper-review: session {} of the review ended: {e:?}",
                                     seat.n
                                 );
                             }
@@ -2716,7 +2711,7 @@ impl Review {
                     .into_iter()
                     .map(|t| {
                         t.join().unwrap_or_else(|_| {
-                            Err(Exit::new(1, "whooper-review: a session's thread crashed"))
+                            Err(Exit::new(1, "wooper-review: a session's thread crashed"))
                         })
                     })
                     .collect()
@@ -2742,7 +2737,7 @@ impl Review {
                     let activity = (self.activity.as_ref())
                         .filter(|_| again.as_ref().is_none_or(agent::live_on_provider));
                     *ended = run_agent(
-                        &self.whooper,
+                        &self.wooper,
                         &agent_name,
                         &seats[0],
                         self.watch.as_ref(),
@@ -2778,7 +2773,7 @@ impl Review {
         // The test-gaps step ends before the copy from it replaces what the run left, and before the
         // examples, the checks, and mutation, which change the head's worktree or test_gaps.json.
         self.wait_test_gaps();
-        // Only Whooper's own steps fill test_gaps.json and examples.json: the test-gaps step's copy
+        // Only Wooper's own steps fill test_gaps.json and examples.json: the test-gaps step's copy
         // replaces the first, and the examples the run chose move to examples.request.json.
         let _ = remove_any(&run.join("test_gaps.json"));
         if work.join("test_gaps.json").exists() {
@@ -2801,11 +2796,11 @@ impl Review {
             // Checked as soon as the run ends, even one past its time limit, so an overview in
             // findings.json cannot fail the findings' check below.
             if let Err(e) = check_overview(folder) {
-                eprintln!("whooper-review: the overview check failed: {}", e.message);
+                eprintln!("wooper-review: the overview check failed: {}", e.message);
             } else if let Err(e) = save_places_patch(folder, &seat.head, &merge_base, &head_sha) {
                 // git's own error output, passed on, says why it failed.
                 eprintln!(
-                    "whooper-review: saved no places.patch, so the page shows each place's lines from diff.patch{}",
+                    "wooper-review: saved no places.patch, so the page shows each place's lines from diff.patch{}",
                     if e.message.is_empty() {
                         String::new()
                     } else {
@@ -2884,7 +2879,7 @@ impl Review {
         };
         if let Err(e) = fits {
             eprintln!(
-                "whooper: {} does not fit {}: {e}",
+                "wooper: {} does not fit {}: {e}",
                 findings.display(),
                 schema_path.display()
             );
@@ -2897,12 +2892,12 @@ impl Review {
             keep_unposted(check, &run)?;
         }
         let written = fsx::read_json(&findings);
-        // A left-out candidate that breaks the schema is skipped, not a failed run; whooper show lists
+        // A left-out candidate that breaks the schema is skipped, not a failed run; wooper show lists
         // each as dropped_problems.
         let (_, problems) = crate::submit::dropped_comments(written.as_ref().unwrap());
         for p in &problems {
             eprintln!(
-                "whooper-review: skipped the left-out comment at {}: {}",
+                "wooper-review: skipped the left-out comment at {}: {}",
                 p["at"].as_str().unwrap_or_default(),
                 p["reason"].as_str().unwrap_or_default()
             );
@@ -2911,7 +2906,7 @@ impl Review {
             match crate::carried::finish(carry, &run, written.as_ref().unwrap()) {
                 Ok(n) => {
                     eprintln!(
-                        "whooper-review: carried in {} from review {}",
+                        "wooper-review: carried in {} from review {}",
                         fsx::plural(n, "draft comment", "draft comments"),
                         fsx::name_of(&carry.source)
                     );
@@ -2920,25 +2915,25 @@ impl Review {
                     match crate::fixes::carry(&clone, &run, &carry.source) {
                         Ok(0) => {}
                         Ok(n) => eprintln!(
-                            "whooper-review: carried in {} from review {}",
+                            "wooper-review: carried in {} from review {}",
                             fsx::plural(n, "fix", "fixes"),
                             fsx::name_of(&carry.source)
                         ),
                         Err(e) => eprintln!(
-                            "whooper-review: couldn't carry the fixes of review {}: {}",
+                            "wooper-review: couldn't carry the fixes of review {}: {}",
                             fsx::name_of(&carry.source),
                             e.message
                         ),
                     }
                 }
                 Err(e) => eprintln!(
-                    "whooper-review: couldn't save the drafts carried from review {}: {e}",
+                    "wooper-review: couldn't save the drafts carried from review {}: {e}",
                     fsx::name_of(&carry.source)
                 ),
             }
         }
         if !run.join("log.md").is_file() {
-            eprintln!("whooper-review: the run wrote no log.md");
+            eprintln!("wooper-review: the run wrote no log.md");
         }
         if self.local.is_some() {
             return Ok(());
@@ -2976,11 +2971,11 @@ impl Review {
             mark_new_commits(&state, &item, &head_now)?;
             if crate::request::runs_once(&item) {
                 eprintln!(
-                    "whooper-review: the PR's head is now {head_now}; it was requested to run once, so nothing reviews the new commits"
+                    "wooper-review: the PR's head is now {head_now}; it was requested to run once, so nothing reviews the new commits"
                 );
             } else {
                 eprintln!(
-                    "whooper-review: the PR's head is now {head_now}; the next round reviews the new commits"
+                    "wooper-review: the PR's head is now {head_now}; the next round reviews the new commits"
                 );
             }
         }
@@ -3002,8 +2997,8 @@ impl Review {
         else {
             return Ok(());
         };
-        let head = format!("refs/whooper/{}/head", self.run_id);
-        let base = format!("refs/whooper/{}/base", self.run_id);
+        let head = format!("refs/wooper/{}/head", self.run_id);
+        let base = format!("refs/wooper/{}/base", self.run_id);
         let has = |commit: &str| {
             git(core)
                 .args(["merge-base", "--is-ancestor", commit, &head])
@@ -3026,7 +3021,7 @@ impl Review {
             change.insert("kept_pin".into(), json!(true));
         }
         eprintln!(
-            "whooper-review: the parent's new head isn't in the PR's history yet, so the review diffs from its head when queued, {}",
+            "wooper-review: the parent's new head isn't in the PR's history yet, so the review diffs from its head when queued, {}",
             &pinned[..pinned.len().min(7)]
         );
         Ok(())
@@ -3046,12 +3041,12 @@ impl Review {
             }
             let generated = self.generated_note();
             if let Some(note) = &generated {
-                eprintln!("whooper-review: {note}");
+                eprintln!("wooper-review: {note}");
             }
             // The steps still running end as failed, with the first line of why.
             let why = match e.message.lines().next() {
                 _ if e.code == 130 => "stopped",
-                Some(line) if !line.is_empty() => line.trim_start_matches("whooper-review: "),
+                Some(line) if !line.is_empty() => line.trim_start_matches("wooper-review: "),
                 _ => "failed",
             };
             self.act(|a| a.fail_open(why));
@@ -3072,7 +3067,7 @@ impl Review {
             // for a later round, on the recheck list, its record's failures as they were, with
             // waiting.json written after the list, so its row reads no rerun the user queued.
             if e.code == env_place::QUOTA && self.local.is_none() {
-                let state = &self.whooper.state;
+                let state = &self.wooper.state;
                 let _ = write_record(state, &self.item, "waiting");
                 if !crate::intent::parked(
                     state,
@@ -3098,7 +3093,7 @@ impl Review {
                     .to_string()
             } else if e.code == 130 {
                 "the review was interrupted".to_string()
-            } else if let Some(reason) = e.message.strip_prefix("whooper-review: ") {
+            } else if let Some(reason) = e.message.strip_prefix("wooper-review: ") {
                 reason.to_string()
             } else {
                 UNEXPECTED.to_string()
@@ -3122,18 +3117,18 @@ impl Review {
             }
             // A local review has no PR record, and no round retries it.
             if this.local.is_none() {
-                let _ = write_record(&this.whooper.state, &this.item, "failed");
+                let _ = write_record(&this.wooper.state, &this.item, "failed");
             }
             // A review the user parked is not retried; any other PR's, one the user stopped too, goes
             // on the recheck list. A local review has no PR to park or retry.
             if this.local.is_none()
                 && !crate::intent::parked(
-                    &this.whooper.state,
+                    &this.wooper.state,
                     str_of(&this.item, "repo").unwrap_or_default(),
                     this.item.get("pr").and_then(Value::as_i64).unwrap_or(0),
                 )
             {
-                let _ = list_failed(&this.whooper.state, &this.item);
+                let _ = list_failed(&this.wooper.state, &this.item);
             }
             this.finish();
             return Err(Exit::new(e.code, ""));
@@ -3146,10 +3141,10 @@ impl Review {
         // starts no other review in its place before the fix agent's ask began.
         let fixes = this.done.then(|| this.wants_fixes()).flatten();
         if fixes.is_some()
-            && let Err(e) = crate::fixing::hold(&this.whooper.state, &this.run_id)
+            && let Err(e) = crate::fixing::hold(&this.wooper.state, &this.run_id)
         {
             eprintln!(
-                "whooper-review: couldn't hold a slot for the fix agent: {}",
+                "wooper-review: couldn't hold a slot for the fix agent: {}",
                 e.message
             );
         }
@@ -3161,7 +3156,7 @@ impl Review {
             && this.local.is_none()
         {
             let repo = str_of(&this.item, "repo").unwrap_or_default();
-            crate::kept::pending(&this.whooper.state, repo, pr);
+            crate::kept::pending(&this.wooper.state, repo, pr);
         }
         // After FINISHING, since an ask refuses a review that still runs (status::running_runs).
         if let Some(comments) = fixes {
@@ -3171,19 +3166,19 @@ impl Review {
         result
     }
 
-    /// Whether the review starts its first fix generation, as whooper fixes does, once its findings
+    /// Whether the review starts its first fix generation, as wooper fixes does, once its findings
     /// are final: not when [fixes] auto is off, the review is local work or a reply check, was
     /// submitted, or no included comment takes a fix; nor, saying so, when the review is stopping.
     /// Returns the comments it fixes (fixes::wanted).
     fn wants_fixes(&self) -> Option<Vec<Value>> {
-        let comments = (self.whooper.fixes_auto
+        let comments = (self.wooper.fixes_auto
             && self.local.is_none()
             && self.reply_check.is_none()
             && !self.run.join("submit.json").exists())
         .then(|| crate::fixes::wanted(&self.run))
         .filter(|c| !c.is_empty())?;
         if signals::stopping() {
-            eprintln!("whooper-review: no automatic fixes: the review is stopping");
+            eprintln!("wooper-review: no automatic fixes: the review is stopping");
             return None;
         }
         Some(comments)
@@ -3197,12 +3192,12 @@ impl Review {
     /// handed over for a chat that failed to start is let go at once, its services stopped
     /// (ask_workspace::release), rather than once idle.
     fn start_fixes(&mut self, comments: Vec<Value>) {
-        let state = self.whooper.state.clone();
-        // The reason without the command's name, such as whooper-fixes:.
+        let state = self.wooper.state.clone();
+        // The reason without the command's name, such as wooper-fixes:.
         let why = |e: Exit| {
             let message = e.message.trim();
             match message.split_once(": ") {
-                Some((name, rest)) if name.starts_with("whooper") => rest.to_string(),
+                Some((name, rest)) if name.starts_with("wooper") => rest.to_string(),
                 _ => message.to_string(),
             }
         };
@@ -3212,7 +3207,7 @@ impl Review {
             Ok((n, _)) => n,
             Err(e) => {
                 crate::fixing::clear(&state, &self.run_id);
-                return eprintln!("whooper-review: no automatic fixes: {}", why(e));
+                return eprintln!("wooper-review: no automatic fixes: {}", why(e));
             }
         };
         let mut handed_to = None;
@@ -3239,14 +3234,9 @@ impl Review {
                 crate::cleanups::unpend(&slot.folder);
             }
             let handed = match restored {
-                true => crate::ask_workspace::hand_over(
-                    &self.whooper,
-                    repo,
-                    &self.run_id,
-                    n,
-                    slot,
-                    &env,
-                ),
+                true => {
+                    crate::ask_workspace::hand_over(&self.wooper, repo, &self.run_id, n, slot, &env)
+                }
                 false => Err(Exit::new(
                     1,
                     "its head or merge base couldn't be put back as committed",
@@ -3258,28 +3248,28 @@ impl Review {
                     handed_to = Some(folder);
                 }
                 Err(e) => eprintln!(
-                    "whooper-review: no automatic fixes in the review's checkout: {}",
+                    "wooper-review: no automatic fixes in the review's checkout: {}",
                     why(e)
                 ),
             }
         }
-        match crate::fixes::launch(&self.whooper, &self.run, &self.run_id, n) {
+        match crate::fixes::launch(&self.wooper, &self.run, &self.run_id, n) {
             Ok(chat) => {
                 // Without its mark, the hold stays, and counts the fixer while this review runs.
                 if let Err(e) = crate::fixing::mark(&state, &self.run_id, &chat) {
                     eprintln!(
-                        "whooper-review: couldn't mark the fix agent's chat {chat}: {}",
+                        "wooper-review: couldn't mark the fix agent's chat {chat}: {}",
                         why(e)
                     );
                 }
-                eprintln!("whooper-review: started fixing in chat {chat}");
+                eprintln!("wooper-review: started fixing in chat {chat}");
             }
             Err(e) => {
                 crate::fixing::clear(&state, &self.run_id);
                 if let Some(folder) = handed_to {
-                    crate::ask_workspace::release(&self.whooper, &folder, &self.run_id, n);
+                    crate::ask_workspace::release(&self.wooper, &folder, &self.run_id, n);
                 }
-                eprintln!("whooper-review: no automatic fixes: {}", why(e));
+                eprintln!("wooper-review: no automatic fixes: {}", why(e));
             }
         }
     }
@@ -3292,7 +3282,7 @@ impl Review {
         seats: &[Seat],
         ends: &[Ended],
     ) -> Result<crate::sessions::Merged> {
-        let minutes = self.whooper.limits.review;
+        let minutes = self.wooper.limits.review;
         let schema = crate::status::findings_schema()?;
         let mut sessions = vec![];
         for (seat, ended) in seats.iter().zip(ends) {
@@ -3317,7 +3307,7 @@ impl Review {
             };
             if let Err(why) = &read {
                 eprintln!(
-                    "whooper-review: session {} failed: {why}; see {}",
+                    "wooper-review: session {} failed: {why}; see {}",
                     seat.n,
                     seat.folder.display()
                 );
@@ -3364,11 +3354,11 @@ impl Review {
             prefix.with_extension("answer.json"),
         );
         let schema = config::root().join("schemas/same-findings.json");
-        let agent = self.whooper.agent("poll");
+        let agent = self.wooper.agent("poll");
         let judged = (|| -> Result<Vec<(String, String)>> {
             fs::write(&prompt, prompt::same_findings(&pairs)?)?;
             let ended = agent::run(
-                &self.whooper,
+                &self.wooper,
                 &agent,
                 &agent::Job::Judge {
                     prompt: &prompt,
@@ -3403,7 +3393,7 @@ impl Review {
         match judged {
             Ok(same) => {
                 eprintln!(
-                    "whooper-review: {agent}'s poll model found {} of {} nearby comment pairs the same",
+                    "wooper-review: {agent}'s poll model found {} of {} nearby comment pairs the same",
                     same.len(),
                     pairs.len()
                 );
@@ -3411,7 +3401,7 @@ impl Review {
             }
             Err(e) => {
                 eprintln!(
-                    "whooper-review: couldn't ask {agent} which nearby comments are the same, so their titles decide: {}; see {}.*",
+                    "wooper-review: couldn't ask {agent} which nearby comments are the same, so their titles decide: {}; see {}.*",
                     e.message,
                     prefix.display()
                 );
@@ -3499,7 +3489,7 @@ impl Review {
                 .into_iter()
                 .map(|t| {
                     t.join().unwrap_or_else(|_| {
-                        Err(Exit::new(1, "whooper-review: a session's thread crashed"))
+                        Err(Exit::new(1, "wooper-review: a session's thread crashed"))
                     })
                 })
                 .collect()
@@ -3553,7 +3543,7 @@ impl Review {
             0o600,
         )?;
         eprintln!(
-            "whooper-review: merged {} sessions into {}; the page shows session {}",
+            "wooper-review: merged {} sessions into {}; the page shows session {}",
             sessions,
             fsx::plural(
                 merged.result["findings"].as_array().map_or(0, Vec::len),
@@ -3599,7 +3589,7 @@ impl Review {
         }
         let text = format!(
             "{}\n## This run\n\n- Pull request: https://github.com/{}/pull/{}.\n- Head: {}, checked out in {}, the working directory.\n- Merge base: {}, checked out in {}.\n- Run directory: {}. Write log.md there.\n- Repository setup: {}\n",
-            prompt::verify(&self.whooper, agent_name, dispute)?,
+            prompt::verify(&self.wooper, agent_name, dispute)?,
             facts.repo,
             facts.pr,
             facts.head_sha,
@@ -3613,7 +3603,7 @@ impl Review {
         let work = self.work.join(format!("check-{i}"));
         fs::create_dir_all(&work)?;
         let mut env = seat.env.clone();
-        env.push(("WHOOPER_RUN".into(), folder.display().to_string()));
+        env.push(("WOOPER_RUN".into(), folder.display().to_string()));
         let checker = Seat {
             n: 0,
             folder: folder.clone(),
@@ -3629,7 +3619,7 @@ impl Review {
         self.act(|a| a.start("check"));
         let deadline = std::time::Instant::now() + CHECK_LIMIT;
         let ended = run_agent(
-            &self.whooper,
+            &self.wooper,
             agent_name,
             &checker,
             Some(&watch),
@@ -3667,7 +3657,7 @@ impl Review {
         };
         // The check row folds every check, so its line starts with the finding's, as a session's
         // agent lines start with the session's.
-        eprintln!("whooper-review: checked the disputed finding {id}: {found}");
+        eprintln!("wooper-review: checked the disputed finding {id}: {found}");
         self.act(|a| a.line("check", &format!("Check {id}: {found}")));
         self.act(|a| a.end("check", None));
         Ok(check)
@@ -3675,17 +3665,17 @@ impl Review {
 
     /// What GitHub says of the PR now (crate::sync::look), or None when the look fails, which says why.
     fn look(&self) -> Option<crate::sync::Look> {
-        let settings = config::read_sync(&self.whooper.values).ok()?;
+        let settings = config::read_sync(&self.wooper.values).ok()?;
         let asked = crate::sync::Asked {
             repo: str_of(&self.item, "repo")?.to_string(),
             pr: self.item.get("pr").and_then(Value::as_i64)?,
             base_ref: str_of(&self.item, "base_ref").unwrap_or("").to_string(),
             activity: false,
         };
-        match crate::sync::look(&self.whooper.state, &settings, &[asked]) {
+        match crate::sync::look(&self.wooper.state, &settings, &[asked]) {
             Ok(found) => found.into_iter().next(),
             Err(why) => {
-                eprintln!("whooper-review: couldn't look at the PR on GitHub: {why}");
+                eprintln!("wooper-review: couldn't look at the PR on GitHub: {why}");
                 None
             }
         }
@@ -3708,11 +3698,11 @@ impl Review {
             |item: &Object| (item.get("base_ref").cloned(), item.get("base_sha").cloned());
         let before = base_of(&self.item);
         if let Some(note) = crate::base_change::refresh(&mut self.item, &look.base) {
-            eprintln!("whooper-review: {note}");
+            eprintln!("wooper-review: {note}");
         }
         let changed = before != base_of(&self.item);
         if changed {
-            eprintln!("whooper-review: fetching again against the base GitHub has now");
+            eprintln!("wooper-review: fetching again against the base GitHub has now");
         }
         changed
     }
@@ -3732,7 +3722,7 @@ impl Review {
     /// not_reviewed and counts no failure, and the PR off the recheck list, as select takes a merged or
     /// closed PR's item off it.
     fn not_reviewed(&self, state_on_github: &str) {
-        let state = &self.whooper.state;
+        let state = &self.wooper.state;
         let _ = eevee_os::fs::write_atomic(
             &self.run.join(NOT_REVIEWED),
             json!({"state": state_on_github}).to_string().as_bytes(),
@@ -3741,7 +3731,7 @@ impl Review {
         let _ = write_record(state, &self.item, "not_reviewed");
         let _ = crate::work::unlist(state, &self.item);
         eprintln!(
-            "whooper-review: GitHub {state_on_github} {} before the review started, so there is nothing to review",
+            "wooper-review: GitHub {state_on_github} {} before the review started, so there is nothing to review",
             crate::round::pr_of(&self.item)
         );
     }
@@ -3833,7 +3823,7 @@ impl Review {
                 if let Some(why) = why {
                     let log = folder.join("teardown.log");
                     eprintln!(
-                        "whooper-review: {} {why}; see {}",
+                        "wooper-review: {} {why}; see {}",
                         teardown.display(),
                         log.display()
                     );
@@ -3865,7 +3855,7 @@ impl Review {
             .flatten();
         if has_clone && clone_lock.is_none() && !signals::stopping() {
             eprintln!(
-                "whooper-review: another command held the lock on {} for {} minutes, so the review cleaned its worktrees without it",
+                "wooper-review: another command held the lock on {} for {} minutes, so the review cleaned its worktrees without it",
                 core.display(),
                 CLEANUP_LOCK_WAIT.as_secs() / 60
             );
@@ -3887,7 +3877,7 @@ impl Review {
                 .args([
                     "update-ref",
                     "-d",
-                    &format!("refs/whooper/{}/{tree}", self.run_id),
+                    &format!("refs/wooper/{}/{tree}", self.run_id),
                 ])
                 .stdin(Stdio::null())
                 .stderr(Stdio::null())
@@ -3922,7 +3912,7 @@ fn local_work(
         &format!("{merge_base}..{head_sha}"),
     ]))?;
     let snapshot = if local.snapshot {
-        " The last commit is a snapshot Whooper made of the checkout's uncommitted changes, tracked and untracked files alike; the author has not committed them yet."
+        " The last commit is a snapshot Wooper made of the checkout's uncommitted changes, tracked and untracked files alike; the author has not committed them yet."
     } else {
         ""
     };
@@ -3935,8 +3925,8 @@ fn local_work(
 }
 
 /// Fetches the heads of the other PRs of the stack saved in run into the clone at core, as
-/// refs/whooper/ask/pr-<n>, the refs whooper ask-read pr fetches into and whooper clean deletes, so the
-/// review reads them with whooper ask-read git without a checkout of each. The clone is blob-less, so
+/// refs/wooper/ask/pr-<n>, the refs wooper ask-read pr fetches into and wooper clean deletes, so the
+/// review reads them with wooper ask-read git without a checkout of each. The clone is blob-less, so
 /// this fetches only their commits and trees. Returns whether it fetched any; a fetch that fails says
 /// so and the review goes on, its agent fetching each head it reads with ask-read pr.
 fn fetch_stack(core: &Path, run: &Path, pr: i64) -> Result<bool> {
@@ -3948,7 +3938,7 @@ fn fetch_stack(core: &Path, run: &Path, pr: i64) -> Result<bool> {
         .filter_map(|p| {
             let (sha, n) = (p["head_sha"].as_str()?, p["pr"].as_i64()?);
             (sha.len() == 40 && sha.bytes().all(|b| b.is_ascii_hexdigit()))
-                .then(|| format!("+{sha}:refs/whooper/ask/pr-{n}"))
+                .then(|| format!("+{sha}:refs/wooper/ask/pr-{n}"))
         })
         .collect();
     if refspecs.is_empty() {
@@ -3964,7 +3954,7 @@ fn fetch_stack(core: &Path, run: &Path, pr: i64) -> Result<bool> {
     proc::check()?;
     if !fetched.success() {
         eprintln!(
-            "whooper-review: couldn't fetch the heads of the stack's other PRs, so the run fetches each it reads with ask-read pr"
+            "wooper-review: couldn't fetch the heads of the stack's other PRs, so the run fetches each it reads with ask-read pr"
         );
     }
     Ok(fetched.success())
@@ -3981,7 +3971,7 @@ fn remove_any(path: &Path) -> std::io::Result<()> {
 /// A step's function, which saves its file within a time limit in seconds.
 type Step = fn(&Path, f64) -> Result<()>;
 
-/// The names of the review's steps that whooper step runs, each with the function that saves its file
+/// The names of the review's steps that wooper step runs, each with the function that saves its file
 /// and its time limit in seconds, the test-gaps step's when the review passes none (step_command).
 pub fn steps() -> BTreeMap<&'static str, (Step, f64)> {
     BTreeMap::from([
@@ -4337,7 +4327,7 @@ mod tests {
             "layers": [{"id": "l1", "title": "t", "intent": "i", "read_hint": "read",
                         "ranges": [{"path": "app.go", "start_line": 1, "end_line": 2}]}],
             "flow": null, "checked": [], "not_checked": []});
-        // An overview Whooper keeps stays as the run wrote it, a bad part and all, which each read
+        // An overview Wooper keeps stays as the run wrote it, a bad part and all, which each read
         // leaves out or trims again (diff::read_overview).
         let mut trimmed = kept.clone();
         trimmed["layers"][0]["ranges"][0]["end_line"] = json!(3);
@@ -4350,7 +4340,7 @@ mod tests {
             );
             assert!(!run.join("overview.invalid.json").exists());
         }
-        // An overview.json Whooper drops whole, as one without a top-level field, or one that is not
+        // An overview.json Wooper drops whole, as one without a top-level field, or one that is not
         // JSON or cannot be read, moves to overview.invalid.json with why and what it held;
         // findings.json stays as it was.
         let mut broken = kept.clone();

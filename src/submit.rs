@@ -1,4 +1,4 @@
-//! The user's drafts for a review, and whooper-submit, the only command that writes to GitHub.
+//! The user's drafts for a review, and wooper-submit, the only command that writes to GitHub.
 
 use std::collections::HashMap;
 use std::fs;
@@ -17,7 +17,7 @@ use crate::push::Pushed;
 use crate::status::{findings_schema, run_dir, running_runs};
 use crate::{gh, work};
 
-/// whooper-submit's exit codes for the refusals Prompting Time handles each its own way; a request that
+/// wooper-submit's exit codes for the refusals Prompting Time handles each its own way; a request that
 /// changed after its confirmation exits with the contract's CHANGED_EXIT.
 pub const NEW_COMMITS_EXIT: i32 = 10;
 pub const NOT_SAFE_EXIT: i32 = 11;
@@ -26,14 +26,14 @@ pub use prompting_time_plugin::confirm::CHANGED_EXIT;
 pub const OUTSIDE_DIFF_EXIT: i32 = 14;
 /// The file in the run folder that holds the review a submit's --print showed.
 const REQUEST_FILE: &str = "submit-request.json";
-/// Each comment whooper-submit posts from a finding, from an answer in an Ask conversation (added
-/// with whooper draft add --from-chat), or from a place to look's suggested comment (--from-place), starts with this
+/// Each comment wooper-submit posts from a finding, from an answer in an Ask conversation (added
+/// with wooper draft add --from-chat), or from a place to look's suggested comment (--from-place), starts with this
 /// line and a blank line: an AI wrote the comment, and the user read it and chose to post it, edited or
-/// not. A comment the user wrote, added with whooper draft add and neither flag, posts without it.
+/// not. A comment the user wrote, added with wooper draft add and neither flag, posts without it.
 const VETTED: &str = "AI comment (vetted)";
 /// The message of an approval the user left without one, when it includes comments.
 const PRE_APPROVAL: &str = "Pre-approving to unblock";
-pub const DRAFT_USAGE: &str = "usage: whooper draft <run-id> [include <id> | leave-out <id> | include-fix <id> | leave-out-fix <id> | text <id> <text> | add <path> <LEFT|RIGHT> <line> <text> [--from-chat <chat-id> | --from-place <place-id>] | remove <id> | dismiss <place-id> | approve | comment | message <text>]";
+pub const DRAFT_USAGE: &str = "usage: wooper draft <run-id> [include <id> | leave-out <id> | include-fix <id> | leave-out-fix <id> | text <id> <text> | add <path> <LEFT|RIGHT> <line> <text> [--from-chat <chat-id> | --from-place <place-id>] | remove <id> | dismiss <place-id> | approve | comment | message <text>]";
 
 /// The @-handles in text that GitHub may turn into mentions, such as @alice or the team
 /// @example-org/reviewers. A handle preceded by a word character, a dot, an @, or a slash, as in an
@@ -204,13 +204,13 @@ fn look_up_all<'a>(texts: impl Iterator<Item = &'a str>) -> HashMap<String, Know
     known
 }
 
-/// The findings.json of the review in run, for whooper-<command>, draft or submit, which read its
+/// The findings.json of the review in run, for wooper-<command>, draft or submit, which read its
 /// fields without checking each one. Refuses a review that did not finish, which left no findings.json
 /// or one that does not fit the schema.
 pub fn read_valid_findings(run: &Path, command: &str) -> Result<Value> {
     let Ok(bytes) = fs::read(run.join("findings.json")) else {
         fail!(
-            "whooper-{command}: {} has no findings.json, so its review did not finish",
+            "wooper-{command}: {} has no findings.json, so its review did not finish",
             run.display()
         )
     };
@@ -218,7 +218,7 @@ pub fn read_valid_findings(run: &Path, command: &str) -> Result<Value> {
         Exit::new(
             1,
             format!(
-                "whooper-{command}: {} has a findings.json that does not fit schemas/findings.json, so its review did not finish: {e}",
+                "wooper-{command}: {} has a findings.json that does not fit schemas/findings.json, so its review did not finish: {e}",
                 run.display()
             ),
         )
@@ -229,11 +229,11 @@ pub fn read_valid_findings(run: &Path, command: &str) -> Result<Value> {
 }
 
 /// The candidate comments the review left out, from findings.json's dropped list (result), that
-/// Whooper keeps, each as the run wrote it, and one problem for each other, as the page lists it:
-/// what Whooper did, the kind of item, where the run wrote it, as dropped[2], its title, and why, in
-/// words that follow "Whooper couldn't read 1 left-out comment: ". A candidate is skipped when it
+/// Wooper keeps, each as the run wrote it, and one problem for each other, as the page lists it:
+/// what Wooper did, the kind of item, where the run wrote it, as dropped[2], its title, and why, in
+/// words that follow "Wooper couldn't read 1 left-out comment: ". A candidate is skipped when it
 /// does not fit the schema's item for the list, or when an earlier finding or candidate has its ID.
-/// None of this fails the run: a review without the list, from before Whooper read it, has no
+/// None of this fails the run: a review without the list, from before Wooper read it, has no
 /// candidates and no problems.
 pub fn dropped_comments(result: &Value) -> (Vec<Value>, Vec<Value>) {
     let problem = |at: String, title: Option<&str>, reason: String| {
@@ -283,18 +283,18 @@ pub fn dropped_comments(result: &Value) -> (Vec<Value>, Vec<Value>) {
 }
 
 /// The replies a follow-up drafted in the threads of the user's posted comments, of any round, from
-/// findings.json's thread_replies (result), that Whooper keeps, each as a draft with its ID,
+/// findings.json's thread_replies (result), that Wooper keeps, each as a draft with its ID,
 /// reply-<item> such as reply-r1-c2, the item it answers with that comment's GitHub ID, link, path, and
 /// line from the run's follow-up.json (crate::follow_up::items), a title, and its body; and one problem
 /// for each other, as dropped_comments says them. A reply is skipped when it does not fit the schema's
 /// item, names no item of follow-up.json, names a comment without a GitHub ID to reply to, or names one
 /// an earlier reply named. A reply to a review message (follow_up::is_message), such as reply-r2-m,
 /// has no thread, path, or line: it posts as a comment in the PR's conversation, opened with quote, the
-/// message it answers. After them come the retractions Whooper drafts itself, retract-<item> such as
+/// message it answers. After them come the retractions Wooper drafts itself, retract-<item> such as
 /// retract-r1-c2, of kind retraction, "Retracting this: " and the evidence, one for each comment with a
 /// GitHub ID and no reply above that the follow-up's overview, or for a settled one an earlier
 /// follow-up's, says was wrong itself (follow_up::retracted), with its thread's node ID, thread_id,
-/// which whooper submit resolves.
+/// which wooper submit resolves.
 pub fn thread_replies(run: &Path, result: &Value) -> (Vec<Value>, Vec<Value>) {
     let problem = |at: String, reason: String| json!({"action": "couldn't read", "item": "thread reply", "at": at, "title": null, "reason": reason});
     let (mut kept, mut problems) = (Vec::<Value>::new(), vec![]);
@@ -330,7 +330,7 @@ pub fn thread_replies(run: &Path, result: &Value) -> (Vec<Value>, Vec<Value>) {
             };
             if !is_message(comment) && c["github_id"].is_null() {
                 return Err(format!(
-                    "Whooper couldn't find {comment} on GitHub to reply to"
+                    "Wooper couldn't find {comment} on GitHub to reply to"
                 ));
             }
             if kept.iter().any(|k| k["comment"] == comment) {
@@ -385,7 +385,7 @@ fn kept_replies(run: &Path, result: &Value, drafts: &Value) -> Vec<Value> {
 /// comment. A candidate the review left out (dropped_comments) starts left out too, and the page says
 /// the review left it out, and why. The drafts carried in from the PR's previous review (carried.json)
 /// start as the user's added comments, each included or left out as the user had it there, or left out
-/// by Whooper when the review says it is fixed or its line is gone. A follow-up's replies in the user's
+/// by Wooper when the review says it is fixed or its line is gone. A follow-up's replies in the user's
 /// threads (thread_replies) start included, but a retraction the user left out or discarded in the PR's
 /// earlier review, unsubmitted, which drafted it too, starts so again.
 pub fn read_drafts(run: &Path) -> Result<Value> {
@@ -408,7 +408,7 @@ pub fn first_drafts(run: &Path) -> Result<Value> {
 }
 
 /// first_drafts but for the event, which run_concerns reads them for: each finding on a line of the
-/// diff included, and the comments carried.json carried in, each with its choice, but one Whooper left
+/// diff included, and the comments carried.json carried in, each with its choice, but one Wooper left
 /// out, which the drafts don't name, as they don't name a candidate the review left out.
 fn starting_choices(run: &Path, result: &Value) -> Value {
     let files =
@@ -465,10 +465,10 @@ fn starting_choices(run: &Path, result: &Value) -> Value {
     drafts
 }
 
-/// Each draft comment of a review under drafts, by ID, in the order whooper-submit posts them
+/// Each draft comment of a review under drafts, by ID, in the order wooper-submit posts them
 /// (review_comments): where it goes, as path:line, whether drafts include it, and its text, the user's
 /// edit or else the finding's draft, the candidate's body, or the added comment's text, without the
-/// label whooper-submit adds to a text that opens with none, and that label, such as nit or question.
+/// label wooper-submit adds to a text that opens with none, and that label, such as nit or question.
 /// result is the review's findings.json; a candidate the user discarded is not among them.
 pub fn draft_comments(result: &Value, drafts: &Value) -> Object {
     let dropped = dropped_comments(result).0;
@@ -506,7 +506,7 @@ pub fn run_concerns(run: &Path, result: &Value) -> Vec<String> {
     concerns(run, result, &drafts, &[])
 }
 
-/// run_concerns with the drafts given, but for the comments in addressed, whose fixes whooper submit
+/// run_concerns with the drafts given, but for the comments in addressed, whose fixes wooper submit
 /// --with-fixes pushes.
 fn concerns(run: &Path, result: &Value, drafts: &Value, addressed: &[String]) -> Vec<String> {
     let mut concerns = Vec::new();
@@ -634,15 +634,15 @@ fn label_of(text: &str) -> Option<String> {
 static LABEL: LazyLock<Regex> =
     LazyLock::new(|| Regex::new(r"^\*\*([A-Za-z]+)(?: \([^)]*\))?:\*\*").unwrap());
 
-/// whooper-draft: prints a run's drafts, or makes one change to them and prints the result.
+/// wooper-draft: prints a run's drafts, or makes one change to them and prints the result.
 pub fn draft(state: &Path, args: &[String]) -> Result<()> {
     let Some(run_id) = args.first() else {
         fail!("{DRAFT_USAGE}")
     };
-    let run = run_dir(state, run_id, "whooper-draft")?;
+    let run = run_dir(state, run_id, "wooper-draft")?;
     if !run.join("run.json").exists() {
         fail!(
-            "whooper-draft: no run {run_id} in {}",
+            "wooper-draft: no run {run_id} in {}",
             run.parent().unwrap().display()
         );
     }
@@ -657,7 +657,7 @@ pub fn draft(state: &Path, args: &[String]) -> Result<()> {
 }
 
 /// Makes one change to a run's drafts and saves them under the run folder's lock, since the page,
-/// Whooper's agent, and a terminal can each change one run's drafts at the same moment. After the
+/// Wooper's agent, and a terminal can each change one run's drafts at the same moment. After the
 /// review is submitted a change would not reach GitHub, so it refuses.
 fn change_drafts(run: &Path, change: &str, args: &[String]) -> Result<Value> {
     // add's --from-chat <chat-id> or --from-place <place-id> may stand anywhere after add.
@@ -688,12 +688,12 @@ fn change_drafts(run: &Path, change: &str, args: &[String]) -> Result<Value> {
     }
     if run.join("submit.json").exists() {
         fail!(
-            "whooper-draft: {} was already submitted; see its submit.json",
+            "wooper-draft: {} was already submitted; see its submit.json",
             run.display()
         );
     }
     if change == "text" && args[1].trim().is_empty() {
-        fail!("whooper-draft: the text is empty; to drop the comment, leave the finding out");
+        fail!("wooper-draft: the text is empty; to drop the comment, leave the finding out");
     }
     let _lock = crate::lock::folder(run)?;
     let mut drafts = read_drafts(run)?;
@@ -743,7 +743,7 @@ fn change_drafts(run: &Path, change: &str, args: &[String]) -> Result<Value> {
                     ids.join(", ")
                 };
                 fail!(
-                    "whooper-draft: the run has no finding {}; its findings are {listed}",
+                    "wooper-draft: the run has no finding {}; its findings are {listed}",
                     args[0]
                 );
             }
@@ -779,7 +779,7 @@ fn added_comments(drafts: &Value) -> impl Iterator<Item = &Value> {
     drafts["comments"].as_array().into_iter().flatten()
 }
 
-/// Whether the user discarded d, a candidate the review left out, with whooper draft remove.
+/// Whether the user discarded d, a candidate the review left out, with wooper draft remove.
 pub fn discarded(drafts: &Value, d: &Value) -> bool {
     drafts["discarded"]
         .as_array()
@@ -800,7 +800,7 @@ fn discard_dropped(drafts: &mut Value, id: &str) {
 }
 
 /// Who wrote an added comment: the user; an agent in an Ask conversation's chat (src/ask_chat.rs),
-/// which the user added with whooper draft add --from-chat <chat-id>; or the review's agent as the
+/// which the user added with wooper draft add --from-chat <chat-id>; or the review's agent as the
 /// suggested comment of the place to look with this ID, which the user added with --from-place.
 enum Origin {
     User,
@@ -815,13 +815,13 @@ fn chat_id(run: &Path, given: &str) -> Result<String> {
         .any(|chat| chat.as_str() == given)
     {
         fail!(
-            "whooper-draft: the run has no Ask conversation {given}; --from-chat takes the id of one of its chats"
+            "wooper-draft: the run has no Ask conversation {given}; --from-chat takes the id of one of its chats"
         );
     }
     Ok(given.to_string())
 }
 
-/// The ID given names when it is a place to look of the run's overview, as Whooper keeps it, with a
+/// The ID given names when it is a place to look of the run's overview, as Wooper keeps it, with a
 /// suggested comment; refuses any other.
 fn suggesting_place(run: &Path, given: &str) -> Result<String> {
     let patch = fsx::read_text(&run.join("diff.patch")).unwrap_or_default();
@@ -834,12 +834,12 @@ fn suggesting_place(run: &Path, given: &str) -> Result<String> {
         _ => false,
     };
     if !suggests {
-        fail!("whooper-draft: the run's overview has no place {given} with a suggested comment");
+        fail!("wooper-draft: the run's overview has no place {given} with a suggested comment");
     }
     Ok(given.to_string())
 }
 
-/// Deletes the added comment id from drafts. Refuses one of Whooper's findings, which the user leaves
+/// Deletes the added comment id from drafts. Refuses one of Wooper's findings, which the user leaves
 /// out instead, and an ID no added comment has.
 fn remove_comment(drafts: &mut Value, findings: &Value, id: &str) -> Result<()> {
     let finding = findings["findings"]
@@ -849,11 +849,11 @@ fn remove_comment(drafts: &mut Value, findings: &Value, id: &str) -> Result<()> 
         .any(|f| f["id"] == id);
     if finding {
         fail!(
-            "whooper-draft: {id} is Whooper's finding, which stays in the review's record; leave it out with whooper draft <run-id> leave-out {id}"
+            "wooper-draft: {id} is Wooper's finding, which stays in the review's record; leave it out with wooper draft <run-id> leave-out {id}"
         );
     }
     let Some(at) = added_comments(drafts).position(|c| c["id"] == id) else {
-        fail!("whooper-draft: the run has no added comment {id}");
+        fail!("wooper-draft: the run has no added comment {id}");
     };
     drafts["comments"]
         .as_array_mut()
@@ -879,19 +879,19 @@ fn add_comment(
     let (path, side, text) = (&args[0], args[1].as_str(), &args[3]);
     let line: i64 = match args[2].parse() {
         Ok(n) if n > 0 => n,
-        _ => fail!("whooper-draft: the line is {}, not a line number", args[2]),
+        _ => fail!("wooper-draft: the line is {}, not a line number", args[2]),
     };
     if side != "LEFT" && side != "RIGHT" {
-        fail!("whooper-draft: the side is {side}, not LEFT (a deleted line) or RIGHT");
+        fail!("wooper-draft: the side is {side}, not LEFT (a deleted line) or RIGHT");
     }
     if text.trim().is_empty() {
-        fail!("whooper-draft: the comment's text is empty");
+        fail!("wooper-draft: the comment's text is empty");
     }
     let files =
         crate::diff::diff_files(&fsx::read_text(&run.join("diff.patch")).unwrap_or_default());
     if !crate::diff::in_diff(&files, path, side, line) {
         fail!(
-            "whooper-draft: {path}:{line} ({side}) is outside the PR's diff, where GitHub takes no comment; make the point in the review's message"
+            "wooper-draft: {path}:{line} ({side}) is outside the PR's diff, where GitHub takes no comment; make the point in the review's message"
         );
     }
     let id = (1..)
@@ -918,7 +918,7 @@ fn add_comment(
     Ok(id)
 }
 
-/// The comments whooper-submit posts, as (finding, body) pairs in findings.json's order, then the
+/// The comments wooper-submit posts, as (finding, body) pairs in findings.json's order, then the
 /// candidates the review left out (dropped_comments) in theirs, then the comments the user added, or
 /// carried in from the PR's previous review, in the order added: one for each the drafts include. A
 /// finding's or candidate's body is VETTED, a blank line, and the user's text or else the finding's
@@ -981,13 +981,13 @@ fn review_comments(result: &Value, drafts: &Value) -> Vec<(Value, String)> {
     comments
 }
 
-/// What a reply (reply_posts) answers, as whooper-submit's messages name it, such as "your round 1
+/// What a reply (reply_posts) answers, as wooper-submit's messages name it, such as "your round 1
 /// comment c2" or "your round 2 review message" (follow_up::named).
 fn answers(reply: &Value) -> String {
     named(reply["comment"].as_str().unwrap_or_default())
 }
 
-/// The replies whooper-submit posts in the threads of the user's posted comments, as (reply, body)
+/// The replies wooper-submit posts in the threads of the user's posted comments, as (reply, body)
 /// pairs in findings.json's order: each thread reply (thread_replies) the drafts include and the user
 /// did not discard, its body VETTED, a blank line, and the user's text or else the review's, opened
 /// with its Conventional Comments label, or **issue:** (labeled), but a retraction, which says
@@ -1044,8 +1044,8 @@ pub(crate) fn expected(
     }
 }
 
-/// The review whooper-submit would post from run, after the checks that need nothing from GitHub. It
-/// refuses a review a live whooper-review still runs, a run whose review was submitted or is posting,
+/// The review wooper-submit would post from run, after the checks that need nothing from GitHub. It
+/// refuses a review a live wooper-review still runs, a run whose review was submitted or is posting,
 /// a review that did not finish, and, with OUTSIDE_DIFF_EXIT, one that includes a comment on a line
 /// outside the PR's diff, where GitHub takes no comment, judged from the run's diff.patch.
 /// A review's findings, drafts, the comments it would post, and the replies it would post in threads.
@@ -1053,12 +1053,12 @@ type ToSubmit = (Value, Value, Vec<(Value, String)>, Vec<(Value, String)>);
 
 fn review_to_submit(state: &Path, run: &Path) -> Result<ToSubmit> {
     if running_runs(state).contains_key(&fsx::name_of(run)) {
-        fail!("whooper-submit: the review is still running; submit it once it ends");
+        fail!("wooper-submit: the review is still running; submit it once it ends");
     }
     if run.join("submit.json").exists() {
         let Some(submit) = read_object(&run.join("submit.json")) else {
             fail!(
-                "whooper-submit: {} has a submit.json that cannot be read, so its review may be on GitHub; check the PR, then delete submit.json to submit again",
+                "wooper-submit: {} has a submit.json that cannot be read, so its review may be on GitHub; check the PR, then delete submit.json to submit again",
                 run.display()
             )
         };
@@ -1067,17 +1067,17 @@ fn review_to_submit(state: &Path, run: &Path) -> Result<ToSubmit> {
         {
             let run_id = fsx::name_of(run);
             fail!(
-                "whooper-submit: a submit of {run_id} pushed the fixes and then failed to post the review; post it with bin/whooper submit {run_id} --post-only, or post it on GitHub by hand and record that with bin/whooper submit {run_id} --posted-by-hand; submitting again would push the fixes twice"
+                "wooper-submit: a submit of {run_id} pushed the fixes and then failed to post the review; post it with bin/wooper submit {run_id} --post-only, or post it on GitHub by hand and record that with bin/wooper submit {run_id} --posted-by-hand; submitting again would push the fixes twice"
             );
         }
         if str_of(&submit, "status") == Some("posting") {
             fail!(
-                "whooper-submit: another submit of {} is posting or did not finish, so its review may be on GitHub; check the PR, then delete submit.json to submit again",
+                "wooper-submit: another submit of {} is posting or did not finish, so its review may be on GitHub; check the PR, then delete submit.json to submit again",
                 run.display()
             );
         }
         fail!(
-            "whooper-submit: {} was already submitted; see its submit.json",
+            "wooper-submit: {} was already submitted; see its submit.json",
             run.display()
         );
     }
@@ -1107,7 +1107,7 @@ fn review_to_submit(state: &Path, run: &Path) -> Result<ToSubmit> {
         return Err(refuse(
             OUTSIDE_DIFF_EXIT,
             format!(
-                "whooper-submit: nothing posted: these included comments are on lines outside the PR's diff, where GitHub takes no comment, so it would refuse the whole review:\n{listed}Leave them out with bin/whooper draft, or make their point in the review's message."
+                "wooper-submit: nothing posted: these included comments are on lines outside the PR's diff, where GitHub takes no comment, so it would refuse the whole review:\n{listed}Leave them out with bin/wooper draft, or make their point in the review's message."
             ),
         ));
     }
@@ -1141,21 +1141,21 @@ fn on_carried_head(run: &Path, comments: Vec<(Value, String)>) -> Result<Vec<(Va
         return Err(refuse(
             OUTSIDE_DIFF_EXIT,
             format!(
-                "whooper-submit: nothing posted: the review carries forward to the PR's rebased head, and these included comments have no line there:\n{lost}Leave them out with bin/whooper draft, or make their point in the review's message."
+                "wooper-submit: nothing posted: the review carries forward to the PR's rebased head, and these included comments have no line there:\n{lost}Leave them out with bin/wooper draft, or make their point in the review's message."
             ),
         ));
     }
     Ok(moved)
 }
 
-/// Whether login, the login Whooper posts as ([user] github_login), wrote the run's PR, as its
+/// Whether login, the login Wooper posts as ([user] github_login), wrote the run's PR, as its
 /// github.json says. GitHub refuses an approval of one's own PR, so the page offers only Comment on
-/// one, and whooper-submit refuses to approve it.
+/// one, and wooper-submit refuses to approve it.
 pub fn own_pr(run: &Path, login: &str) -> bool {
     !login.is_empty() && crate::status::title_and_author(run).1 == login
 }
 
-/// The flags whooper-submit takes.
+/// The flags wooper-submit takes.
 pub struct SubmitFlags {
     pub print: bool,
     pub allow_mentions: bool,
@@ -1168,11 +1168,11 @@ pub struct SubmitFlags {
 /// The folder of run run_id, and its run.json, which names the PR; refuses a run it cannot find or
 /// whose run.json it cannot read.
 fn open_run(state: &Path, run_id: &str) -> Result<(PathBuf, Object)> {
-    let given = run_dir(state, run_id, "whooper-submit")?;
+    let given = run_dir(state, run_id, "wooper-submit")?;
     let run = fs::canonicalize(&given).unwrap_or(given.clone());
     if !run.join("run.json").exists() {
         fail!(
-            "whooper-submit: no run {run_id} in {}",
+            "wooper-submit: no run {run_id} in {}",
             state.join("runs").display()
         );
     }
@@ -1180,14 +1180,14 @@ fn open_run(state: &Path, run_id: &str) -> Result<(PathBuf, Object)> {
         .filter(|i| i.contains_key("repo") && i.contains_key("pr"))
     else {
         fail!(
-            "whooper-submit: cannot read {}",
+            "wooper-submit: cannot read {}",
             given.join("run.json").display()
         )
     };
     Ok((run, item))
 }
 
-/// whooper-submit: checks the review, reads the PR's head, refuses with the exit codes Prompting Time
+/// wooper-submit: checks the review, reads the PR's head, refuses with the exit codes Prompting Time
 /// tells apart, writes submit-request.json, and unless --print, claims submit.json saying posting,
 /// posts the request with gh, and marks submit.json posted with GitHub's response. With --with-fixes it
 /// pushes the included fixes first (src/push.rs) and posts at the head they make, or, when GitHub
@@ -1228,7 +1228,7 @@ pub fn submit(state: &Path, run_id: &str, login: &str, flags: &SubmitFlags) -> R
     };
     let (head_now, target) = read
         .join()
-        .unwrap_or_else(|_| fail!("whooper-submit: reading the PR's head from GitHub failed"))?;
+        .unwrap_or_else(|_| fail!("wooper-submit: reading the PR's head from GitHub failed"))?;
     // Checked again after the reads, which another submit may have claimed the run during.
     let (result, drafts, comments, replies) = review_to_submit(state, &run)?;
     let comments = on_carried_head(&run, comments)?;
@@ -1241,14 +1241,14 @@ pub fn submit(state: &Path, run_id: &str, login: &str, flags: &SubmitFlags) -> R
         at_head.insert("head_sha".into(), json!(head));
         work::mark_new_commits(state, &at_head, head_now)?;
         let next = if crate::request::runs_once(&item) {
-            "It was requested to run once, so ask again with whooper request for a review of them."
+            "It was requested to run once, so ask again with wooper request for a review of them."
         } else {
-            "Whooper reviews them in its next round; bin/whooper check runs that round now."
+            "Wooper reviews them in its next round; bin/wooper check runs that round now."
         };
         Ok(refuse(
             NEW_COMMITS_EXIT,
             format!(
-                "whooper-submit: {nothing}: the PR has new commits since the review (head {}, now {}). {next}",
+                "wooper-submit: {nothing}: the PR has new commits since the review (head {}, now {}). {next}",
                 &head[..head.len().min(12)],
                 &head_now[..head_now.len().min(12)]
             ),
@@ -1265,7 +1265,7 @@ pub fn submit(state: &Path, run_id: &str, login: &str, flags: &SubmitFlags) -> R
     };
     if flags.with_fixes && fixes.is_empty() {
         fail!(
-            "whooper-submit: nothing pushed or posted: --with-fixes, but the drafts include no fix; generate fixes with bin/whooper fixes <run-id>, or include one with bin/whooper draft <run-id> include-fix <id>"
+            "wooper-submit: nothing pushed or posted: --with-fixes, but the drafts include no fix; generate fixes with bin/wooper fixes <run-id>, or include one with bin/wooper draft <run-id> include-fix <id>"
         );
     }
     let addressed: Vec<String> = fixes.iter().map(|f| f.comment.clone()).collect();
@@ -1280,7 +1280,7 @@ pub fn submit(state: &Path, run_id: &str, login: &str, flags: &SubmitFlags) -> R
     if event == "APPROVE" && (own_pr(&run, login) || !login.is_empty() && author_now == Some(login))
     {
         fail!(
-            "whooper-submit: nothing pushed or posted: GitHub doesn't let you approve your own pull request, and {login} wrote this one. Post the review as a comment instead: choose Comment on the review's page, or run bin/whooper draft {run_id} comment."
+            "wooper-submit: nothing pushed or posted: GitHub doesn't let you approve your own pull request, and {login} wrote this one. Post the review as a comment instead: choose Comment on the review's page, or run bin/wooper draft {run_id} comment."
         );
     }
     let mut message = drafts["message"].as_str().unwrap_or_default().to_string();
@@ -1288,7 +1288,7 @@ pub fn submit(state: &Path, run_id: &str, login: &str, flags: &SubmitFlags) -> R
     let posts_review = !comments.is_empty() || event != "COMMENT" || !message.trim().is_empty();
     if !posts_review && replies.is_empty() {
         fail!(
-            "whooper-submit: nothing to submit: the drafts include no comment, have no message, and do not approve; change them with bin/whooper draft"
+            "wooper-submit: nothing to submit: the drafts include no comment, have no message, and do not approve; change them with bin/wooper draft"
         );
     }
     if event == "APPROVE" && message.trim().is_empty() {
@@ -1318,7 +1318,7 @@ pub fn submit(state: &Path, run_id: &str, login: &str, flags: &SubmitFlags) -> R
             return Err(refuse(
                 NOT_SAFE_EXIT,
                 format!(
-                    "whooper-submit: nothing posted: the review approves the PR, and Whooper judges it not safe to approve:\n{listed}On the review's page in Prompting Time, close this and press Approve anyway or Post as comment. From a terminal, pass --approve-anyway, or make the review a comment with bin/whooper draft <run-id> comment."
+                    "wooper-submit: nothing posted: the review approves the PR, and Wooper judges it not safe to approve:\n{listed}On the review's page in Prompting Time, close this and press Approve anyway or Post as comment. From a terminal, pass --approve-anyway, or make the review a comment with bin/wooper draft <run-id> comment."
                 ),
             ));
         }
@@ -1353,7 +1353,7 @@ pub fn submit(state: &Path, run_id: &str, login: &str, flags: &SubmitFlags) -> R
                         found.push((
                             handle,
                             format!(
-                                "{place}. Whooper couldn't check that this {what} exists: {why}"
+                                "{place}. Wooper couldn't check that this {what} exists: {why}"
                             ),
                         ))
                     }
@@ -1366,7 +1366,7 @@ pub fn submit(state: &Path, run_id: &str, login: &str, flags: &SubmitFlags) -> R
         return Err(refuse(
             MENTIONS_EXIT,
             format!(
-                "whooper-submit: nothing posted: posting would notify these people or teams on GitHub:\n{listed}If one isn't a person or team, such as a package name or a path, write it in backticks, like `{first}`, and GitHub notifies no one. To notify them, close this and press Post anyway on the review's page in Prompting Time. From a terminal, pass --allow-mentions."
+                "wooper-submit: nothing posted: posting would notify these people or teams on GitHub:\n{listed}If one isn't a person or team, such as a package name or a path, write it in backticks, like `{first}`, and GitHub notifies no one. To notify them, close this and press Post anyway on the review's page in Prompting Time. From a terminal, pass --allow-mentions."
             ),
         ));
     }
@@ -1448,9 +1448,9 @@ pub fn submit(state: &Path, run_id: &str, login: &str, flags: &SubmitFlags) -> R
     let text = fsx::pretty(&request);
     let fingerprint = confirm::fingerprint(&text);
     if let Some(expect) = &flags.expect {
-        expected(&run, REQUEST_FILE, &text, expect, "whooper-submit", || {
+        expected(&run, REQUEST_FILE, &text, expect, "wooper-submit", || {
             format!(
-                "whooper-submit: nothing posted: the drafts changed since --print showed the review, so its fingerprint is now {fingerprint}, not {expect}. Run with --print to show it again."
+                "wooper-submit: nothing posted: the drafts changed since --print showed the review, so its fingerprint is now {fingerprint}, not {expect}. Run with --print to show it again."
             )
         })?;
     }
@@ -1477,7 +1477,7 @@ pub fn submit(state: &Path, run_id: &str, login: &str, flags: &SubmitFlags) -> R
     .is_err()
     {
         fail!(
-            "whooper-submit: {} was already submitted; see its submit.json",
+            "wooper-submit: {} was already submitted; see its submit.json",
             run.display()
         );
     }
@@ -1532,7 +1532,7 @@ pub fn submit(state: &Path, run_id: &str, login: &str, flags: &SubmitFlags) -> R
                     return Err(refuse(
                         NOT_SAFE_EXIT,
                         format!(
-                            "whooper-submit: nothing posted: GitHub refused the push of the fixes ({why}), and without them Whooper judges the PR not safe to approve:\n{listed}Press Approve anyway or Post as comment on the review's page, or pass --approve-anyway."
+                            "wooper-submit: nothing posted: GitHub refused the push of the fixes ({why}), and without them Wooper judges the PR not safe to approve:\n{listed}Press Approve anyway or Post as comment on the review's page, or pass --approve-anyway."
                         ),
                     ));
                 }
@@ -1622,14 +1622,14 @@ fn check_on_github(repo: &str, pr: &str, review: &Value) -> Result<()> {
         Exit::new(
             1,
             format!(
-                "whooper-submit: nothing pushed or posted: GitHub refused the review:\n{printed}"
+                "wooper-submit: nothing pushed or posted: GitHub refused the review:\n{printed}"
             ),
         )
     })?;
     let id = draft["id"].as_i64().unwrap_or_default();
     if let Err(printed) = gh::delete_pending_review(repo, pr, id) {
         fail!(
-            "whooper-submit: nothing pushed or posted: couldn't delete the draft review Whooper made to check this one, so it stays on GitHub as your pending review; delete it on the PR's page, then submit again:\n{printed}"
+            "wooper-submit: nothing pushed or posted: couldn't delete the draft review Wooper made to check this one, so it stays on GitHub as your pending review; delete it on the PR's page, then submit again:\n{printed}"
         );
     }
     Ok(())
@@ -1695,7 +1695,7 @@ struct Posting<'a> {
     replies: Vec<(String, Value)>,
     /// What the push of the fixes did, as submit.json's fixes; null without one.
     fixes: Value,
-    /// Whether whooper submit --post-only posts the review a submit saved after it pushed the fixes.
+    /// Whether wooper submit --post-only posts the review a submit saved after it pushed the fixes.
     post_only: bool,
 }
 
@@ -1723,7 +1723,7 @@ fn post_review_and_replies(p: Posting) -> Result<()> {
                     if let Ok(sha) = reverted {
                         let _ = fs::remove_file(run.join("submit.json"));
                         fail!(
-                            "whooper-submit: GitHub refused the review after the fixes were pushed, so Whooper reverted the fixes with commit {}; the PR's files are as they were, and the fixes are still included, so you can submit again once GitHub's answer is dealt with:\n{printed}",
+                            "wooper-submit: GitHub refused the review after the fixes were pushed, so Wooper reverted the fixes with commit {}; the PR's files are as they were, and the fixes are still included, so you can submit again once GitHub's answer is dealt with:\n{printed}",
                             &sha[..sha.len().min(12)]
                         )
                     }
@@ -1744,18 +1744,18 @@ fn post_review_and_replies(p: Posting) -> Result<()> {
                     let run_id = fsx::name_of(run);
                     let why = match reverted {
                         Err(why) if !p.post_only => {
-                            format!(", and Whooper couldn't revert them ({why})")
+                            format!(", and Wooper couldn't revert them ({why})")
                         }
                         _ => String::new(),
                     };
                     fail!(
-                        "whooper-submit: pushed the fixes, but posting the review failed{why}; check the PR, then post the review with bin/whooper submit {run_id} --post-only, or post it on GitHub by hand and record that with bin/whooper submit {run_id} --posted-by-hand; submitting again would push the fixes twice:\n{printed}"
+                        "wooper-submit: pushed the fixes, but posting the review failed{why}; check the PR, then post the review with bin/wooper submit {run_id} --post-only, or post it on GitHub by hand and record that with bin/wooper submit {run_id} --posted-by-hand; submitting again would push the fixes twice:\n{printed}"
                     )
                 }
                 Err(printed) => {
                     let _ = fs::remove_file(run.join("submit.json"));
                     fail!(
-                        "whooper-submit: posting failed; unless GitHub answered with an error, check the PR before submitting again:\n{printed}"
+                        "wooper-submit: posting failed; unless GitHub answered with an error, check the PR before submitting again:\n{printed}"
                     )
                 }
             }
@@ -1784,11 +1784,11 @@ fn post_review_and_replies(p: Posting) -> Result<()> {
                 break;
             }
         }
-        // A retraction names the thread it resolves, null when Whooper has no node ID for it.
+        // A retraction names the thread it resolves, null when Wooper has no node ID for it.
         if let Some(thread) = r.get("resolve_thread") {
             let resolved = match thread.as_str() {
                 Some(thread) => gh::resolve_thread(thread),
-                None => Err("Whooper has no node ID for its thread".into()),
+                None => Err("Wooper has no node ID for its thread".into()),
             };
             if let Err(why) = resolved {
                 unresolved.push((what.clone(), why));
@@ -1801,7 +1801,7 @@ fn post_review_and_replies(p: Posting) -> Result<()> {
     {
         let _ = fs::remove_file(run.join("submit.json"));
         fail!(
-            "whooper-submit: posting the reply to {what} failed; unless GitHub answered with an error, check the PR before submitting again:\n{printed}"
+            "wooper-submit: posting the reply to {what} failed; unless GitHub answered with an error, check the PR before submitting again:\n{printed}"
         )
     }
     let mut posted = json!({"status": "posted", "request": request, "response": response});
@@ -1844,7 +1844,7 @@ fn post_review_and_replies(p: Posting) -> Result<()> {
     if let Some((what, printed)) = failed {
         let left = replies.len() - posted_replies.len();
         fail!(
-            "whooper-submit: posted {}, but posting the reply to {what} failed, so {} not posted; post {} on GitHub by hand:\n{printed}{unresolved}",
+            "wooper-submit: posted {}, but posting the reply to {what} failed, so {} not posted; post {} on GitHub by hand:\n{printed}{unresolved}",
             if posts_review {
                 "the review"
             } else {
@@ -1855,7 +1855,7 @@ fn post_review_and_replies(p: Posting) -> Result<()> {
         )
     }
     if !unresolved.is_empty() {
-        fail!("whooper-submit: {}", unresolved.trim_start())
+        fail!("wooper-submit: {}", unresolved.trim_start())
     }
     Ok(())
 }
@@ -1866,7 +1866,7 @@ fn hold_claim(run: &Path) -> Result<crate::lock::Flock> {
     match crate::lock::try_exclusive(run)? {
         Some(held) => Ok(held),
         None => fail!(
-            "whooper-submit: nothing posted: another --post-only or --posted-by-hand of {} is running; check the PR once it ends",
+            "wooper-submit: nothing posted: another --post-only or --posted-by-hand of {} is running; check the PR once it ends",
             run.display()
         ),
     }
@@ -1878,13 +1878,13 @@ fn hold_claim(run: &Path) -> Result<crate::lock::Flock> {
 fn stuck_claim(run: &Path, flag: &str) -> Result<Object> {
     let Some(claim) = read_object(&run.join("submit.json")) else {
         fail!(
-            "whooper-submit: {flag} acts on a submit that did not finish, and {} has none: it has no submit.json, or one that cannot be read",
+            "wooper-submit: {flag} acts on a submit that did not finish, and {} has none: it has no submit.json, or one that cannot be read",
             run.display()
         )
     };
     if str_of(&claim, "status") != Some("posting") {
         fail!(
-            "whooper-submit: {flag} acts on a submit that did not finish, and {} was already submitted; see its submit.json",
+            "wooper-submit: {flag} acts on a submit that did not finish, and {} was already submitted; see its submit.json",
             run.display()
         );
     }
@@ -1894,14 +1894,14 @@ fn stuck_claim(run: &Path, flag: &str) -> Result<Object> {
         .is_none()
     {
         fail!(
-            "whooper-submit: nothing done: {flag} acts on a review whose submit pushed the fixes and then failed to post it, and the submit of {} pushed none: it may still be posting, or it stopped before it pushed; check the PR",
+            "wooper-submit: nothing done: {flag} acts on a review whose submit pushed the fixes and then failed to post it, and the submit of {} pushed none: it may still be posting, or it stopped before it pushed; check the PR",
             run.display()
         );
     }
     Ok(claim)
 }
 
-/// whooper submit --post-only: posts the review that a submit saved in submit.json once it pushed the
+/// wooper submit --post-only: posts the review that a submit saved in submit.json once it pushed the
 /// fixes and GitHub refused the review, at the head the push made and as that submit would have posted
 /// it, then its thread replies, pushing nothing. An approval of the user's own PR, which GitHub refuses,
 /// posts as a comment. --print writes the review and replies to submit-request.json and prints their
@@ -1923,7 +1923,7 @@ pub fn post_only(
     let claim = stuck_claim(&run, "--post-only")?;
     let Some(mut request) = claim.get("request").filter(|r| r.is_object()).cloned() else {
         fail!(
-            "whooper-submit: nothing posted: the submit.json of {} has no review to post; check the PR",
+            "wooper-submit: nothing posted: the submit.json of {} has no review to post; check the PR",
             run.display()
         )
     };
@@ -1975,9 +1975,9 @@ pub fn post_only(
     let text = fsx::pretty(&shown);
     let fingerprint = confirm::fingerprint(&text);
     if let Some(expect) = expect {
-        expected(&run, REQUEST_FILE, &text, expect, "whooper-submit", || {
+        expected(&run, REQUEST_FILE, &text, expect, "wooper-submit", || {
             format!(
-                "whooper-submit: nothing posted: the review changed since --print showed it, so its fingerprint is now {fingerprint}, not {expect}. Run with --print to show it again."
+                "wooper-submit: nothing posted: the review changed since --print showed it, so its fingerprint is now {fingerprint}, not {expect}. Run with --print to show it again."
             )
         })?;
     }
@@ -2018,7 +2018,7 @@ pub fn post_only(
     })
 }
 
-/// whooper submit --posted-by-hand: records that the user posted on GitHub the review of a submit that
+/// wooper submit --posted-by-hand: records that the user posted on GitHub the review of a submit that
 /// did not finish, as one whose push of the fixes went through and whose review GitHub refused: it marks
 /// submit.json posted, by hand, so the review no longer waits on them and no submit runs again.
 pub fn posted_by_hand(state: &Path, run_id: &str) -> Result<()> {
@@ -2033,7 +2033,7 @@ pub fn posted_by_hand(state: &Path, run_id: &str) -> Result<()> {
         0o600,
     )?;
     println!(
-        "recorded that you posted the review of {run_id} on GitHub yourself; Whooper won't submit it again"
+        "recorded that you posted the review of {run_id} on GitHub yourself; Wooper won't submit it again"
     );
     Ok(())
 }

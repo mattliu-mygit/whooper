@@ -1,4 +1,4 @@
-//! Black-box tests of whooper fetch with a fake gh: the recheck list's PRs its searches miss, which it
+//! Black-box tests of wooper fetch with a fake gh: the recheck list's PRs its searches miss, which it
 //! looks up and select then drops when merged or closed, and the 1,000 PRs a search returns at most.
 
 use std::fs;
@@ -9,7 +9,7 @@ use serde_json::{Value, json};
 /// A fake gh whose search for the user's review requests in example-org prints the URLs in the file
 /// requested, at most --limit of them, and whose graphql lookup of a URL gives the PR saved for it, or
 /// fails when there is none (GH_PULL_REQUESTS).
-fn fake_gh(w: &Whooper) {
+fn fake_gh(w: &Wooper) {
     w.fake(
         "gh",
         &format!(
@@ -25,7 +25,7 @@ esac"#
     );
 }
 
-fn save_pr(w: &Whooper, number: i64, state: &str, requested: &[&str]) -> Value {
+fn save_pr(w: &Wooper, number: i64, state: &str, requested: &[&str]) -> Value {
     let mut p = pr(number, requested, vec![]);
     p["state"] = json!(state);
     fs::write(
@@ -37,7 +37,7 @@ fn save_pr(w: &Whooper, number: i64, state: &str, requested: &[&str]) -> Value {
     p
 }
 
-fn list_for_recheck(w: &Whooper, numbers: &[i64]) {
+fn list_for_recheck(w: &Wooper, numbers: &[i64]) {
     let rechecks = w.state.join("rechecks");
     fs::create_dir_all(&rechecks).unwrap();
     for &n in numbers {
@@ -64,7 +64,7 @@ fn numbers(path: &std::path::Path) -> Vec<(i64, String)> {
         .collect()
 }
 
-fn select(w: &Whooper) -> (Vec<i64>, String) {
+fn select(w: &Wooper) -> (Vec<i64>, String) {
     fs::write(
         w.state.join("poll/20310727T020000Z.json"),
         r#"{"items": []}"#,
@@ -83,7 +83,7 @@ fn select(w: &Whooper) -> (Vec<i64>, String) {
     (prs, String::from_utf8_lossy(&out.stderr).into_owned())
 }
 
-fn listed(w: &Whooper) -> Vec<String> {
+fn listed(w: &Wooper) -> Vec<String> {
     let mut names: Vec<String> = fs::read_dir(w.state.join("rechecks"))
         .unwrap()
         .map(|e| e.unwrap().file_name().to_string_lossy().into_owned())
@@ -95,7 +95,7 @@ fn listed(w: &Whooper) -> Vec<String> {
 #[test]
 fn the_fetch_looks_up_the_recheck_lists_prs_its_searches_miss_and_select_drops_merged_and_closed_ones()
  {
-    let w = Whooper::new();
+    let w = Wooper::new();
     fake_gh(&w);
     // The searches find PR 12, whose review request stands. The recheck list holds PRs 12 to 15, and
     // GitHub reports PR 13 merged, PR 14 closed, and PR 15 open.
@@ -125,7 +125,7 @@ fn the_fetch_looks_up_the_recheck_lists_prs_its_searches_miss_and_select_drops_m
     assert_eq!(prs, [12, 15], "{err}");
     assert_eq!(
         err,
-        "whooper-select: dropped example-org/example-repo#13 first_review: merged on GitHub\nwhooper-select: dropped example-org/example-repo#14 first_review: closed on GitHub\n"
+        "wooper-select: dropped example-org/example-repo#13 first_review: merged on GitHub\nwooper-select: dropped example-org/example-repo#14 first_review: closed on GitHub\n"
     );
     assert_eq!(
         listed(&w),
@@ -142,7 +142,7 @@ fn the_fetch_looks_up_the_recheck_lists_prs_its_searches_miss_and_select_drops_m
 
 #[test]
 fn a_recheck_list_pr_the_fetch_cannot_look_up_stays_listed_and_fails_no_round() {
-    let w = Whooper::new();
+    let w = Wooper::new();
     fake_gh(&w);
     let twelve = save_pr(&w, 12, "OPEN", &[LOGIN]);
     fs::write(
@@ -158,7 +158,7 @@ fn a_recheck_list_pr_the_fetch_cannot_look_up_stays_listed_and_fails_no_round() 
     let err = String::from_utf8_lossy(&out.stderr);
     assert!(out.status.success(), "{err}");
     assert!(
-        err.ends_with("whooper-fetch: could not look up https://github.com/example-org/example-repo/pull/16 on the recheck list, so it stays listed\n"),
+        err.ends_with("wooper-fetch: could not look up https://github.com/example-org/example-repo/pull/16 on the recheck list, so it stays listed\n"),
         "{err}"
     );
     let poll = w.state.join("poll");
@@ -175,7 +175,7 @@ fn a_recheck_list_pr_the_fetch_cannot_look_up_stays_listed_and_fails_no_round() 
 
 #[test]
 fn the_fetch_reads_every_pr_its_searches_find_up_to_the_1000_github_returns() {
-    let w = Whooper::new();
+    let w = Wooper::new();
     // The fake logs each PR the fetch reads and prints nothing for it. It runs in bash itself, which
     // starts no other program for each of the 1,150 lookups.
     let read = w.fakes.join("read");
@@ -194,7 +194,7 @@ esac
 "#,
     )
     .unwrap();
-    // fs::write keeps the mode of the fake gh Whooper::new made.
+    // fs::write keeps the mode of the fake gh Wooper::new made.
     let urls: Vec<String> = (1..=1200)
         .map(|n| format!("https://github.com/example-org/example-repo/pull/{n}"))
         .collect();
@@ -239,13 +239,13 @@ esac
     let out = w.run(&["fetch"]);
     assert_eq!(
         (out.status.code(), String::from_utf8_lossy(&out.stderr).into_owned()),
-        (Some(0), "whooper-fetch: the search for PRs that request sam-example's review in example-org found 1,000 PRs, the most GitHub returns for one search, so it may have left some out\n".to_string())
+        (Some(0), "wooper-fetch: the search for PRs that request sam-example's review in example-org found 1,000 PRs, the most GitHub returns for one search, so it may have left some out\n".to_string())
     );
     assert_eq!(read_urls(), sorted(1000));
 }
 #[test]
 fn the_fetch_looks_up_its_prs_25_to_a_gh_call() {
-    let w = Whooper::new();
+    let w = Wooper::new();
     w.fake(
         "gh",
         &format!("case \"$*\" in\n  \"search prs user-review-requested:sam-example --owner example-org \"*) cat \"${{0%/*}}/requested\" ;;\n  \"search prs \"*) ;;\n{GH_PULL_REQUESTS}  *) exit 1 ;;\nesac"),
@@ -280,7 +280,7 @@ fn the_fetch_looks_up_its_prs_25_to_a_gh_call() {
     assert!(out.status.success(), "{err}");
     assert_eq!(
         err,
-        "whooper-fetch: could not look up https://github.com/example-org/example-repo/pull/33 on the recheck list, so it stays listed\n"
+        "wooper-fetch: could not look up https://github.com/example-org/example-repo/pull/33 on the recheck list, so it stays listed\n"
     );
     // One call for the 3 PRs the searches found, and two for the 30 on the list, where there were 33.
     let calls = fs::read_to_string(w.fakes.join("pr-queries")).unwrap();

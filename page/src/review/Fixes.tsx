@@ -20,7 +20,7 @@ function jobText(job: FixJob, fixes: Fix[]): string {
 }
 
 /**
- * Generate fixes, in the decision bars: starts whooper fixes, an agent that fixes the included
+ * Generate fixes, in the decision bars: starts wooper fixes, an agent that fixes the included
  * comments with no fix yet, one commit per comment; while it runs, that it does; then what it made, or
  * why it failed, with Generate fixes again. Its conversation is in the Ask panel as "Swarm · Fixes",
  * where a follow-up changes a fix. A review that takes no more changes, or has no included comment
@@ -83,7 +83,7 @@ export function FixesLine(props: { store: PageStore }) {
  * The fix of one comment, under the comment: its status and reason, and when the comment changed
  * since, it needs other fixes, it doesn't apply alone, or a re-review carried it from the PR's earlier
  * review, that too; for a fixed one, an Include fix box
- * (whooper draft include-fix or leave-out-fix) and its diff.
+ * (wooper draft include-fix or leave-out-fix) and its diff.
  */
 export function FixUnder(props: { store: PageStore; findingId: string }) {
   const fix = () => props.store.state.review?.fixes.comments[props.findingId];

@@ -1,14 +1,14 @@
-//! whooper ask-read: the reads an agent may make beyond what Whooper gave it, each of which writes
+//! wooper ask-read: the reads an agent may make beyond what Wooper gave it, each of which writes
 //! nothing on GitHub and nothing in the repo's clone but a fetched PR head, and only of a repo the
 //! config has a [repos] table for. An agent holds no GitHub login, so in an agent's program
 //! (broker::VAR set) ask-read sends its arguments to the job's broker, which runs ask-read again in
-//! Whooper's own process with the user's login (src/agent/broker.rs); elsewhere, as in the user's
+//! Wooper's own process with the user's login (src/agent/broker.rs); elsewhere, as in the user's
 //! terminal and in the broker, it reads itself.
 //!
 //! - `github <gh read>` runs one of gh's read commands, which src/gh_reads.rs allows, such as
 //!   `pr view 12 -R owner/repo` or `repos/owner/repo/pulls/12/files`, a REST endpoint read with GET.
 //!   The agents' `gh` runs this (src/agent/github.rs).
-//! - `pr <owner/repo> <n>` fetches PR n's head into Whooper's clone of the repo, checks its files out
+//! - `pr <owner/repo> <n>` fetches PR n's head into Wooper's clone of the repo, checks its files out
 //!   read-only in a folder of their own (src/ask_trees.rs), and prints its commit and that folder.
 //! - `git <owner/repo> <subcommand> [args]` runs one of git's read commands in that clone, with only
 //!   the options GIT_READS lists for it, and no path outside the clone.
@@ -28,10 +28,10 @@ use eevee_os::signals;
 use eevee_os::spawn::Spawn;
 
 fn die(message: impl Into<String>) -> Exit {
-    Exit::new(1, format!("whooper-ask-read: {}", message.into()))
+    Exit::new(1, format!("wooper-ask-read: {}", message.into()))
 }
 
-const USAGE: &str = "usage: whooper ask-read github <gh read>, such as pr view <n> -R <owner/repo>, or <endpoint> [--jq <expr>] [--paginate] [--slurp] [--include] [-f <key>=<value>]... for repos/<owner>/<repo>/..., whooper ask-read pr <owner/repo> <n>, which prints the head's commit and the folder its files are checked out in, or whooper ask-read git <owner/repo> <log|show|diff|grep|ls-tree|blame|merge-base|rev-parse> [args]";
+const USAGE: &str = "usage: wooper ask-read github <gh read>, such as pr view <n> -R <owner/repo>, or <endpoint> [--jq <expr>] [--paginate] [--slurp] [--include] [-f <key>=<value>]... for repos/<owner>/<repo>/..., wooper ask-read pr <owner/repo> <n>, which prints the head's commit and the folder its files are checked out in, or wooper ask-read git <owner/repo> <log|show|diff|grep|ls-tree|blame|merge-base|rev-parse> [args]";
 
 /// What an option of a git read takes after its name, which must be what git takes: were git to take
 /// the next argument as the value of an option listed here as taking none, checked would read that
@@ -280,7 +280,7 @@ const GIT_READS: [GitRead; 8] = [
 /// clone, which fetches each file it lacks from GitHub one at a time.
 const GIT_LIMIT: Duration = Duration::from_secs(5 * 60);
 
-/// whooper ask-read <github|pr|git> ...: see the module's comment.
+/// wooper ask-read <github|pr|git> ...: see the module's comment.
 pub fn ask_read(args: &[String]) -> Result<()> {
     // Forwarding catches no signal, so a stop ends it at once, which closes its connection and has the
     // broker stop the read.
@@ -339,7 +339,7 @@ pub(crate) fn clone_of(repo: &str) -> Result<PathBuf> {
     let clone = config::repo_clone(repo);
     if !valid || !configured()?.iter().any(|r| r == repo) || !clone.join(".git").is_dir() {
         return Err(refuse(format!(
-            "Whooper has no clone of {repo}: it keeps one only of each repo it reviews, the config's [repos]; read such a repo's PR with gh pr diff, or files with ask-read github repos/{repo}/contents/<path>?ref=<commit>"
+            "Wooper has no clone of {repo}: it keeps one only of each repo it reviews, the config's [repos]; read such a repo's PR with gh pr diff, or files with ask-read github repos/{repo}/contents/<path>?ref=<commit>"
         )));
     }
     Ok(clone)
@@ -359,16 +359,16 @@ pub(crate) fn git_in(clone: &std::path::Path) -> Command {
     command
 }
 
-/// Fetches PR n's head into the clone as refs/whooper/ask/pr-<n>, under the clone's flock as a review
+/// Fetches PR n's head into the clone as refs/wooper/ask/pr-<n>, under the clone's flock as a review
 /// fetches, checks it out read-only (ask_trees::checkout), and prints its commit, then the checkout's
-/// folder. whooper clean deletes the ref, as it does every ref under refs/whooper/ that no running
+/// folder. wooper clean deletes the ref, as it does every ref under refs/wooper/ that no running
 /// review owns; the commit stays readable until git's gc drops it.
 fn pr(repo: &str, n: &str) -> Result<()> {
     if n.is_empty() || n.len() > 9 || !n.bytes().all(|b| b.is_ascii_digit()) {
         return Err(refuse(format!("{n} is not a PR number")));
     }
     let clone = clone_of(repo)?;
-    let target = format!("refs/whooper/ask/pr-{n}");
+    let target = format!("refs/wooper/ask/pr-{n}");
     {
         let _held = crate::lock::clone_write(&clone.join(".git"))?;
         let fetched = limited(
@@ -396,8 +396,8 @@ fn pr(repo: &str, n: &str) -> Result<()> {
     // The commit, printed first, stays usable with git below should the checkout fail.
     let (tree, _) = crate::ask_trees::checkout(repo, &clone, &sha).map_err(|e| {
         die(format!(
-            "{}; read its files with whooper ask-read git {repo} show {sha}:<path> instead",
-            e.message.trim_start_matches("whooper-ask-read: ")
+            "{}; read its files with wooper ask-read git {repo} show {sha}:<path> instead",
+            e.message.trim_start_matches("wooper-ask-read: ")
         ))
     })?;
     println!("{}", tree.display());
@@ -575,7 +575,7 @@ fn limited(command: &mut Command, sub: &str, limit: Duration) -> Result<i32> {
         proc::Ended::Exited(code) => Ok(code),
         proc::Ended::Stopped => Err(proc::stopped()),
         proc::Ended::TimedOut => Err(die(format!(
-            "git {sub} ran over {} minutes, so ask-read stopped it, as reviews and asks wait while it holds Whooper's clone. The clone fetches each old file it lacks from GitHub one at a time, so a read of many old files' contents, such as log -S, -G, or -p, or blame, can take hours: limit it to a path and a few commits, or search a head's files with ask-read git <owner/repo> grep",
+            "git {sub} ran over {} minutes, so ask-read stopped it, as reviews and asks wait while it holds Wooper's clone. The clone fetches each old file it lacks from GitHub one at a time, so a read of many old files' contents, such as log -S, -G, or -p, or blame, can take hours: limit it to a path and a few commits, or search a head's files with ask-read git <owner/repo> grep",
             limit.as_secs() / 60
         ))),
     }
@@ -606,7 +606,7 @@ mod tests {
         assert!(started.elapsed() < Duration::from_secs(25));
         assert_eq!(e.code, 1);
         assert!(
-            e.message.starts_with("whooper-ask-read: git log ran over")
+            e.message.starts_with("wooper-ask-read: git log ran over")
                 && e.message.contains("so ask-read stopped it")
                 && e.message.contains("limit it to a path and a few commits"),
             "{}",

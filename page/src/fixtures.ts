@@ -1,4 +1,4 @@
-import type { Approval, Cause, Connections, DescriptionImage, Drafts, Dot, Examples, FindingsResult, Overview, PrDetails, Processes, QueuedReview, RequestedPr, SavedStack, Shown, StatusItem, StatusReview, StatusWithReviews, TestGaps, WhooperStatus } from "./protocol";
+import type { Approval, Cause, Connections, DescriptionImage, Drafts, Dot, Examples, FindingsResult, Overview, PrDetails, Processes, QueuedReview, RequestedPr, SavedStack, Shown, StatusItem, StatusReview, StatusWithReviews, TestGaps, WooperStatus } from "./protocol";
 import { plural } from "./text";
 import REGIONS_PATCH_TEXT from "./regionsFixture.patch?raw";
 
@@ -15,13 +15,13 @@ export interface RunRecord {
   outcome: Shown["outcome"];
   /** findings.json, null for a review that runs, waits, or failed without findings. */
   findings: FindingsResult | null;
-  /** drafts.json, when the user changed something; whooper-draft computes them otherwise. */
+  /** drafts.json, when the user changed something; wooper-draft computes them otherwise. */
   drafts?: Drafts;
   /** diff.patch, null for a review that waits. */
   patch: string | null;
   failure: string | null;
   cause: Cause | null;
-  /** What whooper-show adds for a review that wrote an overview, and its other views; each part left out
+  /** What wooper-show adds for a review that wrote an overview, and its other views; each part left out
    * prints as missing (null, or [] for co_change). */
   extras?: Partial<Pick<Shown, "overview" | "overview_problems" | "overview_dropped" | "commits_since_review" | "co_change" | "connections" | "test_gaps" | "examples" | "places_patch" | "description" | "pr_details" | "stack">>;
 }
@@ -235,7 +235,7 @@ const RETRY_FINDINGS: FindingsResult = {
 
 /**
  * The retry review's findings and drafts with each kind of draft card: finding 1 included, finding 2
- * left out by the user, and two candidates the review left out, which start left out by Whooper.
+ * left out by the user, and two candidates the review left out, which start left out by Wooper.
  */
 export function retryLeftOut(): { findings: FindingsResult; drafts: Drafts } {
   return {
@@ -649,7 +649,7 @@ export function typeScriptConnections(): Connections {
 /**
  * Which changed lines of NAME_PATCH the tests ran: no test ran lines 11 and 12 of create.go, in the
  * first place to look, nor line 14 after it. TestValidateName ran name.go's lines 6 and 10: it
- * caught the change Whooper made to line 10 on purpose, but no test noticed the one to line 6, the
+ * caught the change Wooper made to line 10 on purpose, but no test noticed the one to line 6, the
  * second place to look.
  */
 export function nameTestGaps(): TestGaps {
@@ -665,7 +665,7 @@ export function nameTestGaps(): TestGaps {
       { path: "internal/projects/name.go", line: 10, status: "caught", change: "`namePattern.MatchString(name)` to `!namePattern.MatchString(name)`" },
     ],
     summary: { changed_lines: 15, run: 2, not_run: 3, survived: 1, caught: 1 },
-    limits: ["Whooper changed only lines a test ran, one change on each.", "Tests of other packages that call Create didn't run."],
+    limits: ["Wooper changed only lines a test ran, one change on each.", "Tests of other packages that call Create didn't run."],
   };
 }
 
@@ -720,14 +720,14 @@ export const MEDIA_DESCRIPTION = [
   "- [ ] Docs",
 ].join("\n");
 
-/** MEDIA_DESCRIPTION as GitHub draws it, with each image's address as Whooper saves it: image 0 the
+/** MEDIA_DESCRIPTION as GitHub draws it, with each image's address as Wooper saves it: image 0 the
  * badge, 1 the screenshot, 2 the one GitHub lost. It also holds what the page must drop: a script, an
  * event handler, and a javascript: link. */
 export const MEDIA_DESCRIPTION_HTML = `<h2 dir="auto">Why</h2>
-<p dir="auto"><a href="https://github.com/example-org/widgets/actions"><img src="whooper-image:0" alt="CI" data-canonical-src="https://img.shields.io/badge/CI-passing-green" style="max-width: 100%;"></a></p>
+<p dir="auto"><a href="https://github.com/example-org/widgets/actions"><img src="wooper-image:0" alt="CI" data-canonical-src="https://img.shields.io/badge/CI-passing-green" style="max-width: 100%;"></a></p>
 <p dir="auto" onclick="alert(1)">Uploads gave up after <strong>3</strong> quick tries. Fixes <a class="issue-link js-issue-link" href="https://github.com/example-org/widgets/issues/118">#118</a>; see <a href="docs/retries.md">the retry notes</a> and <a href="https://status.example.com/incidents/42" rel="nofollow">the outage report</a>.<script>window.hacked = true</script></p>
-<p dir="auto"><a target="_blank" rel="noopener noreferrer" href="whooper-image:1"><img width="640" height="240" alt="Upload retries" src="whooper-image:1" style="max-width: 100%;"></a></p>
-<p dir="auto"><a target="_blank" rel="noopener noreferrer" href="whooper-image:2"><img src="whooper-image:2" alt="Old chart" style="max-width: 100%;"></a></p>
+<p dir="auto"><a target="_blank" rel="noopener noreferrer" href="wooper-image:1"><img width="640" height="240" alt="Upload retries" src="wooper-image:1" style="max-width: 100%;"></a></p>
+<p dir="auto"><a target="_blank" rel="noopener noreferrer" href="wooper-image:2"><img src="wooper-image:2" alt="Old chart" style="max-width: 100%;"></a></p>
 <ul class="contains-task-list">
 <li class="task-list-item"><input type="checkbox" class="task-list-item-checkbox" checked disabled> Retries back off</li>
 <li class="task-list-item"><input type="checkbox" class="task-list-item-checkbox" disabled> Docs <a href="javascript:alert(1)">here</a></li>
@@ -748,7 +748,7 @@ export function fakeImage(n: number): string {
   return `data:image/svg+xml;base64,${btoa(svg)}`;
 }
 
-/** What Whooper last read of the retry PR for the PR tab: one failed check, one pending, two passed,
+/** What Wooper last read of the retry PR for the PR tab: one failed check, one pending, two passed,
  * and one skipped, on the head after the reviewed one. */
 export function retryPrDetails(): PrDetails {
   const run = (n: number) => `https://github.com/example-org/widgets/actions/runs/${n}`;
@@ -909,7 +909,7 @@ const DECLINED: Record<number, string> = {
 };
 
 /** The reviews the review agent declined, which no status lists unless a test adds them: their
- * records, which whooper-show reads, and what whooper-status says of them, in Not reviewed. */
+ * records, which wooper-show reads, and what wooper-status says of them, in Not reviewed. */
 export function notReviewed(): { records: RunRecord[]; reviews: StatusReview[]; items: StatusItem[] } {
   const prs = [
     { pr: 140, title: "feat(billing): stream the invoice export", author: "quinn", head: "e0c41a9b7d22", started: "2031-07-26T17:40:00-07:00", ended: "2031-07-26T17:43:10-07:00" },
@@ -942,7 +942,7 @@ export function notReviewed(): { records: RunRecord[]; reviews: StatusReview[]; 
   };
 }
 
-/** One day of whooper-status's rounds_by_day: how many of its rounds ended with each result. */
+/** One day of wooper-status's rounds_by_day: how many of its rounds ended with each result. */
 const day = (date: string, done: number, poll_failed = 0, interrupted = 0, skipped = 0) => ({ date, done, poll_failed, interrupted, skipped });
 
 export function status(): StatusWithReviews {
@@ -1028,7 +1028,7 @@ export function status(): StatusWithReviews {
       day("2031-07-26", 3),
       day("2031-07-27", 1),
     ],
-    // The same reviews in status format 2, as lib/whooper.py's status_v2 lists them.
+    // The same reviews in status format 2, as lib/wooper.py's status_v2 lists them.
     format: 2,
     agent: { words: "Can't review · Docker isn't running", dot: "error" },
     blockers: [{ id: "docker_unavailable", title: "Docker isn't running", dot: "error", route: "/causes/docker_unavailable", action: "check" }],
@@ -1145,7 +1145,7 @@ export function devinApproval(): Approval {
   return {
     id: "5c0f9e2a7b1d4e3f8a6b9c0d1e2f3a4b",
     title: "Ran git, gh, echo",
-    detail: 'cd /Users/sam/.cache/whooper/checkouts/example-org-widgets/0/head && git remote -v; gh api user; echo "EXIT:$?"',
+    detail: 'cd /Users/sam/.cache/wooper/checkouts/example-org-widgets/0/head && git remote -v; gh api user; echo "EXIT:$?"',
     options: [
       { option_id: "allow_once", label: "Allow", kind: "allow_once" },
       { option_id: "allow_session", label: "Yes, allow `git remote` commands (this session)", kind: "allow_always" },
@@ -1157,7 +1157,7 @@ export function devinApproval(): Approval {
   };
 }
 
-/** The fixture's reviews with NAME_RUN's as a review of local work (whooper review-local-work) on
+/** The fixture's reviews with NAME_RUN's as a review of local work (wooper review-local-work) on
  * branch search-v2 of a long checkout path, with uncommitted changes, which ran on CoreWeave and lists
  * in Your local work. */
 export function localReviews(): Pick<StatusWithReviews, "reviews" | "items"> {
@@ -1265,7 +1265,7 @@ export function manyReviews(now = new Date()): Pick<StatusWithReviews, "reviews"
         actions: outcome === "running" ? ["park"] : submitted ? ["rerun", "remove"] : ["rerun", "park", "remove"] },
     ];
   });
-  // Newest first, as whooper-status lists them.
+  // Newest first, as wooper-status lists them.
   pairs.sort((a, b) => Date.parse(b[0].started_at) - Date.parse(a[0].started_at));
   return { reviews: pairs.map(([review]) => review), items: pairs.map(([, item]) => item) };
 }
@@ -1334,8 +1334,8 @@ export function ownStack(): Pick<StatusWithReviews, "reviews" | "items"> {
   return { reviews: all.reviews, items: all.items };
 }
 
-/** What bin/whooper-settings get prints for a config that sets its agents and models and leaves the
- * rest to Whooper's defaults. */
+/** What bin/wooper-settings get prints for a config that sets its agents and models and leaves the
+ * rest to Wooper's defaults. */
 export function settings(): Record<string, unknown> {
   return {
     schedule: { interval_minutes: 15, start: "10:00", end: "18:00", days: ["mon", "tue", "wed", "thu", "fri"] },
@@ -1352,8 +1352,8 @@ export function settings(): Record<string, unknown> {
   };
 }
 
-/** An invented stack of four in example-org/widgets that whooper request finds, bottom first: Jamie's
- * ledger rows change, whose first PR Whooper already reviewed at its head. */
+/** An invented stack of four in example-org/widgets that wooper request finds, bottom first: Jamie's
+ * ledger rows change, whose first PR Wooper already reviewed at its head. */
 export function requestStack(): RequestedPr[] {
   const titles = ["Add the ledger rows table", "Write ledger rows from the ingest worker", "Read ledger rows in the rows query", "Show ledger rows in the runs table"];
   return titles.map((title, i) => {
@@ -1390,7 +1390,7 @@ export function requestStack(): RequestedPr[] {
   });
 }
 
-/** A merged PR whooper request finds alone: example-org/widgets#290. */
+/** A merged PR wooper request finds alone: example-org/widgets#290. */
 export function mergedRequest(): RequestedPr {
   return {
     ...requestStack()[0],
@@ -1409,13 +1409,13 @@ export function mergedRequest(): RequestedPr {
   };
 }
 
-/** What whooper processes prints while a round reviews: whooper run, its round, a review on a
+/** What wooper processes prints while a round reviews: wooper run, its round, a review on a
  * provider, a fix agent, a kept sandbox's keeper, and a provider cleanup; nothing stuck or left. */
 export function processes(): Processes {
   return {
     stuck: [],
     running: [
-      { id: "run", kind: "run", title: "whooper run", detail: "", pid: 92857, started_at: "2031-07-26T16:20:00-07:00" },
+      { id: "run", kind: "run", title: "wooper run", detail: "", pid: 92857, started_at: "2031-07-26T16:20:00-07:00" },
       { id: "round", kind: "round", title: "Round", detail: "Reviewing widgets#120", pid: 41022, started_at: "2031-07-27T15:15:01-07:00" },
       { id: "review:20310727T014000Z-120", kind: "review", title: "Review · widgets#120", detail: "Agent since 6:41 PM", pid: 41030, started_at: "2031-07-26T18:40:00-07:00", run_id: "20310727T014000Z-120", place: "coreweave" },
       { id: `ask:${RETRY_RUN}/2`, kind: "fix", title: "Fix agent · widgets#131", detail: "Fixes the review's comments", pid: 51100, started_at: "2031-07-26T19:20:00-07:00", run_id: RETRY_RUN },
