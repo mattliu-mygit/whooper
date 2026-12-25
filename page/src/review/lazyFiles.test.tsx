@@ -126,8 +126,11 @@ describe("the walkthrough's layer files", () => {
     farFrom(client());
     expect(client()).not.toHaveAttribute("data-undrawn");
     expect(client().querySelector("diffs-container")).not.toBeNull();
-    // Shown again, the same news undraws it.
+    // Shown again, the observer's next news of it counts: it comes near, which changes nothing, and
+    // then far, which undraws it.
     Object.defineProperty(scroller, "checkVisibility", { value: () => true, configurable: true });
+    farFrom(client(), false);
+    expect(client()).not.toHaveAttribute("data-undrawn");
     farFrom(client());
     expect(client()).toHaveAttribute("data-undrawn");
   }, 30_000);
