@@ -2751,11 +2751,17 @@ change with these; then the change layer by layer, each folded once you mark it 
 show in several layers; the section's title counts each file once, as "2 files in 3 layers", and a
 draft comment, a call's line, or a place's reason shows once, in the first layer that shows its line,
 or for a reason, the layer whose mark you clicked. Each layer file's code draws once it comes within
-about two screens of the view (Ditto's lazy Diff), and stays drawn; until then it holds about its
-height, the find bar still finds its code and draft comments, and a jump to it, its place's reason, or
-a call in it draws it at once. Drawing every file of a 200-file review at once, each coloured, froze
-WebKit for 11 to 19 s. A file's regions of code come from the tokens its Diff's own colouring makes,
-so no file is coloured twice. The diff's highlighter runs Shiki's regular expressions in WebAssembly,
+about two screens of the view (Ditto's lazy Diff); until then it holds about its height, the find
+bar still finds its code and draft comments, and a jump to it, its place's reason, or a call in it
+draws it at once. Drawing every file of a 200-file review at once, each coloured, froze WebKit for 11
+to 19 s. A drawn file that scrolls more than six screens away undraws again to a box of the height it
+drew at, unless it has the focus, an open editor, a jump's target, or an open reason or call, and
+draws at once as it comes back within six screens, so the page holds only the files around the view.
+With every file seen left drawn, each screen of a 212-file review scrolled slower in WebKit than the
+last, from 21 ms a screen at the top to 126 ms 650 screens in (medians of 50 screens); undrawing,
+they stay at 20 to 30 ms all the way down. While a view shows in full in the walkthrough's place,
+nothing undraws. A file's regions of code come from the tokens its Diff's own colouring makes, so no
+file is coloured twice. The diff's highlighter runs Shiki's regular expressions in WebAssembly,
 which Prompting Time's page policy allows: a file's first colours take a fraction of the time
 JavaScript's take in WebKit. The list loads the highlighter, Shiki without a language's grammar,
 while it is idle, so the first review opened loads only its languages' grammars, which it loads as it

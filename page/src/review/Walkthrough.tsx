@@ -32,6 +32,9 @@ import { viewHasData, viewName, type FullViewId, type ReviewViews } from "./view
 import { provideHidden } from "./find";
 import { draftText, excerptLines, placeTexts, plain, UNDO_WORDS } from "./findText";
 
+/** How many screens above and below the walkthrough's view a drawn layer file stays drawn. */
+const FAR_SCREENS = 6;
+
 /** The title of the section with the undo and can-break lines, which the navigator names too. */
 const RISK_TITLE = "Undo · Can break";
 /** The title of the section that explains the PR in plain words, which opens the walkthrough. */
@@ -477,13 +480,59 @@ function WalkthroughView(props: Props) {
   const [target, setTarget] = createSignal<{ path: string; range: DiffTarget } | null>(null);
   const [decideOpen, setDecideOpen] = createSignal(decided.has(runId));
   let scroller: HTMLDivElement | undefined;
-  // Each layer file's Diff is lazy: it draws once it comes near the screen, and stays drawn, since
-  // drawing and colouring every file of a 200-file review at once froze WebKit for 11 to 19 s.
+  // Each layer file's Diff is lazy: it draws once it comes near the screen, since drawing and
+  // colouring every file of a 200-file review at once froze WebKit for 11 to 19 s. Passing the Diffs
+  // this scroller as lazy's root, which spares each reading styles to find it, left reopening a
+  // 212-file review in WebKit no faster (114 ms against 112 ms over 70 reopens each), so they find it.
   /** The layer files whose Diff has drawn its lines, which the find bar no longer reads itself. */
   const [drawn, setDrawn] = createSignal<ReadonlySet<string>>(new Set());
   /** The layer files a jump, an open place or call, or a find bar's match draws at once, wherever they are. */
   const [eager, setEager] = createSignal<ReadonlySet<string>>(new Set());
   const added = (now: ReadonlySet<string>, keys: readonly string[]) => (keys.every((key) => now.has(key)) ? now : new Set([...now, ...keys]));
+  const removed = (now: ReadonlySet<string>, key: string) => (now.has(key) ? new Set([...now].filter((item) => item !== key)) : now);
+  // A drawn layer file that the reader scrolls more than FAR_SCREENS screens away from undraws to a
+  // box of the height it drew at, so the page holds the Diffs of the screens around the view rather
+  // than of every file seen: with each of a 212-file review's files left drawn, every screen
+  // scrolled cost more than the last. It draws again, at once, as it comes back within that
+  // distance; one the reader works in, with the focus, an editor, a target, or an open note, stays.
+  /** Calls each watched layer file's callback with whether it is within FAR_SCREENS of the view. */
+  const nearWatch = new Map<Element, (near: boolean) => void>();
+  let nearObserver: IntersectionObserver | undefined;
+  function watchNear(element: Element, onChange: (near: boolean) => void): () => void {
+    if (typeof IntersectionObserver === "undefined" || !scroller) return () => {};
+    nearObserver ??= new IntersectionObserver(
+      (entries) => {
+        // A hidden walkthrough, behind a view in full or in a hidden page, has no view to be near:
+        // every file would read as far, and undraw to a box of no height.
+        if (!scroller || !(scroller.checkVisibility?.() ?? true)) return;
+        for (const entry of entries) nearWatch.get(entry.target)?.(entry.isIntersecting);
+      },
+      { root: scroller, rootMargin: `${FAR_SCREENS * 100}% 0px` },
+    );
+    nearWatch.set(element, onChange);
+    nearObserver.observe(element);
+    return () => {
+      nearWatch.delete(element);
+      nearObserver?.unobserve(element);
+    };
+  }
+  // WebKit's scroll anchoring moved the view by a file's height as the file undrew above it, though
+  // its box keeps that height (seen on a 212-file review), so anchoring is off from an undraw or
+  // redraw until two frames later; a redraw above the view moves the view itself (drewAgain).
+  let unanchored = 0;
+  function withoutAnchoring(change: () => void) {
+    if (scroller) scroller.style.overflowAnchor = "none";
+    unanchored += 1;
+    change();
+    requestAnimationFrame(() =>
+      requestAnimationFrame(() => {
+        unanchored -= 1;
+        if (unanchored === 0 && scroller) scroller.style.overflowAnchor = "";
+      }),
+    );
+  }
+  /** Whether element is wholly above the walkthrough's view, where a change of its height moves what the reader sees. */
+  const aboveView = (element: Element) => !!scroller && element.getBoundingClientRect().bottom <= scroller.getBoundingClientRect().top;
   const drawFiles = (files: readonly LayerFile[]) => setEager((now) => added(now, files.map(fileKey)));
   // Where the walkthrough was scrolled when a view opened in full in its place, and the button that opened it.
   let scrolledTo = 0;
@@ -789,7 +838,8 @@ function WalkthroughView(props: Props) {
   const fileCount = () => new Set(layers().flatMap((entry) => entry.files.map((file) => file.path))).size;
   /** One file of a layer: its excerpts, with the places' marks, the open place's reason, and Wooper's
    * draft comments. Its Diff draws once it comes near the screen; until then it stands about as tall
-   * as it will draw, without the bars above and below its code. */
+   * as it will draw, without the bars above and below its code. Far from the view again, it undraws
+   * to a box of the height it drew at. */
   function LayerFileView(fileProps: { file: LayerFile }) {
     const key = () => fileKey(fileProps.file);
     const isDrawn = () => drawn().has(key());
@@ -827,6 +877,45 @@ function WalkthroughView(props: Props) {
       return now && now.path === fileProps.file.path && fileProps.file.ranges.some((range) => now.range.start <= range.end + 3 && now.range.end >= range.start - 3) ? now : null;
     });
     const shownRanges = () => (more.file() ? more.windows() : fileProps.file.ranges);
+    /** The height the file drew at while it is undrawn, far from the view; null while it shows. */
+    const [farHeight, setFarHeight] = createSignal<number | null>(null);
+    // A jump, an open note, or a find match draws it at once, as before it first drew.
+    const undrawn = () => farHeight() !== null && !eager().has(key());
+    /** The height it stood at as it came back while above the view, which its drawing changes. */
+    let cameBackAbove: number | null = null;
+    const workedIn = () =>
+      targeted() !== null ||
+      annotations().some((note) => note.metadata.kind === "place" || note.metadata.kind === "call") ||
+      (!!box && (box.contains(document.activeElement) || box.querySelector("textarea") !== null));
+    onSettled(() =>
+      watchNear(box!, (near) => {
+        if (near) {
+          const height = untrack(farHeight);
+          if (height === null) return;
+          cameBackAbove = aboveView(box!) ? height : null;
+          withoutAnchoring(() => {
+            setEager((now) => added(now, [key()]));
+            setFarHeight(null);
+          });
+        } else if (untrack(isDrawn) && !untrack(workedIn)) {
+          const height = box!.getBoundingClientRect().height;
+          withoutAnchoring(() => {
+            setFarHeight(height);
+            setDrawn((now) => removed(now, key()));
+            setEager((now) => removed(now, key()));
+          });
+        }
+      }),
+    );
+    /** Once it drew again above the view, moves the view by what its height changed, so what the reader sees stays. */
+    const drewAgain = () => {
+      const was = cameBackAbove;
+      cameBackAbove = null;
+      if (was === null || !box || !scroller) return;
+      requestAnimationFrame(() => {
+        if (scroller && box) scroller.scrollTop += box.getBoundingClientRect().height - was;
+      });
+    };
     const regions = createCodeRegions({
       path: () => fileProps.file.path,
       // The lines the Diff draws, which its excerpt cuts from the file.
@@ -851,44 +940,51 @@ function WalkthroughView(props: Props) {
         data-path={fileProps.file.path}
         data-target={targeted() ? "" : undefined}
         data-pending={fileProps.file.file && !isDrawn() ? key() : undefined}
+        data-undrawn={undrawn() ? "" : undefined}
+        style={undrawn() ? { height: `${farHeight()}px` } : undefined}
         tabindex="-1"
         ref={(element: HTMLDivElement) => {
           box = element;
         }}
       >
-        <Show when={fileProps.file.file} fallback={<p class="walk-note">{props.store.diffPending(fileProps.file.path) ? `Reading ${fileProps.file.path}'s diff…` : `${fileProps.file.path} isn't in the review's diff.`}</p>}>
-          {(file) => (
-            <>
-              <Show when={isDrawn()}>
-                <regions.Bar />
-                <Show when={more.top()}>{(gap) => <MoreLinesBar more={more} gap={gap()} />}</Show>
-              </Show>
-              <Diff<Note>
-                file={more.file() ?? file()}
-                layout="unified"
-                excerpt={shownRanges()}
-                lazy={!eager().has(key())}
-                onDraw={() => setDrawn((now) => added(now, [key()]))}
-                onTokens={regions.onTokens}
-                marks={{ ranges: marks(), onClick: (id) => toggleMark(id, fileProps.file) }}
-                target={regions.target()}
-                css={regions.css()}
-                separators={regions.separators()}
-                folds={{ ranges: regions.folds(), onClick: regions.onFoldClick }}
-                highlights={regions.highlights()}
-                onTokenClick={regions.onTokenClick}
-                annotations={annotations()}
-                annotationKey={(annotation) => noteKey(annotation)}
-                renderAnnotation={(annotation) => {
-                  const note = untrack(annotation).metadata;
-                  if (note.kind === "more") return <Show when={more.gapAt(note.from)}>{(gap) => <MoreLinesBar more={more} gap={gap()} />}</Show>;
-                  if (note.kind === "explain") return <Show when={regions.explainUnit(note.key)}>{(unit) => <ExplainRow store={props.store} unit={unit()} />}</Show>;
-                  return <NoteCard store={props.store} note={annotation().metadata} gapsOf={gapsOf} onClose={() => setOpenPlace(null)} onCloseCall={() => setOpenCall(null)} />;
-                }}
-              />
-              <Show when={isDrawn() && more.bottom()}>{(gap) => <MoreLinesBar more={more} gap={gap()} />}</Show>
-            </>
-          )}
+        <Show when={!undrawn()}>
+          <Show when={fileProps.file.file} fallback={<p class="walk-note">{props.store.diffPending(fileProps.file.path) ? `Reading ${fileProps.file.path}'s diff…` : `${fileProps.file.path} isn't in the review's diff.`}</p>}>
+            {(file) => (
+              <>
+                <Show when={isDrawn()}>
+                  <regions.Bar />
+                  <Show when={more.top()}>{(gap) => <MoreLinesBar more={more} gap={gap()} />}</Show>
+                </Show>
+                <Diff<Note>
+                  file={more.file() ?? file()}
+                  layout="unified"
+                  excerpt={shownRanges()}
+                  lazy={!eager().has(key())}
+                  onDraw={() => {
+                    setDrawn((now) => added(now, [key()]));
+                    drewAgain();
+                  }}
+                  onTokens={regions.onTokens}
+                  marks={{ ranges: marks(), onClick: (id) => toggleMark(id, fileProps.file) }}
+                  target={regions.target()}
+                  css={regions.css()}
+                  separators={regions.separators()}
+                  folds={{ ranges: regions.folds(), onClick: regions.onFoldClick }}
+                  highlights={regions.highlights()}
+                  onTokenClick={regions.onTokenClick}
+                  annotations={annotations()}
+                  annotationKey={(annotation) => noteKey(annotation)}
+                  renderAnnotation={(annotation) => {
+                    const note = untrack(annotation).metadata;
+                    if (note.kind === "more") return <Show when={more.gapAt(note.from)}>{(gap) => <MoreLinesBar more={more} gap={gap()} />}</Show>;
+                    if (note.kind === "explain") return <Show when={regions.explainUnit(note.key)}>{(unit) => <ExplainRow store={props.store} unit={unit()} />}</Show>;
+                    return <NoteCard store={props.store} note={annotation().metadata} gapsOf={gapsOf} onClose={() => setOpenPlace(null)} onCloseCall={() => setOpenCall(null)} />;
+                  }}
+                />
+                <Show when={isDrawn() && more.bottom()}>{(gap) => <MoreLinesBar more={more} gap={gap()} />}</Show>
+              </>
+            )}
+          </Show>
         </Show>
       </div>
     );
