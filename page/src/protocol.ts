@@ -336,6 +336,25 @@ export interface Approval {
 }
 
 /** One review in the reviews of `bin/whooper-status --json`. */
+/** One file of a big diff.patch as whooper show lists it: its part's number in the patch, its paths,
+ * its part's size in bytes, and the lines it adds and removes. */
+export interface DiffFileEntry {
+  index: number;
+  path: string | null;
+  old_path: string | null;
+  bytes: number;
+  additions: number;
+  deletions: number;
+}
+
+/** What `show-review <run> --diff <parts>` prints: those parts of diff.patch, from the diff.patch
+ * diff_stamp names. */
+export interface DiffParts {
+  run_id: string;
+  diff_stamp: unknown;
+  parts: { index: number; text: string }[];
+}
+
 /** What `bin/whooper status --reviews` prints, for a terminal or a test: the status with every review
  * of the last 30 days, each PR's older ones too, newest first, then local work's newest. The page reads
  * the status without them, and the fake host keeps its reviews in this form. */
@@ -786,7 +805,15 @@ export interface Shown {
   findings: FindingsResult | null;
   safe_to_approve: boolean;
   drafts: Drafts | null;
+  /** diff.patch, or null when it is too big to print whole (over 256 KiB), when diff_files lists its
+   * files and the page reads them with `show-review <run> --diff <parts>`. The store fills it with the
+   * parts it read so far, in the patch's order. */
   diff: string | null;
+  /** A big diff.patch's files, each by the number of its part in the patch, which --diff reads; null
+   * for a diff printed whole. An older Whooper leaves it out. */
+  diff_files?: DiffFileEntry[] | null;
+  /** What tells this diff.patch from a later one, which --diff's parts carry. */
+  diff_stamp?: unknown;
   /** failure.txt, the reason whooper-review gave when it stopped the review. */
   failure: string | null;
   /** The run directory's log of the step the review failed at, such as setup.log with everything the

@@ -43,6 +43,7 @@ whooper status --reviews                    # every review of the last 30 days, 
 whooper reviews --since 2031-07-30          # each PR's newest review since then, and older ones that wait on you
 whooper show <run-id>                       # one run: findings, drafts, overview, fixes, captures, failure
 whooper show <run-id> --versions            # every review of its PR, newest first
+whooper show <run-id> --diff 0-3            # parts of a diff over 256 KiB, which show lists in diff_files
 whooper show <run-id> --asks                # only its chats, each in eevee-chat's format 1
 whooper show <run-id> --activity            # a running or failed review's steps and setup.log's last lines
 whooper processes --json                    # what runs, what is stuck, and what stopped reviews left

@@ -118,7 +118,8 @@ enum Command {
         clear: bool,
     },
     /// Prints one review run as JSON, or with --asks only its asks, or with --activity only its
-    /// steps and setup.log's last lines, or with --versions every review of its PR, or with --file
+    /// steps and setup.log's last lines, or with --versions every review of its PR, or with --diff
+    /// parts of its diff.patch, or with --file
     /// lines of one of its changed files at its head or merge base, or with --image one image of its
     /// PR description.
     Show {
@@ -138,8 +139,12 @@ enum Command {
         #[arg(long, conflicts_with = "file")]
         image: Option<usize>,
         /// A file the review's diff changes, by its path at --side.
-        #[arg(long)]
+        #[arg(long, conflicts_with = "diff")]
         file: Option<String>,
+        /// Parts of the review's diff.patch, each a file's diff, by their numbers in the patch, as
+        /// whooper show lists them in diff_files for a diff too big to print whole: such as 0-3,7.
+        #[arg(long, conflicts_with_all = ["asks", "versions", "activity", "image", "capture"])]
+        diff: Option<String>,
         /// head, the PR's head commit (the default), or base, the merge base.
         #[arg(long, requires = "file", value_parser = ["head", "base"])]
         side: Option<String>,
@@ -954,6 +959,14 @@ fn run(cli: Cli) -> Result<()> {
                 ),
                 Command::Show {
                     run_id,
+                    diff: Some(parts),
+                    ..
+                } => println!(
+                    "{}",
+                    fsx::pretty(&status::show_diff_parts(&state, &run_id, &parts)?)
+                ),
+                Command::Show {
+                    run_id,
                     image: Some(n),
                     ..
                 } => println!(
@@ -1247,7 +1260,7 @@ fn usage(command: &str) -> Option<&'static str> {
         "status" => "usage: whooper status [--reviews]",
         "processes" => "usage: whooper processes [--json] | --stop <id> | --clear",
         "show" => {
-            "usage: whooper show <run-id> [--asks | --activity | --versions | --image <n> | --capture <n> <frame> base|head | --file <path> [--side head|base] [--lines <first>-<last>]]"
+            "usage: whooper show <run-id> [--asks | --activity | --versions | --diff <parts> | --image <n> | --capture <n> <frame> base|head | --file <path> [--side head|base] [--lines <first>-<last>]]"
         }
         "details" => "usage: whooper details <run-id>",
         "draft" => submit::DRAFT_USAGE,

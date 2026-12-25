@@ -3591,6 +3591,92 @@ pub fn show_asks(state: &Path, run_id: &str) -> Result<Value> {
     }))
 }
 
+/// The size of diff.patch above which whooper show leaves it out and lists its files (diff_listing),
+/// whose parts the page reads in calls of about this size (show_diff_parts): the biggest reviews'
+/// diffs were 2.1 MB of a 3.2 MB show, and Prompting Time drops a command's output over 8 MiB.
+pub const DIFF_INLINE_MAX: usize = 256 * 1024;
+
+/// The files of a patch too big to print whole, each by its part's index in the patch, as
+/// whooper show lists them: its path, its path at the merge base, its part's size in bytes, and the
+/// lines it adds and removes; null for a patch printed whole, one at most DIFF_INLINE_MAX or one that
+/// doesn't start with a file's diff --git line, which diff_parts couldn't split back together.
+fn diff_listing(patch: &str) -> Value {
+    if patch.len() <= DIFF_INLINE_MAX || !patch.starts_with("diff --git ") {
+        return Value::Null;
+    }
+    let files: Vec<Value> = diff::file_parts(patch)
+        .into_iter()
+        .enumerate()
+        .map(|(index, part)| {
+            let file = diff::diff_files(part).into_iter().next();
+            json!({
+                "index": index,
+                "path": file.as_ref().map(|f| f.path.clone()),
+                "old_path": file.as_ref().and_then(|f| f.old.clone()),
+                "bytes": part.len(),
+                "additions": file.as_ref().map_or(0, |f| f.added.len()),
+                "deletions": file.as_ref().map_or(0, |f| f.removed.len()),
+            })
+        })
+        .collect();
+    Value::Array(files)
+}
+
+/// What tells one diff.patch from a later one, so the page keeps the parts it read only while it is
+/// the same: cache::stamp of the file, or null without one.
+fn diff_stamp(run: &Path) -> Value {
+    fs::metadata(run.join("diff.patch")).map_or(Value::Null, |meta| cache::stamp(&meta))
+}
+
+/// whooper show <run-id> --diff <parts>: the parts of the run's diff.patch whose indices parts names,
+/// such as 0-3,7, each file's from its diff --git line to the next one's, in the order of the patch,
+/// with the stamp of the diff.patch they come from (diff_stamp). Concatenated in order, all the parts
+/// are the patch.
+pub fn show_diff_parts(state: &Path, run_id: &str, parts: &str) -> Result<Value> {
+    let run = state.join("runs").join(run_id);
+    if !is_run_id(run_id) || !run.is_dir() {
+        fail!(
+            "whooper-show: no run {run_id} in {}",
+            state.join("runs").display()
+        )
+    }
+    let mut wanted = std::collections::BTreeSet::new();
+    for piece in parts.split(',').filter(|p| !p.is_empty()) {
+        let bad = || {
+            fsx::Exit::new(
+                1,
+                format!(
+                    "whooper-show: --diff takes part numbers and ranges such as 0-3,7, not {piece}"
+                ),
+            )
+        };
+        let (first, last) = piece.split_once('-').unwrap_or((piece, piece));
+        let (first, last): (usize, usize) = (
+            first.parse().map_err(|_| bad())?,
+            last.parse().map_err(|_| bad())?,
+        );
+        if last < first {
+            return Err(bad());
+        }
+        wanted.extend(first..=last);
+    }
+    // The stamp before the read, so a patch rewritten while it is read gives parts no later stamp keeps.
+    let stamp = diff_stamp(&run);
+    let patch = fsx::read_text(&run.join("diff.patch")).unwrap_or_default();
+    let all = diff::file_parts(&patch);
+    if let Some(&past) = wanted.iter().find(|&&n| n >= all.len()) {
+        fail!(
+            "whooper-show: the diff of {run_id} has {} files, so no part {past}",
+            all.len()
+        )
+    }
+    let parts: Vec<Value> = wanted
+        .into_iter()
+        .map(|index| json!({"index": index, "text": all[index]}))
+        .collect();
+    Ok(json!({"run_id": run_id, "diff_stamp": stamp, "parts": parts}))
+}
+
 /// The steps of one review run and setup.log's last lines, as whooper show lists them, for the page
 /// to read each time activity.jsonl or setup.log changes while the review runs, and for its Steps
 /// view of a review that ended.
@@ -3707,6 +3793,7 @@ pub fn show_review(state: &Path, run_id: &str, login: &str) -> Result<Value> {
         _ => Value::Null,
     };
     let files = diff::diff_files(patch.as_deref().unwrap_or(""));
+    let diff_files = diff_listing(patch.as_deref().unwrap_or(""));
     let paths: HashSet<String> = files
         .iter()
         .flat_map(|f| [Some(f.path.clone()), f.old.clone()])
@@ -3808,7 +3895,10 @@ pub fn show_review(state: &Path, run_id: &str, login: &str) -> Result<Value> {
         "findings": findings,
         "safe_to_approve": review.safe,
         "drafts": drafts,
-        "diff": patch,
+        // A big diff is left out and its files listed, whose parts the page reads with --diff.
+        "diff": if diff_files.is_null() { json!(patch) } else { Value::Null },
+        "diff_files": diff_files,
+        "diff_stamp": diff_stamp(&run),
         "failure": text("failure.txt"),
         "failure_log": failure_log(&run),
         "submitted": review.posted,

@@ -837,6 +837,7 @@ Take off the queue in a waiting row's ⋯ menu, or for the rows you selected.
 bin/whooper show <run-id>   # one review in full, for its review screen
 bin/whooper show <run-id> --asks   # only its asks, as the page reads them while an answer streams in
 bin/whooper show <run-id> --file <path> [--side head|base] [--lines 40-59]   # lines of a changed file
+bin/whooper show <run-id> --diff 0-3,7   # those files' parts of a big diff.patch, which show lists in diff_files
 bin/whooper show <run-id> --versions   # every review of its PR, newest first
 ```
 
@@ -869,6 +870,17 @@ runs it as the manifest's `show-review` action. The headers of both commands lis
 `github.json` holds it, or null; `pr_details` is the run's `pr-details.json` without the body
 ([PR details](#pr-details)), or null before Whooper read them. `stack` is the run's `stack.json`
 ([A review's stack](#a-reviews-stack)), or null before Whooper read one.
+
+A `diff.patch` over 256 KiB is left out: `diff` is null, and `diff_files` lists its files in the
+patch's order, each with `index`, the number of its part (from its `diff --git` line to the next
+file's), `path`, `old_path`, `bytes`, the part's size, and the lines it adds and removes, beside
+`diff_stamp`, which tells this `diff.patch` from a later one. `--diff` prints the parts it names, such
+as `0-3,7`, with the `diff_stamp` of the `diff.patch` they came from; concatenated in order, all of
+them are the patch. The biggest reviews' diffs were 2.1 MB of a 3.2 MB show, and Prompting Time drops
+a command's output over 8 MiB, so the page reads a big diff in calls of about 256 KiB, the files of
+the walkthrough's layers, its places, and the draft comments first, drawing each as it arrives; a
+file it hasn't read yet says `Reading <path>'s diff…`, the Diff tab says how many it has read, and
+the find bar searches what it has. A smaller diff is printed whole in `diff`, with `diff_files` null.
 
 With `--file`, whooper-show prints lines of one file the review's `diff.patch` changes, at the head
 commit `run.json` records or, with `--side base`, at its merge base, for the page's Show more lines

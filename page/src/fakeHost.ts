@@ -132,6 +132,9 @@ export interface FakeHostOptions {
   /** What a call of action with args waits for before it runs, as a slow command keeps the page
    * waiting; undefined runs it at once. */
   wait?: (action: string, args: string[]) => Promise<void> | undefined;
+  /** Whether whooper show leaves each review's diff out and lists its files, as for a diff.patch over
+   * 256 KiB, so the page reads them with --diff. */
+  splitDiffs?: boolean;
   /** Whether a chat's turn about `text` asks for an approval, "Run make test", before it answers. */
   chatApproval?: (text: string) => boolean;
   /** What whooper explain-code saves for `name` in path; a canned explanation without it. */
@@ -770,7 +773,23 @@ export function createFakeWhooper(options: FakeHostOptions = {}) {
     if (addedComments.has(runId) && shown.submitted) shown.submitted = { ...shown.submitted, added_comments: structuredClone(addedComments.get(runId)!) };
     if (decisionChanges.has(runId) && shown.submitted)
       shown.submitted = { ...shown.submitted, decision_changes: [...(shown.submitted.decision_changes ?? []), ...structuredClone(decisionChanges.get(runId)!)] };
+    if (options.splitDiffs && shown.diff?.startsWith("diff --git ")) {
+      // As whooper show lists a big diff's files, each by its part's number.
+      shown.diff_files = diffParts(shown.diff).map((text, index) => {
+        const path = /^\+\+\+ b\/(.+)$/m.exec(text)?.[1] ?? /^--- a\/(.+)$/m.exec(text)?.[1] ?? null;
+        const old = /^--- a\/(.+)$/m.exec(text)?.[1] ?? null;
+        return { index, path, old_path: old, bytes: text.length, additions: 0, deletions: 0 };
+      });
+      shown.diff_stamp = "fake stamp";
+      shown.diff = null;
+    }
     return shown;
+  }
+
+  /** Each file's part of a patch, from its diff --git line to the next one's, as whooper show splits it. */
+  function diffParts(patch: string): string[] {
+    const starts = [0, ...[...patch.matchAll(/\ndiff --git /g)].map((found) => found.index + 1)];
+    return starts.map((start, n) => patch.slice(start, starts[n + 1] ?? patch.length));
   }
 
   function shownAsSaved(runId: string): Shown {
@@ -1497,6 +1516,15 @@ export function createFakeWhooper(options: FakeHostOptions = {}) {
           return { run_id: runId, activity: saved.activity ?? [], setup_tail: saved.setup_tail ?? null };
         }
         if (rest[0] === "--versions") return versionsOf(runId);
+        if (rest[0] === "--diff") {
+          // As whooper show --diff 0-3,7 prints those parts of the run's diff.patch.
+          const all = diffParts(shownAsSaved(runId).diff ?? "");
+          const wanted = rest[1].split(",").flatMap((piece) => {
+            const [first, last = first] = piece.split("-").map(Number);
+            return Array.from({ length: last - first + 1 }, (_, i) => first + i);
+          });
+          return { run_id: runId, diff_stamp: "fake stamp", parts: wanted.map((index) => ({ index, text: all[index] })) };
+        }
         return rest[0] === "--asks" ? { run_id: runId, chats: show(runId).chats ?? [] } : show(runId);
       case "local-follow-up":
         // As whooper review-local-work --from-page: the follow-up started, as its own run.

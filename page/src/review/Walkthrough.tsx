@@ -148,7 +148,7 @@ function PlaceCode(props: { store: PageStore; id: string; entry: PlaceEntry; fil
         <code>{place().path}:{place().start_line}{place().end_line > place().start_line ? `–${place().end_line}` : ""}</code>
         <button type="button" class="walk-link" onClick={() => props.onOpenInDiff()}>Open in Diff</button>
       </p>
-      <Show when={props.file} fallback={<p class="walk-note">{place().path} isn't in the review's diff.</p>}>
+      <Show when={props.file} fallback={<p class="walk-note">{props.store.diffPending(place().path) ? `Reading ${place().path}'s diff…` : `${place().path} isn't in the review's diff.`}</p>}>
         {(file) => (
           <>
             <regions.Bar />
@@ -859,7 +859,7 @@ function WalkthroughView(props: Props) {
     const explainNotes = createSameMemo(() => regions.explainLines().map(({ line, key }): DiffLineAnnotation<Note> => ({ side: "additions", lineNumber: line, metadata: { kind: "explain", key } })));
     return (
       <div class="walk-file" data-path={fileProps.file.path} data-target={targeted() ? "" : undefined} tabindex="-1" ref={(element: HTMLDivElement) => { box = element; }}>
-        <Show when={fileProps.file.file} fallback={<p class="walk-note">{fileProps.file.path} isn't in the review's diff.</p>}>
+        <Show when={fileProps.file.file} fallback={<p class="walk-note">{props.store.diffPending(fileProps.file.path) ? `Reading ${fileProps.file.path}'s diff…` : `${fileProps.file.path} isn't in the review's diff.`}</p>}>
           {(file) => (
             <>
               <regions.Bar />

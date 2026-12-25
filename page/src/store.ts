@@ -24,6 +24,7 @@ import {
   type RequestResult,
   type SavedImage,
   type ReviewList,
+  type DiffParts,
   type Shown,
   type StatusReview,
   type RoundStep,
@@ -32,6 +33,7 @@ import {
 } from "./protocol";
 import type { FeedbackState } from "solid-ditto";
 import { keepSame } from "./same";
+import { assemble, firstPaths, nextBatch, partsArg, type ReadParts } from "./diffParts";
 import { commentLabel, TITLE } from "./text";
 
 /** What a route shows: the list of reviews, the past reviews, the causes that stop every review, the
@@ -699,6 +701,7 @@ export function createPageStore(link: HostLink) {
       try {
         const shown = (await retried(key, () => readCall("show-review", [id]))) as Shown | null;
         if (!shown || openRun() !== id) return;
+        if (shown.diff_files) shown.diff = assemble(shown.diff_files, partsOf(id, shown.diff_stamp));
         if (shown.pr_details === null && shown.run?.repo && !detailsOnOpen.has(id)) {
           detailsOnOpen.add(id);
           void readDetails(id).catch(() => {});
@@ -710,12 +713,13 @@ export function createPageStore(link: HostLink) {
             shown.activity = state.shown.activity;
             shown.setup_tail = state.shown.setup_tail;
           }
-          if (state.loadError === null && same(state.shown, shown)) return;
-          setState((s) => {
-            s.shown = shown;
-            s.review = reviewOf(shown, s.sessions[id]);
-            s.loadError = null;
-          });
+          if (state.loadError !== null || !same(state.shown, shown))
+            setState((s) => {
+              s.shown = shown;
+              s.review = reviewOf(shown, s.sessions[id]);
+              s.loadError = null;
+            });
+          if (shown.diff_files) void readDiffParts(id, shown);
         });
       } catch (e) {
         if (openRun() === id)
@@ -748,6 +752,59 @@ export function createPageStore(link: HostLink) {
           });
       }
     });
+  }
+
+  // The parts of each big diff.patch read so far, by run (readDiffParts).
+  const diffParts = new Map<string, ReadParts>();
+  // The parts readDiffParts reads now, so one loop reads each patch's.
+  const diffReading = new Set<ReadParts>();
+  /** The parts of run id's diff.patch read so far, none when the patch is another than they came from. */
+  function partsOf(id: string, stamp: unknown): ReadParts {
+    const key = JSON.stringify(stamp ?? null);
+    const known = diffParts.get(id);
+    if (known?.stamp === key) return known;
+    const fresh: ReadParts = { stamp: key, parts: new Map() };
+    diffParts.set(id, fresh);
+    return fresh;
+  }
+  /**
+   * Reads the open review's big diff.patch in parts (`show-review --diff`), about DIFF_BATCH_BYTES a
+   * call, the files its walkthrough shows first before the rest, and adds each call's files to its
+   * diff as they arrive, so the review draws while the rest is read and no call nears Prompting Time's
+   * 8 MiB limit on output. Parts of a patch that changed meanwhile are dropped, and the next read of
+   * the review starts again.
+   */
+  function readDiffParts(id: string, shown: Shown) {
+    const files = shown.diff_files ?? [];
+    const first = firstPaths(shown);
+    const read = partsOf(id, shown.diff_stamp);
+    // One loop reads each patch's parts; a newer patch's loop starts beside the older one, which stops.
+    if (diffReading.has(read)) return;
+    diffReading.add(read);
+    void (async () => {
+      for (;;) {
+        if (openRun() !== id || diffParts.get(id) !== read) return;
+        const batch = nextBatch(files, read, first);
+        if (batch.length === 0) return;
+        let got: DiffParts | null;
+        try {
+          got = (await retried(`diff ${id}`, () => readCall("show-review", [id, "--diff", partsArg(batch)]))) as DiffParts | null;
+        } catch (e) {
+          if (openRun() === id)
+            setState((s) => {
+              s.loadError = message(e);
+            });
+          return;
+        }
+        if (!got || JSON.stringify(got.diff_stamp ?? null) !== read.stamp || diffParts.get(id) !== read) return;
+        for (const part of got.parts) read.parts.set(part.index, part.text);
+        const patch = assemble(files, read);
+        setState((s) => {
+          if (s.shown?.run_id === id) s.shown.diff = patch;
+          if (s.review?.run_id === id) s.review.patch = patch;
+        });
+      }
+    })().finally(() => diffReading.delete(read));
   }
 
   /**
@@ -1080,6 +1137,23 @@ export function createPageStore(link: HostLink) {
     else if (gathered !== null) gathered = new Set([...(gathered ?? []), ...read]);
   }
 
+  /** Whether path's diff is one the page still reads, a file of the open review's big diff.patch whose
+   * part hasn't arrived (readDiffParts). */
+  const diffPending = (path: string): boolean => {
+    const shown = state.shown;
+    // The diff, which each arriving part changes, so a caller asks again then.
+    if (!shown?.diff_files || shown.diff === undefined) return false;
+    const read = diffParts.get(shown.run_id);
+    return shown.diff_files.some((file) => (file.path === path || file.old_path === path) && !read?.parts.has(file.index));
+  };
+  /** How many files of the open review's big diff.patch the page read of how many, while it reads
+   * them; null for a diff printed whole or read in full. */
+  const diffProgress = (): { read: number; total: number } | null => {
+    const shown = state.shown;
+    if (!shown?.diff_files || shown.diff === undefined) return null;
+    const read = diffParts.get(shown.run_id)?.parts.size ?? 0;
+    return read < shown.diff_files.length ? { read, total: shown.diff_files.length } : null;
+  };
   /** The open review's versions (readVersions), newest first, or none before they arrive: those read
    * for another review of the same PR, as the version menu opened, hold it too until its own read. */
   const shownVersions = (): StatusReview[] => {
@@ -1212,6 +1286,8 @@ export function createPageStore(link: HostLink) {
     state,
     place,
     entry,
+    diffPending,
+    diffProgress,
     isLocal,
     versions,
     earlier,

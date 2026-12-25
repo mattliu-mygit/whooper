@@ -80,7 +80,7 @@ fn unescape(text: &str) -> String {
 }
 
 /// Each file's part of patch, from its "diff --git" line to the next file's.
-fn file_parts(patch: &str) -> Vec<&str> {
+pub fn file_parts(patch: &str) -> Vec<&str> {
     let mut starts: Vec<usize> = Vec::new();
     if patch.starts_with("diff --git ") {
         starts.push(0);

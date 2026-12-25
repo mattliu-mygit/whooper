@@ -62,7 +62,12 @@ export function ReviewScreen(props: { store: PageStore; top?: JSX.Element; openA
   });
   const findingsIn = (path: string) => findings().filter((f) => f.path === path);
   // Comments whose file the patch does not have, which no file of the diff can show.
-  const elsewhere = () => findings().filter((f) => !files().some((file) => file.path === f.path));
+  const elsewhere = () => findings().filter((f) => !files().some((file) => file.path === f.path) && !store.diffPending(f.path));
+  // While the page reads a big diff in parts, how many of its files it has read.
+  const reading = () => {
+    const progress = store.diffProgress();
+    return progress ? `Reading the diff · ${progress.read} of ${progress.total} files` : null;
+  };
   // Too narrow for the list beside the diff, as when the Ask panel opens in a small window, the list
   // folds to a rail that a click unfolds.
   const fit = createNarrowFold(NARROW_REVIEW_REM);
@@ -141,6 +146,7 @@ export function ReviewScreen(props: { store: PageStore; top?: JSX.Element; openA
           <FileList files={files()} selected={file()?.path} findingsIn={findingsIn} onSelect={setChosen} onFold={fit.narrow() ? fit.close : undefined} />
         </Show>
         <div class="w-files-pane" ref={(element: HTMLDivElement) => (pane = element)}>
+          <Show when={reading()}>{(words) => <p class="w-hint" role="status">{words()}</p>}</Show>
           <Show when={read().problem}>{(problem) => <DiffProblem problem={problem()} patch={review().patch} />}</Show>
           <Show when={elsewhere().length > 0}>
             <section class="w-card" aria-label="Comments on files outside the diff">

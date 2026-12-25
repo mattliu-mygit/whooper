@@ -250,7 +250,13 @@ impl Reviews {
             "{}",
             String::from_utf8_lossy(&out.stderr)
         );
-        serde_json::from_slice(&out.stdout).unwrap()
+        let mut shown: Value = serde_json::from_slice(&out.stdout).unwrap();
+        // These diffs are small, so show prints them whole and lists no files; commands.rs checks a
+        // big one's. The stamp is the file's, which no test here fixes.
+        let shown_object = shown.as_object_mut().unwrap();
+        assert_eq!(shown_object.remove("diff_files"), Some(Value::Null));
+        assert!(shown_object.remove("diff_stamp").is_some());
+        shown
     }
 
     fn name(run: &Path) -> String {
@@ -1738,7 +1744,7 @@ fn show_refuses_an_unknown_run() {
             (
                 Some(1),
                 String::new(),
-                "usage: whooper show <run-id> [--asks | --activity | --versions | --image <n> | --capture <n> <frame> base|head | --file <path> [--side head|base] [--lines <first>-<last>]]\n".into()
+                "usage: whooper show <run-id> [--asks | --activity | --versions | --diff <parts> | --image <n> | --capture <n> <frame> base|head | --file <path> [--side head|base] [--lines <first>-<last>]]\n".into()
             )
         );
     }

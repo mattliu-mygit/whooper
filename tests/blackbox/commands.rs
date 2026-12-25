@@ -67,6 +67,82 @@ fn show_prints_a_finished_review_and_refuses_an_unknown_run() {
 }
 
 #[test]
+fn show_lists_a_big_diffs_files_and_prints_the_parts_asked_for() {
+    let w = Whooper::new();
+    let id = "20310727T010246Z-12";
+    let run = w.finished_run(
+        id,
+        "sample-org/plain-repo",
+        12,
+        findings(vec![], "approve_once_ci_passes"),
+    );
+    let small: Value = serde_json::from_str(&w.ok(&["show", id])).unwrap();
+    assert!(
+        small["diff"]
+            .as_str()
+            .unwrap()
+            .starts_with("diff --git a/app.go")
+    );
+    assert_eq!(small["diff_files"], Value::Null);
+    // Three files, the second over 256 KiB: show leaves the diff out and lists them.
+    let big = format!("+{}\n", "x".repeat(300 * 1024));
+    let parts = [
+        "diff --git a/a.go b/a.go\n--- a/a.go\n+++ b/a.go\n@@ -1 +1,2 @@\n one\n+two\n".to_string(),
+        format!(
+            "diff --git a/b.txt b/b.txt\nnew file mode 100644\n--- /dev/null\n+++ b/b.txt\n@@ -0,0 +1 @@\n{big}"
+        ),
+        "diff --git a/c.go b/c.go\n--- a/c.go\n+++ b/c.go\n@@ -1,2 +1 @@\n one\n-two\n".to_string(),
+    ];
+    fs::write(run.join("diff.patch"), parts.concat()).unwrap();
+    let shown: Value = serde_json::from_str(&w.ok(&["show", id])).unwrap();
+    assert_eq!(shown["diff"], Value::Null);
+    let listed: Vec<Value> = shown["diff_files"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|f| {
+            json!([
+                f["index"],
+                f["path"],
+                f["old_path"],
+                f["bytes"],
+                f["additions"],
+                f["deletions"]
+            ])
+        })
+        .collect();
+    assert_eq!(
+        listed,
+        [
+            json!([0, "a.go", "a.go", parts[0].len(), 1, 0]),
+            json!([1, "b.txt", null, parts[1].len(), 1, 0]),
+            json!([2, "c.go", "c.go", parts[2].len(), 0, 1]),
+        ]
+    );
+    let read: Value = serde_json::from_str(&w.ok(&["show", id, "--diff", "0,2"])).unwrap();
+    assert_eq!(read["diff_stamp"], shown["diff_stamp"]);
+    let texts: Vec<&str> = read["parts"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|p| p["text"].as_str().unwrap())
+        .collect();
+    assert_eq!(texts, [parts[0].as_str(), parts[2].as_str()]);
+    let all: Value = serde_json::from_str(&w.ok(&["show", id, "--diff", "0-2"])).unwrap();
+    let whole: String = all["parts"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|p| p["text"].as_str().unwrap())
+        .collect();
+    assert_eq!(whole, parts.concat());
+    for bad in ["3", "2-1", "x"] {
+        let out = w.run(&["show", id, "--diff", bad]);
+        assert_eq!(out.status.code(), Some(1), "{bad}");
+    }
+}
+
+#[test]
 fn draft_changes_are_recorded_and_submit_print_gives_a_fingerprint_expect_checks() {
     let w = Whooper::new();
     let id = "20310727T010246Z-12";
