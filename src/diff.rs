@@ -93,6 +93,24 @@ pub fn file_parts(patch: &str) -> Vec<&str> {
         .collect()
 }
 
+/// part cut at line ends into pieces of at most max bytes, in order, so concatenated they are part
+/// again; a line longer than max is cut at a character boundary.
+pub fn pieces(part: &str, max: usize) -> Vec<&str> {
+    let mut pieces = Vec::new();
+    let mut rest = part;
+    while rest.len() > max {
+        let mut end = max;
+        while !rest.is_char_boundary(end) {
+            end -= 1;
+        }
+        let at = rest[..end].rfind('\n').map_or(end, |i| i + 1);
+        pieces.push(&rest[..at]);
+        rest = &rest[at..];
+    }
+    pieces.push(rest);
+    pieces
+}
+
 /// The parts of patch for the files whose path in the head or at the merge base is in paths.
 pub fn files_named(patch: &str, paths: &HashSet<String>) -> String {
     file_parts(patch)
@@ -2079,6 +2097,15 @@ mod tests {
             added.to_vec(),
             removed.to_vec(),
         )
+    }
+
+    #[test]
+    fn pieces_cut_at_line_ends_and_a_long_line_at_a_character_boundary() {
+        let part = "ab\ncd\néééé\nx";
+        let cut = pieces(part, 4);
+        assert_eq!(cut, ["ab\n", "cd\n", "éé", "éé", "\nx"]);
+        assert_eq!(cut.concat(), part);
+        assert_eq!(pieces("short\n", 4096), ["short\n"]);
     }
 
     #[test]

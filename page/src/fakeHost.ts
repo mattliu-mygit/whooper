@@ -136,8 +136,9 @@ export interface FakeHostOptions {
    * waiting; undefined runs it at once. */
   wait?: (action: string, args: string[]) => Promise<void> | undefined;
   /** Whether wooper show leaves each review's diff out and lists its files, as for a diff.patch over
-   * 256 KiB, so the page reads them with --diff. */
-  splitDiffs?: boolean;
+   * 256 KiB, so the page reads them with --diff; with partBytes, it cuts each file's diff at line
+   * ends into parts of at most that many bytes, as Wooper does a file's over 1 MiB. */
+  splitDiffs?: boolean | { partBytes: number };
   /** Whether a chat's turn about `text` asks for an approval, "Run make test", before it answers. */
   chatApproval?: (text: string) => boolean;
   /** What wooper explain-code saves for `name` in path; a canned explanation without it. */
@@ -828,9 +829,9 @@ export function createFakeWooper(options: FakeHostOptions = {}) {
       shown.submitted = { ...shown.submitted, decision_changes: [...(shown.submitted.decision_changes ?? []), ...structuredClone(decisionChanges.get(runId)!)] };
     if (options.splitDiffs && shown.diff?.startsWith("diff --git ")) {
       // As wooper show lists a big diff's files, each by its part's number.
-      shown.diff_files = diffParts(shown.diff).map((text, index) => {
-        const path = /^\+\+\+ b\/(.+)$/m.exec(text)?.[1] ?? /^--- a\/(.+)$/m.exec(text)?.[1] ?? null;
-        const old = /^--- a\/(.+)$/m.exec(text)?.[1] ?? null;
+      shown.diff_files = diffParts(shown.diff).map(({ text, file }, index) => {
+        const path = /^\+\+\+ b\/(.+)$/m.exec(file)?.[1] ?? /^--- a\/(.+)$/m.exec(file)?.[1] ?? null;
+        const old = /^--- a\/(.+)$/m.exec(file)?.[1] ?? null;
         return { index, path, old_path: old, bytes: text.length, additions: 0, deletions: 0 };
       });
       shown.diff_stamp = "fake stamp";
@@ -839,10 +840,22 @@ export function createFakeWooper(options: FakeHostOptions = {}) {
     return shown;
   }
 
-  /** Each file's part of a patch, from its diff --git line to the next one's, as wooper show splits it. */
-  function diffParts(patch: string): string[] {
+  /** The parts of a patch, as wooper show splits it: each file's, from its diff --git line to the next
+   * one's, cut at line ends into parts of at most splitDiffs' partBytes, each with its file's. */
+  function diffParts(patch: string): { text: string; file: string }[] {
     const starts = [0, ...[...patch.matchAll(/\ndiff --git /g)].map((found) => found.index + 1)];
-    return starts.map((start, n) => patch.slice(start, starts[n + 1] ?? patch.length));
+    const max = typeof options.splitDiffs === "object" ? options.splitDiffs.partBytes : Infinity;
+    return starts.flatMap((start, n) => {
+      const file = patch.slice(start, starts[n + 1] ?? patch.length);
+      const parts: { text: string; file: string }[] = [];
+      let rest = file;
+      while (rest.length > max) {
+        const end = rest.lastIndexOf("\n", max - 1) + 1 || max;
+        parts.push({ text: rest.slice(0, end), file });
+        rest = rest.slice(end);
+      }
+      return [...parts, { text: rest, file }];
+    });
   }
 
   function shownAsSaved(runId: string): Shown {
@@ -1593,7 +1606,7 @@ export function createFakeWooper(options: FakeHostOptions = {}) {
             const [first, last = first] = piece.split("-").map(Number);
             return Array.from({ length: last - first + 1 }, (_, i) => first + i);
           });
-          return { run_id: runId, diff_stamp: "fake stamp", parts: wanted.map((index) => ({ index, text: all[index] })) };
+          return { run_id: runId, diff_stamp: "fake stamp", parts: wanted.map((index) => ({ index, text: all[index].text })) };
         }
         if (rest[0] === "--asks") {
           // As wooper show --asks [--chat <id> [--before <seq>]] [--limit <n>]: each chat's newest

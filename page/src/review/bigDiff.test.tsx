@@ -26,4 +26,19 @@ describe("a review whose diff wooper show leaves out as too big", () => {
     fireEvent.input(within(bar()).getByRole("textbox", { name: "Find in this review" }), { target: { value: "try_once(body)" } });
     await waitFor(() => expect(current()?.closest("[data-line]")?.textContent).toContain("try_once(body)"), SLOW);
   }, 30_000);
+
+  it("draws a file whose diff Wooper cut in parts once every part is read, as one file", async () => {
+    const host = openReview(RETRY_RUN, {}, { splitDiffs: { partBytes: 120 } });
+    await walkthrough();
+    await waitFor(() => expect(codeOf("l1")).toContain("pub struct RetryPolicy"), SLOW);
+    await waitFor(() => expect(codeOf("l2")).toContain("retry(&policy, body);"), SLOW);
+    const reads = host.calls("show-review").filter((args) => args.includes("--diff"));
+    // Both files came in several parts each.
+    const last = Math.max(...reads.flatMap((args) => args[2].split(/[,-]/).map(Number)));
+    expect(last).toBeGreaterThan(3);
+    fireEvent.click(screen.getByRole("button", { name: "Diff" }));
+    const list = await screen.findByRole("navigation", { name: "Changed files" }, SLOW);
+    expect(within(list).getAllByRole("button", { name: /\.rs/ }).map((button) => button.textContent)).toEqual([expect.stringContaining("retry.rs"), expect.stringContaining("client.rs")]);
+    expect(screen.queryByText(/Reading the diff/)).toBeNull();
+  }, 30_000);
 });

@@ -143,6 +143,69 @@ fn show_lists_a_big_diffs_files_and_prints_the_parts_asked_for() {
 }
 
 #[test]
+fn show_cuts_a_files_diff_over_a_mib_into_parts_that_each_print_under_prompting_times_limit() {
+    let w = Wooper::new();
+    let id = "20310727T010246Z-12";
+    let run = w.finished_run(
+        id,
+        "sample-org/plain-repo",
+        12,
+        findings(vec![], "approve_once_ci_passes"),
+    );
+    // A regenerated lockfile's 9 MiB diff, one line holding 1.5 MiB, between two small files.
+    let mut lock = String::from(
+        "diff --git a/yarn.lock b/yarn.lock\n--- a/yarn.lock\n+++ b/yarn.lock\n@@ -1 +1,9000 @@\n-old\n",
+    );
+    while lock.len() < 9 * 1024 * 1024 {
+        lock.push_str(&format!("+\"pkg-{}@^1.0.0\":\u{1} \"é\"\n", lock.len()));
+    }
+    lock.push_str(&format!("+{}\n", "y".repeat(1536 * 1024)));
+    let parts = [
+        "diff --git a/a.go b/a.go\n--- a/a.go\n+++ b/a.go\n@@ -1 +1,2 @@\n one\n+two\n".to_string(),
+        lock.clone(),
+        "diff --git a/c.go b/c.go\n--- a/c.go\n+++ b/c.go\n@@ -1,2 +1 @@\n one\n-two\n".to_string(),
+    ];
+    let patch = parts.concat();
+    fs::write(run.join("diff.patch"), &patch).unwrap();
+    let shown: Value = serde_json::from_str(&w.ok(&["show", id])).unwrap();
+    let listed = shown["diff_files"].as_array().unwrap();
+    let pieces: Vec<&Value> = listed.iter().filter(|f| f["path"] == "yarn.lock").collect();
+    assert!(pieces.len() >= 10, "{}", pieces.len());
+    let lines = |key: &str| {
+        pieces
+            .iter()
+            .map(|f| f[key].as_u64().unwrap())
+            .collect::<Vec<_>>()
+    };
+    // The file's lines count once, on its first part.
+    assert_eq!(lines("deletions")[0], 1);
+    assert!(
+        lines("additions")[1..]
+            .iter()
+            .chain(&lines("deletions")[1..])
+            .all(|&n| n == 0)
+    );
+    assert_eq!(listed.first().unwrap()["path"], "a.go");
+    assert_eq!(listed.last().unwrap()["path"], "c.go");
+    // Each part prints alone well under 8 MiB, and the parts make the patch again.
+    let mut whole = String::new();
+    for f in listed {
+        let index = f["index"].to_string();
+        let printed = w.ok(&["show", id, "--diff", &index]);
+        assert!(
+            printed.len() < 8 * 1024 * 1024,
+            "part {index}: {} bytes",
+            printed.len()
+        );
+        let read: Value = serde_json::from_str(&printed).unwrap();
+        let text = read["parts"][0]["text"].as_str().unwrap();
+        assert!(text.len() <= 1024 * 1024 && text.len() as u64 == f["bytes"].as_u64().unwrap());
+        whole.push_str(text);
+    }
+    assert_eq!(whole, patch);
+}
+
+#[test]
 fn draft_changes_are_recorded_and_submit_print_gives_a_fingerprint_expect_checks() {
     let w = Wooper::new();
     let id = "20310727T010246Z-12";

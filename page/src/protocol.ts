@@ -334,8 +334,10 @@ export interface Approval {
   asked_at: string;
 }
 
-/** One file of a big diff.patch as wooper show lists it: its part's number in the patch, its paths,
- * its part's size in bytes, and the lines it adds and removes. */
+/** One part of a big diff.patch as wooper show lists it: its number in the patch, its file's paths,
+ * its size in bytes, and the lines its file adds and removes. A part is a file's diff, or for a file's
+ * diff over 1 MiB, such as a regenerated lockfile's, one of the pieces Wooper cuts it into at line
+ * ends, each naming the file, the first counting its lines and the rest 0. */
 export interface DiffFileEntry {
   index: number;
   path: string | null;
@@ -819,8 +821,8 @@ export interface Shown {
    * files and the page reads them with `show-review <run> --diff <parts>`. The store fills it with the
    * parts it read so far, in the patch's order. */
   diff: string | null;
-  /** A big diff.patch's files, each by the number of its part in the patch, which --diff reads; null
-   * for a diff printed whole. */
+  /** A big diff.patch's parts, each a file's diff or a piece of one, by number, which --diff reads;
+   * null for a diff printed whole. */
   diff_files: DiffFileEntry[] | null;
   /** What tells this diff.patch from a later one, which --diff's parts carry. */
   diff_stamp?: unknown;

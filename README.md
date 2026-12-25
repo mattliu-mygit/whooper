@@ -888,9 +888,11 @@ runs it as the manifest's `show-review` action. The headers of both commands lis
 A `diff.patch` over 256 KiB is left out: `diff` is null, and `diff_files` lists its files in the
 patch's order, each with `index`, the number of its part (from its `diff --git` line to the next
 file's), `path`, `old_path`, `bytes`, the part's size, and the lines it adds and removes, beside
-`diff_stamp`, which tells this `diff.patch` from a later one. `--diff` prints the parts it names, such
-as `0-3,7`, with the `diff_stamp` of the `diff.patch` they came from; concatenated in order, all of
-them are the patch. The biggest reviews' diffs were 2.1 MB of a 3.2 MB show, and Prompting Time drops
+`diff_stamp`, which tells this `diff.patch` from a later one. A file's diff over 1 MiB, such as a
+regenerated lockfile's, is cut at line ends into parts of at most 1 MiB, each listed with the file's
+paths, the first with its lines and the rest with 0, so no part's output nears 8 MiB. `--diff` prints
+the parts it names, such as `0-3,7`, with the `diff_stamp` of the `diff.patch` they came from;
+concatenated in order, all of them are the patch. The biggest reviews' diffs were 2.1 MB of a 3.2 MB show, and Prompting Time drops
 a command's output over 8 MiB, so the page reads a big diff in calls of about 256 KiB, the files of
 the walkthrough's layers, its places, and the draft comments first, drawing each as it arrives; a
 file it hasn't read yet says `Reading <path>'s diff…`, the Diff tab says how many it has read, and

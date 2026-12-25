@@ -3772,26 +3772,52 @@ pub fn show_asks(state: &Path, run_id: &str, window: &Window, only: Option<&str>
 /// diffs were 2.1 MB of a 3.2 MB show, and Prompting Time drops a command's output over 8 MiB.
 pub const DIFF_INLINE_MAX: usize = 256 * 1024;
 
-/// The files of a patch too big to print whole, each by its part's index in the patch, as
-/// wooper show lists them: its path, its path at the merge base, its part's size in bytes, and the
-/// lines it adds and removes; null for a patch printed whole, one at most DIFF_INLINE_MAX or one that
-/// doesn't start with a file's diff --git line, which diff_parts couldn't split back together.
+/// The most bytes of diff.patch one part holds: a file's diff bigger than this, such as a
+/// regenerated lockfile's, goes in pieces of at most this size, cut at line ends, so one --diff part
+/// stays under Prompting Time's 8 MiB limit on output even when JSON's escapes make it 6 times longer.
+/// The biggest file's diff seen was 0.9 MB.
+const DIFF_PART_MAX: usize = 1024 * 1024;
+
+/// The parts of a patch too big to print whole, in its order: each file's diff, from its diff --git
+/// line to the next one's, in pieces of at most DIFF_PART_MAX bytes (diff::pieces), each with the
+/// file's whole diff, of which only the first piece counts the file's lines.
+fn diff_parts(patch: &str) -> Vec<(&str, &str, bool)> {
+    diff::file_parts(patch)
+        .into_iter()
+        .flat_map(|file| {
+            diff::pieces(file, DIFF_PART_MAX)
+                .into_iter()
+                .enumerate()
+                .map(move |(n, piece)| (piece, file, n == 0))
+        })
+        .collect()
+}
+
+/// The parts of a patch too big to print whole, each by its index in the patch, as wooper show lists
+/// them: its file's path, and its path at the merge base, its size in bytes, and the lines the file
+/// adds and removes, on a file's first part, 0 on the rest of a file cut in pieces; null for a patch
+/// printed whole, one at most DIFF_INLINE_MAX or one that doesn't start with a file's diff --git
+/// line, which diff_parts couldn't split back together.
 fn diff_listing(patch: &str) -> Value {
     if patch.len() <= DIFF_INLINE_MAX || !patch.starts_with("diff --git ") {
         return Value::Null;
     }
-    let files: Vec<Value> = diff::file_parts(patch)
+    let mut file = None;
+    let files: Vec<Value> = diff_parts(patch)
         .into_iter()
         .enumerate()
-        .map(|(index, part)| {
-            let file = diff::diff_files(part).into_iter().next();
+        .map(|(index, (part, whole, first))| {
+            if first {
+                file = diff::diff_files(whole).into_iter().next();
+            }
+            let counted = |n: usize| if first { n } else { 0 };
             json!({
                 "index": index,
                 "path": file.as_ref().map(|f| f.path.clone()),
                 "old_path": file.as_ref().and_then(|f| f.old.clone()),
                 "bytes": part.len(),
-                "additions": file.as_ref().map_or(0, |f| f.added.len()),
-                "deletions": file.as_ref().map_or(0, |f| f.removed.len()),
+                "additions": file.as_ref().map_or(0, |f| counted(f.added.len())),
+                "deletions": file.as_ref().map_or(0, |f| counted(f.removed.len())),
             })
         })
         .collect();
@@ -3805,11 +3831,8 @@ fn diff_stamp(run: &Path) -> Value {
 }
 
 /// wooper show <run-id> --diff <parts>: the parts of the run's diff.patch whose indices parts names,
-/// such as 0-3,7, each file's from its diff --git line to the next one's, in the order of the patch,
-/// with the stamp of the diff.patch they come from (diff_stamp). Concatenated in order, all the parts
-/// are the patch. A file's part goes whole however big it is, so a single file's diff over 8 MiB,
-/// such as a regenerated lockfile's, would still pass Prompting Time's limit on output; the biggest
-/// seen was 0.9 MB. Cut such a part into pieces once one shows up.
+/// such as 0-3,7, as diff_parts cuts them, in the order of the patch, with the stamp of the
+/// diff.patch they come from (diff_stamp). Concatenated in order, all the parts are the patch.
 pub fn show_diff_parts(state: &Path, run_id: &str, parts: &str) -> Result<Value> {
     let run = state.join("runs").join(run_id);
     if !is_run_id(run_id) || !run.is_dir() {
@@ -3841,16 +3864,16 @@ pub fn show_diff_parts(state: &Path, run_id: &str, parts: &str) -> Result<Value>
     // The stamp before the read, so a patch rewritten while it is read gives parts no later stamp keeps.
     let stamp = diff_stamp(&run);
     let patch = fsx::read_text(&run.join("diff.patch")).unwrap_or_default();
-    let all = diff::file_parts(&patch);
+    let all = diff_parts(&patch);
     if let Some(&past) = wanted.iter().find(|&&n| n >= all.len()) {
         fail!(
-            "wooper-show: the diff of {run_id} has {} files, so no part {past}",
+            "wooper-show: the diff of {run_id} has {} parts, so no part {past}",
             all.len()
         )
     }
     let parts: Vec<Value> = wanted
         .into_iter()
-        .map(|index| json!({"index": index, "text": all[index]}))
+        .map(|index| json!({"index": index, "text": all[index].0}))
         .collect();
     Ok(json!({"run_id": run_id, "diff_stamp": stamp, "parts": parts}))
 }
