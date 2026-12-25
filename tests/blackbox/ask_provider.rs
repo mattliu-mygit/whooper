@@ -402,6 +402,33 @@ fn a_stale_workspace_patch_starts_clean_and_says_so() {
 }
 
 #[test]
+fn a_session_saved_before_the_rename_resumes_told_where_the_run_directory_is_now() {
+    let a = Asking::pausing(0.02);
+    let (id, _) = a.ask("First.");
+    a.closed();
+    // As the three sessions this Mac saved under Whooper, on 2026-12-18 and 2026-12-21.
+    let state = a.folder(&id).join("provider/state.tar.gz");
+    fs::File::options()
+        .write(true)
+        .open(&state)
+        .unwrap()
+        .set_modified(
+            std::time::UNIX_EPOCH + std::time::Duration::from_secs(1_798_176_630 - 4 * 86_400),
+        )
+        .unwrap();
+    let second = a.follow(&id, "And now?");
+    assert!(second.contains("loaded s1"), "{second}");
+    assert_eq!(
+        a.prompt(2),
+        "Whooper was renamed Wooper since this conversation started: the review's run directory is now /wooper/run, and the GitHub read command is ask-read; paths under /whooper no longer exist.\n\nAnd now?"
+    );
+    // Its next save is Wooper's, so the next resume says nothing of it.
+    a.closed();
+    a.follow(&id, "Again?");
+    assert_eq!(a.prompt(3), "Again?");
+}
+
+#[test]
 fn edits_that_cant_carry_keep_the_answer_and_tell_the_user_and_the_agent() {
     let a = Asking::pausing(0.02);
     for (question, why) in [

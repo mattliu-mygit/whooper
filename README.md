@@ -4496,6 +4496,11 @@ applied to the review's checkouts when its environment last started again, so it
 PR's head." Builds, running processes, databases, and what `start` runs don't carry: the new
 environment runs `start` again.
 
+A session saved before Whooper was renamed Wooper (on 2026-12-25 at 05:30 UTC) keeps the
+instructions it started with, which name the review's run directory `/whooper/run`: its agent is
+told, before your next message, that the directory is now `/wooper/run` and the read command
+`ask-read`.
+
 `wooper restart`, and the end of `wooper run`, close every chat's session the same way, since
 the chats live in `wooper run`'s host: each saves its session and edits, then deletes its
 environment. The conversation is kept, with its messages, its agent's session, and its saved edits

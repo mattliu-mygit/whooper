@@ -71,7 +71,7 @@ use std::fs;
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex};
-use std::time::Duration;
+use std::time::{Duration, SystemTime};
 
 use eevee::events::EndReason;
 use eevee_chat::format::{Item, Status};
@@ -761,6 +761,34 @@ const STALE: [&str; 2] = [
     "Your earlier edits to the checkouts no longer applied when this conversation's environment last started again, so you went on from the PR's head.",
 ];
 
+/// When this Mac's Whooper data moved to Wooper's names (scripts/rename-from-whooper), 2026-12-25
+/// 05:30:30 UTC. A conversation's session saved on a provider before then started with Whooper's
+/// instructions, which a resumed Devin or Codex session keeps: they name the review's run directory
+/// /whooper/run and the read command whooper-ask-read, which an environment now has at
+/// env_place::RUN_AT and as ask-read. Its next message tells the agent so (RENAMED). Remove both
+/// once no chat holds a session saved before then: 3 did on 2026-12-25, saved on 2026-12-18 and
+/// 2026-12-21. As a time since the Unix epoch.
+const RENAMED_AT: Duration = Duration::from_secs(1_798_176_630);
+
+/// What the agent of a session saved before RENAMED_AT reads before its next message.
+fn renamed_note() -> String {
+    format!(
+        "Whooper was renamed Wooper since this conversation started: the review's run directory is now {}, and the GitHub read command is ask-read; paths under /whooper no longer exist.",
+        crate::review::env_place::RUN_AT
+    )
+}
+
+/// Whether the session archive at state was saved before RENAMED_AT.
+fn saved_before_rename(state: &Path) -> bool {
+    fs::metadata(state)
+        .and_then(|m| m.modified())
+        .is_ok_and(|saved| {
+            saved
+                .duration_since(SystemTime::UNIX_EPOCH)
+                .is_ok_and(|d| d < RENAMED_AT)
+        })
+}
+
 impl Asks {
     fn hold(&self, chat: &ChatId, equipment: Equipment) {
         self.equipped
@@ -812,6 +840,7 @@ impl Asks {
             saved: saved.clone(),
         };
         let restore = carry.restore;
+        let renamed = restore && saved_before_rename(&carry.state);
         (opening.progress)(&format!("Starting an environment on provider {name}"));
         let staging = tempfile::tempdir().map_err(io)?;
         let limit = Duration::from_secs_f64(wooper.limits.ask * 60.0);
@@ -895,12 +924,12 @@ impl Asks {
         ))
         .chain(told.iter().map(|[user, _]| user.clone()))
         .collect();
-        plan.agent_note = (!told.is_empty()).then(|| {
-            told.iter()
-                .map(|[_, agent]| agent.as_str())
-                .collect::<Vec<_>>()
-                .join(" ")
-        });
+        let agent_lines: Vec<String> = renamed
+            .then(renamed_note)
+            .into_iter()
+            .chain(told.iter().map(|[_, agent]| agent.clone()))
+            .collect();
+        plan.agent_note = (!agent_lines.is_empty()).then(|| agent_lines.join(" "));
         let equipment = Equipment {
             workspace: None,
             place: Some(placed),
@@ -1213,4 +1242,28 @@ fn instructions(
         "{asked}{section}{}\n## This conversation\n\nThe user's questions about this review come as their messages, one at a time, each a follow-up of the ones before; answer each as the steps above say, in Markdown. Your workspace keeps your changes between them. The user may edit draft comments between messages: read drafts.json again before you rely on a draft's text.{tools}\n",
         crate::prompt::ask_stack(run),
     ))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// A session saved before the rename gets the note; one saved since, or none saved, doesn't.
+    #[test]
+    fn only_a_session_saved_before_the_rename_is_told_of_it() {
+        let dir = tempfile::tempdir().unwrap();
+        let state = dir.path().join("state.tar.gz");
+        assert!(!saved_before_rename(&state), "no archive");
+        fs::write(&state, b"x").unwrap();
+        let at = |secs: u64| SystemTime::UNIX_EPOCH + Duration::from_secs(secs);
+        let file = fs::File::options().write(true).open(&state).unwrap();
+        // 2026-12-21 05:30:30 UTC, as the newest real one was saved that day.
+        file.set_modified(at(1_798_176_630 - 4 * 86_400)).unwrap();
+        assert!(saved_before_rename(&state));
+        file.set_modified(at(1_798_176_629)).unwrap();
+        assert!(saved_before_rename(&state), "a second before");
+        file.set_modified(at(1_798_176_630)).unwrap();
+        assert!(!saved_before_rename(&state), "at the rename");
+        assert!(renamed_note().contains("/wooper/run"));
+    }
 }
