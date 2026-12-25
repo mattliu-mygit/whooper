@@ -253,7 +253,12 @@
   justify-content: center;
   inline-size: var(--s-control-height-sm) !important;
   padding: 0 !important;
-  color: transparent !important;
+}
+
+/* An unread layer's box without its check: not drawn, rather than drawn in a transparent color,
+   which forced colors paint over. */
+.walk-nav .walk-check[aria-pressed="false"] svg > * {
+  visibility: hidden;
 }
 
 .walk-check svg {
@@ -549,6 +554,15 @@
   border-color: var(--s-border);
   background: var(--s-surface-elevated);
   color: var(--s-text);
+}
+
+/* Forced colors drop the background and paint every tab's border, so the selected place takes the
+   theme's highlight as a thicker outline. */
+@media (forced-colors: active) {
+  .places-list [role="tab"][aria-selected="true"] {
+    outline: 2px solid Highlight;
+    outline-offset: -2px;
+  }
 }
 
 .places-list-text {

@@ -381,3 +381,20 @@ describe("the walkthrough's sections", () => {
     expect(borderTop(heads[1])).toBe(divider);
   }, 30_000);
 });
+
+// In forced colors (Windows' contrast themes), the browser paints every text and icon in the theme's
+// colors, so a check hidden by a transparent color showed on every layer, read or not.
+describe("the walkthrough's read marks", () => {
+  it("hide an unread layer's check by not drawing it, not by its color", async () => {
+    openReview("20310727T020000Z-131");
+    await walkthrough();
+    const unread = screen.getByRole("button", { name: "Layer 1 read" });
+    expect(unread).toHaveAttribute("aria-pressed", "false");
+    expect(getComputedStyle(unread).color).not.toBe("rgba(0, 0, 0, 0)");
+    const mark = unread.querySelector("path")!;
+    expect(getComputedStyle(mark).visibility).toBe("hidden");
+    fireEvent.click(unread);
+    expect(unread).toHaveAttribute("aria-pressed", "true");
+    expect(getComputedStyle(mark).visibility).toBe("visible");
+  }, 30_000);
+});
