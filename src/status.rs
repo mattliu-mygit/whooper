@@ -3958,8 +3958,10 @@ pub(crate) fn unposted(run: &Path) -> Value {
 }
 
 /// wooper-show: the review in run_id's folder, as the review page reads it. login, [user]
-/// github_login, is the login Wooper posts as, which own_pr compares with the PR's author.
-pub fn show_review(state: &Path, run_id: &str, login: &str) -> Result<Value> {
+/// github_login, is the login Wooper posts as, which own_pr compares with the PR's author;
+/// ask_agent, [jobs] ask's AI, is what a new Ask conversation starts on until the user chose
+/// (next_choice).
+pub fn show_review(state: &Path, run_id: &str, login: &str, ask_agent: &str) -> Result<Value> {
     let run = state.join("runs").join(run_id);
     let Some((started, pr)) = parse_run_id(run_id)
         .or_else(|| parse_local_run_id(run_id).map(|at| (at, 0)))
@@ -4158,6 +4160,8 @@ pub fn show_review(state: &Path, run_id: &str, login: &str) -> Result<Value> {
         &Window::newest(eevee_chat::store::WINDOW_DEFAULT),
         None
     ));
+    // What a new Ask conversation about the review starts with, as show --asks says.
+    shown["next_choice"] = json!(crate::ask_chat::next_choice(&run, ask_agent));
     // The review's steps and their lines, and setup.log's last lines (src/activity.rs), while it runs
     // or once it failed, whose cards list them; a review that ended well leaves them to show
     // --activity, which the page reads only as its Steps view opens.

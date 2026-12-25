@@ -1095,7 +1095,8 @@ fn run(cli: Cli) -> Result<()> {
                     fsx::pretty(&status::show_review(
                         &state,
                         &run_id,
-                        &config::github_login(&config.values)
+                        &config::github_login(&config.values),
+                        &config::job_agent(&config.values, "ask"),
                     )?)
                 ),
                 Command::Draft { args } => submit::draft(&state, &args)?,

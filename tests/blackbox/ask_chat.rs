@@ -922,7 +922,9 @@ fn show_review_asks_carries_choice_level_and_place() {
     for key in ["choice", "level", "place"] {
         assert_eq!(review["chats"][0][key], chat[key], "{key}");
     }
-    // A new conversation starts on [jobs] ask's AI until one is chosen.
+    // A new conversation starts on [jobs] ask's AI until one is chosen, which the review's show
+    // says too, for the Ask panel's new question.
     let shown: Value = serde_json::from_str(&c.w.ok(&["show", RUN_ID, "--asks"])).unwrap();
     assert_eq!(shown["next_choice"], json!({"ai": "claude"}));
+    assert_eq!(review["next_choice"], shown["next_choice"]);
 }

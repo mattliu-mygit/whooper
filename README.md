@@ -1565,7 +1565,7 @@ bin/wooper ask-choose <run-id> '<choice-json>'             # only what the revie
 `wooper show --asks` gives each chat its `choice` (`{"ai", "model", "effort", "context_budget"}`,
 the AI's own default for what it leaves out), its `level` as eevee names it (`auto` on this Mac,
 `full` on a provider, a job's own level), and its `place` (`mac` or `provider`); and the review's
-`next_choice`, what a new conversation starts with: the last choice `ask-choose` made, with
+`next_choice` (which `wooper show` carries too), what a new conversation starts with: the last choice `ask-choose` made, with
 `--chat` or without, as Trubbish's chat does. A choice such as
 `{"ai": "claude", "model": "sonnet", "effort": "high", "context_budget": 300000}` changes only the
 model, effort, and context budget (the size in tokens at which the agent compacts the

@@ -1126,6 +1126,8 @@ fn show_prints_a_finished_review() {
         ("own_pr", json!(false)),
         ("unposted", Value::Null),
         ("chats", json!([])),
+        // A new Ask conversation starts on [jobs] ask's AI, Claude Code.
+        ("next_choice", json!({"ai": "claude"})),
     ] {
         assert_eq!(rest.as_object_mut().unwrap().remove(key), Some(value));
     }
@@ -1154,6 +1156,7 @@ fn show_prints_a_review_that_failed_stopped_early_or_still_runs() {
     nothing["own_pr"] = json!(false);
     nothing["unposted"] = Value::Null;
     nothing["chats"] = json!([]);
+    nothing["next_choice"] = json!({"ai": "claude"});
     let with = |extra: Value| {
         let mut v = nothing.clone();
         for (k, x) in extra.as_object().unwrap() {
