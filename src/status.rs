@@ -3747,14 +3747,15 @@ pub fn show_lines(
 /// The chats of one review run, as wooper show --asks lists them, for the page to read many times a
 /// second while an answer streams in, without the rest of the review, which takes a second to read:
 /// each chat's `window` of items, and with `only`, that chat alone, which must be one of the run's.
-/// With `next_choice`, what a new Ask conversation about it starts with, ask_agent ([jobs] ask) at
-/// its ask_model until the user chose for the review (ask_chat::next_choice).
+/// With `next_choice`, what a new Ask conversation about it starts with, [jobs] ask's AI in the
+/// config's values at its ask_model until the user chose for the review (ask_chat::next_choice),
+/// and `ask_models`, each AI's ask model (ask_chat::ask_models).
 pub fn show_asks(
     state: &Path,
     run_id: &str,
     window: &Window,
     only: Option<&str>,
-    ask_agent: &str,
+    values: &Object,
 ) -> Result<Value> {
     let run = state.join("runs").join(run_id);
     if !is_run_id(run_id) || !run.is_dir() {
@@ -3773,7 +3774,8 @@ pub fn show_asks(
     Ok(json!({
         "run_id": run_id,
         "chats": chats,
-        "next_choice": crate::ask_chat::next_choice(&run, ask_agent),
+        "next_choice": crate::ask_chat::next_choice(&run, values),
+        "ask_models": crate::ask_chat::ask_models(values),
     }))
 }
 
@@ -3959,9 +3961,9 @@ pub(crate) fn unposted(run: &Path) -> Value {
 
 /// wooper-show: the review in run_id's folder, as the review page reads it. login, [user]
 /// github_login, is the login Wooper posts as, which own_pr compares with the PR's author;
-/// ask_agent, [jobs] ask's AI, is what a new Ask conversation starts on until the user chose
-/// (next_choice).
-pub fn show_review(state: &Path, run_id: &str, login: &str, ask_agent: &str) -> Result<Value> {
+/// values, the config's, say what a new Ask conversation starts on until the user chose
+/// (next_choice) and each AI's ask model (ask_models), as show --asks prints them.
+pub fn show_review(state: &Path, run_id: &str, login: &str, values: &Object) -> Result<Value> {
     let run = state.join("runs").join(run_id);
     let Some((started, pr)) = parse_run_id(run_id)
         .or_else(|| parse_local_run_id(run_id).map(|at| (at, 0)))
@@ -4161,7 +4163,8 @@ pub fn show_review(state: &Path, run_id: &str, login: &str, ask_agent: &str) -> 
         None
     ));
     // What a new Ask conversation about the review starts with, as show --asks says.
-    shown["next_choice"] = json!(crate::ask_chat::next_choice(&run, ask_agent));
+    shown["next_choice"] = json!(crate::ask_chat::next_choice(&run, values));
+    shown["ask_models"] = json!(crate::ask_chat::ask_models(values));
     // The review's steps and their lines, and setup.log's last lines (src/activity.rs), while it runs
     // or once it failed, whose cards list them; a review that ended well leaves them to show
     // --activity, which the page reads only as its Steps view opens.

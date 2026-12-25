@@ -340,7 +340,11 @@ fn asks_on_a_provider_run_devin_in_bypass_mode() {
     let chat = a.chat(&id);
     assert_eq!(
         (&chat["level"], &chat["place"], &chat["choice"]),
-        (&json!("full"), &json!("provider"), &json!({"ai": "devin"})),
+        (
+            &json!("full"),
+            &json!("provider"),
+            &json!({"ai": "devin", "model": "devin-review-model"})
+        ),
         "{chat}"
     );
 }

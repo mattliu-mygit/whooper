@@ -1073,9 +1073,13 @@ fn run(cli: Cli) -> Result<()> {
                         after: None,
                         limit: limit.map_or(eevee_chat::store::WINDOW_DEFAULT, |n| n as usize),
                     };
-                    let ask_agent = config::job_agent(&config.values, "ask");
-                    let shown =
-                        status::show_asks(&state, &run_id, &window, chat.as_deref(), &ask_agent)?;
+                    let shown = status::show_asks(
+                        &state,
+                        &run_id,
+                        &window,
+                        chat.as_deref(),
+                        &config.values,
+                    )?;
                     println!("{}", fsx::pretty(&shown));
                 }
                 Command::Show {
@@ -1097,7 +1101,7 @@ fn run(cli: Cli) -> Result<()> {
                         &state,
                         &run_id,
                         &config::github_login(&config.values),
-                        &config::job_agent(&config.values, "ask"),
+                        &config.values,
                     )?)
                 ),
                 Command::Draft { args } => submit::draft(&state, &args)?,

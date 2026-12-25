@@ -69,7 +69,7 @@
 //! chat shows for the turn, and the user's next message resumes the session. Add a watchdog should
 //! the time limit prove too long to wait for one.
 
-use std::collections::HashMap;
+use std::collections::{BTreeMap, HashMap};
 use std::fs;
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicBool, Ordering};
@@ -85,8 +85,8 @@ use eevee_chat::tools::ToolServer;
 use eevee_chat::{ChatId, Closed, Keep, Opening, Plan, Product, actions, host};
 use serde_json::{Value, json};
 
-use crate::config::{ReviewLevel, Wooper};
-use crate::fsx::{self, Exit, Result};
+use crate::config::{self, ReviewLevel, Wooper};
+use crate::fsx::{self, Exit, Object, Result};
 use crate::proc;
 
 /// The name the agent knows Wooper's tools by: mcp__wooper__github_read.
@@ -661,19 +661,30 @@ pub fn choices(ai: &str, refresh: bool) -> Result<Choices> {
 const NEXT_CHOICE: &str = "asks/choice.json";
 
 /// The choice a new Ask conversation about the review in run starts with: the one the user chose
-/// for it last (choose), else ask_agent, [jobs] ask's AI, on its own ask_model; None when
-/// neither names an AI eevee-chat knows.
-pub fn next_choice(run: &Path, ask_agent: &str) -> Option<Choice> {
+/// for it last (choose), else [jobs] ask's AI in the config's values on its ask_model, named so
+/// the page's picker checks the model it runs; None when neither names an AI eevee-chat knows.
+pub fn next_choice(run: &Path, values: &Object) -> Option<Choice> {
     fsx::read_json(&run.join(NEXT_CHOICE))
         .and_then(|value| serde_json::from_value(value).ok())
         .or_else(|| {
+            let agent = config::job_agent(values, "ask");
             Some(Choice {
-                ai: ask_agent.parse().ok()?,
-                model: None,
+                ai: agent.parse().ok()?,
+                model: config::ask_model(values, &agent),
                 effort: None,
                 context_budget: None,
             })
         })
+}
+
+/// Each AI's ask model in the config's values (config::ask_model), which a conversation that
+/// chooses no model runs on and the page's picker names as its Default; an AI whose settings name
+/// none is left out.
+pub fn ask_models(values: &Object) -> BTreeMap<&'static str, String> {
+    [Ai::Claude, Ai::Codex, Ai::Devin]
+        .into_iter()
+        .filter_map(|ai| Some((ai.name(), config::ask_model(values, ai.name())?)))
+        .collect()
 }
 
 /// Why no chat can run choice, before eevee-chat's own refusal at its next turn: an effort on

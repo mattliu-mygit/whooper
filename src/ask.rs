@@ -83,7 +83,7 @@ pub fn ask(args: &[String]) -> Result<()> {
     // The review's next conversation starts with what the user chose for it (ask-choose without
     // --chat), else on [jobs] ask's AI at its ask_model.
     let ask_agent = wooper.agent("ask");
-    let Some(choice) = crate::ask_chat::next_choice(&run, &ask_agent)
+    let Some(choice) = crate::ask_chat::next_choice(&run, &wooper.values)
         .filter(|choice| Agent::from_name(choice.ai.name()).is_some())
     else {
         return Err(die(format!(

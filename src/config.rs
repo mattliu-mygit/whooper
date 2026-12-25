@@ -1443,6 +1443,21 @@ pub fn job_agent(values: &Object, job: &str) -> String {
     }
 }
 
+/// One of an agent's settings in values, such as [agents.claude] review_model, as text, or None.
+pub fn agent_setting(values: &Object, agent: &str, key: &str) -> Option<String> {
+    Some(match table(table(values, "agents"), agent).get(key)? {
+        Value::String(s) => s.clone(),
+        other => other.to_string(),
+    })
+}
+
+/// The model an agent's asks run on in values: [agents.<agent>] ask_model, else its review_model;
+/// None when it names neither.
+pub fn ask_model(values: &Object, agent: &str) -> Option<String> {
+    agent_setting(values, agent, "ask_model")
+        .or_else(|| agent_setting(values, agent, "review_model"))
+}
+
 /// The settings form's AI choices for values: `use`, the AI every job runs on, and under advanced each
 /// of JOBS's own AI, or "Same as above".
 fn ai_settings(values: &Object) -> Value {
@@ -1830,13 +1845,7 @@ impl Wooper {
 
     /// One of an agent's settings, such as [agents.claude] review_model, as text, or None.
     pub fn agent_setting(&self, agent: &str, key: &str) -> Option<String> {
-        let value = table(table(&self.values, "agents"), agent)
-            .get(key)
-            .or(None)?;
-        Some(match value {
-            Value::String(s) => s.clone(),
-            other => other.to_string(),
-        })
+        agent_setting(&self.values, agent, key)
     }
 
     /// One of an agent's settings that lists text, such as [agents.devin] review_allow, or an empty
@@ -1863,7 +1872,7 @@ impl Wooper {
     /// The model an agent's asks run on, first asks and follow-ups alike: [agents.<agent>] ask_model,
     /// else its review_model, which a config without ask_model asks on as before.
     pub fn ask_model(&self, agent: &str) -> Result<String> {
-        match self.agent_setting(agent, "ask_model") {
+        match ask_model(&self.values, agent) {
             Some(model) => Ok(model),
             None => self.agent_required(agent, "review_model"),
         }

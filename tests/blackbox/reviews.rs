@@ -1126,8 +1126,15 @@ fn show_prints_a_finished_review() {
         ("own_pr", json!(false)),
         ("unposted", Value::Null),
         ("chats", json!([])),
-        // A new Ask conversation starts on [jobs] ask's AI, Claude Code.
-        ("next_choice", json!({"ai": "claude"})),
+        // A new Ask conversation starts on [jobs] ask's AI, Claude Code, at its ask model.
+        (
+            "next_choice",
+            json!({"ai": "claude", "model": "review-model"}),
+        ),
+        (
+            "ask_models",
+            json!({"claude": "review-model", "devin": "devin-review-model"}),
+        ),
     ] {
         assert_eq!(rest.as_object_mut().unwrap().remove(key), Some(value));
     }
@@ -1156,7 +1163,8 @@ fn show_prints_a_review_that_failed_stopped_early_or_still_runs() {
     nothing["own_pr"] = json!(false);
     nothing["unposted"] = Value::Null;
     nothing["chats"] = json!([]);
-    nothing["next_choice"] = json!({"ai": "claude"});
+    nothing["next_choice"] = json!({"ai": "claude", "model": "review-model"});
+    nothing["ask_models"] = json!({"claude": "review-model", "devin": "devin-review-model"});
     let with = |extra: Value| {
         let mut v = nothing.clone();
         for (k, x) in extra.as_object().unwrap() {
