@@ -332,7 +332,7 @@ describe("swarm mode", () => {
       angle,
     });
     expect(chatName(job("swarm", "inputs"))).toBe("Swarm · Edge-case inputs");
-    expect(chatName(job("capture"))).toBe("Change capture");
+    expect(chatName(job("capture"))).toBe("Capture the change");
     expect(chatName(job("fixes"))).toBe("Fixes");
     expect(chatName(job("ask"))).toBe("brief");
   });

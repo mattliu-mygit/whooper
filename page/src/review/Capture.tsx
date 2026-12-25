@@ -28,9 +28,9 @@ export function CaptureLine(props: { store: PageStore; captures: readonly Captur
   const last = () => newest(props.captures);
   const start = () =>
     void feedback.run("Starting a capture agent…", async () => {
-      const started = await props.store.startCapture();
-      // The panel lists the conversation as "Change capture" (OWN_AGENTS in Ask.tsx), not by its number.
-      return { text: `Started a capture agent; follow it as Change capture in the Ask panel.` };
+      await props.store.startCapture();
+      // The panel names the conversation as the button does (OWN_AGENTS in Ask.tsx), not by its number.
+      return { text: "Started a capture agent; its conversation, Capture the change, is open in the Ask panel." };
     });
   const again = (label: string) => (
     <Show when={props.canStart}>

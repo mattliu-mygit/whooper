@@ -1488,7 +1488,7 @@ export function createFakeWooper(options: FakeHostOptions = {}) {
     return { run_id: runId, fixes: id, chat, comments: 1 };
   }
 
-  /** wooper capture: starts a capture agent's chat, labeled Change capture, and a capture that says
+  /** wooper capture: starts a capture agent's chat, which the page names Capture the change, and a capture that says
    * capturing; prints what it started (--json). */
   async function capture(args: string[]): Promise<CaptureStarted> {
     const refusal = options.refuse?.("capture", args);

@@ -1707,7 +1707,8 @@ Capture the change to start one, and Play the change, which shows the capture in
 place. The player switches between Before and After every 1.2 seconds, like a short video of the
 change, with red boxes drawn over each screenshot at its scale and around each run of changed lines;
 Pause holds a side, Before and After show one, a checkbox hides the boxes, and j and k step through the
-frames. The capture's chat is in the Ask panel as "Change capture". Views turns the
+frames. Capture the change opens the capture agent's conversation in the Ask panel, under the same
+name. Views turns the
 line off. For your own work, `bin/wooper review-local-work --capture --wait` runs a capture once the review
 ends and returns its frames ([Review your local work](#review-your-local-work)).
 

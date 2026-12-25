@@ -495,7 +495,7 @@ export function ResizeHandle(props: { width: AskWidth; shown: () => number; max:
 
 /** The names of the jobs Wooper starts as chats that aren't the swarm's, by the chat's kind: the
  * change capture's and the fix agent's (src/swarm.rs CAPTURE, FIXES). */
-const OWN_AGENTS = { capture: "Change capture", fixes: "Fixes" };
+const OWN_AGENTS = { capture: "Capture the change", fixes: "Fixes" };
 
 /** The titles of the swarm's angles (src/swarm.rs ANGLES), by angle, for a swarm agent's chat, whose
  * settings name only its angle. */

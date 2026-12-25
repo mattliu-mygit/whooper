@@ -995,11 +995,15 @@ export function createPageStore(link: HostLink) {
    * started. */
   async function startCapture(): Promise<CaptureStarted> {
     const id = runId();
+    let started: CaptureStarted | null = null;
     try {
-      return (await call("capture", [id, "--json"])) as CaptureStarted;
+      started = (await call("capture", [id, "--json"])) as CaptureStarted;
+      return started;
     } finally {
       // The job, and its chat, which the review's chats read lists.
       if (openRun() === id) await Promise.all([readReview(id), readChats(id)]);
+      // The Ask panel then opens on the capture agent's conversation, as on the fix agent's.
+      if (started && openRun() === id) setChatToShow({ chat: started.chat });
     }
   }
 
