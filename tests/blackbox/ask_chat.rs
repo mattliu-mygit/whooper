@@ -908,6 +908,23 @@ fn ask_choose_refuses_another_ai() {
     );
 }
 
+/// Devin's model id carries its effort, so a Devin conversation takes no effort of its own: eevee-chat
+/// refuses it, and neither the chat nor the review's next conversation changes.
+#[test]
+fn ask_choose_refuses_an_effort_for_a_devin_chat() {
+    let c = Chat::new();
+    c.on("devin");
+    c.ok(&["hello", "--wait"]);
+    let id = c.chats()[0]["id"].as_str().unwrap().to_string();
+    let before: Value = serde_json::from_str(&c.w.ok(&["show", RUN_ID, "--asks"])).unwrap();
+    let effort = json!({"ai": "devin", "effort": "high"}).to_string();
+    let why = refused(&c.w, &["ask-choose", RUN_ID, "--chat", &id, &effort]);
+    assert!(why.contains("effort"), "{why}");
+    assert_eq!(c.chat(&id)["choice"], json!({"ai": "devin"}));
+    let after: Value = serde_json::from_str(&c.w.ok(&["show", RUN_ID, "--asks"])).unwrap();
+    assert_eq!(after["next_choice"], before["next_choice"]);
+}
+
 #[test]
 fn show_review_asks_carries_choice_level_and_place() {
     let c = Chat::new();
