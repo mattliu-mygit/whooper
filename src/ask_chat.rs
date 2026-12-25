@@ -601,8 +601,10 @@ pub fn show(state: &Path, run: &Path, window: &Window, only: Option<&str>) -> Ve
     let Ok(store) = store(state) else {
         return Vec::new();
     };
-    // Read only for a job whose session hasn't yet opened (ran_as).
+    // Read only for a job whose session hasn't yet opened (ran_as), and for a chat from before
+    // choices (choice_of).
     let wooper = std::cell::OnceCell::new();
+    let none = Object::new();
     ids.iter()
         .filter(|id| only.is_none_or(|only| id.as_str() == only))
         .filter_map(|id| {
@@ -612,7 +614,15 @@ pub fn show(state: &Path, run: &Path, window: &Window, only: Option<&str>) -> Ve
             shown["id"] = json!(id.as_str());
             shown["context"] = json!(stored.head.context);
             let settings = Settings::of(&stored.head.settings);
-            if let Some(choice) = choice_of(&stored.head.settings) {
+            // The config's values only for a chat from before choices, whose effort is Wooper's.
+            let values = match stored.head.settings.get("ai") {
+                Some(_) => &none,
+                None => wooper
+                    .get_or_init(|| Wooper::load().ok())
+                    .as_ref()
+                    .map_or(&none, |w| &w.values),
+            };
+            if let Some(choice) = choice_of(&stored.head.settings, values) {
                 shown["choice"] = json!(choice);
             }
             if let Some(settings) = &settings {
@@ -660,18 +670,26 @@ pub fn choices(ai: &str, refresh: bool) -> Result<Choices> {
 /// (next_choice), which ask-choose writes, with --chat or without, as Trubbish's chat-choose does.
 const NEXT_CHOICE: &str = "asks/choice.json";
 
+/// The effort Wooper runs ai's asks at in the config's values, [agents.<ai>] effort else medium, as
+/// a choice names it; None for Devin, whose model's id carries its effort.
+fn wooper_effort(values: &Object, ai: Ai) -> Option<String> {
+    (ai != Ai::Devin).then(|| config::effort(values, ai.name()))
+}
+
 /// The choice a new Ask conversation about the review in run starts with: the one the user chose
-/// for it last (choose), else [jobs] ask's AI in the config's values on its ask_model, named so
-/// the page's picker checks the model it runs; None when neither names an AI eevee-chat knows.
+/// for it last (choose), else [jobs] ask's AI in the config's values on its ask_model at Wooper's
+/// effort (wooper_effort), named so the page's picker checks the model and effort it runs; None
+/// when neither names an AI eevee-chat knows.
 pub fn next_choice(run: &Path, values: &Object) -> Option<Choice> {
     fsx::read_json(&run.join(NEXT_CHOICE))
         .and_then(|value| serde_json::from_value(value).ok())
         .or_else(|| {
             let agent = config::job_agent(values, "ask");
+            let ai = agent.parse().ok()?;
             Some(Choice {
-                ai: agent.parse().ok()?,
+                ai,
                 model: config::ask_model(values, &agent),
-                effort: None,
+                effort: wooper_effort(values, ai),
                 context_budget: None,
             })
         })
@@ -774,16 +792,18 @@ fn remember(run: &Path, choice: &Choice) -> Result<()> {
 }
 
 /// The AI, model, effort, and context budget a chat's settings choose (eevee_chat::choice); a chat
-/// from before Wooper kept them names its AI as `agent` alone, and its job's model.
-fn choice_of(settings: &Value) -> Option<Choice> {
+/// from before Wooper kept them names its AI as `agent` alone, and its job's model, and runs at the
+/// effort the config's values give its AI (wooper_effort).
+fn choice_of(settings: &Value, values: &Object) -> Option<Choice> {
     if let Ok(Some(choice)) = Choice::of(settings) {
         return Some(choice);
     }
     let settings = Settings::of(settings)?;
+    let ai = settings.agent.parse().ok()?;
     Some(Choice {
-        ai: settings.agent.parse().ok()?,
+        ai,
         model: settings.model,
-        effort: None,
+        effort: wooper_effort(values, ai),
         context_budget: None,
     })
 }
@@ -1593,7 +1613,7 @@ mod tests {
     fn a_chats_settings_hold_its_choice_beside_its_agent() {
         let mut settings = Settings::of(&json!({"run_id": RUN_ID, "agent": "codex"})).unwrap();
         assert_eq!(
-            choice_of(&settings.to_json()),
+            choice_of(&settings.to_json(), &Object::new()),
             Some(Choice {
                 ai: Ai::Codex,
                 model: None,
@@ -1608,11 +1628,44 @@ mod tests {
         assert_eq!(value["ai"], "codex");
         assert_eq!(Settings::of(&value), Some(settings));
         assert_eq!(
-            json!(choice_of(&value)),
+            json!(choice_of(&value, &Object::new())),
             json!({"ai": "codex", "model": "gpt-5.5", "effort": "high", "context_budget": 300_000})
         );
-        // A chat from before Wooper kept a choice names its AI as agent alone.
+        // A chat from before Wooper kept a choice names its AI as agent alone, and runs at Wooper's
+        // effort, but on Devin, whose model names its effort.
+        let values = json!({"agents": {"claude": {"effort": "high"}}});
+        let values = values.as_object().unwrap();
         let old = json!({"run_id": RUN_ID, "agent": "devin", "model": "m"});
-        assert_eq!(json!(choice_of(&old)), json!({"ai": "devin", "model": "m"}));
+        assert_eq!(
+            json!(choice_of(&old, values)),
+            json!({"ai": "devin", "model": "m"})
+        );
+        let old = json!({"run_id": RUN_ID, "agent": "claude"});
+        assert_eq!(
+            json!(choice_of(&old, values)),
+            json!({"ai": "claude", "effort": "high"})
+        );
+        let old = json!({"run_id": RUN_ID, "agent": "codex"});
+        assert_eq!(
+            json!(choice_of(&old, values)),
+            json!({"ai": "codex", "effort": "medium"})
+        );
+    }
+
+    #[test]
+    fn a_new_conversation_starts_on_the_ask_model_at_the_effort_wooper_runs() {
+        let run = tempfile::tempdir().unwrap();
+        let values = json!({"jobs": {"ask": "claude"},
+                            "agents": {"claude": {"review_model": "r", "ask_model": "a", "effort": "high"},
+                                       "devin": {"review_model": "d"}}});
+        assert_eq!(
+            json!(next_choice(run.path(), values.as_object().unwrap())),
+            json!({"ai": "claude", "model": "a", "effort": "high"})
+        );
+        let values = json!({"jobs": {"ask": "devin"}, "agents": {"devin": {"review_model": "d"}}});
+        assert_eq!(
+            json!(next_choice(run.path(), values.as_object().unwrap())),
+            json!({"ai": "devin", "model": "d"})
+        );
     }
 }

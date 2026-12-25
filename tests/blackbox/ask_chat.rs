@@ -886,7 +886,7 @@ fn ask_choose_refuses_another_ai() {
     assert!(choose(json!({"ai": "claude", "context_budget": 1_000})).contains("context_budget"));
     assert_eq!(
         c.chat(&id)["choice"],
-        json!({"ai": "claude", "model": "review-model"})
+        json!({"ai": "claude", "model": "review-model", "effort": "medium"})
     );
     // Without --chat another AI is fine, as a new conversation may run any; the rest is refused.
     let devin = json!({"ai": "devin"}).to_string();
@@ -937,10 +937,11 @@ fn show_review_asks_carries_choice_level_and_place() {
     c.ok(&["hi there", "--wait"]);
     let chat = &c.chats()[0];
     // A Claude conversation on this Mac, in auto mode, on Wooper's ask model for Claude, its
-    // review_model when the config names no ask_model.
+    // review_model when the config names no ask_model, at the effort Wooper runs it at, [agents.claude]
+    // effort, else medium.
     assert_eq!(
         chat["choice"],
-        json!({"ai": "claude", "model": "review-model"})
+        json!({"ai": "claude", "model": "review-model", "effort": "medium"})
     );
     assert_eq!(chat["level"], "auto");
     assert_eq!(chat["place"], "mac");
@@ -955,7 +956,7 @@ fn show_review_asks_carries_choice_level_and_place() {
     let shown: Value = serde_json::from_str(&c.w.ok(&["show", RUN_ID, "--asks"])).unwrap();
     assert_eq!(
         shown["next_choice"],
-        json!({"ai": "claude", "model": "review-model"})
+        json!({"ai": "claude", "model": "review-model", "effort": "medium"})
     );
     assert_eq!(review["next_choice"], shown["next_choice"]);
     assert_eq!(

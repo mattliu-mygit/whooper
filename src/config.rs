@@ -1458,6 +1458,11 @@ pub fn ask_model(values: &Object, agent: &str) -> Option<String> {
         .or_else(|| agent_setting(values, agent, "review_model"))
 }
 
+/// How hard an agent thinks in values (Wooper::effort): [agents.<agent>] effort, else medium.
+pub fn effort(values: &Object, agent: &str) -> String {
+    agent_setting(values, agent, "effort").unwrap_or_else(|| DEFAULT_EFFORT.to_string())
+}
+
 /// The settings form's AI choices for values: `use`, the AI every job runs on, and under advanced each
 /// of JOBS's own AI, or "Same as above".
 fn ai_settings(values: &Object) -> Value {
@@ -1898,8 +1903,7 @@ impl Wooper {
     /// model_reasoning_effort: [agents.<agent>] effort, else medium. Devin's model names carry their
     /// own level, such as claude-opus-5-5-medium.
     pub fn effort(&self, agent: &str) -> String {
-        self.agent_setting(agent, "effort")
-            .unwrap_or_else(|| DEFAULT_EFFORT.to_string())
+        effort(&self.values, agent)
     }
 
     /// The model a swarm's agents run on: [agents.<agent>] swarm_model, else the agent's ask model,

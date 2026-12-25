@@ -1129,7 +1129,7 @@ fn show_prints_a_finished_review() {
         // A new Ask conversation starts on [jobs] ask's AI, Claude Code, at its ask model.
         (
             "next_choice",
-            json!({"ai": "claude", "model": "review-model"}),
+            json!({"ai": "claude", "model": "review-model", "effort": "medium"}),
         ),
         (
             "ask_models",
@@ -1163,7 +1163,7 @@ fn show_prints_a_review_that_failed_stopped_early_or_still_runs() {
     nothing["own_pr"] = json!(false);
     nothing["unposted"] = Value::Null;
     nothing["chats"] = json!([]);
-    nothing["next_choice"] = json!({"ai": "claude", "model": "review-model"});
+    nothing["next_choice"] = json!({"ai": "claude", "model": "review-model", "effort": "medium"});
     nothing["ask_models"] = json!({"claude": "review-model", "devin": "devin-review-model"});
     let with = |extra: Value| {
         let mut v = nothing.clone();
