@@ -38,6 +38,59 @@ export function resolveHref(href: string, repo: string, head: string | null): st
   }
 }
 
+/** The level a heading of the description takes: it sits under the h3 "Description", in the PR tab
+ * and the walkthrough, so its own h1 becomes h4, its h2 h5, and h3 to h6 h6. */
+const demoted = (level: number) => Math.min(6, level + 3);
+
+/** A Markdown line that can't start a paragraph, or that ends one: a list item, a quote, a thematic
+ * break, or HTML. */
+const NOT_PARAGRAPH = /^ {0,3}(?:[-+*](?:[ \t]|$)|\d{1,9}[.)](?:[ \t]|$)|>|<|(?:\*[ \t]*){3,}$|(?:_[ \t]*){3,}$)/;
+
+/**
+ * The author's Markdown with each heading demoted as `demoted` says, for the Markdown component,
+ * which draws a heading at its own level: `# Why` becomes `#### Why`, and a setext heading, a
+ * paragraph underlined with `===` or `---`, becomes the same ATX heading on one line. Lines in a
+ * fenced code block stay as they are.
+ */
+export function demoteHeadings(markdown: string): string {
+  const out: string[] = [];
+  // The fence an open code block ends at, and where in out the open paragraph starts.
+  let fence: { char: string; length: number } | null = null;
+  let paragraph: number | null = null;
+  for (const line of markdown.split("\n")) {
+    const opens = /^ {0,3}(`{3,}|~{3,})(.*)$/.exec(line);
+    if (fence) {
+      if (opens && opens[1][0] === fence.char && opens[1].length >= fence.length && opens[2].trim() === "") fence = null;
+      out.push(line);
+      continue;
+    }
+    if (opens && !(opens[1][0] === "`" && opens[2].includes("`"))) {
+      fence = { char: opens[1][0], length: opens[1].length };
+      paragraph = null;
+      out.push(line);
+      continue;
+    }
+    const atx = /^((?: {0,3}> ?)*)( {0,3})(#{1,6})(?=[ \t]|$)(.*)$/.exec(line);
+    if (atx) {
+      out.push(`${atx[1]}${atx[2]}${"#".repeat(demoted(atx[3].length))}${atx[4]}`);
+      paragraph = null;
+      continue;
+    }
+    const underline = /^ {0,3}(=+|-+)[ \t]*$/.exec(line);
+    if (underline && paragraph !== null) {
+      const text = out.splice(paragraph).map((part) => part.trim()).join(" ");
+      out.push(`${"#".repeat(demoted(underline[1][0] === "=" ? 1 : 2))} ${text}`);
+      paragraph = null;
+      continue;
+    }
+    if (line.trim() === "") paragraph = null;
+    else if (paragraph === null) paragraph = /^(?: {4}|\t)/.test(line) || NOT_PARAGRAPH.test(line) ? null : out.length;
+    else if (NOT_PARAGRAPH.test(line)) paragraph = null;
+    out.push(line);
+  }
+  return out.join("\n");
+}
+
 /** What drawing the description's HTML needs from the page: the review's PR, its saved images, and
  * how to open a GitHub address. */
 interface Context {
@@ -88,8 +141,8 @@ function drawNodes(nodes: NodeListOf<ChildNode> | ChildNode[], context: Context)
 }
 
 /** One node of GitHub's HTML as the page draws it: text as text, kept elements with their kept
- * attributes only, so no script, style, or event handler gets through, and links and images as the
- * page opens and shows them. */
+ * attributes only, so no script, style, or event handler gets through, headings demoted under the
+ * h3 "Description", and links and images as the page opens and shows them. */
 function drawNode(node: ChildNode, context: Context): JSX.Element {
   if (node.nodeType === Node.TEXT_NODE) return node.textContent;
   if (node.nodeType !== Node.ELEMENT_NODE) return null;
@@ -119,11 +172,13 @@ function drawNode(node: ChildNode, context: Context): JSX.Element {
       );
   }
   if (!(name in KEPT)) return <>{children()}</>;
+  const heading = /^h([1-6])$/.exec(name);
+  const drawnAs = heading ? `h${demoted(Number(heading[1]))}` : name;
   // GitHub names the targets of its footnote links user-content-…; the page keeps those names as
   // data-anchor, not id, so two drawings of one description name no element twice.
   const anchor = element.getAttribute("id");
   return (
-    <Dynamic component={name} {...keptAttributes(element, name)} data-anchor={anchor?.startsWith("user-content-") ? anchor : undefined}>
+    <Dynamic component={drawnAs} {...keptAttributes(element, name)} data-anchor={anchor?.startsWith("user-content-") ? anchor : undefined}>
       {children()}
     </Dynamic>
   );
@@ -267,9 +322,10 @@ const HAS_IMAGE = /!\[[^\]]*\]\(|<img\b/i;
 /**
  * A review's PR description. When Wooper saved it as GitHub draws it, the page draws that HTML,
  * sanitized again, with its images from the copies Wooper saved; else the author's Markdown, with
- * images as their alt text, and "Loading images…" while wooper details reads it. Either way a
- * link to GitHub opens in the browser, and another link says Prompting Time opens only GitHub links
- * and offers its address to copy.
+ * images as their alt text, and "Loading images…" while wooper details reads it. Either way its
+ * headings are h4 to h6, under the h3 "Description" (`demoted`), a link to GitHub opens in the
+ * browser, and another link says Prompting Time opens only GitHub links and offers its address to
+ * copy.
  */
 export function Description(props: { store: PageStore; text: string }) {
   const store = props.store;
@@ -350,7 +406,7 @@ export function Description(props: { store: PageStore; text: string }) {
             <Show when={store.readingDetails() && HAS_IMAGE.test(props.text)}>
               <p class="desc-image-loading">Loading images…</p>
             </Show>
-            <Markdown content={props.text} />
+            <Markdown content={demoteHeadings(props.text)} />
             <Show when={noted()}>
               {(url) => (
                 <p class="desc-link-note">

@@ -3,7 +3,7 @@ import { flush } from "solid-js";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { fakeImage, MEDIA_DESCRIPTION, MEDIA_DESCRIPTION_HTML, mediaDescriptionImages, RETRY_RUN } from "../fixtures";
 import { setPanelTab } from "./Ask";
-import { resolveHref } from "./Description";
+import { demoteHeadings, resolveHref } from "./Description";
 import { fireEvent, openReview, SLOW, walkthrough } from "../test/review";
 import { FAKE_STATE, type FakeHostOptions } from "../fakeHost";
 
@@ -35,6 +35,18 @@ describe("resolveHref", () => {
     expect(resolveHref("mailto:sam@example.com", "o/r", "abc")).toBe("mailto:sam@example.com");
     expect(resolveHref("  ", "o/r", "abc")).toBeNull();
     expect(resolveHref("https://", "o/r", "abc")).toBeNull();
+  });
+});
+
+describe("demoteHeadings", () => {
+  it("puts each heading three levels down, h3 and below at h6, and leaves fenced code as it is", () => {
+    const text = ["# Title", "## Why", "### How", "#### Notes", "####### seven", "#hashtag", "> ## Quoted", "```md", "# not a heading", "```", "~~~", "## nor this", "~~~"].join("\n");
+    expect(demoteHeadings(text)).toBe(["#### Title", "##### Why", "###### How", "###### Notes", "####### seven", "#hashtag", "> ##### Quoted", "```md", "# not a heading", "```", "~~~", "## nor this", "~~~"].join("\n"));
+  });
+
+  it("writes a setext heading as an ATX heading on one line, and leaves a thematic break or a list's dashes", () => {
+    const text = ["Big title", "===", "", "Two lines", "of title", "---", "", "---", "", "- item", "---", "", "    code", "---"].join("\n");
+    expect(demoteHeadings(text)).toBe(["#### Big title", "", "##### Two lines of title", "", "---", "", "- item", "---", "", "    code", "---"].join("\n"));
   });
 });
 
@@ -114,7 +126,17 @@ describe("the PR's description as GitHub draws it", () => {
     await walkthrough();
     const top = document.querySelector<HTMLElement>(".walk-description")!;
     expect(await within(top).findByRole("img", { name: "Upload retries" })).toHaveAttribute("src", fakeImage(1));
-    expect(within(top).getByRole("heading", { name: "Why" })).toBeInTheDocument();
+    // The description's h2 sits under the walkthrough's h3 "Description", as an h5.
+    expect(within(top).getByRole("heading", { name: "Why" })).toHaveProperty("tagName", "H5");
+  });
+
+  it("draws the description's own headings below the PR tab's h3 Description", async () => {
+    const html = "<h1>Summary</h1><h2>Why</h2><h3>How</h3><h6>Aside</h6><p>Text.</p>";
+    const { description } = await openDescription({ description: "# Summary", description_html: html, description_images: [] });
+    await within(description).findByText("Text.");
+    expect(within(description).getByRole("heading", { name: "Description" })).toHaveProperty("tagName", "H3");
+    const levels = ["Summary", "Why", "How", "Aside"].map((name) => within(description).getByRole("heading", { name }).tagName);
+    expect(levels).toEqual(["H4", "H5", "H6", "H6"]);
   });
 });
 
@@ -128,6 +150,16 @@ describe("a description Wooper saved no HTML for", () => {
     fireEvent.click(within(description).getByRole("link", { name: "the docs" }));
     expect(description.querySelector(".desc-link-note")).toHaveTextContent("Prompting Time opens only GitHub links. https://docs.example.com/retry");
     expect(host.opened).toHaveLength(1);
+  });
+
+  it("draws the Markdown's headings below the PR tab's h3 Description", async () => {
+    const text = "# Summary\n\n## Why\n\nText.\n\nHow\n---";
+    const { description } = await openDescription({ description: text });
+    expect(within(description).getByRole("heading", { name: "Description" })).toHaveProperty("tagName", "H3");
+    const levels = () => ["Summary", "Why", "How"].map((name) => within(description).getByRole("heading", { name }).tagName);
+    await waitFor(() => expect(levels()).toEqual(["H4", "H5", "H5"]));
+    expect(within(description).queryByRole("heading", { level: 1 })).toBeNull();
+    expect(within(description).queryByRole("heading", { level: 2 })).toBeNull();
   });
 });
 

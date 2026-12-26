@@ -2046,6 +2046,31 @@ body.ask-resizing {
   overflow-wrap: anywhere;
 }
 
+/* The description's own headings sit under its h3, so the page draws them as h4 to h6
+   (Description.tsx `demoted`): h5 and h6 take the Markdown's heading look, which it gives h1 to h4
+   only (`:where` keeps this rule below the Markdown's `> :first-child`, so a heading that opens the
+   description has no margin above it), and each level is a size smaller than the one above, h6 at
+   the text's own size. */
+:where(.pr-description) .pt-markdown :is(h5, h6) {
+  margin-block: var(--s-space-16) var(--s-space-8);
+  font-family: var(--s-heading-family);
+  font-weight: var(--s-heading-weight);
+  letter-spacing: var(--s-heading-tracking);
+  line-height: var(--s-leading-tight);
+}
+
+.pr-description .pt-markdown h4 {
+  font-size: var(--s-size-lg);
+}
+
+.pr-description .pt-markdown h5 {
+  font-size: var(--s-size-base);
+}
+
+.pr-description .pt-markdown h6 {
+  font-size: var(--s-size-sm);
+}
+
 /* The PR's description as GitHub draws it (review/Description.tsx): its code blocks, images, and
    footnotes, with what the Markdown component's own styles leave out. */
 .desc-html pre {
