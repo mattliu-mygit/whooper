@@ -4,6 +4,9 @@ import { Dynamic, type JSX } from "@solidjs/web";
 import manifest from "../../../prompting-time-plugin.json";
 import type { DescriptionImage, SavedImage } from "../protocol";
 import type { PageStore } from "../store";
+import remarkGfm from "remark-gfm";
+import remarkParse from "remark-parse";
+import { unified } from "unified";
 import { ImageViewer, type ViewerImage } from "./ImageViewer";
 
 /** The origins Prompting Time opens links of: the manifest's page.open_urls, https://github.com. */
@@ -42,53 +45,59 @@ export function resolveHref(href: string, repo: string, head: string | null): st
  * and the walkthrough, so its own h1 becomes h4, its h2 h5, and h3 to h6 h6. */
 const demoted = (level: number) => Math.min(6, level + 3);
 
-/** A Markdown line that can't start a paragraph, or that ends one: a list item, a quote, a thematic
- * break, or HTML. */
-const NOT_PARAGRAPH = /^ {0,3}(?:[-+*](?:[ \t]|$)|\d{1,9}[.)](?:[ \t]|$)|>|<|(?:\*[ \t]*){3,}$|(?:_[ \t]*){3,}$)/;
+/** The parser Ditto's Markdown component reads Markdown with, GitHub's extensions included, so the
+ * headings demoteHeadings finds are the ones it draws. */
+const markdownParser = unified().use(remarkParse).use(remarkGfm);
+
+/** A node of the parsed Markdown, as much of it as demoteHeadings reads. */
+interface MarkdownNode {
+  type: string;
+  depth?: number;
+  children?: MarkdownNode[];
+  position?: { start: { offset?: number }; end: { offset?: number } };
+}
 
 /**
  * The author's Markdown with each heading demoted as `demoted` says, for the Markdown component,
  * which draws a heading at its own level: `# Why` becomes `#### Why`, and a setext heading, a
- * paragraph underlined with `===` or `---`, becomes the same ATX heading on one line. Lines in a
- * fenced code block stay as they are.
+ * paragraph underlined with `===` or `---`, becomes the same ATX heading on one line. It finds the
+ * headings with the parser the component uses, so a line that only looks like one, such as `# x`
+ * in a fenced code block or a list item's line above a thematic break, stays as it is.
  */
 export function demoteHeadings(markdown: string): string {
-  const out: string[] = [];
-  // The fence an open code block ends at, and where in out the open paragraph starts.
-  let fence: { char: string; length: number } | null = null;
-  let paragraph: number | null = null;
-  for (const line of markdown.split("\n")) {
-    const opens = /^ {0,3}(`{3,}|~{3,})(.*)$/.exec(line);
-    if (fence) {
-      if (opens && opens[1][0] === fence.char && opens[1].length >= fence.length && opens[2].trim() === "") fence = null;
-      out.push(line);
+  const headings: MarkdownNode[] = [];
+  const walk = (node: MarkdownNode) => {
+    if (node.type === "heading") headings.push(node);
+    else node.children?.forEach(walk);
+  };
+  walk(markdownParser.parse(markdown) as MarkdownNode);
+  let out = markdown;
+  // From the last heading to the first, so each edit leaves the earlier offsets as they were.
+  for (const heading of headings.reverse()) {
+    const from = heading.position?.start.offset;
+    const to = heading.position?.end.offset;
+    if (from === undefined || to === undefined || !heading.depth) continue;
+    const hashes = "#".repeat(demoted(heading.depth));
+    // An ATX heading is one line: its hashes start it, after any indent.
+    if (!out.slice(from, to).includes("\n")) {
+      const at = from + (/^[ \t]*/.exec(out.slice(from, to))?.[0].length ?? 0);
+      if (out.startsWith("#".repeat(heading.depth), at)) out = out.slice(0, at) + hashes + out.slice(at + heading.depth);
       continue;
     }
-    if (opens && !(opens[1][0] === "`" && opens[2].includes("`"))) {
-      fence = { char: opens[1][0], length: opens[1].length };
-      paragraph = null;
-      out.push(line);
-      continue;
-    }
-    const atx = /^((?: {0,3}> ?)*)( {0,3})(#{1,6})(?=[ \t]|$)(.*)$/.exec(line);
-    if (atx) {
-      out.push(`${atx[1]}${atx[2]}${"#".repeat(demoted(atx[3].length))}${atx[4]}`);
-      paragraph = null;
-      continue;
-    }
-    const underline = /^ {0,3}(=+|-+)[ \t]*$/.exec(line);
-    if (underline && paragraph !== null) {
-      const text = out.splice(paragraph).map((part) => part.trim()).join(" ");
-      out.push(`${"#".repeat(demoted(underline[1][0] === "=" ? 1 : 2))} ${text}`);
-      paragraph = null;
-      continue;
-    }
-    if (line.trim() === "") paragraph = null;
-    else if (paragraph === null) paragraph = /^(?: {4}|\t)/.test(line) || NOT_PARAGRAPH.test(line) ? null : out.length;
-    else if (NOT_PARAGRAPH.test(line)) paragraph = null;
-    out.push(line);
+    // A setext heading: its text's lines, without the quote markers or indent that start each line
+    // after the first, on one line, and no underline.
+    const children = heading.children ?? [];
+    const textFrom = children[0]?.position?.start.offset;
+    const textTo = children.at(-1)?.position?.end.offset;
+    if (textFrom === undefined || textTo === undefined) continue;
+    const text = out
+      .slice(textFrom, textTo)
+      .split("\n")
+      .map((line, index) => (index === 0 ? line : line.replace(/^[ \t]*(?:>[ \t]?)*[ \t]*/, "")).trim())
+      .join(" ");
+    out = `${out.slice(0, from)}${hashes} ${text}${out.slice(to)}`;
   }
-  return out.join("\n");
+  return out;
 }
 
 /** What drawing the description's HTML needs from the page: the review's PR, its saved images, and

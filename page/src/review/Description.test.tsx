@@ -45,8 +45,13 @@ describe("demoteHeadings", () => {
   });
 
   it("writes a setext heading as an ATX heading on one line, and leaves a thematic break or a list's dashes", () => {
-    const text = ["Big title", "===", "", "Two lines", "of title", "---", "", "---", "", "- item", "---", "", "    code", "---"].join("\n");
-    expect(demoteHeadings(text)).toBe(["#### Big title", "", "##### Two lines of title", "", "---", "", "- item", "---", "", "    code", "---"].join("\n"));
+    const text = ["Big title", "===", "", "Two lines", "of title", "---", "", "#hashtag", "===", "", "---", "", "- item", "---", "", "    code", "---"].join("\n");
+    expect(demoteHeadings(text)).toBe(["#### Big title", "", "##### Two lines of title", "", "#### #hashtag", "", "---", "", "- item", "---", "", "    code", "---"].join("\n"));
+  });
+
+  it("leaves a list item's wrapped line above a thematic break, and a # line in a quoted code block, and demotes headings in lists and quotes", () => {
+    const text = ["- Step one", "  wraps here", "---", "", "> ```sh", "> # install deps", "> ```", "", "- # In a list", "", "> Quoted", "> title", "> ---"].join("\n");
+    expect(demoteHeadings(text)).toBe(["- Step one", "  wraps here", "---", "", "> ```sh", "> # install deps", "> ```", "", "- #### In a list", "", "> ##### Quoted title"].join("\n"));
   });
 });
 

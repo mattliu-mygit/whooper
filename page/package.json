@@ -13,8 +13,11 @@
   },
   "dependencies": {
     "@solidjs/web": "2.0.1",
+    "remark-gfm": "4.0.1",
+    "remark-parse": "11.0.0",
     "solid-ditto": "0.20.0",
-    "solid-js": "2.0.1"
+    "solid-js": "2.0.1",
+    "unified": "11.0.5"
   },
   "devDependencies": {
     "@solidjs/vite-plugin": "3.0.1",
