@@ -1086,7 +1086,7 @@ export interface AskChat {
   /** The AI the conversation runs on, such as claude. */
   agent: string;
   /** The same AI, as eevee-chat's choice names it, which Wooper records since it let a conversation
-   * choose its model; left out of a chat started before, whose model ask-choose can't change. */
+   * choose its model; left out of a chat started before until ask-choose records it. */
   ai?: string;
   /** Text the user selected in the review, and where it sits, which the conversation is about. */
   quote: string | null;
@@ -1110,8 +1110,9 @@ export interface AskChat {
   capture?: number;
   /** The AI, model, effort, and context budget the conversation runs on (eevee-chat's choice),
    * which ask-choose changes from its next message on a plain Ask conversation; a job keeps the
-   * model it started with. Left out: the AI's own default. */
-  choice: AskChoice;
+   * model it started with. A field it leaves out is the AI's own default; the whole choice is left
+   * out of a chat whose agent names no AI Wooper knows. */
+  choice?: AskChoice;
   /** The level its agent runs at, as eevee names it: "auto" (Claude's auto mode, Devin's smart mode,
    * or Codex's workspace-write sandbox) for a question on this Mac, "full" for one on the provider
    * its review ran on, and a job's level, such as the fix agent's fixes_level. No action changes it. */

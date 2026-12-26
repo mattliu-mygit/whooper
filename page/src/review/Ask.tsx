@@ -643,10 +643,11 @@ export function AskChatView(props: { store: PageStore; chat: AskChat; drafts?: b
     return said.text;
   };
   const added = () => (props.store.state.review!.drafts.comments ?? []).some((c) => c.chat === props.chat.id && c.text === answer()?.trim());
-  // A question's conversation chooses its model, effort, and budget; a job's keeps what its job
-  // started with, as does a question from before Wooper recorded its AI, which ask-choose refuses.
+  // A question's conversation chooses its model, effort, and budget, one from before Wooper recorded
+  // its `ai` for the AI it runs on, which ask-choose records; a job's keeps what its job started
+  // with, as does a question whose AI Wooper doesn't know, which has no choice.
   const question = () => (props.chat.kind ?? "ask") === "ask";
-  const choosable = () => question() && props.chat.ai !== undefined;
+  const choice = () => (question() ? props.chat.choice : undefined);
   const choose = (choice: AskChoice) => go(() => props.store.askChoose(props.chat.id, choice));
   // Another AI takes a new conversation: the review's next one starts on it.
   const newChat = (ai: Ai) =>
@@ -657,7 +658,7 @@ export function AskChatView(props: { store: PageStore; chat: AskChat; drafts?: b
   const chip = () => levelChip(props.chat);
   // A conversation that can't choose names its AI, model, and effort as the picker's face would.
   const model = () => {
-    const { ai, model, effort } = props.chat.choice;
+    const { ai, model, effort } = props.chat.choice ?? { ai: props.chat.agent };
     return [aiName(ai), model && readableModel(model), effort && effort.charAt(0).toUpperCase() + effort.slice(1)].filter(Boolean).join(" · ");
   };
   return (
@@ -675,20 +676,20 @@ export function AskChatView(props: { store: PageStore; chat: AskChat; drafts?: b
             {chip().label}
           </ComposerChip>
         }
-        contextBudgets={choosable() ? CONTEXT_BUDGETS[props.chat.choice.ai] : undefined}
-        contextBudget={props.chat.choice.context_budget}
-        onContextBudget={(budget) => choose(withBudget(props.chat.choice, budget))}
+        contextBudgets={choice() ? CONTEXT_BUDGETS[choice()!.ai] : undefined}
+        contextBudget={props.chat.choice?.context_budget}
+        onContextBudget={(budget) => choose(withBudget(choice()!, budget))}
         composerToolbarEnd={
           <Show when={question()}>
             <Show
-              when={choosable()}
+              when={choice()}
               fallback={
                 <span class="ask-model-fixed" title="Start a new conversation to choose its model">
                   {model()}
                 </span>
               }
             >
-              <AskPicker store={props.store} choice={props.chat.choice} onChoose={choose} onNewChat={newChat} onError={setRefused} />
+              {(choice) => <AskPicker store={props.store} choice={choice()} onChoose={choose} onNewChat={newChat} onError={setRefused} />}
             </Show>
           </Show>
         }

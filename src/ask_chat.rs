@@ -727,7 +727,8 @@ fn unrunnable(choice: &Choice) -> Option<String> {
 /// agent's, a capture's, or the fix agent's, which keeps the model its job started with; for
 /// another AI than the chat's, which takes a new conversation; for a model or effort the AI's kept
 /// list doesn't offer; and for a budget the AI doesn't take. The level the conversation runs at
-/// doesn't change: it is the ask's (AGENTS.md, "Why `ask` has no confirmation").
+/// doesn't change: it is the ask's (AGENTS.md, "Why `ask` has no confirmation"). A chat from before
+/// Wooper recorded its `ai` runs on its `agent`, which takes the choice and is recorded as its `ai`.
 pub fn choose(
     state: &Path,
     run_id: &str,
@@ -767,10 +768,23 @@ pub fn choose(
             "nothing chosen: chat {chat} is {job}, which keeps the model its job started with"
         )));
     }
+    // A chat from before Wooper recorded its AI as `ai` runs on the agent Wooper started it on, so
+    // eevee-chat records that AI with the choice; a choice of another is refused here, since
+    // eevee-chat takes any AI for settings that name none.
     if head.get("ai").is_none() {
-        return Err(die(format!(
-            "nothing chosen: chat {chat} started before Wooper let a conversation choose its model; start a new one to choose"
-        )));
+        let runs: Ai = settings.agent.parse().map_err(|_| {
+            die(format!(
+                "nothing chosen: chat {chat} runs on {}, which Wooper can't choose a model of",
+                settings.agent
+            ))
+        })?;
+        if runs != choice.ai {
+            return Err(die(format!(
+                "nothing chosen: chat {chat} runs on {}; start a new chat to run {}",
+                settings.agent,
+                choice.ai.name()
+            )));
+        }
     }
     actions::choose(&store, &chat, choice.clone(), &lists()).map_err(failed)?;
     remember(&run, &choice)?;

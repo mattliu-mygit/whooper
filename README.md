@@ -1577,7 +1577,8 @@ it; a budget the AI doesn't take; a model or effort the AI doesn't list, when Wo
 that AI's list (Claude Code's always, Codex's and Devin's once `ask-choices` has read it), with
 `--chat` or without; and, with `--chat`, another AI than the chat's, which takes a new
 conversation, and a swarm agent's, a capture's, or the fix agent's chat, which keeps the model its
-job started with. The AIs' lists are kept for an hour in `~/.cache/wooper/model-choices/`.
+job started with. A conversation from before Wooper let one choose its model takes a choice for
+the AI it was started on, which it then records. The AIs' lists are kept for an hour in `~/.cache/wooper/model-choices/`.
 
 `--wait` prints the answer once the turn ends, and fails when the turn failed, was stopped, or waits
 on your answer.

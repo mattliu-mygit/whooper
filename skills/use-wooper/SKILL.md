@@ -81,7 +81,8 @@ wooper ask-choose <run-id> '{"ai": "codex"}'                # only what the next
 ```
 
 Neither changes the level the agent runs at. `ask-choose --chat` refuses another AI (start a new
-conversation), a job's chat, and a chat from before Wooper let a conversation choose its model.
+conversation) and a job's chat; a chat from before Wooper let a conversation choose its model takes a
+choice for the AI it runs on.
 
 `--wait` fails when the turn failed, was stopped, or waits on the user's answer. Wooper's own
 jobs are chats too, so `--chat` continues them: a swarm agent's, a capture's, and the fix agent's,

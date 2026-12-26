@@ -275,21 +275,28 @@ describe("an Ask conversation's composer", () => {
     await waitFor(() => expect(within(screen.getByRole("menu")).queryByRole("menuitemradio", { name: /^GPT-5\.5/ })).not.toBeNull());
   }, 30_000);
 
-  it("a conversation from before Wooper let it choose shows its AI, and says to start a new one to choose", async () => {
-    const { ai: _, ...old } = chat(OLD, "An old question", { choice: { ai: "claude" } });
-    openReview(RUN, { chats: [old] });
+  it("a conversation from before Wooper recorded its AI shows the picker for the AI it runs on, and a choice records that AI", async () => {
+    const { ai: _, ...old } = chat(OLD, "An old question", { choice: { ai: "claude", model: "opus", effort: "medium" } });
+    const host = openReview(RUN, { chats: [old] });
     await openChat(/An old question/);
-    expect(picker()).toBeNull();
-    const fixed = within(panel()!).getByText("Claude Code");
-    expect(fixed).toHaveAttribute("title", "Start a new conversation to choose its model");
+    await waitFor(() => expect(picker()).toHaveTextContent(/^Opus 5\.5 Medium$/));
+    expect(within(panel()!).queryByTitle("Start a new conversation to choose its model")).toBeNull();
     expect(ring()).toBeInTheDocument();
+    fireEvent.click(picker()!);
+    fireEvent.click(within(await screen.findByRole("menu")).getByRole("menuitemradio", { name: "Sonnet 5" }));
+    await waitFor(() => expect(host.calls("ask-choose")).toHaveLength(1));
+    const [run, flag, id, choice] = host.calls("ask-choose")[0];
+    expect([run, flag, id]).toEqual([RUN, "--chat", OLD]);
+    expect(JSON.parse(choice)).toMatchObject({ ai: "claude", model: "sonnet" });
+    await waitFor(() => expect(picker()).toHaveTextContent(/^Sonnet 5/));
   }, 30_000);
 
-  it("a conversation from before Wooper let it choose names its model and the effort it runs at, as the picker would", async () => {
-    const { ai: _, ...old } = chat(OLD, "An old question", { choice: { ai: "claude", model: "opus", effort: "medium" } });
-    openReview(RUN, { chats: [old] });
+  it("a conversation whose AI Wooper doesn't know names its agent, and says to start a new one to choose", async () => {
+    const { ai: _, choice: __, ...unknown } = chat(OLD, "An old question", { agent: "gemini" });
+    openReview(RUN, { chats: [unknown] });
     await openChat(/An old question/);
-    expect(within(panel()!).getByText("Claude Code · Opus · Medium")).toHaveAttribute("title", "Start a new conversation to choose its model");
+    expect(picker()).toBeNull();
+    expect(within(panel()!).getByText("gemini")).toHaveAttribute("title", "Start a new conversation to choose its model");
   }, 30_000);
 
   it("an ask on a provider says Full, in the review's sandbox", async () => {

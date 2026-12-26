@@ -931,6 +931,79 @@ fn ask_choose_refuses_an_effort_for_a_devin_chat() {
     assert_eq!(after["next_choice"], before["next_choice"]);
 }
 
+/// A chat from before Wooper let a conversation choose its model has no `ai` in its settings (129 on
+/// Matt's Mac): a choice for the AI Wooper started it on records that AI with the choice, so the
+/// page's picker can choose for it from then on; another AI is refused, and leaves it as it was.
+#[test]
+fn ask_choose_records_the_ai_of_a_chat_from_before_choices() {
+    let c = Chat::new();
+    c.ok(&["hi there", "--wait"]);
+    let id = c.chats()[0]["id"].as_str().unwrap().to_string();
+    let first = c.starts()[0].clone();
+    // As such a chat's settings were: its AI as `agent` alone, and no kind.
+    let head = c.w.state.join("chats").join(&id).join("chat.json");
+    let set = |change: &dyn Fn(&mut serde_json::Map<String, Value>)| {
+        let mut chat = read_json(&head);
+        change(chat["settings"].as_object_mut().unwrap());
+        fs::write(&head, chat.to_string()).unwrap();
+    };
+    set(&|settings| {
+        settings.remove("ai");
+        settings.remove("kind");
+    });
+    let old = c.chat(&id);
+    assert_eq!(old.get("ai"), None, "{old}");
+    assert_eq!(
+        old["choice"],
+        json!({"ai": "claude", "model": "review-model", "effort": "medium"})
+    );
+
+    // Another AI than the one it runs on is refused, and records nothing.
+    let devin = json!({"ai": "devin"}).to_string();
+    let why = refused(&c.w, &["ask-choose", RUN_ID, "--chat", &id, &devin]);
+    assert!(why.contains("runs on claude"), "{why}");
+    assert_eq!(c.chat(&id).get("ai"), None);
+
+    // Its own AI's choice records that AI with the model, and the next message runs on it.
+    let chosen = json!({"ai": "claude", "model": "sonnet"});
+    let shown: Value =
+        serde_json::from_str(&c.w.ok(&["ask-choose", RUN_ID, "--chat", &id, &chosen.to_string()]))
+            .unwrap();
+    assert_eq!(shown["ai"], "claude");
+    assert_eq!(shown["agent"], "claude");
+    assert_eq!(shown["choice"], chosen);
+    c.ok(&["--chat", &id, "and then?", "--wait"]);
+    let log = c.agent_log();
+    let started = log.iter().rfind(|e| e["event"] == "started").unwrap();
+    let argv: Vec<String> = started["argv"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|a| a.as_str().unwrap().to_string())
+        .collect();
+    assert_eq!(
+        after(&argv, "--model").as_deref(),
+        Some("sonnet"),
+        "{argv:?}"
+    );
+    assert_eq!(
+        after(&argv, "--resume"),
+        after(&first, "--session-id"),
+        "{argv:?}"
+    );
+    assert_eq!(after(&argv, "--permission-mode").as_deref(), Some("auto"));
+
+    // A chat whose agent names no AI Wooper knows takes no choice.
+    set(&|settings| {
+        settings.remove("ai");
+        settings.insert("agent".into(), json!("gemini"));
+    });
+    let claude = json!({"ai": "claude"}).to_string();
+    let why = refused(&c.w, &["ask-choose", RUN_ID, "--chat", &id, &claude]);
+    assert!(why.contains("gemini"), "{why}");
+    assert_eq!(c.chat(&id).get("ai"), None);
+}
+
 #[test]
 fn show_review_asks_carries_choice_level_and_place() {
     let c = Chat::new();
