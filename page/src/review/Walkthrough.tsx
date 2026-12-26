@@ -1250,7 +1250,7 @@ function WalkthroughView(props: Props) {
                               file={codeFile(place())}
                               onOpenInDiff={() => props.onOpenInDiff({ path: place().path, start: place().start_line, end: place().end_line })}
                             />
-                            <For each={draftsAt(id)}>{(finding) => <DraftThread store={props.store} findingId={finding} />}</For>
+                            <For each={draftsAt(id)}>{(finding) => <DraftThread store={props.store} findingId={finding} inPlaces />}</For>
                             <Show when={suggests(place())}>
                               <SuggestedComment
                                 store={props.store}

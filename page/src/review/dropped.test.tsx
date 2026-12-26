@@ -38,7 +38,7 @@ const panel = () => screen.getByRole("tabpanel");
 /** A draft comment's card outside Places to look: under its line, or among the other draft comments. */
 const card = (place: string) =>
   waitFor(() => {
-    const found = screen.getAllByRole("region", { name: `Draft comment on ${place}` }).find((element) => !element.closest('[data-part="places"]'));
+    const found = screen.queryAllByRole("region", { name: `Draft comment on ${place}` })[0];
     if (!found) throw new Error(`no card for ${place} yet`);
     return found;
   }, SLOW);
@@ -59,7 +59,7 @@ describe("a candidate comment the review left out", () => {
     renderReview();
     await walkthrough();
     press("j");
-    const atPlace = await within(panel()).findByRole("region", { name: "Draft comment on client.rs:2" }, SLOW);
+    const atPlace = await within(panel()).findByRole("region", { name: "Draft comment on src/client.rs:2 in Places to look" }, SLOW);
     expect(atPlace).toHaveTextContent("Wooper's draft comment · question · client.rs:2 · left out by Wooper");
     expect(atPlace).toHaveTextContent("Left out by Wooper: The PR's description says the uploads team chose five.");
     expect(atPlace).toHaveTextContent("Five attempts could be a setting");
@@ -84,7 +84,7 @@ describe("a candidate comment the review left out", () => {
     const host = openReview(RUN, { findings: { ...findings(), dropped: [...structuredClone(DROPPED), long] } });
     await walkthrough();
     press("j");
-    const atPlace = await within(panel()).findByRole("region", { name: "Draft comment on client.rs:2" }, SLOW);
+    const atPlace = await within(panel()).findByRole("region", { name: "Draft comment on src/client.rs:2 in Places to look" }, SLOW);
     // The title is its own wrapping line, not the one-line summary a folded card cuts with an ellipsis.
     expect(atPlace.querySelector(".w-thread-summary")).toBeNull();
     expect(atPlace.querySelector(".w-thread-title")).toHaveTextContent("Five attempts could be a setting");
@@ -193,7 +193,7 @@ describe("a candidate comment the review left out", () => {
     const host = openReview(RUN, { findings: findings(), overview });
     await walkthrough();
     press("j");
-    expect(await within(panel()).findByRole("region", { name: "Draft comment on client.rs:2" }, SLOW)).toHaveTextContent("left out by Wooper");
+    expect(await within(panel()).findByRole("region", { name: "Draft comment on src/client.rs:2 in Places to look" }, SLOW)).toHaveTextContent("left out by Wooper");
     expect(await within(panel()).findByRole("region", { name: "Suggested comment on client.rs:2" }, SLOW)).toBeInTheDocument();
     expect(within(panel()).getByRole("button", { name: "Comment here" })).toBeInTheDocument();
 
@@ -203,7 +203,7 @@ describe("a candidate comment the review left out", () => {
     // Left out by the user, it is the user's draft, and still counts.
     host.changeFromElsewhere(RUN, "leave-out", "d1");
     await waitFor(
-      () => expect(within(panel()).getByRole("region", { name: "Draft comment on client.rs:2" }).querySelector(".w-thread-meta")?.textContent).toMatch(/· left out$/),
+      () => expect(within(panel()).getByRole("region", { name: "Draft comment on src/client.rs:2 in Places to look" }).querySelector(".w-thread-meta")?.textContent).toMatch(/· left out$/),
       SLOW,
     );
     expect(within(panel()).queryByRole("region", { name: /^Suggested comment on/ })).toBeNull();

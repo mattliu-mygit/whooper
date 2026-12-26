@@ -57,7 +57,14 @@ const CARRIED_STATUS: Record<Carried["status"], string> = {
  * The card opens its editor on EDIT_DRAFT, as the Comment box's "Edit it
  * instead" sends it, and the box focuses a card it added through its data-draft-id and its Edit button's data-draft-edit.
  */
-export function DraftThread(props: { store: PageStore; findingId: string }) {
+export function DraftThread(props: {
+  store: PageStore;
+  findingId: string;
+  /** Whether the card is the walkthrough's copy in Places to look, under the place's code rather than
+   * its line, which its layer shows too: its label names the comment's whole path and line, and
+   * Places to look, so the two copies' labels differ. */
+  inPlaces?: boolean;
+}) {
   const store = props.store;
   const finding = createMemo(() => {
     const review = store.state.review;
@@ -171,7 +178,9 @@ export function DraftThread(props: { store: PageStore; findingId: string }) {
     return "left out";
   };
   // A candidate on no line of the diff has line 0 and names only its file.
-  const place = () => `${finding()?.path.split("/").pop()}${finding()?.line ? `:${finding()?.line}` : ""}`;
+  const lineOf = (path: string | undefined) => `${path}${finding()?.line ? `:${finding()?.line}` : ""}`;
+  const place = () => lineOf(finding()?.path.split("/").pop());
+  const regionLabel = () => (props.inPlaces ? `Draft comment on ${lineOf(finding()?.path)} in Places to look` : `Draft comment on ${place()}`);
   const describedBy = () => (locked() ? lockedId : undefined);
   // Whether the card is a candidate the review left out that the user hasn't included or left out:
   // it shows whole, not folded to one line, since the user hasn't read it yet.
@@ -212,7 +221,7 @@ export function DraftThread(props: { store: PageStore; findingId: string }) {
         return (
           <section
             class={folded() ? "w-thread w-thread-folded" : leftOutByWooper() ? "w-thread w-thread-left-out" : "w-thread"}
-            aria-label={`Draft comment on ${place()}`}
+            aria-label={regionLabel()}
             tabindex="-1"
             ref={(element: HTMLElement) => element.addEventListener(EDIT_DRAFT, () => !editing() && edit())}
             data-draft-id={props.findingId}

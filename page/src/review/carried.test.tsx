@@ -35,7 +35,7 @@ const drafts = (): Drafts => ({
 const renderReview = (options: Parameters<typeof openReview>[2] = {}) => openReview(RUN, { drafts: drafts(), safe_to_approve: false }, options);
 const card = (place: string) =>
   waitFor(() => {
-    const found = screen.getAllByRole("region", { name: `Draft comment on ${place}` }).find((element) => !element.closest('[data-part="places"]'));
+    const found = screen.queryAllByRole("region", { name: `Draft comment on ${place}` })[0];
     if (!found) throw new Error(`no card for ${place} yet`);
     return found;
   }, SLOW);
@@ -51,7 +51,7 @@ describe("a draft carried in from the previous review", () => {
     await walkthrough();
     // The comment the review said to check sits at place 2, client.rs's lines.
     press("j");
-    const nearby = await within(screen.getByRole("tabpanel")).findByRole("region", { name: "Draft comment on client.rs:2" }, SLOW);
+    const nearby = await within(screen.getByRole("tabpanel")).findByRole("region", { name: "Draft comment on src/client.rs:2 in Places to look" }, SLOW);
     expect(nearby.querySelector(".w-thread-meta")?.textContent).toBe("You · draft comment · from your previous review, check nearby · client.rs:2 · included");
     expect(nearby.querySelector(".w-thread-note")).toHaveTextContent("Check this still applies: lines 1–3 changed");
     fireEvent.click(screen.getByRole("button", { name: "Diff" }));

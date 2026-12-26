@@ -12,7 +12,7 @@ const placeCard = () => document.querySelector<HTMLElement>(".place-card");
 /** A draft comment's card under its line in the walkthrough's code or the Diff, not the same comment's card at its place in Places to look. */
 const draftCard = (place: string) =>
   waitFor(() => {
-    const card = screen.getAllByRole("region", { name: `Draft comment on ${place}` }).find((found) => !found.closest('[data-part="places"]'));
+    const card = screen.queryAllByRole("region", { name: `Draft comment on ${place}` })[0];
     if (!card) throw new Error(`no card for ${place} in the code yet`);
     return card;
   }, SLOW);
@@ -487,7 +487,7 @@ describe("a review's walkthrough", () => {
       for (const n of [1, 3]) expect(layer(n).querySelector("diffs-container")?.shadowRoot?.querySelector("[data-line]")).toBeTruthy();
     }, SLOW);
     await draftCard("retry.rs:7");
-    const cards = () => screen.getAllByRole("region", { name: "Draft comment on retry.rs:7" }).filter((found) => !found.closest('[data-part="places"]'));
+    const cards = () => screen.getAllByRole("region", { name: "Draft comment on retry.rs:7" });
     expect(cards()).toHaveLength(1);
     expect(layer(1)).toContainElement(cards()[0]);
     // Place 1's reason opens once, in layer 1, though layer 3 shows its lines too.
@@ -1234,7 +1234,7 @@ describe("draft comments in Places to look", () => {
   const tab = (number: number) => screen.getByRole("tab", { name: new RegExp(`^${number}`) });
   const panel = () => screen.getByRole("tabpanel");
   /** A draft comment's card at the selected place. */
-  const placeDraft = (place: string) => within(panel()).findByRole("region", { name: `Draft comment on ${place}` }, SLOW);
+  const placeDraft = (place: string) => within(panel()).findByRole("region", { name: `Draft comment on src/${place} in Places to look` }, SLOW);
 
   it("shows the selected place's draft comments with their actions, which change the draft everywhere", async () => {
     const host = renderReview();
@@ -1242,6 +1242,14 @@ describe("draft comments in Places to look", () => {
     const card = await placeDraft("retry.rs:7");
     expect(card).toHaveTextContent("Wooper's draft comment · nit · retry.rs:7 · included");
     expect(headButtons(card)).toEqual(["Leave out", "Edit"]);
+    // The same comment shows under its line in its layer too, whose label names its file alone, so
+    // the two copies' labels differ.
+    const inLayer = await draftCard("retry.rs:7");
+    expect(inLayer).not.toBe(card);
+    expect(inLayer.closest('[data-part="places"]')).toBeNull();
+    expect(screen.getAllByRole("region", { name: /^Draft comment on (src\/)?retry\.rs:7\b/ }).map((found) => found.getAttribute("aria-label"))).toEqual(
+      expect.arrayContaining(["Draft comment on retry.rs:7", "Draft comment on src/retry.rs:7 in Places to look"]),
+    );
     expect(within(panel()).queryByRole("button", { name: "Comment here" })).not.toBeInTheDocument();
     fireEvent.click(within(card).getByRole("button", { name: "Leave out" }));
     expect(await within(card).findByText("Left out.")).toBeInTheDocument();
@@ -1312,7 +1320,7 @@ describe("draft comments in Places to look", () => {
     expect(follows(document.querySelector('[data-part="places"]')!, others)).toBe(true);
     const card = within(others).getByRole("region", { name: "Draft comment on retry.rs:3" });
     expect(headButtons(card)).toEqual(["Leave out", "Edit", "Discard"]);
-    expect(within(panel()).queryByRole("region", { name: "Draft comment on retry.rs:3" })).not.toBeInTheDocument();
+    expect(within(panel()).queryByRole("region", { name: "Draft comment on src/retry.rs:3 in Places to look" })).not.toBeInTheDocument();
     fireEvent.click(within(card).getByRole("button", { name: "Discard" }));
     await waitFor(() => expect(screen.queryByRole("region", { name: /^Other draft comments/ })).not.toBeInTheDocument(), SLOW);
   }, 30_000);
@@ -1335,7 +1343,7 @@ describe("a place's suggested comment in Places to look", () => {
     const host = renderReview({ overview: await suggesting() });
     await walkthrough();
     // Place 1 already has a draft comment on its lines, so it offers none.
-    await within(panel()).findByRole("region", { name: "Draft comment on retry.rs:7" }, SLOW);
+    await within(panel()).findByRole("region", { name: "Draft comment on src/retry.rs:7 in Places to look" }, SLOW);
     expect(suggestion()).toBeNull();
     press("j");
     const card = await offered();
@@ -1346,7 +1354,7 @@ describe("a place's suggested comment in Places to look", () => {
     expect(within(card).getAllByRole("button").map((button) => button.textContent)).toEqual(["Add as draft", "Dismiss"]);
 
     fireEvent.click(within(card).getByRole("button", { name: "Add as draft" }));
-    const draft = await within(panel()).findByRole("region", { name: "Draft comment on client.rs:2" }, SLOW);
+    const draft = await within(panel()).findByRole("region", { name: "Draft comment on src/client.rs:2 in Places to look" }, SLOW);
     expect(draft).toHaveTextContent("Suggested by Wooper · draft comment · client.rs:2 · included");
     expect(headButtons(draft)).toEqual(["Leave out", "Edit", "Discard"]);
     expect(suggestion()).toBeNull();
@@ -1379,7 +1387,7 @@ describe("a place's suggested comment in Places to look", () => {
     press("j");
     await offered();
     host.changeFromElsewhere(RUN, "add", "src/client.rs", "RIGHT", "3", "Why not three?");
-    await within(panel()).findByRole("region", { name: "Draft comment on client.rs:3" }, SLOW);
+    await within(panel()).findByRole("region", { name: "Draft comment on src/client.rs:3 in Places to look" }, SLOW);
     expect(suggestion()).toBeNull();
   }, 30_000);
 });
