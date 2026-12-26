@@ -184,7 +184,8 @@ function TitleRow(props: { store: PageStore; entry: StatusReview | null; onOpen(
       when={!local()}
       fallback={
         <div class="w-review-title">
-          <h1>{title() ?? `${local()!.branch} · local work`}</h1>
+          {/* Cut to one line in a narrow pane; the tooltip holds the whole title. */}
+          <h1 title={title() ?? `${local()!.branch} · local work`}>{title() ?? `${local()!.branch} · local work`}</h1>
           {/* A checkout's path can be longer than a narrow pane: it is the last part, which drops out
               first, and the line's title holds it whole. */}
           <Details class="w-meta" mark={mark()} parts={localParts()} title={localParts().filter(Boolean).join(" · ")} />
@@ -193,7 +194,7 @@ function TitleRow(props: { store: PageStore; entry: StatusReview | null; onOpen(
     >
     <Show when={repo() !== null && pr() !== null}>
       <div class="w-review-title">
-        <h1>{title() ?? `${repo()}#${pr()}`}</h1>
+        <h1 title={title() ?? `${repo()}#${pr()}`}>{title() ?? `${repo()}#${pr()}`}</h1>
         <Details class="w-meta" mark={mark()} parts={[prPart(), author() ? `@${author()}` : null, ...sizeParts()]} />
       </div>
     </Show>

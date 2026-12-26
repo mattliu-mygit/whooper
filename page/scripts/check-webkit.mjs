@@ -11,7 +11,7 @@
 // PR's description shows the images Wooper saved and opens one larger in the image viewer, which
 // zooms, moves, and steps through them, and that a file's regions of code fold,
 // underline, pick, and open for ⌘F, that the walkthrough's decision bar folds and opens with Hide
-// and d, that the Diff keeps its dense rows, that small quiet text and every draft comment's text
+// and d, that the Diff keeps its dense rows, that small quiet text, the Diff's gap rows, and every draft comment's text
 // keep 4.5:1 or more on their backgrounds in both themes, the settings search's count and the
 // words it marks included, and that a left-out draft comment's background differs from an included one's, and that a review waiting in Reviewing's queue drags
 // by its handle and moves with Alt+↑, and the next round's drags up into the running round's, and
@@ -590,8 +590,8 @@ async function main() {
     if (sizes.row !== 18 || sizes.gap !== 18 || !(sizes.buttons >= 24)) throw new Error(`The Diff's rows, gap rows, and smallest button are ${sizes.row}, ${sizes.gap}, and ${sizes.buttons} px tall, not 18, 18, and at least 24.`);
     console.log("ok: the Diff draws 18px code rows and gap rows, with 24px buttons for hidden lines and draft comments");
 
-    // In both themes, small quiet text, in --s-text-muted, keeps at least 4.5:1 contrast on whatever it
-    // sits on: the walkthrough with every section open, Places to look and its draft comments among
+    // In both themes, small quiet text, in --s-text-muted, and the Diff's gap rows ("12 unmodified
+    // lines"), keep at least 4.5:1 contrast on whatever they sit on: the walkthrough with every section open, Places to look and its draft comments among
     // them, the Diff's file list and draft comments, and Settings. A draft comment that doesn't post,
     // left out by the user or by Wooper, has its own background, and every card's text, included or
     // not, keeps 4.5:1 on its card, with the author line lighter than what the comment says.
@@ -613,9 +613,11 @@ async function main() {
         };
         // What an element's text is drawn on: its and its ancestors' backgrounds up to the first solid
         // one, see-through ones laid over it, all over the theme's background.
+        // An element's parent, or the host of the shadow root it is in, as a diff's rows are.
+        const up = (at) => at.parentElement ?? at.getRootNode().host ?? null;
         const ground = (element) => {
           const layers = [];
-          for (let at = element; at; at = at.parentElement) {
+          for (let at = element; at; at = up(at)) {
             const color = rgba(getComputedStyle(at).backgroundColor);
             if (color[3] > 0) layers.unshift(color);
             if (color[3] === 1) break;
@@ -625,7 +627,7 @@ async function main() {
         const contrast = (element) => {
           const back = ground(element);
           let opacity = 1;
-          for (let at = element; at; at = at.parentElement) opacity *= Number(getComputedStyle(at).opacity);
+          for (let at = element; at; at = up(at)) opacity *= Number(getComputedStyle(at).opacity);
           const ink = rgba(getComputedStyle(element).color);
           const [a, b] = [luminance(over([...ink.slice(0, 3), ink[3] * opacity], back)), luminance(back)];
           return (Math.max(a, b) + 0.05) / (Math.min(a, b) + 0.05);
@@ -654,7 +656,12 @@ async function main() {
             quieter: !meta || !body || contrast(meta) < contrast(body),
           };
         });
-        return { quiet, cards };
+        // Each diff's "12 unmodified lines", inside the diff's shadow root.
+        const inShadows = (root) => [...root.querySelectorAll("*")].flatMap((element) => (element.shadowRoot ? [...element.shadowRoot.querySelectorAll("[data-unmodified-lines]"), ...inShadows(element.shadowRoot)] : []));
+        const gaps = inShadows(document)
+          .filter((element) => element.getBoundingClientRect().width > 1)
+          .map((element) => ({ what: `"${element.textContent.trim()}"`, contrast: contrast(element) }));
+        return { quiet, cards, gaps };
       });
     for (const theme of ["dark", "light"]) {
       const shaded = await open({ width: 1440, height: 900 });
@@ -673,13 +680,22 @@ async function main() {
       await shaded.frame.getByRole("searchbox", { name: "Search settings" }).fill("review");
       await shaded.frame.locator(".w-hint mark").first().waitFor();
       const settings = await contrasts(shaded);
+      // REVIEW's diff hides unchanged lines behind gap rows, which WALKTHROUGH_RUN's are too short for.
+      await shaded.tab.goto(`${origin}/host/index.html?review=${REVIEW.run}&theme=${theme}`);
+      await shaded.pageFrame().waitForFunction(() => {
+        const inShadows = (root) => [...root.querySelectorAll("*")].flatMap((element) => (element.shadowRoot ? [...element.shadowRoot.querySelectorAll("[data-unmodified-lines]"), ...inShadows(element.shadowRoot)] : []));
+        return inShadows(document).some((element) => element.getBoundingClientRect().width > 1);
+      });
+      const gapped = await contrasts(shaded);
       if (!settings.quiet.some((text) => text.what.startsWith("mark.")) || !settings.quiet.some((text) => text.what.includes("pt-settings-search-count")))
         throw new Error(`The ${theme} Settings measured no search count or marked word in --s-text-muted.`);
       await shaded.tab.close();
       const quiet = [...walkthrough.quiet, ...diff.quiet, ...settings.quiet];
       if (walkthrough.quiet.length < 10 || diff.quiet.length < 10 || settings.quiet.length === 0)
         throw new Error(`The ${theme} walkthrough, Diff, and Settings show ${walkthrough.quiet.length}, ${diff.quiet.length}, and ${settings.quiet.length} texts in --s-text-muted, not at least 10, 10, and 1.`);
-      const faint = quiet.filter((text) => !(text.contrast >= 4.5));
+      const gaps = [...walkthrough.gaps, ...diff.gaps, ...gapped.gaps];
+      if (gaps.length === 0) throw new Error(`The ${theme} walkthrough and Diff show no gap row saying how many unmodified lines it hides.`);
+      const faint = [...quiet, ...gaps].filter((text) => !(text.contrast >= 4.5));
       if (faint.length > 0)
         throw new Error(`In the ${theme} theme ${faint.length} texts in --s-text-muted have under 4.5:1 contrast, such as ${faint.slice(0, 3).map((text) => `${text.what} at ${text.contrast.toFixed(2)}:1`).join(", ")}.`);
       const cards = [...walkthrough.cards, ...diff.cards];
@@ -693,7 +709,7 @@ async function main() {
         if (!card.quieter) throw new Error(`In the ${theme} theme the ${card.place}'s author line has as much contrast as what it says.`);
       }
       const least = (list) => Math.min(...list.map((item) => item.contrast)).toFixed(2);
-      console.log(`ok: in the ${theme} theme ${quiet.length} texts in --s-text-muted are at least ${least(quiet)}:1 on their backgrounds, draft comments at least ${least(cards)}:1, and left-out ones have their own background`);
+      console.log(`ok: in the ${theme} theme ${quiet.length} texts in --s-text-muted are at least ${least(quiet)}:1 on their backgrounds, the diffs' gap rows at least ${least(gaps)}:1, draft comments at least ${least(cards)}:1, and left-out ones have their own background`);
     }
 
     // In a pane as narrow as Prompting Time's plugin pane often is, the tabs fold to the rail on a

@@ -34,6 +34,11 @@ describe("the review's title", () => {
     expect(within(header as HTMLElement).getByRole("link", { name: "widgets#131" })).toHaveAttribute("href", "https://github.com/example-org/widgets/pull/131");
     // The details line under the title, as a row's, by the repo's short name.
     expect(heading.nextElementSibling).toHaveTextContent(/^widgets#131 · @sam · \+10 −1 · 2 files$/);
+    // A narrow pane cuts the title to one line; its tooltip holds the whole of it.
+    expect(heading).toHaveAttribute("title", TITLE);
+    // Under it, the walkthrough's h2 heads its h3 sections, so no level is skipped.
+    const walk = screen.getByRole("heading", { level: 2, name: "Walkthrough" });
+    expect(walk.compareDocumentPosition(screen.getByRole("heading", { level: 3, name: /^About this PR/ })) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
 
     fireEvent.click(screen.getByRole("button", { name: "Diff" }));
     await screen.findByRole("group", { name: "Diff layout" });

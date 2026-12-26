@@ -75,6 +75,9 @@ export function OverviewReview(props: {
       </Match>
       <Match when={true}>
         <div class="review-screen">
+          {/* The walkthrough's sections, and a view opened in full from it, are h3: this names the
+              level between them and the review's h1 for a screen reader's list of headings. */}
+          <h2 class="pt-visually-hidden">Walkthrough</h2>
           <ExplainScope value={{ open: openInDiff }}>
             <Walkthrough
               store={store}
